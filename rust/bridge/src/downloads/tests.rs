@@ -564,6 +564,37 @@ fn placeholder_clips_are_told_apart() {
     assert!(!is_placeholder("downloading_v2.mp4", 900 * MB, None));
 }
 
+#[test]
+fn sizes_in_an_addons_text() {
+    use super::queue::size_in;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    assert_eq!(size_in("Show.S01E03.1080p.H.264\n👤 12 💾 1.4 GB ⚙️ Example"), Some((1.4 * GB) as i64));
+    assert_eq!(size_in("Season 1 [45 GB]\n💾 700MB"), Some(700 << 20));
+    assert_eq!(size_in("Show 2.5GiB, English"), Some((2.5 * GB) as i64));
+    assert_eq!(size_in("DDP5.1 1,5 gb"), Some((1.5 * GB) as i64));
+    for nothing in ["", "Show.S01E03.1080p", "60 Mbps", "10 bit", "S01E02 GB", "💾"] {
+        assert_eq!(size_in(nothing), None, "{nothing}");
+    }
+}
+
+/// Most addons name the size in the text of the row only. It can be the size of a whole season:
+/// a short episode is not taken for a clip then.
+#[test]
+fn a_clip_is_told_by_the_size_in_the_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let d = Downloads::with_refetch(ctx.clone(), Offline::open(ctx.clone()).unwrap(), fresh(None)).unwrap();
+    let (clip, episode) = (serve(test_content(120_000), 0), serve(test_content(12 * 1024 * 1024), 0));
+    let told = |url: String, name: &str| StreamItem { description: Some("Show S01\n💾 1.4 GB".into()), ..named(&url, name, None) };
+    let of = |n: i32| snapshot("tt1", "series", "Show", Some(2008), Some((1, n)), Some("Pilot"));
+    let id = start(&d, told(clip.url("/live/a.mp4"), "a.mkv"), of(1)).unwrap();
+    wait_for("the failure", 30, || state_of(&d, &id) == Some(DownloadState::Failed));
+    assert!(item_of(&d, &id).error.unwrap().contains("not ready yet"));
+    let id = start(&d, told(episode.url("/live/b.mkv"), "b.mkv"), of(2)).unwrap();
+    wait_for("the episode", 30, || state_of(&d, &id).is_none());
+    d.shutdown();
+}
+
 // ---- the next stream when the picked one is of no use ------------------------------------------
 
 fn start_best(d: &Downloads, streams: Vec<StreamItem>, m: MetaSnapshot) -> CoreResult<String> {

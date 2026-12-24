@@ -54,6 +54,8 @@ const NEXT_STREAM: &str = "Trying another stream";
 const MAX_OTHERS: usize = 4;
 /// An addon's "downloading"/"failed" clip is a few MB.
 const PLACEHOLDER_MAX_BYTES: u64 = 40 * 1024 * 1024;
+/// The same when only a text names the size: that can be a whole season's (`expected_size`).
+const PLACEHOLDER_BY_TEXT_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 /// While a download runs, its byte counts are written to its row at most this often (at once
 /// when it stops). They are what a restart shows until the transfer runs again.
@@ -313,6 +315,43 @@ pub(super) fn is_placeholder(name: &str, len: u64, expected: Option<i64>) -> boo
         "transfer_error",
     ];
     CLIPS.iter().any(|c| stem == *c || stem.strip_prefix(c).is_some_and(|rest| rest.starts_with("_v")))
+}
+
+/// The size the addon names for a file of `len` bytes: in the stream's own field, else in the text
+/// of its row, where most addons write it. None for a torrent: it has no placeholder clips, and
+/// the size may be that of the whole torrent.
+fn expected_size(s: &StreamItem, len: u64) -> Option<i64> {
+    if stored::is_torrent(s) {
+        return None;
+    }
+    s.size_bytes.filter(|size| *size > 0).or_else(|| {
+        let texts = [&s.description, &s.name].into_iter().flatten();
+        texts.filter(|_| len < PLACEHOLDER_BY_TEXT_MAX_BYTES).find_map(|text| size_in(text))
+    })
+}
+
+/// The size in a text ("1.4 GB"): the one behind the disk sign, else the first.
+pub(super) fn size_in(text: &str) -> Option<i64> {
+    if let Some(size) = text.split_once('\u{1F4BE}').and_then(|(_, rest)| size_at(rest.trim_start())) {
+        return Some(size);
+    }
+    let mut before = ' ';
+    text.char_indices().find_map(|(i, c)| {
+        let begins = c.is_ascii_digit() && !before.is_alphanumeric() && !matches!(before, '.' | ',');
+        before = c;
+        begins.then(|| size_at(&text[i..])).flatten()
+    })
+}
+
+/// The size a text begins with.
+fn size_at(text: &str) -> Option<i64> {
+    let end = text.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',')))?;
+    let number: f64 = text[..end].replace(',', ".").parse().ok()?;
+    let unit = text[end..].trim_start_matches([' ', '\u{A0}']).to_ascii_uppercase();
+    let power = "KMGT".find(unit.chars().next()?)? as i32 + 1;
+    let rest = unit[1..].strip_prefix('I').unwrap_or(&unit[1..]).strip_prefix('B')?;
+    let ends = !rest.starts_with(|c: char| c.is_alphanumeric());
+    ends.then(|| (number * 1024f64.powi(power)) as i64).filter(|size| *size > 0)
 }
 
 /// The streams that may take the place of `picked`: not the same one again, and a torrent only for
@@ -1258,7 +1297,7 @@ impl Downloads {
                     e.samples.clear();
                 }
                 // (A clip in place of the video: its numbers would show a finished download.)
-                let clip = mid < torrents::FIRST_ID && v.progress.size().is_some_and(|size| is_placeholder("", size, e.stream.size_bytes));
+                let clip = v.progress.size().is_some_and(|size| is_placeholder("", size, expected_size(&e.stream, size)));
                 if !e.stale && !clip {
                     e.live.downloaded = received;
                     e.live.total = v.progress.size();
@@ -1289,9 +1328,7 @@ impl Downloads {
                             id: e.id.clone(),
                             meta: e.meta.clone(),
                             mid: e.mid,
-                            // (A torrent has no placeholder clips, and the size may be that of
-                            // the whole torrent.)
-                            size_hint: e.stream.size_bytes.filter(|_| mid < torrents::FIRST_ID),
+                            size_hint: expected_size(&e.stream, v.progress.size().unwrap_or(received)),
                             filename: e.stream.filename.clone(),
                             group: e.stream.binge_group.clone(),
                         });
