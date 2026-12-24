@@ -227,7 +227,6 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         text = text,
                         color = if (failed) Palette.Rose else Palette.Cyan,
                         actions = if (failed) {
-                            // Removed, the video can be downloaded with another stream of this list.
                             listOf("Retry" to { app.retry(queuedForVideo.id) }, "Remove" to { app.cancel(queuedForVideo.id) })
                         } else {
                             listOf("View" to onOpenDownloads, "Cancel" to { cancelling = queuedForVideo })
@@ -299,8 +298,9 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         arrow = arrow,
                         offersDownload = !target.channel,
                         // This video is downloaded, or in the queue, with another stream: the
-                        // other arrows are dimmed (a tap would only be refused).
-                        blocked = arrow is ArrowState.Idle && (queuedForVideo != null || offlineFile != null),
+                        // other arrows are dimmed (a tap would only be refused). Not when that one
+                        // failed: any stream can take its place.
+                        blocked = arrow is ArrowState.Idle && (offlineFile != null || (queuedForVideo != null && queuedForVideo.state != DownloadState.FAILED)),
                         lastPlayed = streamKey.isNotEmpty() && streamKey == state.lastKey,
                         resolving = state.resolvingId == stream.id,
                         onPlay = {
