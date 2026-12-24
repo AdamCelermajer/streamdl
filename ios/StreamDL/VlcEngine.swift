@@ -1,0 +1,121 @@
+import UIKit
+import MobileVLCKit
+import StreamDLShared
+
+/// Makes the player of each player screen (Kotlin: `VideoEngineFactory`).
+final class VlcEngineFactory: NSObject, VideoEngineFactory {
+    func create() -> VideoEngine {
+        VlcEngine()
+    }
+}
+
+/// VLCKit (MobileVLCKit 3) behind Kotlin's `VideoEngine`: the Compose player screen
+/// (IosPlayer.kt) draws its controls over `view` and asks this for the state 4 times a second.
+/// Main thread only.
+final class VlcEngine: NSObject, VideoEngine {
+    private let player = VLCMediaPlayer()
+    private let videoView: UIView = {
+        let v = UIView()
+        v.backgroundColor = .black
+        return v
+    }()
+
+    var view: UIView { videoView }
+
+    override init() {
+        super.init()
+        player.drawable = videoView
+    }
+
+    func open(url: String, userAgent: String?, referrer: String?, startMs: Int64, subtitleScale: Int32) {
+        guard let link = URL(string: url) else { return }
+        let media = VLCMedia(url: link)
+        // The only request headers VLC sends (the player refuses streams that need others).
+        if let ua = userAgent { media.addOption(":http-user-agent=\(ua)") }
+        if let ref = referrer { media.addOption(":http-referrer=\(ref)") }
+        if startMs > 0 { media.addOption(":start-time=\(Double(startMs) / 1000.0)") }
+        media.addOption(":sub-text-scale=\(subtitleScale)")
+        player.media = media
+        player.play()
+    }
+
+    func addSubtitle(url: String, select: Bool) {
+        guard let link = URL(string: url) else { return }
+        _ = player.addPlaybackSlave(link, type: .subtitle, enforce: select)
+    }
+
+    func play() { player.play() }
+    func pause() { player.pause() }
+    func stop() { player.stop() }
+
+    private var disposed = false
+    private static let disposeQueue = DispatchQueue(label: "dev.streamdl.vlc.dispose")
+
+    /// Stopping can wait for a stalled network stream, so it runs on a queue of its own. The
+    /// block keeps the player (and the view it draws into) alive until it has stopped, then lets
+    /// go of both on the main thread, where UIKit objects must be released.
+    func dispose() {
+        if disposed { return }
+        disposed = true
+        let player = self.player
+        let view = self.videoView
+        Self.disposeQueue.async {
+            player.stop()
+            DispatchQueue.main.async {
+                withExtendedLifetime((player, view)) {}
+            }
+        }
+    }
+
+    func seekTo(ms: Int64) {
+        player.time = VLCTime(number: NSNumber(value: ms))
+    }
+
+    func positionMs() -> Int64 {
+        Int64(player.time.intValue)
+    }
+
+    func durationMs() -> Int64 {
+        Int64(player.media?.length.intValue ?? 0)
+    }
+
+    func state() -> Int32 {
+        Int32(player.state.rawValue)
+    }
+
+    func isPlaying() -> Bool { player.isPlaying }
+
+    func hasPicture() -> Bool {
+        player.hasVideoOut || tracks(player.videoTrackIndexes, player.videoTrackNames).contains { $0.id >= 0 }
+    }
+
+    func setRate(rate: Float) { player.rate = rate }
+
+    func audioTracks() -> [EngineTrack] {
+        tracks(player.audioTrackIndexes, player.audioTrackNames)
+    }
+
+    func currentAudio() -> Int32 { player.currentAudioTrackIndex }
+
+    func selectAudio(id: Int32) { player.currentAudioTrackIndex = id }
+
+    func subtitleTracks() -> [EngineTrack] {
+        tracks(player.videoSubTitlesIndexes, player.videoSubTitlesNames).filter { $0.id >= 0 }
+    }
+
+    func currentSubtitle() -> Int32 { player.currentVideoSubTitleIndex }
+
+    func selectSubtitle(id: Int32) { player.currentVideoSubTitleIndex = id }
+
+    private func tracks(_ ids: [Any]?, _ names: [Any]?) -> [EngineTrack] {
+        let ids = ids ?? []
+        let names = names ?? []
+        var out: [EngineTrack] = []
+        for (i, value) in ids.enumerated() {
+            guard let id = (value as? NSNumber)?.int32Value else { continue }
+            let name = i < names.count ? ((names[i] as? String) ?? "Track \(i + 1)") : "Track \(i + 1)"
+            out.append(EngineTrack(id: id, name: name))
+        }
+        return out
+    }
+}

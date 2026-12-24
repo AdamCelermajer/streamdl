@@ -1,0 +1,112 @@
+package dev.streamdl.app.ui.detail
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import dev.streamdl.app.bridge.Video
+import dev.streamdl.app.player.releasedAt
+import dev.streamdl.app.ui.icons.CheckCircle
+import dev.streamdl.app.ui.icons.CheckCircleOutline
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.theme.Palette
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+/** One line of the menu at an episode's check: what it says, and the episodes it changes. */
+data class MarkChoice(val label: String, val videos: List<Video>, val watched: Boolean)
+
+private fun Video.isOut(now: Instant) = releasedAt(released).let { it == null || it <= now }
+
+/** The episodes before [video] that are out and not watched; specials are left alone, and so are they before one. */
+internal fun missedBefore(videos: List<Video>, video: Video, now: Instant): List<Video> {
+    if (video.season == 0) return emptyList()
+    val regular = videos.filter { it.season != 0 }
+    return regular.take(regular.indexOfFirst { it.id == video.id }.coerceAtLeast(0)).filter { !it.watched && it.isOut(now) }
+}
+
+/**
+ * What can be marked from [video]'s check: the episode itself, all up to it if some before it are
+ * not watched, and its whole season. Only what is out is marked as watched.
+ */
+fun markChoices(videos: List<Video>, video: Video, now: Instant): List<MarkChoice> {
+    val watched = !video.watched
+    val out = ArrayList<MarkChoice>()
+    out += MarkChoice(if (watched) "Mark as watched" else "Mark as not watched", listOf(video), watched)
+    if (watched) {
+        val before = missedBefore(videos, video, now)
+        if (before.isNotEmpty()) out += MarkChoice("Mark all up to here", before + video, true)
+    }
+    val season = videos.filter { it.season == video.season }
+    if (video.season != null && season.size > 1) {
+        val name = if (video.season == 0) "the specials" else "season ${video.season}"
+        val open = season.filter { !it.watched && it.isOut(now) }
+        val done = season.filter { it.watched }
+        // Says the same as a line above: not twice.
+        if (open.isNotEmpty()) {
+            if (out.none { it.watched && it.videos.map(Video::id) == open.map(Video::id) }) out += MarkChoice("Mark $name as watched", open, true)
+        } else if (done.size > 1) {
+            out += MarkChoice("Mark $name as not watched", done, false)
+        }
+    }
+    return out
+}
+
+/**
+ * An episode's check. A tap marks it or takes the mark off; when episodes before it are not
+ * watched the tap asks how far. A long press always shows the choices.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun WatchedCheck(video: Video, all: () -> List<Video>, onMark: (List<Video>, Boolean) -> Unit) {
+    var choices by remember { mutableStateOf(emptyList<MarkChoice>()) }
+    Box {
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+                role = Role.Button,
+                onLongClickLabel = "More choices",
+                onLongClick = { choices = markChoices(all(), video, Clock.System.now()) },
+                onClick = {
+                    if (!video.watched && missedBefore(all(), video, Clock.System.now()).isNotEmpty()) choices = markChoices(all(), video, Clock.System.now())
+                    else onMark(listOf(video), !video.watched)
+                },
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (video.watched) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
+                contentDescription = if (video.watched) "Watched. Mark as not watched" else "Mark as watched",
+                tint = if (video.watched) Palette.Amber else Palette.TextFaint,
+            )
+        }
+        // The lines stay while the menu closes.
+        var shown by remember { mutableStateOf(choices) }
+        if (choices.isNotEmpty()) shown = choices
+        DropdownMenu(expanded = choices.isNotEmpty(), onDismissRequest = { choices = emptyList() }, containerColor = Palette.SlateHigh) {
+            shown.forEach { choice ->
+                DropdownMenuItem(
+                    text = { Text(choice.label) },
+                    onClick = {
+                        choices = emptyList()
+                        onMark(choice.videos, choice.watched)
+                    },
+                )
+            }
+        }
+    }
+}

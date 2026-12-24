@@ -1,0 +1,342 @@
+package dev.streamdl.app.ui.streams
+
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.Dispatchers
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.streamdl.app.bridge.CoreEvent
+import dev.streamdl.app.bridge.DownloadState
+import dev.streamdl.app.bridge.MetaSnapshot
+import dev.streamdl.app.bridge.PlayableStream
+import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.StreamCore
+import dev.streamdl.app.core.newRequestId
+import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.player.AddonSubtitles
+import dev.streamdl.app.player.OtherPlayer
+import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.player.openStream
+import dev.streamdl.app.player.opensAtOnce
+import dev.streamdl.app.torrents.Torrents
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import dev.streamdl.app.core.ioDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What the sheet lists streams for: one movie or one episode. */
+data class StreamsTarget(
+    val title: String,
+    val subtitle: String?,
+    val snapshot: MetaSnapshot,
+    /** A live channel or a station: nothing of it can be downloaded. */
+    val channel: Boolean = false,
+)
+
+data class StreamsState(
+    val target: StreamsTarget? = null,
+    val sections: List<StreamSection> = emptyList(),
+    /** [StreamSection.key] of the one addon to show; null: all of them. */
+    val addon: String? = null,
+    val loading: Boolean = false,
+    /** Shown inside the sheet (a snackbar would be hidden behind it). */
+    val notice: String? = null,
+    /** Id of the stream row whose link is being got (the row that was tapped). */
+    val resolvingId: String? = null,
+    /** `StreamItem.id` -> `streamKey(stream)`: which download belongs to which row. */
+    val keys: Map<String, String> = emptyMap(),
+    /** Stream keys of the finished downloads of this video. */
+    val doneKeys: Set<String> = emptySet(),
+    /** `streamKey` of the stream this video was last played with: its row is tagged "Last played" (what Resume starts). */
+    val lastKey: String? = null,
+    /** The video whose last stream is being started without the sheet (Resume). */
+    val directVideoId: String? = null,
+)
+
+class StreamsViewModel : ViewModel() {
+    private val _state = MutableStateFlow(StreamsState())
+    val state: StateFlow<StreamsState> = _state
+
+    // No buffer: a request is handed over only while the screen takes it (it is in front). A
+    // sender that still waits is cancelled by [cancelPlay] when the screen is left, so nothing
+    // is kept that would open the player when the user comes back.
+    private val plays = Channel<PlayRequest>(Channel.RENDEZVOUS)
+    /** The screen starts the player with an Activity context. */
+    val playRequests: Flow<PlayRequest> = plays.receiveAsFlow()
+
+    /** Completed once the event collector is subscribed: events are not replayed. */
+    private val ready = CompletableDeferred<StreamCore>()
+
+    @Volatile
+    private var currentId = 0L
+    private var playJob: Job? = null
+    /** The run of [play] that set the spinner: only that run takes it away again. */
+    private var playRun: Any? = null
+    private var directJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val core = try {
+                CoreProvider.await()
+            } catch (t: Throwable) {
+                ready.completeExceptionally(t)
+                return@launch
+            }
+            core.events.onSubscription { ready.complete(core) }.collect { onEvent(core, it) }
+        }
+    }
+
+    private suspend fun onEvent(core: StreamCore, event: CoreEvent) {
+        when (event) {
+            is CoreEvent.StreamsStarted -> if (event.requestId == currentId) {
+                _state.update { it.copy(sections = startSections(event.addonNames, event.addonUrls)) }
+            }
+            is CoreEvent.StreamsLoaded -> if (event.requestId == currentId) {
+                val group = event.group.copy(streams = event.group.streams.distinctBy { it.id })
+                // Once per stream, off the main thread (an addon can answer with hundreds).
+                val keys = withContext(Dispatchers.Default) {
+                    group.streams.associate { it.id to runCatching { core.streamKey(it) }.getOrDefault("") }
+                }
+                if (event.requestId != currentId) return
+                _state.update { it.copy(sections = it.sections.answered(group), keys = it.keys + keys) }
+            }
+            is CoreEvent.StreamsFinished -> if (event.requestId == currentId) {
+                _state.update { it.copy(loading = false, sections = it.sections.finished()) }
+            }
+            is CoreEvent.OfflineLibraryChanged -> _state.value.target?.let { loadDoneKeys(core, it) }
+            else -> Unit
+        }
+    }
+
+    /** Which streams of this video are already downloaded (their rows show the "done" arrow). */
+    private suspend fun loadDoneKeys(core: StreamCore, target: StreamsTarget) {
+        val m = target.snapshot
+        val done = try {
+            withContext(ioDispatcher) {
+                core.downloadBadges(m.metaId)
+                    .filter { it.videoId == m.videoId && it.state == DownloadState.COMPLETED }
+                    .mapNotNullTo(HashSet()) { it.streamKey?.takeIf(String::isNotEmpty) }
+            }
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            return
+        }
+        _state.update { if (it.target == target) it.copy(doneKeys = done) else it }
+    }
+
+    /** Which row Resume would start: the stream this video was last played with (memory or a local file, no network). */
+    private suspend fun loadLastKey(core: StreamCore, target: StreamsTarget) {
+        val m = target.snapshot
+        val key = try {
+            withContext(ioDispatcher) { core.lastStream(m.metaId, m.videoId)?.let { core.streamKey(it) } }
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            null
+        }
+        _state.update { if (it.target == target) it.copy(lastKey = key?.takeIf(String::isNotEmpty)) else it }
+    }
+
+    fun open(target: StreamsTarget, notice: String? = null) {
+        stopRequest()
+        val id = newRequestId()
+        currentId = id
+        // Asked again for the same video: the addon that was chosen stays.
+        val addon = _state.value.takeIf { it.target == target }?.addon
+        _state.value = StreamsState(target = target, loading = true, notice = notice, addon = addon)
+        // By the time a stream is picked the player has them.
+        AddonSubtitles.prefetch(target.snapshot.kind, target.snapshot.videoId)
+        viewModelScope.launch {
+            try {
+                val core = ready.await()
+                if (currentId != id) return@launch
+                val m = target.snapshot
+                withContext(ioDispatcher) { core.requestStreams(id, m.kind, m.metaId, m.videoId) }
+                loadDoneKeys(core, target)
+                loadLastKey(core, target)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                if (currentId == id) _state.update { it.copy(loading = false, notice = t.userMessage()) }
+            }
+        }
+    }
+
+    /** Reloads the streams of the open target (e.g. after an addon was installed). */
+    fun reload() {
+        _state.value.target?.let(::open)
+    }
+
+    /** Shows the streams of one addon alone; null: of all. */
+    fun choose(addon: String?) = _state.update { it.copy(addon = addon) }
+
+    fun close() {
+        stopRequest()
+        _state.value = StreamsState()
+    }
+
+    private fun stopRequest() {
+        playJob?.cancel()
+        playJob = null
+        directJob?.cancel()
+        directJob = null
+        val id = currentId
+        currentId = 0
+        if (id != 0L && ready.isCompleted) {
+            // Not on viewModelScope: must also run when the ViewModel is being cleared.
+            CoroutineScope(ioDispatcher).launch {
+                runCatching { ready.await().cancelStreams(id) }
+            }
+        }
+    }
+
+    /**
+     * [stream] is the stream [playable] was resolved from: the player notes it as this video's
+     * last stream once the file is loaded (`PlayRequest.stream`). Null: the player resolves it.
+     */
+    private fun playRequest(target: StreamsTarget, stream: StreamItem, playable: PlayableStream?): PlayRequest {
+        val m = target.snapshot
+        return PlayRequest(
+            url = playable?.url.orEmpty(), headers = playable?.headers.orEmpty(),
+            title = target.title, subtitle = target.subtitle,
+            kind = m.kind, metaId = m.metaId, videoId = m.videoId,
+            poster = m.poster, season = m.season, episode = m.episode,
+            stream = stream,
+        )
+    }
+
+    /**
+     * Hands the stream to the player: with its link, or at once where that takes a while
+     * ([opensAtOnce]); the player then shows how it goes. The stream is not noted as this
+     * video's last one (for Resume) here: a link that then fails to open would replace a good
+     * one. The player does that once the file is loaded.
+     */
+    private suspend fun start(core: StreamCore, target: StreamsTarget, stream: StreamItem) {
+        val playable = if (opensAtOnce(stream)) null else core.resolveStream(stream)
+        // The screen was left while the link was resolved: nothing may start any more.
+        currentCoroutineContext().ensureActive()
+        plays.send(playRequest(target, stream, playable))
+    }
+
+    /** Opens the player with the stream. */
+    fun play(stream: StreamItem) = play(stream, elsewhere = false)
+
+    /** The row's menu, "Open in another app": the link is got here, and handed over. */
+    fun openElsewhere(stream: StreamItem) = play(stream, elsewhere = true)
+
+    private fun play(stream: StreamItem, elsewhere: Boolean) {
+        val target = _state.value.target ?: return
+        playJob?.cancel()
+        val run = Any()
+        playRun = run
+        playJob = viewModelScope.launch {
+            try {
+                if (!Torrents.gate.before(stream, watching = true)) return@launch
+                _state.update { it.copy(resolvingId = stream.id, notice = null) }
+                val core = ready.await()
+                if (elsewhere) {
+                    val playable = core.openStream(stream)
+                    OtherPlayer.open(playRequest(target, stream, playable))?.let(::notice)
+                } else {
+                    start(core, target, stream)
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                _state.update { it.copy(notice = t.userMessage()) }
+            } finally {
+                // A newer run has its own spinner and banner.
+                if (playRun === run) _state.update { it.copy(resolvingId = null) }
+            }
+        }
+    }
+
+    /**
+     * Resume: starts the stream this video was last played with, without the sheet. The sheet
+     * opens instead when there is no such stream, or when it cannot be played any more.
+     */
+    fun resume(target: StreamsTarget) {
+        if (directJob?.isActive == true) return
+        val m = target.snapshot
+        directJob = viewModelScope.launch {
+            _state.update { it.copy(directVideoId = m.videoId) }
+            // What to do after this job is over (opening the sheet cancels it).
+            var then: (() -> Unit)? = null
+            try {
+                val core = ready.await()
+                val last = withContext(ioDispatcher) { core.lastStream(m.metaId, m.videoId) }
+                if (last == null || !last.playable) {
+                    then = { open(target) }
+                } else if (Torrents.gate.before(last, watching = true)) {
+                    start(core, target, last)
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                then = { open(target, notice = "The last stream does not answer: ${t.userMessage()}") }
+            } finally {
+                _state.update { if (it.directVideoId == m.videoId) it.copy(directVideoId = null) else it }
+            }
+            directJob = null
+            then?.invoke()
+        }
+    }
+
+    /** A channel or a station: starts its stream when there is just one, else shows the list. */
+    fun startChannel(target: StreamsTarget) {
+        if (directJob?.isActive == true) return
+        val m = target.snapshot
+        directJob = viewModelScope.launch {
+            _state.update { it.copy(directVideoId = m.videoId) }
+            // Opening the sheet cancels this job: done after it.
+            var then: (() -> Unit)? = { open(target) }
+            try {
+                val core = ready.await()
+                val only = gatherStreams(core, m, enough = { it.size > 1 }) { it.playable }.singleOrNull()?.takeIf { it.playable }
+                if (only != null && Torrents.gate.before(only, watching = true)) {
+                    start(core, target, only)
+                    then = null
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                then = { open(target, notice = t.userMessage()) }
+            } finally {
+                _state.update { if (it.directVideoId == m.videoId) it.copy(directVideoId = null) else it }
+            }
+            directJob = null
+            then?.invoke()
+        }
+    }
+
+    /**
+     * Stops what is on its way to the player. The screen calls it as soon as it is no longer in
+     * front: a link that becomes ready after that must not open the player, not now and not
+     * when the user comes back.
+     */
+    fun cancelPlay() {
+        playJob?.cancel()
+        playJob = null
+        directJob?.cancel()
+        directJob = null
+        // The channel keeps nothing (no buffer); this holds also if it is ever given one.
+        while (plays.tryReceive().isSuccess) {
+            // dropped
+        }
+    }
+
+    fun notice(message: String?) {
+        _state.update { it.copy(notice = message) }
+    }
+
+    override fun onCleared() {
+        stopRequest()
+    }
+}

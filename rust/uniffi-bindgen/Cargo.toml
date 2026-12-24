@@ -1,0 +1,13 @@
+[package]
+name = "uniffi-bindgen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/main.rs"
+
+[dependencies]
+# Must be the same version as the `uniffi` in bridge/Cargo.toml.
+uniffi = { version = "0.33", features = ["cli"] }

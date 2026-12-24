@@ -1,0 +1,22 @@
+target/
+**/build/
+.gradle/
+local.properties
+*.apk
+*.aab
+.idea/
+*.iml
+/android/app/src/main/jniLibs/
+.kotlin/
+*.keystore
+*.jks
+/dist/
+
+# iOS: generated project, frameworks copied in, downloaded MobileVLCKit
+/ios/*.xcodeproj/
+/ios/Frameworks/
+/ios/Vendor/
+
+# The release key: never in git.
+signing.properties
+*.p12

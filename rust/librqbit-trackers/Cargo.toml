@@ -1,0 +1,41 @@
+# Takes the place of librqbit-tracker-comms 9.1.0 (Cargo.toml of the workspace, [patch.crates-io]):
+# a copy of it (https://github.com/ikatson/rqbit, Copyright Igor Katson and the rqbit contributors,
+# Apache-2.0: LICENSE) with one change: the answer of a web tracker has a largest size
+# (`read_answer` in src/tracker_comms.rs). Anybody can write a tracker's address into a torrent, and
+# upstream reads whatever comes into memory.
+[package]
+name = "librqbit-tracker-comms"
+version = "9.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "librqbit_tracker_comms"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+async-stream = "0.3"
+backon = "1.5"
+bencode = { version = "9.1.0", default-features = false, package = "librqbit-bencode" }
+buffers = { version = "9.1.0", package = "librqbit-buffers" }
+byteorder = "1"
+futures = "0.3"
+itertools = "0.15"
+librqbit-core = { version = "9.1.0", default-features = false }
+librqbit-dualstack-sockets = "0.7"
+parking_lot = "0.12"
+rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+serde = "1"
+serde_derive = "1"
+serde_with = "3"
+tokio = "1"
+tokio-util = "0.7"
+tracing = "0.1"
+url = { version = "2", default-features = false }
+urlencoding = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

@@ -1,0 +1,564 @@
+package dev.streamdl.app.ui.streams
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.OpenInNew
+import dev.streamdl.app.ui.icons.Close
+import dev.streamdl.app.ui.icons.PlayArrow
+import dev.streamdl.app.ui.icons.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import dev.streamdl.app.ui.common.Tag
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import dev.streamdl.app.ui.common.windowDp
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.streamdl.app.bridge.DownloadItem
+import dev.streamdl.app.bridge.DownloadState
+import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.StreamSource
+import dev.streamdl.app.player.OtherPlayer
+import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.player.PlayerLauncher
+import dev.streamdl.app.torrents.Torrents
+import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.addons.AppLinks
+import dev.streamdl.app.ui.addons.Provides
+import dev.streamdl.app.ui.common.RowMenu
+import dev.streamdl.app.ui.common.RowMenuPopup
+import dev.streamdl.app.ui.common.clickableWithMenu
+import dev.streamdl.app.ui.common.formatBytes
+import dev.streamdl.app.ui.common.isAppPage
+import dev.streamdl.app.ui.common.openOutside
+import dev.streamdl.app.ui.common.placeOf
+import dev.streamdl.app.ui.common.rememberRowMenu
+import dev.streamdl.app.ui.offlineKey
+import dev.streamdl.app.ui.theme.Palette
+
+/** The first visible row of the list when the screen was left: its key, index and offset in the viewport. */
+private class ScrollAnchor(val key: Any, val index: Int, val offset: Int)
+
+/**
+ * The streams of one movie/episode, grouped by addon. Every row has its own Play button and its
+ * own Download arrow: the user downloads exactly the stream they picked.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () -> Unit) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val target = state.target ?: return
+    val downloads by app.downloads.collectAsStateWithLifecycle()
+    val seenKeys by app.streamKeys.collectAsStateWithLifecycle()
+    val offlineFiles by app.offlineFiles.collectAsStateWithLifecycle()
+    val uriHandler = LocalUriHandler.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var starting by remember(target) { mutableStateOf(setOf<String>()) }
+    // "Cancel" on the download banner asks first, as in the Downloads tab: it throws the part
+    // already downloaded away.
+    var cancelling by remember(target) { mutableStateOf<DownloadItem?>(null) }
+
+    val snapshot = target.snapshot
+    // A stream row and its download are the same thing when their stream keys are equal: that
+    // also holds in a new request and after the app was restarted.
+    val downloadsByKey = remember(downloads) { downloads.filter { it.streamKey.isNotEmpty() }.associateBy { it.streamKey } }
+    val offlineFile = offlineFiles[offlineKey(snapshot.metaId, snapshot.videoId)]
+    val doneKeys = remember(state.doneKeys, offlineFile, seenKeys) {
+        val seen = offlineFile?.let { seenKeys[it.downloadId] }
+        if (seen == null) state.doneKeys else state.doneKeys + seen
+    }
+    val queuedForVideo = remember(downloads, snapshot) { downloads.firstOrNull { it.metaId == snapshot.metaId && it.videoId == snapshot.videoId } }
+
+    // The list stays where it was across the trip to the (landscape) player: the place is taken
+    // when this screen is left, and put back when it is in front again and after the rotation
+    // that follows, until the user scrolls. The place is a row (by key), not a number of pixels:
+    // rows have another height in landscape, and banners above come and go.
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val choices = remember(state.sections, state.loading) { addonChoices(state.sections, state.loading) }
+    // An addon that turned out to have nothing has no button any more.
+    val chosen = state.addon?.takeIf { key -> choices.any { it.key == key && it.enabled } }
+    var anchor by remember(target) { mutableStateOf<ScrollAnchor?>(null) }
+    var front by remember { mutableStateOf(true) }
+    LifecycleResumeEffect(target) {
+        front = true
+        onPauseOrDispose {
+            front = false
+            // Not the row of addons: it is always there.
+            anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != CHOICES }?.let { ScrollAnchor(it.key, it.index, it.offset) }
+        }
+    }
+    val orientation = windowDp().landscape
+    LaunchedEffect(listState, front, orientation) {
+        val place = anchor
+        if (!front || place == null) return@LaunchedEffect
+        // After the new layout (the rotation back to portrait) has been measured.
+        withFrameNanos { }
+        val now = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == place.key }
+        if (now != null) {
+            if (now.offset != place.offset) listState.scrollBy((now.offset - place.offset).toFloat())
+        } else {
+            listState.scrollToItem(place.index, -place.offset)
+        }
+    }
+    LaunchedEffect(listState) {
+        // Only a finger on the list ends it (the corrections above are not drags).
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) anchor = null }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = vm::close,
+        sheetState = sheetState,
+        containerColor = Palette.Night,
+        contentColor = Palette.Text,
+    ) {
+        // With a row of addons the sheet keeps its full height, also for one with few streams: the
+        // buttons must not move away under the finger.
+        LazyColumn(if (choices.isEmpty()) Modifier.fillMaxWidth() else Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
+            item(key = "header") {
+                Column(Modifier.padding(horizontal = 20.dp)) {
+                    Text(target.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!target.subtitle.isNullOrBlank()) {
+                        Text(target.subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            val notice = state.notice
+            if (choices.isNotEmpty() || notice != null) {
+                // They stay in sight: an addon can have hundreds of streams, and what went wrong
+                // is said where the finger is.
+                stickyHeader(key = CHOICES) {
+                    Column(Modifier.fillMaxWidth().background(Palette.Night)) {
+                        if (choices.isNotEmpty()) {
+                            AddonChoices(choices, chosen) { key ->
+                                vm.choose(key)
+                                anchor = null
+                                // From the first stream of what is shown now.
+                                if (listState.firstVisibleItemIndex > 0) scope.launch { listState.scrollToItem(1) }
+                            }
+                        }
+                        if (notice != null) {
+                            Banner(text = asSentence(notice), color = Palette.Rose, actionIcon = Icons.Rounded.Close, actionLabel = "Dismiss", onAction = { vm.notice(null) })
+                        }
+                    }
+                }
+            }
+            if (offlineFile != null) {
+                item(key = "offline") {
+                    Banner(
+                        text = "Downloaded",
+                        color = Palette.Mint,
+                        actionIcon = Icons.Rounded.PlayArrow,
+                        actionLabel = "Play download",
+                        onAction = {
+                            PlayerLauncher.play(
+                                PlayRequest(
+                                    url = offlineFile.filePath, title = target.title, subtitle = target.subtitle,
+                                    kind = snapshot.kind, metaId = snapshot.metaId, videoId = snapshot.videoId,
+                                    poster = snapshot.poster, season = snapshot.season, episode = snapshot.episode,
+                                ),
+                            )
+                        },
+                    )
+                }
+            } else if (queuedForVideo != null) {
+                item(key = "queued") {
+                    val failed = queuedForVideo.state == DownloadState.FAILED
+                    val text = when (queuedForVideo.state) {
+                        DownloadState.DOWNLOADING -> "Downloading: ${(queuedForVideo.progress * 100).toInt()}%"
+                        DownloadState.PAUSED -> "Download paused at ${(queuedForVideo.progress * 100).toInt()}%"
+                        DownloadState.FAILED -> "Download failed: ${asSentence(queuedForVideo.error ?: "see Downloads")}"
+                        // A torrent the app fetches itself can wait for long: for Wi-Fi, for people who share it.
+                        else -> queuedForVideo.error?.takeIf { Torrents.gate.enabled }?.let(::asSentence) ?: "Waiting to download"
+                    }
+                    ActionBanner(
+                        text = text,
+                        color = if (failed) Palette.Rose else Palette.Cyan,
+                        actions = if (failed) {
+                            // Removed, the video can be downloaded with another stream of this list.
+                            listOf("Retry" to { app.retry(queuedForVideo.id) }, "Remove" to { app.cancel(queuedForVideo.id) })
+                        } else {
+                            listOf("View" to onOpenDownloads, "Cancel" to { cancelling = queuedForVideo })
+                        },
+                    )
+                }
+            }
+            if (state.sections.isEmpty() && state.loading) {
+                item(key = "loading") { LoadingLine("Asking your addons") }
+            }
+            if (!state.loading && state.sections.none { it.filled } && state.notice == null) {
+                item(key = "none") {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 24.dp)) {
+                        Text("No streams found", style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = {
+                            vm.close()
+                            AppLinks.browseAddons(Provides.Streams)
+                        }, contentPadding = PaddingValues(0.dp)) { Text("Browse addons") }
+                    }
+                }
+            }
+            state.sections.forEach { section ->
+                val streams = section.streams
+                if (chosen == null) {
+                    // Finished addons with nothing to say stay out of the way.
+                    if (!section.pending && !section.filled) return@forEach
+                    item(key = "h:${section.key}", contentType = "addon") {
+                        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(section.addonName.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.Amber, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (section.pending) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp), color = Palette.TextFaint)
+                            } else if (streams.isNotEmpty()) {
+                                Text(streams.size.toString(), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+                            }
+                        }
+                    }
+                } else {
+                    // Its name is on the button above.
+                    if (section.key != chosen) return@forEach
+                    if (section.pending && streams.isEmpty()) item(key = "w:${section.key}") { LoadingLine("Asking ${section.addonName}") }
+                }
+                section.error?.let { error ->
+                    item(key = "e:${section.key}", contentType = "error") {
+                        // The addon could not be asked (no connection, a timeout): asked again here,
+                        // without closing the sheet.
+                        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                asSentence(error), style = MaterialTheme.typography.bodySmall, color = Palette.Rose,
+                                modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                            )
+                            TextButton(onClick = vm::reload, enabled = !state.loading) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
+                items(streams, key = { "s:${section.key}:${it.id}" }, contentType = { "stream" }) { stream ->
+                    val streamKey = state.keys[stream.id].orEmpty()
+                    val item = if (streamKey.isEmpty()) null else downloadsByKey[streamKey]
+                    val arrow = arrowState(
+                        item = item,
+                        done = streamKey.isNotEmpty() && streamKey in doneKeys,
+                        starting = stream.id in starting,
+                    )
+                    StreamRow(
+                        stream = stream,
+                        arrow = arrow,
+                        offersDownload = !target.channel,
+                        // This video is downloaded, or in the queue, with another stream: the
+                        // other arrows are dimmed (a tap would only be refused).
+                        blocked = arrow is ArrowState.Idle && (queuedForVideo != null || offlineFile != null),
+                        lastPlayed = streamKey.isNotEmpty() && streamKey == state.lastKey,
+                        resolving = state.resolvingId == stream.id,
+                        onPlay = {
+                            val source = stream.source
+                            if (source is StreamSource.External) {
+                                if (!uriHandler.openOutside(source.url)) vm.notice("No app can open this link")
+                                // A page of this app: not behind the sheet.
+                                else if (isAppPage(source.url)) vm.close()
+                            } else {
+                                vm.play(stream)
+                            }
+                        },
+                        onCancelPlay = vm::cancelPlay,
+                        menu = rememberRowMenu(OtherPlayer.labelFor(stream)),
+                        onMenu = { vm.openElsewhere(stream) },
+                        onDownload = {
+                            when (arrow) {
+                                is ArrowState.Idle -> {
+                                    starting = starting + stream.id
+                                    app.startDownload(stream, snapshot) { error ->
+                                        starting = starting - stream.id
+                                        if (error != null) vm.notice(error)
+                                    }
+                                }
+                                is ArrowState.Failed -> if (item != null) app.retry(item.id)
+                                is ArrowState.Paused -> if (item != null) app.resume(item.id)
+                                else -> Unit
+                            }
+                        },
+                    )
+                }
+            }
+            if (state.loading && state.sections.isNotEmpty() && state.sections.none { it.pending }) {
+                item(key = "more") { LoadingLine("Waiting for more addons") }
+            }
+        }
+    }
+
+    cancelling?.let { item ->
+        AlertDialog(
+            onDismissRequest = { cancelling = null },
+            title = { Text("Cancel this download?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    cancelling = null
+                    app.cancel(item.id)
+                }) { Text("Cancel download", color = Palette.Rose) }
+            },
+            dismissButton = { TextButton(onClick = { cancelling = null }) { Text("Keep") } },
+            containerColor = Palette.Slate,
+        )
+    }
+}
+
+private const val CHOICES = "addons"
+
+/** "All", and a button for each addon: the list shows the streams of the chosen one alone. */
+@Composable
+private fun AddonChoices(choices: List<AddonChoice>, chosen: String?, onChoose: (String?) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Palette.Night).horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 20.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        choices.forEach { choice ->
+            FilterChip(
+                selected = choice.key == chosen,
+                onClick = { onChoose(choice.key) },
+                enabled = choice.enabled,
+                label = { Text(listOfNotNull(choice.label, choice.count?.toString()).joinToString("\u00A0\u00A0"), maxLines = 1) },
+                trailingIcon = if (choice.pending) ({ CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(12.dp), color = LocalContentColor.current) }) else null,
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.Amber, selectedLabelColor = Palette.Ink, selectedTrailingIconColor = Palette.Ink),
+            )
+        }
+    }
+}
+
+/**
+ * A banner with text buttons (the download of this video: View, Cancel, Retry, Remove): beside
+ * a short text, under a long one (a failure explained) so that it keeps the full width.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActionBanner(text: String, color: Color, actions: List<Pair<String, () -> Unit>>) {
+    val box = Modifier
+        .padding(horizontal = 16.dp, vertical = 6.dp)
+        .fillMaxWidth()
+        .clip(MaterialTheme.shapes.medium)
+        .background(color.copy(alpha = 0.12f))
+    val buttons = @Composable {
+        actions.forEach { (label, onClick) ->
+            TextButton(onClick = onClick) { Text(label, color = color, fontWeight = FontWeight.SemiBold) }
+        }
+    }
+    if (text.length <= 32) {
+        Row(box.padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
+            buttons()
+        }
+    } else {
+        Column(box.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 2.dp)) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.padding(end = 8.dp))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { buttons() }
+        }
+    }
+}
+
+@Composable
+private fun LoadingLine(text: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
+    }
+}
+
+@Composable
+private fun Banner(
+    text: String,
+    color: Color,
+    actionIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Row(
+        Modifier
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(color.copy(alpha = 0.12f))
+            .then(if (onAction != null) Modifier.clickable(onClick = onAction) else Modifier)
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        if (actionIcon != null && onAction != null) {
+            IconButton(onClick = onAction) { Icon(actionIcon, contentDescription = actionLabel, tint = color) }
+        }
+    }
+}
+
+@Composable
+private fun StreamRow(
+    stream: StreamItem,
+    arrow: ArrowState,
+    resolving: Boolean,
+    onPlay: () -> Unit,
+    onCancelPlay: () -> Unit,
+    onDownload: () -> Unit,
+    /** Long press: "Open in another app". */
+    menu: RowMenu,
+    onMenu: () -> Unit,
+    /** Another stream of this video is downloaded or queued: the arrow is dimmed and does nothing. */
+    blocked: Boolean = false,
+    /** The stream this video was last played with (what Resume starts). */
+    lastPlayed: Boolean = false,
+    /** Not for a live channel. */
+    offersDownload: Boolean = true,
+) {
+    val source = stream.source
+    val external = source is StreamSource.External
+    val canPlay = stream.playable || external
+    val title = stream.name?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString("  ·  ")
+    // What a screen reader names the row's buttons by: the addon's name and quality, and the
+    // first line of the description (usually the release), so that rows can be told apart.
+    val spoken = listOfNotNull(
+        title?.replace("  ·  ", " ")?.takeIf { it.isNotBlank() },
+        stream.description?.lines()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() },
+    ).joinToString(", ").ifBlank { "this stream" }
+    val playLabel = if (source is StreamSource.External) "Open ${placeOf(source.url)}: $spoken" else "Play $spoken"
+    // The whole row plays the stream, as the Play button does.
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickableWithMenu(menu, enabled = canPlay, onClickLabel = if (resolving) "Stop loading" else playLabel, role = Role.Button, onClick = if (resolving) onCancelPlay else onPlay)
+            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowMenuPopup(menu, onMenu)
+        Column(Modifier.weight(1f)) {
+            if (lastPlayed) Tag("Last played", Palette.Amber, Modifier.padding(bottom = 4.dp))
+            if (!title.isNullOrBlank()) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            val description = stream.description?.trim()
+            if (!description.isNullOrBlank()) {
+                // A long release or file name is cut short, the line with the size and the
+                // seeders never: it is what streams are compared by.
+                val (body, facts) = splitDescription(description)
+                if (body.isNotEmpty()) {
+                    Text(body, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                if (facts.isNotEmpty()) {
+                    Text(facts, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            val facts = listOfNotNull(
+                // Most addons say it in their own words already.
+                stream.sizeBytes?.takeIf { it > 0 && !SaysSize.containsMatchIn(stream.description.orEmpty()) }?.let(::formatBytes),
+                when (source) {
+                    is StreamSource.External -> "Opens ${placeOf(source.url)}"
+                    is StreamSource.Unsupported -> source.reason
+                    else -> null
+                },
+                if (source is StreamSource.Torrent && !stream.downloadable) Torrents.gate.whyNot else null,
+            ).joinToString("  ·  ")
+            if (facts.isNotBlank()) {
+                Text(facts, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, modifier = Modifier.padding(top = 3.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+
+        // Play
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(if (canPlay) Palette.Amber else Palette.SlateHigh)
+                .clickable(enabled = canPlay, onClickLabel = if (resolving) "Stop loading" else playLabel, role = Role.Button, onClick = if (resolving) onCancelPlay else onPlay),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                resolving -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "Loading $spoken" }, color = Palette.Ink)
+                external -> Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = playLabel, tint = Palette.Ink, modifier = Modifier.size(20.dp))
+                else -> Icon(Icons.Rounded.PlayArrow, contentDescription = playLabel, tint = if (canPlay) Palette.Ink else Palette.TextFaint)
+            }
+        }
+        // Download (for this exact stream)
+        if (offersDownload) Spacer(Modifier.width(8.dp))
+        if (offersDownload) DownloadArrow(
+            arrow, spoken, enabled = stream.downloadable && !blocked, onClick = onDownload,
+            whyNot = when {
+                blocked -> "This video is already downloaded or in the queue"
+                stream.playable && !stream.downloadable -> "This stream can only be played"
+                else -> null
+            },
+        )
+    }
+}
+
+/** A line of an addon's description with the file's size or its seeders ("👤 12 💾 1.4 GB ⚙️ Example"). */
+private val FACTS_LINE = Regex("💾|👤|\\b\\d+(?:[.,]\\d+)?\\s?(?:[KMGT]i?B)\\b|\\bseed", RegexOption.IGNORE_CASE)
+
+/**
+ * An addon's description in two parts: the names (release, file) and, from the first line with
+ * the size or the seeders on, the facts (with a languages line that may follow them). With no
+ * such line, the last of several lines counts as the facts.
+ */
+private fun splitDescription(description: String): Pair<String, String> {
+    val lines = description.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    if (lines.size < 2) return description to ""
+    val at = lines.indexOfFirst { FACTS_LINE.containsMatchIn(it) }.takeIf { it > 0 } ?: (lines.size - 1)
+    return lines.subList(0, at).joinToString("\n") to lines.subList(at, lines.size).joinToString("\n")
+}
+
+/** An addon's error as the core gives it ("there is no network connection") as a sentence. */
+private fun asSentence(text: String): String {
+    val t = text.trim().replaceFirstChar { it.uppercaseChar() }
+    return if (t.isEmpty() || t.last() in ".!?") t else "$t."
+}
+
+/** "1.4 GB", as addons write it. */
+private val SaysSize = Regex("""\d\s?[GM]i?B\b""", RegexOption.IGNORE_CASE)

@@ -1,0 +1,367 @@
+package dev.streamdl.app.ui.common
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.ArrowBack
+import dev.streamdl.app.ui.icons.Movie
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import dev.streamdl.app.bridge.MetaPreview
+import dev.streamdl.app.bridge.PosterShape
+import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.ui.theme.Palette
+
+/** A remote URL or an absolute local path, as Coil wants it. */
+fun imageModel(source: String?): Any? = when {
+    source.isNullOrBlank() -> null
+    source.startsWith("/") -> localImageModel(source)
+    else -> source
+}
+
+fun PosterShape.ratio(): Float = when (this) {
+    PosterShape.POSTER -> 2f / 3f
+    PosterShape.LANDSCAPE -> 16f / 9f
+    PosterShape.SQUARE -> 1f
+}
+
+private val PlaceholderBrush = Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate))
+
+/**
+ * An image over a tinted placeholder that shows the title while (or if) there is no picture.
+ * [contentScale]: posters fill the cell (Crop); a logo is shown whole (Fit), with [imagePadding].
+ */
+@Composable
+fun Artwork(
+    source: String?,
+    title: String,
+    modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
+    contentScale: ContentScale = ContentScale.Crop,
+    imagePadding: Dp = 0.dp,
+    tile: Brush = PlaceholderBrush,
+) {
+    val model = imageModel(source)
+    // Once the picture covers the cell, the title under it is not laid out or drawn any more.
+    var loaded by remember(model) { mutableStateOf(false) }
+    var failed by remember(model) { mutableStateOf(false) }
+    Box(
+        modifier.background(tile),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (showTitle && !loaded) {
+            // No picture will come: the title is all there is, so it is shown to be read.
+            val missing = model == null || failed
+            Text(
+                if (missing) tileText(title) else title,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (missing) Palette.TextDim else Palette.TextFaint,
+                textAlign = TextAlign.Center,
+                maxLines = if (missing) 5 else 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(8.dp),
+            )
+        }
+        if (model != null) {
+            AsyncImage(
+                model = model,
+                contentDescription = title,
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize().padding(imagePadding),
+                onSuccess = { loaded = true },
+                onError = { failed = true },
+            )
+        }
+    }
+}
+
+/**
+ * A tile for something that has no poster of its own: a file of the user's own, a
+ * title an addon lists by name only. The name is the content, so it is set large enough to read
+ * and wraps; a picture, if there is one, stays behind it as a dim backdrop.
+ */
+@Composable
+fun TextTile(name: String, modifier: Modifier = Modifier, backdrop: String? = null, icon: ImageVector = Icons.Rounded.Movie) {
+    val model = imageModel(backdrop)
+    Box(modifier.background(PlaceholderBrush).border(1.dp, Palette.Line, MaterialTheme.shapes.small)) {
+        if (model != null) {
+            AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.18f, modifier = Modifier.fillMaxSize())
+        }
+        Column(Modifier.fillMaxSize().padding(10.dp)) {
+            Icon(icon, contentDescription = null, tint = Palette.Amber, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.height(6.dp))
+            // Takes the rest of the tile; the ellipsis falls on the last line that fits.
+            Text(
+                tileText(name),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.Text,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).semantics { contentDescription = name },
+            )
+        }
+    }
+}
+
+private val ReleaseWords = Regex("""(?i)(\b(2160|1080|720|480)p\b|\bx26[45]\b|\bh\.?26[45]\b|\bweb-?(dl|rip)\b|\bblu-?ray\b|\.(mkv|mp4|avi|m4v|webm|iso|zip|rar)$)""")
+
+/**
+ * True for what is shown as a [TextTile]: no poster, or a file rather than a title (Stremio
+ * type "other" with a release-style name, as in a list of files). Such a "poster"
+ * is at best a generic picture.
+ */
+fun MetaPreview.showsAsText(): Boolean {
+    if (poster.isNullOrBlank()) return true
+    if (kind != "other") return false
+    val fileLike = name.none { it.isWhitespace() } && name.count { it == '.' || it == '_' } >= 2
+    return fileLike || name.length > 60 || ReleaseWords.containsMatchIn(name)
+}
+
+/** Under a tile: the name (unless the tile itself shows it) and the year, which tells titles with the same name apart. */
+@Composable
+private fun TileCaption(name: String?, year: Int?) {
+    if (name != null) {
+        Text(
+            name,
+            style = MaterialTheme.typography.bodySmall,
+            color = Palette.TextDim,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+    if (year != null) {
+        Text(
+            year.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            color = Palette.TextFaint,
+            maxLines = 1,
+            modifier = Modifier.padding(top = if (name != null) 1.dp else 6.dp),
+        )
+    }
+}
+
+@Composable
+fun PosterCard(item: MetaPreview, width: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.width(width).clickable(onClick = onClick)) {
+        val cell = Modifier.fillMaxWidth().aspectRatio(Kinds.shape(item.kind, item.posterShape).ratio()).clip(MaterialTheme.shapes.small)
+        val asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }
+        if (asText) {
+            // The name is on the tile itself.
+            TextTile(item.name, cell, backdrop = item.poster, icon = kindIcon(item.kind))
+            TileCaption(null, item.year)
+        } else {
+            TitlePicture(item.kind, item.poster, item.name, item.posterShape, cell)
+            TileCaption(item.name, item.year)
+        }
+    }
+}
+
+/** Fills the cell of a grid (the grid decides the width). */
+@Composable
+fun PosterTile(
+    source: String?, name: String, shape: PosterShape, onClick: () -> Unit, modifier: Modifier = Modifier,
+    progress: Float? = null, year: Int? = null, asFile: Boolean = false, kind: String = "",
+) {
+    Column(modifier.clickable(onClick = onClick)) {
+        val textTile = asFile || source.isNullOrBlank()
+        Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).clip(MaterialTheme.shapes.small)) {
+            if (textTile) TextTile(name, Modifier.fillMaxSize(), backdrop = source, icon = kindIcon(kind)) else TitlePicture(kind, source, name, shape, Modifier.fillMaxSize())
+            if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
+        }
+        TileCaption(if (textTile) null else name, year)
+    }
+}
+
+/** A flat progress line (no animation, cheap in lists). */
+@Composable
+fun ThinProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Amber, height: Dp = 3.dp) {
+    Box(modifier.fillMaxWidth().height(height).background(Color(0x55000000))) {
+        // A title only just started still shows that it was: a sliver, never nothing.
+        val shown = progress.coerceIn(0f, 1f).let { if (it > 0f) it.coerceAtLeast(0.04f) else 0f }
+        Box(Modifier.fillMaxWidth(shown).height(height).background(color))
+    }
+}
+
+@Composable
+fun RoundProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Cyan, height: Dp = 5.dp) {
+    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(Palette.Line)) {
+        Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(height).clip(RoundedCornerShape(50)).background(color))
+    }
+}
+
+@Composable
+fun LoadingBox(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(strokeWidth = 3.dp, modifier = Modifier.size(36.dp))
+    }
+}
+
+@Composable
+fun MessageBox(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    detail: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    compact: Boolean = false,
+) {
+    if (compact) {
+        CompactMessage(icon, title, modifier, detail, actionLabel, onAction)
+        return
+    }
+    Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(icon, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.size(44.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            if (detail != null) {
+                Text(detail, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, textAlign = TextAlign.Center)
+            }
+            if (actionLabel != null && onAction != null) {
+                Spacer(Modifier.height(4.dp))
+                Button(onClick = onAction) { Text(actionLabel) }
+            }
+        }
+    }
+}
+
+/**
+ * A [MessageBox] for little room (under filters, a phone on its side): the icon beside the
+ * text, the button right under it, so the button is on screen without scrolling.
+ */
+@Composable
+private fun CompactMessage(icon: ImageVector, title: String, modifier: Modifier, detail: String?, actionLabel: String?, onAction: (() -> Unit)?) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(icon, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.size(32.dp))
+        Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
+            if (actionLabel != null && onAction != null) {
+                Button(onClick = onAction, modifier = Modifier.padding(top = 6.dp)) { Text(actionLabel) }
+            }
+        }
+    }
+}
+
+/**
+ * For the frame around the pages. Android 8 gives a focus that was cleared to the first thing that takes one.
+ * By touch that was a text field, and the keyboard came up again: the frame takes it. Not with keys, it would be one more stop.
+ */
+@Composable
+fun Modifier.takesClearedFocus(): Modifier {
+    val input = LocalInputModeManager.current
+    return focusProperties { canFocus = input.inputMode == InputMode.Touch }.focusTarget()
+}
+
+/** Large screen title with optional actions; pads for the status bar. */
+@Composable
+fun ScreenHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack != null) 4.dp else 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+        }
+        Text(
+            title,
+            style = if (onBack != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        actions()
+    }
+}
+
+@Composable
+fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        trailing()
+    }
+}
+
+/** A small rounded tag, e.g. the download state on an episode row. */
+@Composable
+fun Tag(text: String, color: Color, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+    Row(
+        modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(12.dp))
+        Text(text, style = MaterialTheme.typography.labelSmall, color = color)
+    }
+}
+
+/**
+ * A [MessageBox] inside a list of one item: it can be pulled down, so pull-to-refresh also
+ * works on an empty or failed screen.
+ */
+@Composable
+fun PullableMessage(
+    icon: ImageVector,
+    title: String,
+    detail: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { MessageBox(icon, title, Modifier.fillParentMaxSize(), detail, actionLabel, onAction) }
+    }
+}
+
+/** A local file for Coil (Android: `java.io.File`, iOS: an okio `Path`). */
+expect fun localImageModel(path: String): Any

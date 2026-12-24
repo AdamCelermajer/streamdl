@@ -1,0 +1,427 @@
+package dev.streamdl.app.ui
+
+import kotlin.concurrent.Volatile
+import dev.streamdl.app.platform.monotonicMillis
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.streamdl.app.bridge.CoreEvent
+import dev.streamdl.app.bridge.DiscoverQuery
+import dev.streamdl.app.bridge.DownloadItem
+import dev.streamdl.app.bridge.DownloadState
+import dev.streamdl.app.bridge.LibraryItem
+import dev.streamdl.app.bridge.MetaSnapshot
+import dev.streamdl.app.bridge.OfflineLibrary
+import dev.streamdl.app.bridge.StorageStats
+import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.User
+import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.StreamCore
+import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.player.OtherPlayer
+import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.ui.common.episodeCode
+import dev.streamdl.app.ui.streams.SmartPrefs
+import dev.streamdl.app.ui.streams.SmartPrefsStore
+import dev.streamdl.app.ui.streams.describePick
+import dev.streamdl.app.ui.streams.gatherStreams
+import dev.streamdl.app.ui.streams.isAcceptable
+import dev.streamdl.app.ui.streams.pickStream
+import dev.streamdl.app.ui.streams.whyNothingFits
+import dev.streamdl.app.torrents.Torrents
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import dev.streamdl.app.core.ioDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+
+data class OfflineFile(val downloadId: String, val filePath: String)
+
+fun offlineKey(metaId: String, videoId: String) = "$metaId|$videoId"
+
+/**
+ * Activity-wide state every screen shares: the download queue, the offline library, storage,
+ * the account, connectivity, and one-line messages for the snackbar.
+ */
+class AppViewModel : ViewModel() {
+
+    private val _downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
+    val downloads: StateFlow<List<DownloadItem>> = _downloads
+
+    private val _offline = MutableStateFlow<OfflineLibrary?>(null)
+    val offline: StateFlow<OfflineLibrary?> = _offline
+
+    /** "metaId|videoId" -> the finished download, for badges and offline playback. */
+    private val _offlineFiles = MutableStateFlow<Map<String, OfflineFile>>(emptyMap())
+    val offlineFiles: StateFlow<Map<String, OfflineFile>> = _offlineFiles
+
+    private val _storage = MutableStateFlow<StorageStats?>(null)
+    val storage: StateFlow<StorageStats?> = _storage
+
+    private val _user = MutableStateFlow<User?>(null)
+    val user: StateFlow<User?> = _user
+
+    /** False until the core has said who is signed in. */
+    private val _userKnown = MutableStateFlow(false)
+    val userKnown: StateFlow<Boolean> = _userKnown
+
+    private val appPrefs = Platform.current.settings("app")
+
+    /** The app is new here and nobody is signed in: it opens on the welcome page. Null: not known yet. */
+    private val _firstStart = MutableStateFlow(if (appPrefs.getBoolean(WELCOMED, false)) false else null)
+    val firstStart: StateFlow<Boolean?> = _firstStart
+
+    /** The welcome page is done: signed in, or going on as a guest. It does not come again. */
+    fun welcomed() {
+        appPrefs.putBoolean(WELCOMED, true)
+        _firstStart.value = false
+    }
+
+    private val _online = MutableStateFlow(Platform.current.isOnline())
+    val online: StateFlow<Boolean> = _online
+
+    private val _coreError = MutableStateFlow<String?>(null)
+    val coreError: StateFlow<String?> = _coreError
+
+    private val _isFake = MutableStateFlow(false)
+    val isFake: StateFlow<Boolean> = _isFake
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages
+
+    /**
+     * Download id -> `DownloadItem.streamKey`, of every download seen in the queue since the app
+     * started. A finished download leaves the queue; this keeps telling which stream row it
+     * came from (`DownloadBadge.streamKey` does that across restarts, once it is stored).
+     */
+    private val _streamKeys = MutableStateFlow<Map<String, String>>(emptyMap())
+    val streamKeys: StateFlow<Map<String, String>> = _streamKeys
+
+    /** Set by "See all" on a Home row; the Discover screen takes it once. */
+    val pendingDiscover = MutableStateFlow<DiscoverQuery?>(null)
+
+    private val _tabReselected = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** The route of a tab that was tapped while it is the one shown: its screen goes back to its top. */
+    val tabReselected: SharedFlow<String> = _tabReselected
+
+    fun tabReselected(route: String) {
+        _tabReselected.tryEmit(route)
+    }
+
+    /** The account was pulled once since the app started (or a pull is running). */
+    private var synced = false
+    private var storageJob: Job? = null
+    @Volatile
+    private var storageAt = 0L
+
+    init {
+        viewModelScope.launch {
+            val core = try {
+                CoreProvider.await()
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                _coreError.value = t.userMessage()
+                // The app says so, not the welcome page.
+                if (_firstStart.value == null) _firstStart.value = false
+                return@launch
+            }
+            _isFake.value = core.isFake
+            core.events
+                .onSubscription {
+                    reloadAll(core)
+                    syncAtStart()
+                }
+                .collect { event ->
+                    when (event) {
+                        is CoreEvent.DownloadsChanged -> {
+                            setDownloads(event.items)
+                            if (event.items.any { it.state == DownloadState.DOWNLOADING }) reloadStorageSoon(core)
+                        }
+                        is CoreEvent.OfflineLibraryChanged -> reloadOffline(core)
+                        is CoreEvent.AccountChanged -> _user.value = event.user
+                        else -> Unit
+                    }
+                }
+        }
+        viewModelScope.launch {
+            Platform.current.observeOnline().catch { }.collect {
+                _online.value = it
+                // Started offline: the account is pulled when the connection is there.
+                if (it) syncAtStart()
+            }
+        }
+    }
+
+    private fun setDownloads(items: List<DownloadItem>) {
+        _downloads.value = items
+        val known = _streamKeys.value
+        if (items.any { it.streamKey.isNotEmpty() && known[it.id] != it.streamKey }) {
+            _streamKeys.update { old -> old + items.filter { it.streamKey.isNotEmpty() }.associate { it.id to it.streamKey } }
+        }
+    }
+
+    /**
+     * Addons, library and watch progress changed on another device are pulled once per app
+     * start, as soon as there is a connection and an account. Silent: a failure only means the
+     * app shows what it had (pull-to-refresh on Home and Library asks again, with a message).
+     */
+    private fun syncAtStart() {
+        if (synced || !_online.value || _user.value == null) return
+        synced = true
+        viewModelScope.launch {
+            try {
+                CoreProvider.await().sync()
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                // Tried again when the connection comes back.
+                synced = false
+            }
+        }
+    }
+
+    private suspend fun reloadAll(core: StreamCore) {
+        try {
+            withContext(ioDispatcher) {
+                setDownloads(core.downloads())
+                _user.value = core.user()
+            }
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+        }
+        _userKnown.value = true
+        // Somebody who was signed in before there was a welcome page does not get to see it.
+        if (_firstStart.value == null) if (_user.value != null) welcomed() else _firstStart.value = true
+        reloadOffline(core)
+    }
+
+    private suspend fun reloadOffline(core: StreamCore) {
+        try {
+            withContext(ioDispatcher) {
+                val library = core.offlineLibrary()
+                _offline.value = library
+                _offlineFiles.value = buildMap {
+                    library.shows.forEach { show ->
+                        show.seasons.forEach { season ->
+                            season.episodes.forEach { put(offlineKey(show.metaId, it.videoId), OfflineFile(it.downloadId, it.filePath)) }
+                        }
+                    }
+                    library.movies.forEach { put(offlineKey(it.metaId, it.videoId), OfflineFile(it.downloadId, it.filePath)) }
+                }
+                _storage.value = core.storageStats()
+                storageAt = monotonicMillis()
+            }
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            if (_offline.value == null) _offline.value = OfflineLibrary(emptyList(), emptyList())
+        }
+    }
+
+    /**
+     * While something downloads, the storage figures move without any library change: read them
+     * again, but not more than every few seconds (the core walks the downloads folder for it).
+     */
+    private fun reloadStorageSoon(core: StreamCore) {
+        // Only while a screen shows them (Downloads, Settings).
+        if (_storage.subscriptionCount.value == 0 || storageJob?.isActive == true) return
+        if (monotonicMillis() - storageAt < STORAGE_EVERY_MS) return
+        storageJob = viewModelScope.launch {
+            try {
+                _storage.value = withContext(ioDispatcher) { core.storageStats() }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+            } finally {
+                storageAt = monotonicMillis()
+            }
+        }
+    }
+
+    fun say(message: String) {
+        _messages.tryEmit(message)
+    }
+
+    /** Runs a core call off the main thread; a failure becomes a snackbar message. */
+    private fun act(after: (() -> Unit)? = null, block: suspend (StreamCore) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val core = CoreProvider.await()
+                withContext(ioDispatcher) { block(core) }
+                after?.invoke()
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                say(t.userMessage())
+            }
+        }
+    }
+
+    private fun ensureWork() = Platform.current.ensureDownloadsRunning()
+
+    fun pause(id: String) = act { it.pauseDownload(id) }
+    fun resume(id: String) = goOn(id) { it.resumeDownload(id) }
+    fun retry(id: String) = goOn(id) { it.retryDownload(id) }
+    fun cancel(id: String) = act { it.cancelDownload(id) }
+    fun pauseAll() = act { it.pauseAllDownloads() }
+    fun resumeAll() = goOn { it.resumeAllDownloads() }
+
+    /** Downloads go on ([id]: only this one); a torrent among them may need the notice first. */
+    private fun goOn(id: String? = null, block: suspend (StreamCore) -> Unit) = act(after = {
+        ensureWork()
+        var accepted = false
+        act(after = { if (accepted) ensureWork() }) { accepted = Torrents.gate.afterGoingOn(it.downloads().filter { item -> id == null || item.id == id }) }
+    }, block)
+
+    // A deleted download's "Download finished" notification goes too: it would open a file
+    // that is no longer there.
+    fun deleteOffline(ids: List<String>) = act(after = { Platform.current.cancelFinishedNotifications(ids) }) { it.deleteOffline(ids) }
+
+    /** A download's menu, "Open in another app". */
+    fun openElsewhere(request: PlayRequest) {
+        viewModelScope.launch {
+            try {
+                OtherPlayer.open(request)?.let(::say)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                say(t.userMessage())
+            }
+        }
+    }
+
+    fun deleteTitle(metaId: String) {
+        val library = _offline.value
+        val ids = library?.let { lib ->
+            lib.shows.filter { it.metaId == metaId }.flatMap { show -> show.seasons.flatMap { season -> season.episodes.map { it.downloadId } } } +
+                lib.movies.filter { it.metaId == metaId }.map { it.downloadId }
+        }.orEmpty()
+        act(after = { Platform.current.cancelFinishedNotifications(ids) }) { it.deleteOfflineTitle(metaId) }
+    }
+
+    /**
+     * "Remove" on a Continue watching poster: the title leaves the row on every device of the
+     * account (Stremio's "Dismiss"); it stays in the library with its watched marks.
+     */
+    fun dismissContinueWatching(item: LibraryItem) =
+        act(after = { say("${item.name} removed from Continue watching") }) { it.dismissContinueWatching(item.id) }
+
+    /** Queues the stream the user picked. [onResult] gets null on success (or when the user said no to torrents), else the reason. */
+    fun startDownload(stream: StreamItem, meta: MetaSnapshot, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val core = CoreProvider.await()
+                if (!Torrents.gate.before(stream, watching = false)) {
+                    onResult(null)
+                    return@launch
+                }
+                val id = queue(core, stream, meta)
+                onResult(null)
+                saveSubtitles(core, id, stream, meta)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                onResult(t.userMessage())
+            }
+        }
+    }
+
+    private suspend fun queue(core: StreamCore, stream: StreamItem, meta: MetaSnapshot): String {
+        val id = core.startDownload(stream, meta)
+        ensureWork()
+        // The queue event may have been sent before this call returned.
+        setDownloads(withContext(ioDispatcher) { core.downloads() })
+        return id
+    }
+
+    /**
+     * The subtitles that go with a download, in the language chosen in Settings. When there are
+     * none the core asks once more at the end of the download; the file can have its own, too.
+     */
+    private suspend fun saveSubtitles(core: StreamCore, downloadId: String, stream: StreamItem, video: MetaSnapshot) {
+        val language = _smartPrefs.value.subtitles
+        // No addon: the developer's test clip.
+        if (language.isEmpty() || stream.addonUrl.isEmpty()) return
+        try {
+            if (core.saveSubtitles(downloadId, language) == 0) {
+                val name = SmartPrefs.SUBTITLE_CHOICES.firstOrNull { it.first == language }?.second ?: return
+                say("No $name subtitles found for ${episodeCode(video.season, video.episode) ?: video.name}")
+            }
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Smart download: the best stream within the user's limits, picked by the app
+    // ------------------------------------------------------------------------------------
+
+    private val smartStore by lazy { SmartPrefsStore(Platform.current.settings("downloads")) }
+    private val _smartPrefs = MutableStateFlow(smartStore.load())
+    val smartPrefs: StateFlow<SmartPrefs> = _smartPrefs
+
+    fun setSmartPrefs(prefs: SmartPrefs) {
+        _smartPrefs.value = prefs
+        smartStore.save(prefs)
+    }
+
+    private val _picking = MutableStateFlow<Set<String>>(emptySet())
+    /** The videos ([offlineKey]) a stream is being picked for. */
+    val picking: StateFlow<Set<String>> = _picking
+
+    /** A few episodes tapped one after the other: the addons are not all asked at once for each. */
+    private val pickingSlots = Semaphore(2)
+
+    /**
+     * The download button of an episode or a movie: asks the addons, picks the best stream that
+     * fits the settings ([smartPrefs]) and queues it, with its subtitles. It goes on when the
+     * page is left. [onNothing] gets the reason when no stream fits (null: there are none), so
+     * that the user can pick one: a limit is never exceeded without asking.
+     */
+    fun smartDownload(video: MetaSnapshot, runtime: String?, onNothing: (String?) -> Unit) {
+        val key = offlineKey(video.metaId, video.videoId)
+        if (key in _picking.value) return
+        if (!_online.value) {
+            say("You are offline")
+            return
+        }
+        _picking.update { it + key }
+        viewModelScope.launch {
+            val name = episodeCode(video.season, video.episode) ?: video.name
+            try {
+                val core = CoreProvider.await()
+                val wish = _smartPrefs.value.wishFor(video, runtime)
+                val (streams, stream) = pickingSlots.withPermit {
+                    val streams = gatherStreams(core, video) { isAcceptable(it, wish) }
+                    streams to withContext(Dispatchers.Default) { pickStream(streams, wish) }
+                }
+                if (stream == null) {
+                    onNothing(whyNothingFits(streams, wish, Torrents.gate.whyNot))
+                    return@launch
+                }
+                if (!Torrents.gate.before(stream, watching = false)) return@launch
+                val id = queue(core, stream, video)
+                _picking.update { it - key }
+                val what = if (Torrents.gate.waitsForWifi(stream)) "$name waits for Wi-Fi" else "Downloading $name"
+                say(listOf(what, describePick(stream, video.name)).filter { it.isNotEmpty() }.joinToString(": "))
+                saveSubtitles(core, id, stream, video)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                say("$name was not downloaded: ${t.userMessage()}")
+            } finally {
+                _picking.update { it - key }
+            }
+        }
+    }
+
+    private companion object {
+        const val STORAGE_EVERY_MS = 5_000L
+
+        /** In the settings "app": the welcome page was answered. */
+        const val WELCOMED = "welcomed"
+    }
+}

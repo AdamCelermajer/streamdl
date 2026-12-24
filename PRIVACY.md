@@ -1,0 +1,27 @@
+# Privacy
+
+StreamDL has no server of its own. It has no advertising, no analytics, no crash reports and no
+tracking of any kind. The people who make it get no data from it.
+
+**What stays on your device:** the list of your addons, your library and progress (without an account),
+downloads, settings. The session of a Stremio account and the addresses of your addons are encrypted
+with a key of the system (Android Keystore, iOS Keychain). On Android none of this is in the phone's backup. Removing the app deletes it, with the downloads.
+
+**What the app sends, and to whom:**
+
+- **Addons you install:** what you open, search and play, so that they can answer. The app comes with
+  Stremio's default addons. Every addon has its own rules.
+- **Stremio**, only if you sign in: on Stremio's own page in your browser, where the app does not see your
+  password, or with your e-mail address and password in the app, which does not keep the password. Then your
+  addons, library and progress, so that they are the same on your other devices. If the
+  account has a picture, it is loaded from the address Stremio gives for it. To delete that account and its
+  data, use Stremio's own site.
+- **Servers of videos, pictures and subtitles:** a normal request for the file.
+- **Torrents** (Android), only if you play or download one: everybody who shares or gets the same torrent, and its
+  trackers, can see your internet address, and parts of the video are sent to them while it arrives. The
+  app says so before the first one.
+
+Everybody the app talks to sees your internet address, as with any app or browser.
+
+Questions: open an issue in this repository. Do not put keys or addon addresses in it. A security
+problem: see [SECURITY.md](SECURITY.md).

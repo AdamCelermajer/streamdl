@@ -1,0 +1,43 @@
+[package]
+name = "fastdl"
+version = "1.0.0"
+edition = "2021"
+description = "Fast parallel, multi-connection downloader for a list of links"
+
+[lib]
+name = "fastdl"
+path = "src/lib.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util"] }
+# HTTP/1.1 only (one TCP connection per segment). The TLS backend is chosen per target below.
+reqwest = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+percent-encoding = "2"
+# SHA-256 checks of test files.
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+# Windows TLS stack (SChannel), system proxy support.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "system-proxy"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+] }
+
+[target.'cfg(not(windows))'.dependencies]
+# Android/Linux: rustls with the `ring` provider and the bundled Mozilla roots (webpki-roots),
+# set up in src/net.rs. NOT aws-lc (painful to cross-build from Windows) and NOT the platform
+# verifier (needs a Kotlin component + JNI init on Android). `rustls-no-provider` still links
+# rustls-platform-verifier, but it is never called: net.rs passes a preconfigured ClientConfig.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+libc = "0.2"

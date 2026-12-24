@@ -1,0 +1,68 @@
+package dev.streamdl.app.data
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+/** is there a network with internet access. */
+object Connectivity {
+    /** The network in use. [metered]: it costs money by the byte (mobile data, a phone's hotspot). */
+    data class State(val online: Boolean, val metered: Boolean)
+
+    /** True if the device has a network with internet access right now. */
+    fun isOnline(context: Context): Boolean = state(context).online
+
+    /** True if that network is a metered one. */
+    fun isMetered(context: Context): Boolean = state(context).metered
+
+    fun state(context: Context): State {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return State(online = true, metered = false)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return OFFLINE) ?: return OFFLINE
+        return stateOf(caps)
+    }
+
+    private val OFFLINE = State(online = false, metered = false)
+
+    private fun stateOf(caps: NetworkCapabilities): State {
+        val online = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return State(online, metered = online && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+    }
+
+    /** Emits whether there is a connection now, then every change. */
+    fun observe(context: Context): Flow<Boolean> = observeState(context).map { it.online }.distinctUntilChanged()
+
+    /** Emits the current state, then every change. */
+    fun observeState(context: Context): Flow<State> = callbackFlow {
+        val app = context.applicationContext
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        if (cm == null) {
+            trySend(state(app))
+            awaitClose { }
+            return@callbackFlow
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                trySend(state(app))
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                trySend(stateOf(caps))
+            }
+
+            override fun onLost(network: Network) {
+                // The default network went away; a replacement (if any) is reported by onAvailable.
+                trySend(OFFLINE)
+            }
+        }
+        trySend(state(app))
+        val registered = runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess
+        awaitClose { if (registered) runCatching { cm.unregisterNetworkCallback(callback) } }
+    }.conflate().distinctUntilChanged()
+}

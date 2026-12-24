@@ -1,0 +1,636 @@
+//! StreamDL core: the one Rust library behind the Android app.
+//!
+//! This file is the whole exported API: the `Bridge` object,
+//! the `EventListener` callback and two free functions. It only delegates:
+//!   stremio/   account, addons, catalogs, meta, streams, library, progress
+//!   downloads/ the download queue (fastdl Manager), playable links
+//!   offline/   finished downloads (SQLite + files), storage
+//!   torrents/  the built-in torrent engine (Android): watching and downloading
+//! docs/CONTRACT.md describes it.
+//!
+//! Threads: exported `async fn`s run their work on the bridge's tokio runtime (`on_runtime`)
+//! and may be called from any Kotlin coroutine. Plain `fn`s only read memory or a local file
+//! and return quickly; still, call them off the main thread (`Dispatchers.IO`).
+
+uniffi::setup_scaffolding!();
+
+pub mod ctx;
+pub mod downloads;
+pub mod offline;
+pub mod stremio;
+#[cfg_attr(target_os = "ios", path = "torrents/none.rs")]
+mod torrents;
+pub mod types;
+
+use std::sync::Arc;
+
+use ctx::{on_runtime, on_runtime_or_stop, Ctx};
+pub use types::*;
+
+/// Implemented by Kotlin. Called from Rust runtime threads: return quickly, never block, never
+/// call the bridge from inside (hand the event to a Flow/Channel).
+#[uniffi::export(callback_interface)]
+pub trait EventListener: Send + Sync {
+    fn on_event(&self, event: CoreEvent);
+}
+
+/// Version of the Rust library (the crate version), e.g. "0.1.0".
+#[uniffi::export]
+pub fn bridge_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Sends Rust's `log` output to logcat (tag "streamdl") on Android, to stderr on iOS. Safe to
+/// call more than once.
+/// `verbose` turns on debug lines of the app's own crates only. Other crates (reqwest, hyper,
+/// rustls...) stay at warnings: their debug lines print request URLs, and URLs here can carry
+/// an address that works only for this user. The torrent library says nothing at all: its lines name
+/// torrents and other people's addresses.
+#[uniffi::export]
+pub fn init_logging(verbose: bool) {
+    #[cfg(target_os = "android")]
+    {
+        let filter = if verbose { "warn,stremio_bridge=debug,fastdl=debug,stremio_core=info,librqbit=off" } else { "warn,stremio_bridge=info,fastdl=info,librqbit=off" };
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_max_level(log::LevelFilter::Debug)
+                .with_filter(android_logger::FilterBuilder::new().parse(filter).build())
+                .with_tag("streamdl"),
+        );
+    }
+    #[cfg(target_os = "ios")]
+    {
+        // stderr: the Xcode console and the device log. The same filter as on Android: only the
+        // app's own crates log below warnings (other crates print URLs, which can be secret).
+        static LOGGER: StderrLogger = StderrLogger;
+        static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        struct StderrLogger;
+        impl log::Log for StderrLogger {
+            fn enabled(&self, m: &log::Metadata) -> bool {
+                let own = m.target().starts_with("stremio_bridge") || m.target().starts_with("fastdl");
+                let verbose = VERBOSE.load(std::sync::atomic::Ordering::Relaxed);
+                m.level() <= if own { if verbose { log::Level::Debug } else { log::Level::Info } } else { log::Level::Warn }
+            }
+            fn log(&self, r: &log::Record) {
+                if self.enabled(r.metadata()) {
+                    eprintln!("streamdl {} {}: {}", r.level(), r.target(), r.args());
+                }
+            }
+            fn flush(&self) {}
+        }
+        VERBOSE.store(verbose, std::sync::atomic::Ordering::Relaxed);
+        if log::set_logger(&LOGGER).is_ok() {
+            log::set_max_level(log::LevelFilter::Debug);
+        }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let _ = verbose;
+}
+
+/// The app's core. Create ONE per process (stremio-core's environment is process-global) and
+/// keep it for the life of the process.
+#[derive(uniffi::Object)]
+pub struct Bridge {
+    ctx: Arc<Ctx>,
+    stremio: Arc<stremio::Stremio>,
+    downloads: Arc<downloads::Downloads>,
+    offline: Arc<offline::Offline>,
+}
+
+#[uniffi::export]
+impl Bridge {
+    /// Opens the local state (Stremio storage, SQLite, the download queue) and resumes
+    /// unfinished downloads. Needs no network and works offline. Reads files: call it off the
+    /// main thread. Fails with `Storage` if the folders cannot be used.
+    #[uniffi::constructor]
+    pub fn new(config: BridgeConfig, listener: Box<dyn EventListener>) -> Result<Arc<Bridge>, CoreError> {
+        for dir in [&config.data_dir, &config.cache_dir, &config.downloads_dir] {
+            std::fs::create_dir_all(dir).map_err(|e| CoreError::storage(format!("cannot create {dir}: {e}")))?;
+        }
+        let ctx = Ctx::new(config, listener)?;
+        let stremio = stremio::Stremio::new(ctx.clone())?;
+        let offline = offline::Offline::open(ctx.clone())?;
+        let downloads = downloads::Downloads::new(ctx.clone(), stremio.clone(), offline.clone())?;
+        // The last played streams hold the links of the account's addons: they go at every
+        // logout, also one the server causes (the session ended).
+        let streams = offline.clone();
+        stremio.on_logged_out(move || streams.forget_streams());
+        Ok(Arc::new(Bridge { ctx, stremio, downloads, offline }))
+    }
+
+    /// Self-test of the whole path: runs on the Rust runtime, sends `CoreEvent::Hello` from a
+    /// runtime thread, then returns a greeting.
+    pub async fn hello(&self, name: String) -> Result<String, CoreError> {
+        let ctx = self.ctx.clone();
+        on_runtime(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let thread = std::thread::current().name().unwrap_or("?").to_string();
+            ctx.emit(CoreEvent::Hello { message: format!("event for {name} from thread {thread}") });
+            Ok(format!("Hello, {name}, from Rust {}", env!("CARGO_PKG_VERSION")))
+        })
+        .await
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Account
+    // ---------------------------------------------------------------------------------------
+
+    /// Logs in to the Stremio account, then pulls its addons and library.
+    /// Errors: `Auth` (wrong email or password), `Network`.
+    pub async fn login(&self, email: String, password: String) -> Result<User, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.login(email, password).await }).await
+    }
+
+    /// Signing in on Stremio's own page, step 1: the pages to open in the browser, one of them.
+    /// Also for accounts without a password (Facebook, Apple). Errors: `Network`.
+    pub async fn start_browser_login(&self) -> Result<BrowserLogin, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime_or_stop(async move { s.start_browser_login().await }).await
+    }
+
+    /// Step 2: waits until the user has signed in there (minutes; a lost network does not end it),
+    /// then as `login`. Can be cancelled (the coroutine) and called again with the same code.
+    /// Errors: `NotFound` (not done in time: begin again), `Auth`, `Network`.
+    pub async fn finish_browser_login(&self, code: String) -> Result<User, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime_or_stop(async move { s.finish_browser_login(code).await }).await
+    }
+
+    /// Logs out. Local addons go back to the defaults; downloads are kept.
+    pub async fn logout(&self) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        let o = self.offline.clone();
+        on_runtime(async move {
+            s.logout().await?;
+            // The last played streams hold the links of this account's addons.
+            o.forget_streams();
+            Ok(())
+        })
+        .await
+    }
+
+    /// The logged-in user, None when logged out. No network.
+    pub fn user(&self) -> Option<User> {
+        self.stremio.user()
+    }
+
+    /// Pulls addons and library from the account (does nothing when logged out). Call at
+    /// start-up when online and on pull-to-refresh.
+    pub async fn sync(&self) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.sync().await }).await
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Addons
+    // ---------------------------------------------------------------------------------------
+
+    /// Installed addons, in order. No network.
+    pub fn addons(&self) -> Vec<Addon> {
+        self.stremio.addons()
+    }
+
+    /// Installs the addon at `url` (a `.../manifest.json` URL or a `stremio://` link).
+    /// Errors: `InvalidInput` (not an addon / already installed), `Network`.
+    pub async fn install_addon(&self, url: String) -> Result<Addon, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.install_addon(url).await }).await
+    }
+
+    /// What a `stremio://` link leads to. No network, changes nothing.
+    pub fn parse_link(&self, link: String) -> AppLink {
+        stremio::parse_link(&link)
+    }
+
+    /// Looks at the addon at `url` (as for `install_addon`) without installing it: what the
+    /// install sheet shows. Errors: `InvalidInput` (not an addon), `Network`; they name its host
+    /// at most.
+    pub async fn check_addon(&self, url: String) -> Result<AddonOffer, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.check_addon(url).await }).await
+    }
+
+    /// Installs the addon at `url` in the place of the installed one with this
+    /// `Addon.transport_url` (an addon that was configured again has a new address).
+    /// Errors: as `install_addon`; `NotFound` (the old one is gone), `InvalidInput` (it is protected).
+    pub async fn replace_addon(&self, url: String, old_transport_url: String) -> Result<Addon, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.replace_addon(url, old_transport_url).await }).await
+    }
+
+    /// Stremio's public addons to install from, official ones first (kept in memory for ten
+    /// minutes; `refresh` asks again). Errors: `Network`.
+    pub async fn addon_collection(&self, refresh: bool) -> Result<Vec<Addon>, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.addon_collection(refresh).await }).await
+    }
+
+    /// Removes the addon with this `Addon.transport_url`.
+    /// Errors: `NotFound`, `InvalidInput` (a protected addon).
+    pub async fn remove_addon(&self, transport_url: String) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.remove_addon(transport_url).await }).await
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Home, Discover, Search
+    // ---------------------------------------------------------------------------------------
+
+    /// Loads the home rows (first page of the installed addons' catalogs). Returns at once;
+    /// results arrive as events carrying `request_id`: `HomeRowLoaded` (one per catalog with
+    /// items, as soon as its addon answers; show them sorted by `index`), then `HomeFinished`
+    /// (always last). The CALLER picks `request_id` and starts listening for it BEFORE this
+    /// call. A newer `request_home` ends an older one.
+    pub fn request_home(&self, request_id: i64) {
+        self.stremio.request_home(request_id)
+    }
+
+    /// The home rows as they were loaded last (kept encrypted on the device), to show while
+    /// `request_home` runs. Only rows of catalogs that are still installed, for this account.
+    /// No network. Empty: never loaded.
+    pub async fn saved_home(&self) -> Vec<HomeRow> {
+        let s = self.stremio.clone();
+        // `on_runtime` fails only if the task panicked: nothing saved then.
+        on_runtime(async move { Ok(s.saved_home().await) }).await.unwrap_or_default()
+    }
+
+    /// The catalogs Discover can show (type = `kind`, catalog, genres). No network.
+    pub fn discover_catalogs(&self) -> Vec<DiscoverCatalog> {
+        self.stremio.discover_catalogs()
+    }
+
+    /// One page of a catalog. Next page: the same query with `skip = CatalogPage.next_skip`.
+    pub async fn discover(&self, query: DiscoverQuery) -> Result<CatalogPage, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.discover(query).await }).await
+    }
+
+    /// Search in every addon that supports it. Returns at once; results arrive as events
+    /// carrying `request_id`: `SearchRowLoaded` (one per catalog with results, as soon as its
+    /// addon answers; show them sorted by `index`), then `SearchFinished` (always last; its
+    /// `error` is set only when every addon failed). The CALLER picks `request_id` (unique per
+    /// request in this process) and starts listening for it BEFORE this call.
+    pub fn request_search(&self, request_id: i64, query: String) {
+        self.stremio.request_search(request_id, query)
+    }
+
+    /// What was searched for lately (at most 20), the newest first. No network.
+    pub fn recent_searches(&self) -> Vec<String> {
+        self.stremio.recent_searches()
+    }
+
+    /// `query` was a real search, not half a word on the way to one: it goes first in
+    /// `recent_searches`. On this device only, as in Stremio.
+    pub fn remember_search(&self, query: String) {
+        self.stremio.remember_search(&query)
+    }
+
+    /// Takes one search out of `recent_searches`, or with None all of them.
+    pub fn forget_search(&self, query: Option<String>) {
+        self.stremio.forget_search(query.as_deref())
+    }
+
+    /// Stops a search (a newer query replaced it, the screen was left). `SearchFinished` still
+    /// arrives.
+    pub fn cancel_search(&self, request_id: i64) {
+        self.stremio.cancel_search(request_id)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Meta details
+    // ---------------------------------------------------------------------------------------
+
+    /// Details of a title, with seasons/episodes and the user's watch state.
+    /// Errors: `NotFound` (no addon has it), `Network`.
+    pub async fn meta(&self, kind: String, id: String) -> Result<MetaDetail, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.meta(kind, id).await }).await
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Streams (event-based, per addon)
+    // ---------------------------------------------------------------------------------------
+
+    /// Asks every stream addon for this video. Returns at once; results arrive as
+    /// `StreamsStarted`, `StreamsLoaded` (one per addon) and `StreamsFinished` events carrying
+    /// `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
+    /// counter) and starts listening for it BEFORE this call, so no event can be missed.
+    /// For a movie, `video_id` is `MetaDetail.default_video_id`.
+    pub fn request_streams(&self, request_id: i64, kind: String, meta_id: String, video_id: String) {
+        self.stremio.request_streams(request_id, kind, meta_id, video_id)
+    }
+
+    /// Stops a stream request (the sheet was closed). `StreamsFinished` still arrives.
+    pub fn cancel_streams(&self, request_id: i64) {
+        self.stremio.cancel_streams(request_id)
+    }
+
+    /// For "Try again": `stream` as its addon gives it now. Links of addons expire, and
+    /// `resolve_stream` passes one on as it is. Asks the addon, for a few seconds at most; when
+    /// that brings nothing (also for a torrent, which has no link) the answer is `stream` itself.
+    pub async fn fresh_stream(&self, stream: StreamItem) -> StreamItem {
+        let s = self.stremio.clone();
+        let old = stream.clone();
+        on_runtime(async move { Ok(s.fresh_stream(stream).await) }).await.unwrap_or(old)
+    }
+
+    /// The link the player opens for this stream. A `Url` stream returns at once. A `Torrent`
+    /// stream is fetched by the app itself (Android): it returns an address on this device when the first
+    /// bytes are there, which can take a minute (`torrent_status` tells how it goes); cancelling
+    /// the call stops the search, and the address is given back with `release_stream`.
+    /// Errors: `Unsupported` (torrents are off, external stream), `Network` (also: nobody shares
+    /// the torrent), `Storage` (no room for the video).
+    pub async fn resolve_stream(&self, stream: StreamItem) -> Result<PlayableStream, CoreError> {
+        let d = self.downloads.clone();
+        if d.fetches_itself(&stream) {
+            on_runtime_or_stop(async move { d.resolve_stream(stream).await }).await
+        } else {
+            on_runtime(async move { d.resolve_stream(stream).await }).await
+        }
+    }
+
+    /// How fetching this torrent goes, to show while `resolve_stream` runs or the player waits
+    /// for data. None: not a torrent the app fetches now. Cheap: ask about once a second.
+    pub fn torrent_status(&self, stream: StreamItem) -> Option<TorrentStatus> {
+        self.downloads.torrent_status(&stream)
+    }
+
+    /// The player is done with `url` (from `resolve_stream`). `finished`: the video was watched
+    /// to its end. For a torrent the app fetches: nothing more is received or sent for it, and
+    /// what was watched is deleted (not finished: a day later). Other addresses are ignored, so
+    /// the player calls this for every video.
+    pub fn release_stream(&self, url: String, finished: bool) {
+        self.downloads.release_stream(&url, finished)
+    }
+
+    /// The identity of this stream across requests and restarts (see `types::stream_key`):
+    /// compare it with `DownloadItem.stream_key` / `DownloadBadge.stream_key` to find the
+    /// download of a stream row. Pure, no I/O; call it off composition (once per stream).
+    pub fn stream_key(&self, stream: StreamItem) -> String {
+        types::stream_key(&stream)
+    }
+
+    /// The app started playing this stream: it becomes the "last stream" of its video
+    /// (`stream.meta_id`, `stream.video_id`). Call it after `resolve_stream` succeeded and the
+    /// player was opened. Streams that cannot be played (external, unsupported) are ignored.
+    pub fn remember_stream(&self, stream: StreamItem) {
+        self.offline.remember_stream(stream)
+    }
+
+    /// The stream last played for this video (`remember_stream`), so that Resume can skip the
+    /// streams sheet: pass it to `resolve_stream`. None: never played, or no longer known.
+    /// `playable` says whether it can be played with the settings of now. A `Url` stream's link may have expired: when
+    /// `resolve_stream` or the player fails with it, open the streams sheet instead.
+    pub fn last_stream(&self, meta_id: String, video_id: String) -> Option<StreamItem> {
+        self.offline.last_stream(&meta_id, &video_id)
+    }
+
+    /// The subtitle files that the installed subtitle addons offer for this video (the addons'
+    /// `subtitles` resource), in addon order; `kind` and `video_id` as for `request_streams`.
+    /// The player adds them to the tracks of the video. Never fails: an addon that does not
+    /// answer within a few seconds is left out, and with no subtitle addon the list is empty.
+    /// The links can carry a token: never log them.
+    pub async fn subtitles(&self, kind: String, video_id: String) -> Vec<SubtitleTrack> {
+        let s = self.stremio.clone();
+        // `on_runtime` fails only if the task panicked: no subtitles then.
+        on_runtime(async move { Ok(s.subtitles(kind, video_id).await) }).await.unwrap_or_default()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Library, continue watching, progress
+    // ---------------------------------------------------------------------------------------
+
+    /// The user's library, most recent first. No network.
+    pub fn library(&self) -> Vec<LibraryItem> {
+        self.stremio.library()
+    }
+
+    /// Titles in progress and titles with new episodes, most recent first. No network.
+    pub fn continue_watching(&self) -> Vec<LibraryItem> {
+        self.stremio.continue_watching()
+    }
+
+    pub async fn add_to_library(&self, kind: String, meta_id: String) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.add_to_library(kind, meta_id).await }).await
+    }
+
+    pub async fn remove_from_library(&self, meta_id: String) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.remove_from_library(meta_id).await }).await
+    }
+
+    /// Takes a title out of continue watching (Stremio's "Dismiss"): the position goes back to
+    /// the start, synced to the account. Watched marks and the library stay. Emits LibraryChanged.
+    pub async fn dismiss_continue_watching(&self, meta_id: String) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.dismiss_continue_watching(meta_id).await }).await
+    }
+
+    /// The episodes of the library's series by date, oldest first: from a month ago to a year
+    /// ahead. Asks the addons (Stremio's calendar) when the last answer is older than three
+    /// hours, when the library has other titles now, or with `refresh`; when they cannot be
+    /// asked, what they said last.
+    pub async fn calendar(&self, refresh: bool) -> Result<Vec<CalendarEpisode>, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.calendar(refresh).await }).await
+    }
+
+    /// What `calendar` found last: to show at once, before it is asked again. No network.
+    pub async fn saved_calendar(&self) -> Vec<CalendarEpisode> {
+        let s = self.stremio.clone();
+        on_runtime(async move { Ok(s.saved_calendar().await) }).await.unwrap_or_default()
+    }
+
+    /// The title's page was opened: `LibraryItem.new_episodes` goes back to 0, synced to the
+    /// account. Emits LibraryChanged if there were any. No network.
+    pub fn seen_new_episodes(&self, meta_id: String) {
+        self.stremio.seen_new_episodes(&meta_id)
+    }
+
+    /// From the player: at start, about every 10 s, on pause, and when it closes. Works
+    /// offline (saved locally, synced to the account later); also updates the position of a
+    /// downloaded file.
+    pub async fn report_progress(&self, report: ProgressReport) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        let o = self.offline.clone();
+        on_runtime(async move {
+            let mut report = report.settled();
+            o.record_progress(&report);
+            // From the Downloads tab the poster is a file on the device, not a web address.
+            report.poster = o.web_poster(&report);
+            s.report_progress(report).await
+        })
+        .await
+    }
+
+    /// Where the player starts this video, in ms (0 = from the beginning). No network.
+    pub fn resume_position(&self, meta_id: String, video_id: String) -> i64 {
+        let from_library = self.stremio.resume_position(&meta_id, &video_id);
+        if from_library > 0 {
+            return from_library;
+        }
+        self.offline.resume_position(&meta_id, &video_id).unwrap_or(0)
+    }
+
+    pub async fn mark_watched(&self, meta_id: String, video_id: String, watched: bool) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.mark_watched(meta_id, video_id, watched).await }).await
+    }
+
+    /// `mark_watched` for several episodes of a series at once (a season, all up to one). If the
+    /// episode in progress becomes watched, the next one takes its place, as in Stremio.
+    pub async fn mark_videos_watched(&self, meta_id: String, video_ids: Vec<String>, watched: bool) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.mark_videos_watched(meta_id, video_ids, watched).await }).await
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Downloads
+    // ---------------------------------------------------------------------------------------
+
+    /// Downloads exactly this stream (the row whose download arrow was tapped). Returns the
+    /// download id; a video already queued or downloaded returns its existing id.
+    /// Errors: `Unsupported` (a torrent and no way to fetch it, external stream), `Storage`.
+    pub async fn start_download(&self, stream: StreamItem, meta: MetaSnapshot) -> Result<String, CoreError> {
+        let d = self.downloads.clone();
+        on_runtime(async move { d.start(stream, meta).await }).await
+    }
+
+    /// Saves subtitles in `language` ("en", "es", ...) from the subtitle addons next to this
+    /// download (queued or finished), so that they are there with no connection. Returns how
+    /// many files the download has now (0: the addons have none, or could not be asked: then it
+    /// is tried once more when the download finishes). They go when the download is removed.
+    /// Errors: `NotFound` (no such download).
+    pub async fn save_subtitles(&self, download_id: String, language: String) -> Result<i32, CoreError> {
+        let d = self.downloads.clone();
+        on_runtime(async move { d.save_subtitles(&download_id, &language).await }).await
+    }
+
+    /// The subtitle files saved with this video's download (`save_subtitles`): `url` is an
+    /// absolute path. No network. Empty: none.
+    pub fn saved_subtitles(&self, meta_id: String, video_id: String) -> Vec<SubtitleTrack> {
+        self.offline.saved_subtitles(&meta_id, &video_id)
+    }
+
+    pub fn pause_download(&self, id: String) {
+        self.downloads.pause(id)
+    }
+
+    pub fn resume_download(&self, id: String) {
+        self.downloads.resume(id)
+    }
+
+    /// Restarts a failed download.
+    pub fn retry_download(&self, id: String) {
+        self.downloads.retry(id)
+    }
+
+    /// Removes an unfinished download from the queue and deletes its partial file.
+    pub fn cancel_download(&self, id: String) {
+        self.downloads.cancel(id)
+    }
+
+    // External transfers (iOS: `BridgeConfig.external_transfers`). Android does not call these.
+
+    /// Progress of a transfer (about once a second).
+    pub fn transfer_progress(&self, download_id: String, bytes_done: i64, bytes_total: Option<i64>) {
+        self.downloads.transfer_progress(download_id, bytes_done, bytes_total)
+    }
+
+    /// The transfer finished and the file is at `file_path` (its `staging_path`).
+    /// Errors: `NotFound` (no such transfer), `Storage` (the file is not there).
+    pub fn transfer_finished(&self, download_id: String, file_path: String) -> Result<(), CoreError> {
+        self.downloads.transfer_finished(download_id, file_path)
+    }
+
+    /// The transfer failed. `http_status` 4xx: the link is dead and a fresh one follows (a new
+    /// `TransferReady`); otherwise the same link is tried again later.
+    pub fn transfer_failed(&self, download_id: String, http_status: Option<i32>, message: String) {
+        self.downloads.transfer_failed(download_id, http_status, message)
+    }
+
+    /// The transfers handed to the app and not finished yet. Empty right after a start, until the
+    /// restored downloads are resolved again: the app cancels only the background tasks whose
+    /// download is no longer in `downloads()`, and keeps a running task when a new
+    /// `TransferReady` comes for its id.
+    pub fn active_transfers(&self) -> Vec<Transfer> {
+        self.downloads.active_transfers()
+    }
+
+    pub fn pause_all_downloads(&self) {
+        self.downloads.pause_all()
+    }
+
+    pub fn resume_all_downloads(&self) {
+        self.downloads.resume_all()
+    }
+
+    /// The queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
+    pub fn downloads(&self) -> Vec<DownloadItem> {
+        self.downloads.list()
+    }
+
+    /// Download state of a title's videos (queued, downloading, downloaded), for the small
+    /// badges on episode rows. Videos with no download are not in the list.
+    pub fn download_badges(&self, meta_id: String) -> Vec<DownloadBadge> {
+        self.downloads.badges(meta_id)
+    }
+
+    /// True while a download is queued, preparing or running: keep the background job /
+    /// foreground service alive.
+    pub fn has_active_downloads(&self) -> bool {
+        self.downloads.has_active()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Offline library (finished downloads). Works with no network.
+    // ---------------------------------------------------------------------------------------
+
+    pub fn offline_library(&self) -> OfflineLibrary {
+        self.offline.library()
+    }
+
+    /// Deletes finished downloads by `download_id` (episodes or movies).
+    pub fn delete_offline(&self, download_ids: Vec<String>) -> Result<(), CoreError> {
+        self.offline.delete(download_ids)
+    }
+
+    /// Deletes every finished download of a title (a whole show, or a movie).
+    pub fn delete_offline_title(&self, meta_id: String) -> Result<(), CoreError> {
+        self.offline.delete_title(meta_id)
+    }
+
+    pub fn storage_stats(&self) -> StorageStats {
+        self.offline.storage_stats()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Settings
+    // ---------------------------------------------------------------------------------------
+
+    /// What Settings say about torrents from now on (Android; `BridgeConfig.torrents` at the next
+    /// start). Turned on: the downloads that failed because torrents were off start. Turned off:
+    /// the unfinished ones stop, and what is there of them is deleted.
+    pub fn set_torrent_options(&self, options: TorrentOptions) {
+        self.ctx.set_torrent_options(options);
+        self.downloads.torrent_options_changed();
+    }
+
+    /// Connectivity from Android's ConnectivityManager. Offline: network calls fail fast and
+    /// downloads wait; back online: they continue.
+    pub fn set_online(&self, online: bool) {
+        self.ctx.set_online(online);
+        self.downloads.online_changed();
+        self.stremio.online_changed();
+    }
+
+    /// Whether the network is a metered one (mobile data). Torrents that the app fetches itself
+    /// are downloaded only on other networks, unless `TorrentOptions.mobile_data`; and little is
+    /// sent to others on a metered one. Watching is not stopped: the app asks before.
+    pub fn set_metered(&self, metered: bool) {
+        self.ctx.set_metered(metered);
+        self.downloads.online_changed();
+    }
+}

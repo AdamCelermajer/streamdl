@@ -1,0 +1,312 @@
+package dev.streamdl.app.ui.account
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.compose.AsyncImage
+import dev.streamdl.app.bridge.CoreException
+import dev.streamdl.app.bridge.User
+import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.StreamCore
+import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Person
+import dev.streamdl.app.ui.theme.Palette
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class AccountState(
+    val busy: Boolean = false,
+    val error: String? = null,
+    /** "Sync now" succeeded since this was opened. */
+    val synced: Boolean = false,
+    /** Stremio's page is about to open. */
+    val opening: Boolean = false,
+    /** Waiting until the user has signed in on Stremio's page. */
+    val page: BrowserPage? = null,
+    /** What went wrong on the way through the browser. */
+    val pageError: String? = null,
+    /** Just signed in: the page that asked can go, once it is in front again ([AccountViewModel.left]). */
+    val signedIn: User? = null,
+)
+
+/** Stremio's page in the browser: its address, and a short one to type on another device. */
+class BrowserPage(val url: String, val short: String)
+
+/** Signing in and out, and "Sync now": for the sign-in page, the account sheet and Settings. Who is signed in: [AppViewModel.user]. */
+class AccountViewModel : ViewModel() {
+    private val _state = MutableStateFlow(AccountState())
+    val state: StateFlow<AccountState> = _state
+
+    /** The password is not kept. */
+    fun login(email: String, password: String) {
+        if (email.isBlank() || password.isEmpty()) {
+            _state.update { it.copy(error = "Enter your email and password", pageError = null) }
+            return
+        }
+        run {
+            val user = try {
+                it.login(email.trim(), password)
+            } catch (e: CoreException.Auth) {
+                // Stremio's own words are "Wrong passphrase" or "User not found".
+                throw CoreException.Auth("Wrong email or password")
+            }
+            _state.update { state -> state.copy(signedIn = user) }
+        }
+    }
+
+    private var browsing: Job? = null
+
+    /**
+     * Signing in on Stremio's own page, also with Facebook or Apple; with [register], making an
+     * account there first. [open] shows the page in the browser. The app asks Stremio until the
+     * user is done, also while it is behind the browser; [stopBrowser] ends that.
+     */
+    fun loginInBrowser(register: Boolean, open: (String) -> Boolean) {
+        if (_state.value.busy || browsing?.isActive == true) return
+        _state.update { it.copy(opening = true, error = null, pageError = null) }
+        browsing = viewModelScope.launch {
+            try {
+                val core = CoreProvider.await()
+                val login = core.startBrowserLogin()
+                val page = BrowserPage(if (register) login.registerPage else login.loginPage, "link.stremio.com/${login.code}")
+                _state.update { it.copy(opening = false, page = page, pageError = if (open(page.url)) null else NO_BROWSER) }
+                val user = core.finishBrowserLogin(login.code)
+                // [page] stays: the way out is from the waiting, not over the choice.
+                _state.update { it.copy(pageError = null, signedIn = user) }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                val why = if (t is CoreException.Auth) "Stremio did not accept the sign-in." else t.userMessage()
+                _state.update { it.copy(opening = false, page = null, pageError = why) }
+            }
+        }
+    }
+
+    fun openAgain(open: (String) -> Boolean) {
+        val page = _state.value.page ?: return
+        _state.update { it.copy(pageError = if (open(page.url)) null else NO_BROWSER) }
+    }
+
+    /** The user goes back to the choice. */
+    fun stopBrowser() {
+        browsing?.cancel()
+        _state.update { it.copy(opening = false, page = null, pageError = null) }
+    }
+
+    /** The sign-in page has gone, or is about to. */
+    fun left() = _state.update { it.copy(signedIn = null) }
+
+    fun logout(onDone: () -> Unit = {}) = run {
+        it.logout()
+        onDone()
+    }
+
+    fun sync() = run {
+        it.sync()
+        _state.update { state -> state.copy(synced = true) }
+    }
+
+    /** The user is typing again: what was wrong with the last try is no longer said. */
+    fun clearError() = _state.update { it.copy(error = null, pageError = null) }
+
+    private fun run(block: suspend (StreamCore) -> Unit) {
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true, error = null, pageError = null, synced = false) }
+        viewModelScope.launch {
+            try {
+                block(CoreProvider.await())
+                _state.update { it.copy(busy = false) }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                _state.update { it.copy(busy = false, error = t.userMessage()) }
+            }
+        }
+    }
+}
+
+private const val NO_BROWSER = "No browser found."
+
+/**
+ * The account in the bar at the top: who is signed in (a circle with their picture or first
+ * letter), or "Sign in" for a guest. A tap opens the account, or [onSignIn].
+ */
+@Composable
+fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
+    val user by app.user.collectAsStateWithLifecycle()
+    val known by app.userKnown.collectAsStateWithLifecycle()
+    var open by remember { mutableStateOf(false) }
+    val current = user
+    when {
+        // The first moment of the app: neither is said before it is known.
+        !known -> Spacer(Modifier.size(48.dp))
+        current != null -> {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = "Open your account") { open = true }
+                    .semantics { contentDescription = "Signed in as ${current.email}" },
+                contentAlignment = Alignment.Center,
+            ) { Avatar(current, 36.dp) }
+            if (open) AccountSheet(app, current, onDismiss = { open = false })
+        }
+        else -> Box(
+            Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSignIn),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 4.dp).clip(CircleShape).background(Palette.AmberDeep)
+                    .border(1.dp, Palette.Amber.copy(alpha = 0.45f), CircleShape).padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Rounded.Person, contentDescription = null, tint = Palette.Amber, modifier = Modifier.size(18.dp))
+                BarText { Text("Sign in", style = MaterialTheme.typography.labelLarge, color = Palette.Amber, maxLines = 1, softWrap = false) }
+            }
+        }
+    }
+}
+
+/** Text of the bar at the top grows with the system's text size up to 1.3 times, as the tab bar's does: three things share a phone's width. */
+@Composable
+fun BarText(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f)), content = content)
+}
+
+/** The account's picture, or the first letter of its address. Says nothing by itself. */
+@Composable
+fun Avatar(user: User, size: Dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(Palette.Amber).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, 1f)) {
+            Text(initialOf(user.email), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.46f).sp)
+        }
+        // Over the letter: it stays when there is no picture, or none can be loaded.
+        val picture = user.avatar
+        if (picture != null) AsyncImage(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    }
+}
+
+internal fun initialOf(email: String): String = email.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?"
+
+/** Who is signed in, what that does, "Sync now" and "Sign out". */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Palette.Slate,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(user, 52.dp)
+                Spacer(Modifier.width(14.dp))
+                Text(user.email, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+            AccountActions(app, user, onSignedOut = onDismiss)
+        }
+    }
+}
+
+/** "Sync now" and "Sign out" (which asks first), with what came of it. For the sheet and Settings. */
+@Composable
+fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Unit = {}, vm: AccountViewModel = viewModel(key = "account") { AccountViewModel() }) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    // Asked first: it takes the account's addons and library off this device.
+    var signingOut by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(onClick = { vm.sync() }, enabled = !state.busy) {
+            if (state.busy) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("One moment")
+            } else {
+                Text("Sync now")
+            }
+        }
+        TextButton(onClick = { signingOut = true }, enabled = !state.busy) { Text("Sign out", color = Palette.Rose) }
+    }
+    if (state.synced) Text("Up to date.", style = MaterialTheme.typography.bodySmall, color = Palette.Mint)
+    state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose) }
+
+    if (signingOut) {
+        AlertDialog(
+            onDismissRequest = { signingOut = false },
+            title = { Text("Sign out?") },
+            text = {
+                Text(
+                    "Your downloads stay on this device.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    signingOut = false
+                    vm.logout {
+                        app.say("Signed out")
+                        onSignedOut()
+                    }
+                }) { Text("Sign out", color = Palette.Rose) }
+            },
+            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Stay signed in") } },
+            containerColor = Palette.Slate,
+        )
+    }
+}

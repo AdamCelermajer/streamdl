@@ -1,0 +1,93 @@
+# librqbit 9.1.0 (https://github.com/ikatson/rqbit, Apache-2.0, see LICENSE), changed for StreamDL:
+# playing a video while it downloads, on a phone's connection. What was changed: CHANGES.md.
+[package]
+name = "librqbit"
+version = "9.1.0"
+edition = "2024"
+authors = ["Igor Katson <igor.katson@gmail.com>"]
+description = "The main library used by rqbit torrent client, changed for StreamDL (CHANGES.md)"
+license = "Apache-2.0"
+repository = "https://github.com/ikatson/rqbit"
+publish = false
+
+[features]
+default = []
+# The upstream features the code still asks for (all off in StreamDL).
+_disable_disk_write_net_benchmark = []
+_disable_reconnect_test = []
+async-bt = ["async-backtrace"]
+disable-upload = []
+miri = []
+storage_examples = []
+storage_middleware = ["lru"]
+timed_existence = []
+
+[lib]
+name = "librqbit"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+arc-swap = "1.7"
+async-backtrace = { version = "0.2", optional = true }
+async-compression = { version = "0.4", features = ["tokio", "gzip"] }
+async-stream = "0.3"
+async-trait = "0.1"
+backon = "1.5"
+base64 = "0.23"
+bencode = { version = "9.1.0", default-features = false, package = "librqbit-bencode" }
+bitvec = "1"
+buffers = { version = "9.1.0", package = "librqbit-buffers" }
+byteorder = "1"
+bytes = "1"
+clone_to_owned = { version = "9.1.0", package = "librqbit-clone-to-owned" }
+dashmap = "6"
+dht = { version = "9.1.0", default-features = false, package = "librqbit-dht" }
+futures = "0.3"
+governor = "0.10"
+hex = "0.4"
+http = "1"
+intervaltree = "0.2"
+itertools = "0.15"
+librqbit-core = { version = "9.1.0", default-features = false, features = ["sha1-ring"] }
+librqbit-dualstack-sockets = "0.7"
+librqbit-lsd = { version = "9.1.0", default-features = false }
+librqbit-upnp = "9.1.0"
+librqbit-utp = { version = "0.7", features = ["export-metrics"] }
+lru = { version = "0.18", optional = true }
+parking_lot = "0.12"
+peer_binary_protocol = { version = "9.1.0", default-features = false, package = "librqbit-peer-protocol" }
+rand = "0.10"
+regex = "1"
+# No TLS feature here: the app gives the session its own client (SessionOptions::http_client).
+reqwest = { version = "0.13", default-features = false, features = ["json", "socks", "stream"] }
+rlimit = "0.11"
+serde = { version = "1", features = ["rc"] }
+serde_derive = "1"
+serde_json = "1"
+serde_with = "3"
+sha1w = { version = "9.1.0", default-features = false, features = ["sha1-ring"], package = "librqbit-sha1-wrapper" }
+size_format = "1"
+socket2 = "0.6"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "io-util"] }
+tokio-socks = "0.5"
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["io"] }
+tracing = "0.1"
+tracker_comms = { version = "9.1.0", default-features = false, package = "librqbit-tracker-comms" }
+url = { version = "2", default-features = false, features = ["serde"] }
+urlencoding = "2"
+walkdir = "2"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", features = ["uio"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32", "Win32_System", "Win32_System_IO", "Win32_System_Ioctl"] }
+
+[dev-dependencies]
+pollster = "1"
+tempfile = "3"
+tokio-test = "0.4"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "env-filter"] }

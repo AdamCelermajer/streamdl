@@ -1,0 +1,65 @@
+[package]
+name = "bridge"
+version = "0.1.0"
+edition = "2021"
+description = "StreamDL core: the one Rust library behind the Android app (UniFFI)"
+
+[lib]
+# libstremio_bridge.so on Android. `lib` too, so host tests and examples can link it.
+name = "stremio_bridge"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+uniffi = { version = "0.33" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util"] }
+futures = "0.3"
+async-trait = "0.1"
+
+# HTTP: same reqwest as fastdl (one `reqwest::Client` type in the whole app). TLS features come
+# from fastdl's per-target setup; build clients from `fastdl::net::client_builder()`.
+# Do NOT enable `http2` (fastdl needs one TCP connection per segment).
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "gzip", "form", "query"] }
+http = "1.2"
+url = { version = "2.4", features = ["serde"] }
+percent-encoding = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+semver = { version = "1", features = ["serde"] }
+
+# Offline library + persisted download queue.
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+# Stremio account, addons, catalogs, meta, streams, library (MIT). Git only (not on crates.io);
+# pinned to tag stremio-core-web-v0.70.1.
+stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "2a96b5560ed846f237bc884a906508a8fce1dbea", features = ["env-future-send", "derive"] }
+
+# Downloads.
+fastdl = { path = "../fastdl" }
+
+thiserror = "2"
+anyhow = "1"
+once_cell = "1"
+log = "0.4"
+sha2 = "0.10"
+# Secrets at rest (`Ctx::seal`/`Ctx::open`): ChaCha20-Poly1305 and the OS random source. The same
+# ring that rustls already links on Android.
+ring = "0.17"
+hex = "0.4"
+base64 = "0.23"
+enclose = "1.1"
+itertools = "0.15"
+
+# The torrent engine (`src/torrents`). Not on iOS: the app may not run in the background there.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+librqbit = { path = "../librqbit" }
+bitvec = "1"
+tokio = { version = "1", features = ["net"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util", "test-util"] }
+tempfile = "3"

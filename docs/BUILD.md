@@ -1,0 +1,315 @@
+# Building StreamDL
+
+Everything below was run on Windows 11 with Git Bash. The API between Rust and Kotlin is in
+[CONTRACT.md](CONTRACT.md).
+
+## Toolchain (verified together)
+
+| Tool | Version | Notes |
+|---|---|---|
+| JDK | 25 (Android Studio JBR) | `JAVA_HOME=C:\Program Files\Android\Android Studio\jbr`. The build uses no `jvmToolchain`, bytecode target is 17. |
+| Gradle | 9.6.0 (wrapper, `android/gradlew`) | |
+| Android Gradle Plugin | 9.5.3 | Kotlin is built in (no `kotlin-android` plugin). |
+| Kotlin | 2.5.0 | Raised from AGP's bundled 2.2.10 with a `buildscript` classpath entry in `android/build.gradle.kts`; Compose compiler plugin 2.5.0. |
+| Compose BOM | 2026.12.00 | Needs compileSdk >= 37.1. |
+| compileSdk | 37.2 (`platforms;android-37.2`) | Installed with sdkmanager; 37.0 is too old for the current Compose. targetSdk 37, minSdk 26. |
+| NDK | 29.0.14206865 | |
+| Rust | 1.100.1, targets `aarch64-linux-android`, `x86_64-linux-android` | |
+| cargo-ndk | 4.1.2 | |
+| UniFFI | 0.33.0 (proc-macros, library-mode bindgen) | `rust/uniffi-bindgen` is the in-workspace bindgen binary (same version as the bridge). |
+| librqbit | 9.1.0, in the repo (`rust/librqbit`), changed | The torrent engine, Android only (`target_os = "ios"` leaves it out). Pure Rust: no OpenSSL, no aws-lc. What was changed: `rust/librqbit/CHANGES.md`. |
+| stremio-core | git `2a96b5560ed846f237bc884a906508a8fce1dbea` (tag `stremio-core-web-v0.70.1`) | Not on crates.io. Features `env-future-send`, `derive`. |
+| Android cmdline-tools | 24.0 in `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest` | |
+
+Libraries: Navigation Compose 2.10.2, Lifecycle 2.11.1, Activity Compose 1.13.0, Coil 3.7.0
+(+ OkHttp network), kotlinx-coroutines 1.11.0, DataStore 1.3.0, JNA 5.19.1 (`@aar`),
+AndroidX Media3 1.11.1 (`media3-exoplayer`, `-exoplayer-hls`, `-exoplayer-dash`, `-ui`,
+`-session`, `-datasource-okhttp`: OkHttp 4.12.1, which Coil brings anyway, is the HTTP stack of
+streams that come with request headers) and `io.github.anilbeesetti:nextlib-media3ext:1.11.1-0.19.0` (FFmpeg audio and video
+decoders for Media3, GPL-3.0; the AAR contains `libmedia3ext.so`, `libavcodec.so`,
+`libavformat.so`, `libavutil.so`, `libswresample.so`, `libswscale.so` and `libass.so` for
+arm64-v8a, armeabi-v7a, x86, x86_64, all aligned for 16 KB pages; classes in package
+`io.github.anilbeesetti.nextlib.media3ext`). The first part of its version is the Media3
+version it was built against: change the two together. The app packages only the ABIs the Rust
+library is built for (`abiFilters`): arm64-v8a + x86_64, a release arm64-v8a only.
+
+`org.jellyfin.media3:media3-ffmpeg-decoder` (audio only, about 1.5 MB per ABI) would be the
+smaller choice, but its newest version on Maven Central is 1.9.0+1, built against Media3 1.9.0.
+
+`android/local.properties` (gitignored) must contain the SDK path:
+
+```
+sdk.dir=C\:/Users/<you>/AppData/Local/Android/Sdk
+```
+
+## Build the app
+
+Git Bash, from the repo root:
+
+```bash
+export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
+cd android
+
+# Full build: Rust (cargo-ndk, both ABIs) + Kotlin bindings + APK
+./gradlew assembleDebug
+
+# UI work, no Rust toolchain needed: no cargo, no .so; the app runs on FakeCore
+./gradlew assembleDebug -PskipRust
+
+# Faster Rust iteration: only the emulator's ABI
+./gradlew assembleDebug -PrustAbis=x86_64
+
+# Kotlin only, quick check
+./gradlew :app:compileDebugKotlin -PskipRust
+
+# Host tests of the player's rules (plain Kotlin, JUnit 4, no device): app/src/test
+./gradlew :app:testDebugUnitTest -PskipRust
+```
+
+PowerShell: `$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'; cd android; .\gradlew.bat assembleDebug`
+
+APK: `android/app/build/outputs/apk/debug/app-debug.apk` (release: see "Release build" below)
+
+What the full build does (`android/app/build.gradle.kts`):
+
+1. `cargoNdkBuild`: in `rust/`, with `ANDROID_NDK_HOME` set to the SDK's NDK 29:
+   `cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o android/app/src/main/jniLibs build -p bridge --profile android`
+   (`--profile android-release` for release builds, see "Release build")
+   -> `android/app/src/main/jniLibs/<abi>/libstremio_bridge.so` (gitignored).
+2. `generateUniffiBindings`:
+   `cargo run -q -p uniffi-bindgen -- generate target/<triple>/android/libstremio_bridge.so --language kotlin --no-format --out-dir android/app/src/main/java`
+   -> `android/app/src/main/java/dev/streamdl/app/bridge/stremio_bridge.kt` (**committed**, so
+   `-PskipRust` builds compile with no Rust toolchain). Package and library name come from
+   `rust/bridge/uniffi.toml`.
+3. The normal Android build. Both tasks run before `preBuild` unless `-PskipRust` is given.
+
+`-PskipRust` also sets `BuildConfig.FAKE_CORE = true`: `CoreProvider` then returns `FakeCore`
+(in-memory sample data) instead of loading the Rust library. An APK built with `-PskipRust`
+after a full build still contains the old `.so` files from `jniLibs` but does not use them.
+
+The Cargo profile `android` (in `rust/Cargo.toml`): optimized (`opt-level = 2`), no LTO, 16
+codegen units, incremental, `strip = "debuginfo"`. Do **not** set `strip = true`: uniffi-bindgen
+reads the API metadata from the library's symbol table and fails with "No UniFFI metadata
+found". The Android Gradle plugin strips the `.so` when it packages the APK.
+
+## Release build
+
+```bash
+cd android
+./gradlew assembleRelease    # android/app/build/outputs/apk/release/app-release.apk
+```
+
+Differences from the debug build:
+
+- **ABI**: only arm64-v8a (every phone of the last years), which makes the APK half as large. It
+  does not start on the x86_64 emulator: build it there with
+  `./gradlew assembleRelease -PrustAbis=x86_64`. `-PrustAbis=arm64-v8a,x86_64` gives one for both.
+- **Rust**: the Cargo profile `android-release` instead of `android` (`opt-level = "s"`, fat LTO,
+  1 codegen unit, `strip = "debuginfo"`, `panic = "unwind"`). The Gradle script picks it when a
+  requested task name contains "release"; `-PrustProfile=<name>` overrides the choice. A clean
+  build of it takes about 1.5 minutes per ABI. `panic` must stay `unwind`:
+  UniFFI turns a Rust panic into a Kotlin exception, `abort` would kill the app.
+- **R8** minification and resource shrinking, with `android/app/proguard-rules.pro`. The rules
+  keep everything in `com.sun.jna`, `dev.streamdl.app.bridge` (the UniFFI bindings) and
+  `io.github.anilbeesetti.nextlib.media3ext` (the player's FFmpeg decoders): these are reached
+  by name from native code or by reflection. The JNA AAR ships no rules of its own, and the
+  decoder AAR's rules keep only its native method names. Media3 itself ships its own rules. A
+  missing rule shows up only at run time (`UnsatisfiedLinkError`, `NoSuchMethodError`), so
+  start the release APK after changing them.
+- **Signing**: with the key of `android/signing.properties`, see "Signing a release".
+
+Run `assembleDebug` and `assembleRelease` as **separate** Gradle commands. Both read the Rust
+library from `src/main/jniLibs`, and one Gradle run builds one profile, so
+`./gradlew assembleDebug assembleRelease` puts the release library into both APKs. When the
+profile changes between runs, `cargoNdkBuild` deletes the old library first (cargo-ndk copies
+only a library that is newer than the one already there); the last profile is remembered in
+`android/app/build/rust-profile.txt`.
+
+Sizes measured on 2026-12-15 (both ABIs in one APK):
+
+| | Before | After |
+|---|---|---|
+| Release APK | 130.2 MB (130,237,337 bytes) | 110.4 MB (110,409,300 bytes) |
+| Dex, compressed | 15.1 MB | 1.8 MB |
+| `libstremio_bridge.so` arm64-v8a, stripped | 11.66 MB | 9.01 MB |
+| `libstremio_bridge.so` x86_64, stripped | 13.01 MB | 9.87 MB |
+| Debug APK (unchanged) | 145.3 MB | 145.3 MB |
+
+"Before" is the release build with no minification and the `android` profile. The opt-level was
+chosen by size: with the same LTO settings the x86_64 library is 11.60 MB at `opt-level = 3`
+and 9.87 MB at `"s"`. Speed was not compared; the library's work is network and disk bound.
+
+The table above is from the time of the libmpv player (about 86 MB of libmpv and ffmpeg for the
+two ABIs). With the Media3 player, measured on 2026-12-15 (both ABIs in one APK):
+
+| | libmpv player | Media3 player |
+|---|---|---|
+| Release APK | 110.4 MB (110,409,300 bytes) | 53.7 MB (53,681,609 bytes) |
+| Debug APK | 145.3 MB | 83.5 MB (83,492,443 bytes) |
+| Debug APK built with `-PskipRust` | 113.5 MB (113,483,472 bytes) | 58.1 MB (58,080,682 bytes) |
+
+About 30 MB of the APK is the FFmpeg decoder libraries (`nextlib-media3ext`) for the two ABIs,
+stored uncompressed. Since version 0.2.4 a release contains arm64-v8a only: 26.3 MB (26,300,299 bytes).
+
+To compare sizes, delete `android/app/build/outputs/apk` first: an incremental build rewrites
+the APK in place, and the file does not shrink when libraries are removed.
+
+No baseline profile is generated. The final APKs are copied by hand to `dist/` (gitignored).
+
+## Rust only
+
+```bash
+cd rust
+cargo check -p bridge                       # host (Windows) check of the bridge, fast
+cargo test -p fastdl                        # the downloader, against made-up servers
+cargo check --workspace                     # everything on the host
+cargo test -p fastdl --lib                  # fastdl unit tests (host)
+cargo test -p bridge                        # the bridge; its torrent tests make their own seeders
+cargo test -p librqbit --lib                # the torrent library (Linux/macOS: `ulimit -n 8192` first)
+
+# With the internet: watches a freely licensed film through the bridge and prints the times
+cargo test -p bridge --lib a_real_film -- --ignored --nocapture
+# How fast a video starts and jumps, with made-up seeders, the same every time (run it after changes to librqbit)
+cargo run --release -p librqbit --example swarm -- phone
+
+# Android
+export ANDROID_NDK_HOME="$LOCALAPPDATA/Android/Sdk/ndk/29.0.14206865"
+cargo ndk -t arm64-v8a check -p bridge
+cargo ndk -t arm64-v8a check -p fastdl
+cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o ../android/app/src/main/jniLibs build -p bridge --profile android
+```
+
+TLS on Android: reqwest 0.13 with `rustls-no-provider`; `fastdl::net::client_builder()` passes a
+preconfigured rustls `ClientConfig` (`ring` provider + bundled Mozilla roots from
+`webpki-roots`). No aws-lc (hard to cross-build from Windows), no platform verifier (would need
+a Kotlin component and JNI init). Every client must start from that builder.
+
+## iOS
+
+The iOS app needs macOS and Xcode for its last steps, so they run on CI
+(`.github/workflows/ios.yml`). Windows and Linux can build and check everything up to the
+framework.
+
+### Modules
+
+| Module | What | Compiles on Windows |
+|---|---|---|
+| `android/bridgeapi` | The bridge's types (common), the JNA bindings (Android). Split from UniFFI's Kotlin file by `:bridgeapi:splitUniffiBindings` (run by `preBuild`). | yes |
+| `android/corebridge` | Kotlin/Native binding: cinterop on UniFFI's C header (`src/nativeInterop/cinterop/stremio_bridgeFFI.h`, committed) and the generated `Bridge`. | linuxX64 only |
+| `android/shared` | The UI, view models and player rules (Compose Multiplatform); `iosMain`: the iOS platform (Keychain, NSUserDefaults, NWPathMonitor, background URLSession) and the player screen. | yes (iOS klibs) |
+| `android/iosframework` | `StreamDLShared.framework` = `:shared` + `:corebridge` + the Rust static library; the Swift app's entry points. | no (macOS) |
+| `ios/` | XcodeGen project, `AppDelegate.swift`, `VlcEngine.swift` (MobileVLCKit), the UI tests. | no (macOS) |
+
+### Checks that run here (Windows) and on the Linux CI job
+
+```bash
+cd android
+./gradlew :shared:compileKotlinIosArm64 :shared:compileTestKotlinIosSimulatorArm64   # iOS klibs of the UI
+./gradlew :corebridge:compileTestKotlinLinuxX64                                     # the Kotlin/Native binding
+```
+
+`kotlin.native.enableKlibsCrossCompilation=true` (gradle.properties) makes the iOS klibs
+compile off macOS; it is off for a module with cinterop, so `:shared` must not depend on
+`:corebridge`.
+
+### When the Rust API changes
+
+1. `./gradlew assembleDebug -PrustAbis=x86_64` regenerates the Android bindings and the split.
+2. The C header, from the host library:
+
+```bash
+cd rust
+cargo build -p bridge
+cargo run -p uniffi-bindgen -- generate target/debug/stremio_bridge.dll --language swift --no-format --out-dir /tmp/swift
+cp /tmp/swift/stremio_bridgeFFI.h ../android/corebridge/src/nativeInterop/cinterop/
+```
+
+The Linux CI job generates both from a Linux build and fails if the committed files differ.
+
+### On a Mac (what CI does)
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cd rust && for t in aarch64-apple-ios aarch64-apple-ios-sim; do
+  cargo rustc -p bridge --lib --profile android --target $t --crate-type staticlib; done
+cd ../android && ./gradlew -PiosOnly :iosframework:linkReleaseFrameworkIosArm64 :iosframework:linkDebugFrameworkIosSimulatorArm64
+./gradlew -PiosOnly -PiosSimulator="iPhone 17" :corebridge:iosSimulatorArm64Test :shared:iosSimulatorArm64Test
+cd .. && mkdir -p ios/Frameworks ios/Vendor
+cp -R android/iosframework/build/bin/iosSimulatorArm64/debugFramework/StreamDLShared.framework ios/Frameworks/
+# MobileVLCKit 3.7.5 (VideoLAN, LGPL), sha256 a76f7a6cfcde4209b56f943e6e18400659d8a7a93ff482f8b1d059468d11e6be
+curl -LO https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz
+tar -xf MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz && mv MobileVLCKit-binary/MobileVLCKit.xcframework ios/Vendor/
+xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
+```
+
+### CI (`.github/workflows/ios.yml`)
+
+- **Linux jobs, on every push to `ios`:** the Rust tests, the C header and the split bindings
+  against a fresh UniFFI run, and the Kotlin/Native and iOS-klib compiles.
+- **macOS job:** only for a version's tag (`v*`), or by hand
+  (Actions -> iOS -> Run workflow). It runs the logic tests on the simulator, links the
+  framework, builds the unsigned IPA, and runs the UI tests on an iPhone and an iPad simulator.
+  macOS minutes are scarce, so batch changes before starting one.
+- **Artifacts:** `StreamDL-ipa` (`StreamDL.ipa`: unsigned, `Payload/StreamDL.app`, release Kotlin
+  framework), `ios-screenshots` (each main screen, iPhone and iPad, and the test-clip download and
+  offline playback),
+  and `ios-build-logs` (xcodebuild logs and `StreamDLShared.h`, also after a failure).
+
+## Emulator
+
+AVD `streamdl_api37`: Pixel 9 profile, `system-images;android-37.0;google_apis_playstore;x86_64`,
+4 GB RAM (created with
+`avdmanager create avd -n streamdl_api37 -k "system-images;android-37.0;google_apis_playstore;x86_64" -d pixel_9`,
+then `hw.ramSize=4096`, `hw.gpu.enabled=yes`, `hw.keyboard=yes` in
+`~/.android/avd/streamdl_api37.avd/config.ini`). Acceleration: WHPX.
+
+```bash
+SDK="$LOCALAPPDATA/Android/Sdk"
+
+# With a window
+"$SDK/emulator/emulator.exe" -avd streamdl_api37 &
+
+# Headless
+"$SDK/emulator/emulator.exe" -avd streamdl_api37 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
+
+# Wait for boot, install, start
+"$SDK/platform-tools/adb.exe" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done'
+"$SDK/platform-tools/adb.exe" install -r android/app/build/outputs/apk/debug/app-debug.apk
+"$SDK/platform-tools/adb.exe" shell am start -n io.github.adamcelermajer.streamdl/dev.streamdl.app.MainActivity
+"$SDK/platform-tools/adb.exe" logcat -s StreamDL streamdl
+
+# Stop
+"$SDK/platform-tools/adb.exe" emu kill
+```
+
+## Layout
+
+```
+rust/
+  Cargo.toml            workspace: bridge, fastdl, librqbit, uniffi-bindgen; profiles
+  bridge/               the cdylib (libstremio_bridge.so): lib.rs (API), types.rs, ctx.rs,
+                        stremio/, downloads/, offline/, torrents/
+  fastdl/               the downloader
+  librqbit/             the torrent engine (a changed copy, Android only); librqbit-sha1/: its hashing; librqbit-trackers/: its tracker client
+  uniffi-bindgen/       host tool for the Kotlin bindings
+android/
+  app/src/main/java/dev/streamdl/app/
+    bridge/             generated UniFFI bindings (committed)
+    core/               StreamCore, RustCore, FakeCore, CoreProvider
+    ui/ player/ work/ data/
+docs/CONTRACT.md        the API between Rust and Kotlin
+```
+
+## Signing a release
+
+`assembleRelease` signs with the key named in `android/signing.properties` (not in git):
+
+```
+storeFile=/path/outside/the/repo/release.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+Without that file it stops; `-PdebugSigned` signs with the Android debug key, to try it only. Keep two copies of the key and its passwords:
+without the key nobody can update an installed app.

@@ -1,0 +1,47 @@
+# Workspace: bridge (the Android cdylib, UniFFI) + fastdl (downloader)
+# + uniffi-bindgen (host tool that generates the Kotlin bindings) + librqbit (the torrent
+# engine: a changed copy of librqbit 9.1.0, see librqbit/CHANGES.md) + librqbit-sha1 and
+# librqbit-trackers (two of its parts, changed).
+[workspace]
+resolver = "2"
+members = ["bridge", "fastdl", "librqbit", "librqbit-sha1", "librqbit-trackers", "uniffi-bindgen"]
+
+[patch.crates-io]
+librqbit-sha1-wrapper = { path = "librqbit-sha1" }
+librqbit-tracker-comms = { path = "librqbit-trackers" }
+
+# Release builds on the host.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+# Used by the Gradle build for the Android .so of debug APKs: optimized, but no
+# LTO and many codegen units, so rebuilds stay fast.
+[profile.android]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
+# Keep the symbol table: uniffi-bindgen reads the API from it (library mode). The Android Gradle
+# plugin strips the .so when it packages the APK.
+strip = "debuginfo"
+debug = false
+panic = "unwind"
+
+# Used by the Gradle build for release APKs (assembleRelease, or -PrustProfile=android-release):
+# whole-program LTO and one codegen unit. Slow to build (minutes per ABI), so `android` above
+# stays the profile of debug builds. Sizes measured for the opt-level: docs/BUILD.md.
+[profile.android-release]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+incremental = false
+# As above: not `true`, uniffi-bindgen needs the symbol table; AGP strips at packaging.
+strip = "debuginfo"
+debug = false
+# UniFFI turns a Rust panic into a Kotlin exception (catch_unwind); "abort" would kill the app.
+panic = "unwind"

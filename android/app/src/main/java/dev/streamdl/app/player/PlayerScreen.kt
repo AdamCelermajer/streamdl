@@ -1,0 +1,244 @@
+package dev.streamdl.app.player
+
+import android.view.View
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import dev.streamdl.app.ui.theme.StreamDlTheme
+
+/**
+ * What is drawn around the video. The video and its controls (seek bar, play/pause, 10 s
+ * back/forward, the subtitle and settings buttons) are Media3's [androidx.media3.ui.PlayerView],
+ * passed in as [videoView]. This screen adds a title bar with Back, shown and faded exactly with
+ * the controls; the menus of the subtitle and settings buttons ([PlayerMenuPanel], the subtitle
+ * menu also holds the subtitle style); the button and the card of the next episode ([NextUp]);
+ * and the error message with "Try again" and "Other streams".
+ */
+@Composable
+internal fun PlayerScreen(
+    state: PlayerUiState,
+    videoView: View?,
+    onBack: () -> Unit,
+    /** "Try again" on the error screen. */
+    onRetry: () -> Unit,
+    /** "Other streams" on the error screen. */
+    onOtherStreams: () -> Unit,
+    /** The subtitle menu changed the style. */
+    onSubtitleStyle: (SubtitleStyle) -> Unit,
+    /** A line of the subtitle menu ([MenuChoice.id]). */
+    onSubtitleChoice: (Int) -> Unit,
+    /** A line of the audio part of the settings menu. */
+    onAudioChoice: (Int) -> Unit,
+    onSpeedChoice: (Float) -> Unit,
+    onCloseMenu: () -> Unit,
+    /** The "Next episode" button and card. */
+    nextUp: NextUp,
+    /** Back to the broadcast. */
+    onGoLive: () -> Unit = {},
+    /** "Open in another app", in the settings menu and on the error screen. Null: not offered. */
+    otherPlayer: String? = null,
+    onOtherPlayer: () -> Unit = {},
+) {
+    val next by nextUp.state.collectAsState()
+    // The app's own theme (charcoal and amber), also for the menus and the error screen.
+    StreamDlTheme {
+        // The controls keep clear of a camera cut-out, the same distance on both sides (the cut-out
+        // is on one side only; the seek bar would otherwise run to the other edge).
+        val cutout = WindowInsets.displayCutout.asPaddingValues()
+        val direction = LocalLayoutDirection.current
+        val side: Dp = maxOf(cutout.calculateStartPadding(direction), cutout.calculateEndPadding(direction))
+        val sidePx = with(LocalDensity.current) { side.roundToPx() }
+
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            if (videoView != null) {
+                AndroidView(
+                    factory = { videoView },
+                    update = { view ->
+                        view.findViewById<View>(androidx.media3.ui.R.id.exo_controller)?.setPadding(sidePx, 0, sidePx, 0)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (state.waiting && state.error == null && !state.inPip) {
+                CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White)
+            }
+
+            if (state.reconnecting && state.error == null) LiveReconnecting(small = state.inPip, modifier = Modifier.align(Alignment.Center))
+
+            val loadingText = state.loadingText
+            if (loadingText != null && (state.waiting || state.buffering) && state.error == null && !state.inPip) {
+                // Under the spinner, which is in the middle of the screen.
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.5f).padding(top = 48.dp, start = 32.dp, end = 32.dp)) {
+                    Text(
+                        loadingText, color = Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
+            }
+
+            // The title bar is part of the controls: while the video loads it is shown alone (with
+            // Back); after that it has the alpha of the controller's own fade, frame by frame, so the
+            // two come and go as one.
+            val waitingAlpha by animateFloatAsState(if (state.waiting) 1f else 0f, tween(250), label = "waiting")
+            val barAlpha by remember { derivedStateOf { if (state.inPip || state.error != null) 0f else maxOf(waitingAlpha, state.controlsAlpha) } }
+            if (barAlpha > 0f) {
+                TitleBar(
+                    state,
+                    side = side,
+                    onBack = onBack,
+                    onNext = if (next.next != null && !state.live) nextUp::next else null,
+                    onGoLive = if (state.behindLive) onGoLive else null,
+                    modifier = Modifier.align(Alignment.TopStart).graphicsLayer { alpha = barAlpha },
+                )
+            }
+
+            if (state.error == null) NextUpLayer(next, nextUp, small = state.inPip, side = side)
+
+            val menu = state.menu
+            if (menu != null && !state.inPip && state.error == null) {
+                PlayerMenuPanel(
+                    menu = menu,
+                    content = state.menuContent,
+                    onSubtitle = onSubtitleChoice,
+                    onAudio = onAudioChoice,
+                    onSpeed = onSpeedChoice,
+                    onDismiss = onCloseMenu,
+                    subtitleStyle = state.subtitleStyle,
+                    onSubtitleStyle = onSubtitleStyle,
+                    otherPlayer = otherPlayer,
+                    onOtherPlayer = onOtherPlayer,
+                )
+            }
+
+            state.error?.let { message ->
+                // The small window has room for the words only; the system gives it its buttons.
+                if (state.inPip) SmallMessage(message, Modifier.fillMaxSize().background(Color.Black)) else ErrorMessage(
+                    message = message,
+                    canRetry = state.canRetry,
+                    onRetry = onRetry,
+                    onOtherStreams = onOtherStreams,
+                    onClose = onBack,
+                    otherPlayer = otherPlayer,
+                    onOtherPlayer = onOtherPlayer,
+                    // (The picture it stopped at can still be there.)
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                )
+            }
+        }
+    }
+}
+
+/** Back, the title and, in a series, "Next episode" ([onNext]). Lies on the controller's own dark scrim. */
+@Composable
+private fun TitleBar(state: PlayerUiState, side: Dp, onBack: () -> Unit, onNext: (() -> Unit)?, onGoLive: (() -> Unit)?, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = side).padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+        }
+        Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
+            Text(state.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            state.subtitle?.takeIf { it.isNotBlank() }?.let {
+                Text(it, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (onNext != null) NextEpisodeButton(onNext)
+        if (state.live) LiveBadge(onGoLive)
+    }
+}
+
+@Composable
+private fun SmallMessage(message: String, modifier: Modifier = Modifier) {
+    Box(modifier.padding(8.dp), contentAlignment = Alignment.Center) {
+        Text(
+            message, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall,
+            maxLines = 5, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** The message shown in place of the video. A stream can be tried again or swapped for another one. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ErrorMessage(
+    message: String,
+    canRetry: Boolean,
+    onRetry: () -> Unit,
+    onOtherStreams: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    otherPlayer: String? = null,
+    onOtherPlayer: () -> Unit = {},
+) {
+    Column(
+        modifier.padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+    ) {
+        // A long text in a large size scrolls: the buttons stay on the screen.
+        Text(
+            message, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (canRetry) {
+                Button(onClick = onRetry) { Text("Try again") }
+                OutlinedButton(onClick = onOtherStreams) { Text("Other streams") }
+                TextButton(onClick = onClose) { Text("Close") }
+            } else {
+                Button(onClick = onClose) { Text("Close") }
+            }
+            if (otherPlayer != null) TextButton(onClick = onOtherPlayer) { Text(otherPlayer) }
+        }
+    }
+}

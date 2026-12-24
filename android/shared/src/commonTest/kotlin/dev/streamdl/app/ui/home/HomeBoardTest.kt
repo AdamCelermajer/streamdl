@@ -1,0 +1,88 @@
+package dev.streamdl.app.ui.home
+
+import dev.streamdl.app.bridge.CatalogRow
+import dev.streamdl.app.bridge.HomeRow
+import dev.streamdl.app.bridge.MetaPreview
+import dev.streamdl.app.bridge.PosterShape
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** [HomeBoard] (what Home shows while its rows are loaded anew) and [featuredOf]. */
+class HomeBoardTest {
+    private fun item(id: String, background: String? = null) =
+        MetaPreview(id, "movie", id, null, PosterShape.POSTER, background, null, null, null, null, null, emptyList())
+
+    private fun row(id: String, vararg items: String) =
+        CatalogRow(id, "Row $id", "Addon", "movie", items.map { item(it) }, null)
+
+    private fun HomeBoard.ids() = rows.map { it.id }
+
+    @Test
+    fun savedRowsStayUntilTheirPlaceIsLoaded() {
+        val board = HomeBoard()
+        board.seed(listOf(HomeRow(0, row("a", "old")), HomeRow(2, row("c", "old"))))
+        board.begin(samePlaces = true)
+        assertEquals(listOf("a", "c"), board.ids())
+        board.put(1, row("b", "new"))
+        board.put(0, row("a", "new"))
+        assertEquals(listOf("a", "b", "c"), board.ids())
+        assertEquals(listOf("new", "new", "old"), board.rows.map { it.items.single().id })
+    }
+
+    @Test
+    fun afterALoadOnlyFailedPlacesKeepTheirOldRow() {
+        val board = HomeBoard()
+        board.seed(listOf(HomeRow(0, row("a", "1")), HomeRow(1, row("b", "1")), HomeRow(2, row("c", "1"))))
+        board.begin(samePlaces = true)
+        board.put(0, row("a", "2"))
+        // 1 could not be asked, 2 answered with nothing.
+        board.finish(failed = listOf(1))
+        assertEquals(listOf("a", "b"), board.ids())
+    }
+
+    @Test
+    fun withOtherAddonsAnOldPlaceSaysNothing() {
+        val board = HomeBoard()
+        board.seed(listOf(HomeRow(0, row("a", "1")), HomeRow(1, row("b", "1"))))
+        // An addon was put before them: "a" is in place 1 now.
+        board.begin(samePlaces = false)
+        board.put(1, row("a", "2"))
+        assertEquals(listOf("a"), board.ids())
+        board.put(0, row("new", "2"))
+        assertEquals(listOf("new", "a"), board.ids())
+        board.finish(failed = listOf(2))
+        assertEquals(listOf("new", "a"), board.ids())
+    }
+
+    @Test
+    fun aSecondLoadReplacesTheRowsOfTheFirst() {
+        val board = HomeBoard()
+        assertTrue(board.isEmpty)
+        board.begin(samePlaces = true)
+        board.put(0, row("a", "1"))
+        board.put(1, row("b", "1"))
+        board.finish(emptyList())
+        // Saved rows are only for an empty board.
+        board.seed(listOf(HomeRow(5, row("late", "1"))))
+        assertEquals(listOf("a", "b"), board.ids())
+        board.begin(samePlaces = true)
+        board.put(1, row("b", "2"))
+        assertEquals(listOf("a", "b"), board.ids())
+        board.finish(emptyList())
+        assertEquals(listOf("b"), board.ids())
+    }
+
+    @Test
+    fun theFeaturedTitleStaysWhileARowHasIt() {
+        assertNull(featuredOf(emptyList(), null))
+        val rows = listOf(
+            CatalogRow("a", "A", "Addon", "movie", listOf(item("plain"), item("wide", background = "x")), null),
+            row("b", "other"),
+        )
+        assertEquals("wide", featuredOf(rows, null)?.id)
+        assertEquals("other", featuredOf(rows, item("other"))?.id)
+        assertEquals("wide", featuredOf(rows, item("gone"))?.id)
+    }
+}

@@ -1,0 +1,45 @@
+# cinterop of the Rust bridge for Kotlin/Native (docs/IOS_DESIGN.md, "Rust binding path").
+#
+# stremio_bridgeFFI.h is UniFFI 0.33's own C header of the bridge (the scaffolding functions,
+# RustBuffer, RustCallStatus, the callback vtable), generated from the built library with
+#   cargo run -p uniffi-bindgen -- generate <libstremio_bridge.so> --language swift --out-dir <dir>
+# Only the header is used, not the Swift. CI checks that the committed copy is up to date.
+#
+# The static library (libstremio_bridge.a for the target) is added by build.gradle.kts with
+# -staticLibrary / -libraryPath, so the Kotlin side still compiles where it was not built.
+headers = stremio_bridgeFFI.h
+headerFilter = stremio_bridgeFFI.h
+package = dev.streamdl.corebridge.ffi
+linkerOpts.ios = -framework Security -framework CoreFoundation -framework SystemConfiguration -liconv
+linkerOpts.linux = -lpthread -ldl -lm
+
+---
+
+/*
+ * Kotlin/Native cannot take a C struct by value in a callback (staticCFunction). Rust calls
+ * EventListener.on_event with a RustBuffer by value, so this C trampoline takes it and hands
+ * Kotlin a pointer to it. One such trampoline per callback method with a by-value struct.
+ */
+typedef void (*StreamdlEventSink)(uint64_t handle, RustBuffer *_Nonnull event, RustCallStatus *_Nonnull status);
+
+static StreamdlEventSink streamdl_event_sink = 0;
+
+static void streamdl_on_event(uint64_t handle, RustBuffer event, void *_Nonnull out_return, RustCallStatus *_Nonnull status) {
+    (void)out_return;
+    streamdl_event_sink(handle, &event, status);
+}
+
+/* The vtable must live as long as the process: Rust keeps the pointer. */
+static UniffiVTableCallbackInterfaceEventListener streamdl_event_listener_vtable;
+
+static void streamdl_register_event_listener(
+    StreamdlEventSink _Nonnull sink,
+    UniffiCallbackInterfaceFree _Nonnull free_fn,
+    UniffiCallbackInterfaceClone _Nonnull clone_fn
+) {
+    streamdl_event_sink = sink;
+    streamdl_event_listener_vtable.uniffiFree = free_fn;
+    streamdl_event_listener_vtable.uniffiClone = clone_fn;
+    streamdl_event_listener_vtable.onEvent = streamdl_on_event;
+    uniffi_stremio_bridge_fn_init_callback_vtable_eventlistener(&streamdl_event_listener_vtable);
+}

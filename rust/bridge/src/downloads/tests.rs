@@ -1,0 +1,1312 @@
+//! Host tests of the download queue. The ones that need the internet are `#[ignore]`d:
+//!   cargo test -p bridge downloads -- --ignored --nocapture
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::offline::db::RowState;
+use crate::offline::paths;
+use crate::offline::tests::{snapshot, test_ctx, test_ctx_full, test_ctx_with, Events};
+
+/// A small, public, legal test file (Big Buck Bunny, 10 s, CC-BY, 991,017 bytes).
+const TEST_FILE: &str = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4";
+const TEST_FILE_SIZE: u64 = 991_017;
+
+/// What the addon answers when it is asked for a stream again.
+#[derive(Clone)]
+enum Reply {
+    Link(String),
+    /// It answers, and no longer offers the stream.
+    Gone,
+    /// It cannot be reached.
+    Unreachable,
+}
+
+struct Fresh {
+    reply: Mutex<Reply>,
+    /// Request headers the fresh stream comes with (empty: those of the old stream).
+    headers: Mutex<HashMap<String, String>>,
+    calls: AtomicUsize,
+    /// While true, a question gets no answer yet.
+    held: AtomicBool,
+    /// What the subtitle addons offer.
+    subtitles: Mutex<Vec<SubtitleTrack>>,
+}
+
+impl Fresh {
+    fn set(&self, reply: Reply) {
+        *self.reply.lock().unwrap() = reply;
+    }
+    fn hold(&self, held: bool) {
+        self.held.store(held, SeqCst);
+    }
+}
+
+#[async_trait]
+impl Refetch for Fresh {
+    async fn refetch(&self, old: &StreamItem) -> CoreResult<StreamItem> {
+        self.calls.fetch_add(1, SeqCst);
+        while self.held.load(SeqCst) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let reply = self.reply.lock().unwrap().clone();
+        match reply {
+            Reply::Link(url) => {
+                let mut fresh = StreamItem { source: StreamSource::Url { url }, ..old.clone() };
+                let headers = self.headers.lock().unwrap().clone();
+                if !headers.is_empty() {
+                    fresh.headers = headers;
+                }
+                Ok(fresh)
+            }
+            Reply::Gone => Err(CoreError::not_found("no longer offered")),
+            Reply::Unreachable => Err(CoreError::network("Cannot ask Addon again: cannot connect to the server")),
+        }
+    }
+
+    async fn subtitles(&self, _kind: &str, _video_id: &str) -> Vec<SubtitleTrack> {
+        self.subtitles.lock().unwrap().clone()
+    }
+}
+
+fn fresh(url: Option<&str>) -> Arc<Fresh> {
+    let reply = url.map_or(Reply::Gone, |url| Reply::Link(url.to_string()));
+    Arc::new(Fresh { reply: Mutex::new(reply), headers: Mutex::default(), calls: AtomicUsize::new(0), held: AtomicBool::new(false), subtitles: Mutex::default() })
+}
+
+fn stream(source: StreamSource, filename: Option<&str>) -> StreamItem {
+    StreamItem {
+        id: "s1".into(),
+        name: Some("Addon\n1080p".into()),
+        description: None,
+        source,
+        filename: filename.map(String::from),
+        size_bytes: None,
+        headers: HashMap::new(),
+        binge_group: None,
+        addon_url: "https://addon.example/manifest.json".into(),
+        addon_name: "Addon".into(),
+        kind: "series".into(),
+        meta_id: "tt1".into(),
+        video_id: "tt1:1:3".into(),
+        playable: true,
+        downloadable: true,
+    }
+}
+
+fn url_stream(url: &str) -> StreamItem {
+    stream(StreamSource::Url { url: url.into() }, None)
+}
+
+fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !f() {
+        assert!(start.elapsed() < Duration::from_secs(secs), "timed out waiting for: {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn count(events: &Events, f: impl Fn(&CoreEvent) -> bool) -> usize {
+    events.lock().unwrap().iter().filter(|e| f(e)).count()
+}
+
+fn start(d: &Downloads, s: StreamItem, m: MetaSnapshot) -> CoreResult<String> {
+    crate::ctx::runtime().block_on(d.start(s, m))
+}
+
+fn state_of(d: &Downloads, id: &str) -> Option<DownloadState> {
+    d.list().into_iter().find(|i| i.id == id).map(|i| i.state)
+}
+
+// ---- a tiny local HTTP server (byte ranges, an "expired" path) ---------------------------------
+
+struct Server {
+    port: u16,
+    /// Body bytes sent for /live/...
+    live_bytes: Arc<AtomicU64>,
+    /// Body bytes sent for /dying/...
+    dying_bytes: Arc<AtomicU64>,
+    /// Requests that carried the header `X-StreamDL-Test: yes`.
+    with_header: Arc<AtomicUsize>,
+}
+
+impl Server {
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+}
+
+/// Serves `content` at `/live/<any name>` (always) and at `/dying/<any name>` (until
+/// `dying_limit` body bytes were sent there in total: then that path answers 403, like a signed
+/// link that has expired). `/dead/...` always answers 403. Bodies go out slowly, in small pieces.
+fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let live_bytes = Arc::new(AtomicU64::new(0));
+    let dying_bytes = Arc::new(AtomicU64::new(0));
+    let with_header = Arc::new(AtomicUsize::new(0));
+    let (live, dying, seen) = (live_bytes.clone(), dying_bytes.clone(), with_header.clone());
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let (content, live, dying, seen) = (content.clone(), live.clone(), dying.clone(), seen.clone());
+            std::thread::spawn(move || {
+                let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
+                let mut buf = Vec::new();
+                let mut byte = [0u8; 1];
+                while !buf.ends_with(b"\r\n\r\n") {
+                    match conn.read(&mut byte) {
+                        Ok(1) => buf.push(byte[0]),
+                        _ => return,
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf).to_string();
+                if head.to_ascii_lowercase().contains("x-streamdl-test: yes") {
+                    seen.fetch_add(1, SeqCst);
+                }
+                let mut lines = head.lines();
+                let request = lines.next().unwrap_or("");
+                let mut parts = request.split(' ');
+                let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                let range = lines
+                    .filter_map(|l| l.split_once(':'))
+                    .find(|(k, _)| k.eq_ignore_ascii_case("range"))
+                    .and_then(|(_, v)| v.trim().strip_prefix("bytes=").map(String::from));
+                let is_dying = path.starts_with("/dying/");
+                let counter = if is_dying { &dying } else { &live };
+                let ok = path.starts_with("/live/") || (is_dying && counter.load(SeqCst) < dying_limit);
+                if !ok {
+                    let _ = conn.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    return;
+                }
+                let len = content.len() as u64;
+                let (from, to, status) = match range.as_deref().and_then(|r| r.split_once('-')) {
+                    Some((a, b)) => {
+                        let from: u64 = a.parse().unwrap_or(0);
+                        let to: u64 = b.parse().unwrap_or(len - 1).min(len - 1);
+                        (from, to, "206 Partial Content")
+                    }
+                    None => (0, len - 1, "200 OK"),
+                };
+                let mut header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    to + 1 - from
+                );
+                if status.starts_with("206") {
+                    header.push_str(&format!("Content-Range: bytes {from}-{to}/{len}\r\n"));
+                }
+                header.push_str("\r\n");
+                if conn.write_all(header.as_bytes()).is_err() || method == "HEAD" {
+                    return;
+                }
+                for chunk in content[from as usize..=to as usize].chunks(16 * 1024) {
+                    if is_dying && counter.load(SeqCst) >= dying_limit {
+                        return; // the link "expires" in the middle of the file
+                    }
+                    if conn.write_all(chunk).is_err() {
+                        return;
+                    }
+                    counter.fetch_add(chunk.len() as u64, SeqCst);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+        }
+    });
+    Server { port, live_bytes, dying_bytes, with_header }
+}
+
+fn test_content(len: usize) -> Arc<Vec<u8>> {
+    Arc::new((0..len).map(|i| (i as u32).wrapping_mul(2_654_435_761).to_le_bytes()[1]).collect())
+}
+
+// ---- tests -------------------------------------------------------------------------------------
+
+/// The whole path with a real file from the internet: queue -> fastdl Manager -> staging ->
+/// library layout -> SQLite -> offline library -> delete.
+#[test]
+#[ignore = "downloads a 1 MB public test file from the internet"]
+fn real_direct_download_end_to_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    assert!(d.list().is_empty() && !d.has_active());
+
+    let mut meta = snapshot("tt1", "series", "Test: Show", Some(2008), Some((1, 3)), Some("Pilot"));
+    meta.poster = Some("https://peach.blender.org/wp-content/uploads/bbb-splash.png".into());
+    let id = start(&d, url_stream(TEST_FILE), meta.clone()).unwrap();
+    assert!(d.has_active());
+    let item = d.list().into_iter().find(|i| i.id == id).expect("queued");
+    assert_eq!((item.title.as_str(), item.subtitle.as_str(), item.meta_id.as_str()), ("Test: Show", "S01E03 - Pilot", "tt1"));
+    // The same video again: the same download.
+    assert_eq!(start(&d, url_stream(TEST_FILE), meta.clone()).unwrap(), id);
+    assert_eq!(d.list().len(), 1);
+    assert_eq!(d.badges("tt1".into()).len(), 1);
+
+    let t0 = Instant::now();
+    wait_for("the download to finish", 180, || {
+        if let Some(DownloadState::Failed) = state_of(&d, &id) {
+            panic!("the download failed: {:?}", d.list()[0].error);
+        }
+        d.list().is_empty()
+    });
+    println!("downloaded {TEST_FILE_SIZE} bytes in {:?}", t0.elapsed());
+    assert!(!d.has_active());
+
+    // The file is in the layout, with the right size.
+    let file = ctx.downloads_dir.join("Shows").join("Test Show (2008)").join("Season 01").join("S01E03 - Pilot.mp4");
+    assert_eq!(std::fs::metadata(&file).expect("the file in the library layout").len(), TEST_FILE_SIZE);
+    // SQLite and the offline library know it.
+    let row = offline.db().find("tt1", "tt1:1:3").unwrap().unwrap();
+    assert!(row.id == id && row.state == RowState::Completed && row.size_bytes == TEST_FILE_SIZE as i64);
+    assert_eq!(row.file_path.as_deref(), Some(&*file.to_string_lossy()));
+    let lib = offline.library();
+    assert_eq!((lib.shows.len(), lib.movies.len()), (1, 0));
+    let ep = &lib.shows[0].seasons[0].episodes[0];
+    assert_eq!((ep.download_id.as_str(), ep.season, ep.episode, ep.title.as_str(), ep.size_bytes), (id.as_str(), 1, 3, "Pilot", TEST_FILE_SIZE as i64));
+    assert_eq!(ep.file_path, file.to_string_lossy());
+    // Staging is empty again.
+    wait_for("the staging folder to be removed", 10, || !paths::staging_dir(&ctx.downloads_dir, &id).exists());
+    // Badge: downloaded, with the file to play.
+    let badges = d.badges("tt1".into());
+    assert_eq!(badges.len(), 1);
+    assert_eq!((badges[0].state, badges[0].file_path.as_deref()), (DownloadState::Completed, Some(&*file.to_string_lossy())));
+    // Events: the queue (several, the last one empty) and the library.
+    assert!(count(&events, |e| matches!(e, CoreEvent::DownloadsChanged { .. })) >= 2);
+    assert!(count(&events, |e| matches!(e, CoreEvent::DownloadsChanged { items } if items.iter().any(|i| i.state == DownloadState::Downloading))) >= 1);
+    let last_queue = events.lock().unwrap().iter().rev().find_map(|e| match e {
+        CoreEvent::DownloadsChanged { items } => Some(items.len()),
+        _ => None,
+    });
+    assert_eq!(last_queue, Some(0));
+    assert_eq!(count(&events, |e| matches!(e, CoreEvent::OfflineLibraryChanged)), 1);
+    assert_eq!(refetch.calls.load(SeqCst), 0);
+    // Downloading it again gives the finished download.
+    assert_eq!(start(&d, url_stream(TEST_FILE), meta.clone()).unwrap(), id);
+    assert!(d.list().is_empty());
+    // The poster was saved next to the files (best effort: the site may be down).
+    let poster = paths::poster_path(&ctx.downloads_dir, &meta);
+    wait_for("the poster (or 15 s)", 16, || poster.is_file() || t0.elapsed() > Duration::from_secs(15));
+    println!("poster saved: {}", poster.is_file());
+    println!("storage: {} bytes used", offline.storage_stats().downloads_bytes);
+    assert!(offline.storage_stats().downloads_bytes >= TEST_FILE_SIZE as i64);
+
+    // Delete: the file, the row and the folders go.
+    offline.delete(vec![id.clone()]).unwrap();
+    assert!(!file.exists());
+    assert!(offline.db().get(&id).unwrap().is_none());
+    assert!(!ctx.downloads_dir.join("Shows").join("Test Show (2008)").exists());
+    assert!(d.badges("tt1".into()).is_empty());
+    d.shutdown();
+}
+
+/// A link that redirects (as many links do) is followed. Needs the internet.
+#[test]
+#[ignore = "downloads a 1 MB public test file from the internet through a redirect"]
+fn real_download_follows_redirects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    // The plain-http address redirects to https.
+    let link = TEST_FILE.replacen("https://", "http://", 1);
+    let meta = snapshot("tt2", "movie", "Big Buck Bunny", Some(2008), None, None);
+    let id = start(&d, url_stream(&link), meta).unwrap();
+    wait_for("the download to finish", 180, || {
+        if let Some(DownloadState::Failed) = state_of(&d, &id) {
+            panic!("the download failed: {:?}", d.list()[0].error);
+        }
+        d.list().is_empty()
+    });
+    let file = ctx.downloads_dir.join("Movies").join("Big Buck Bunny (2008)").join("Big Buck Bunny (2008).mp4");
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), TEST_FILE_SIZE);
+    assert_eq!(offline.library().movies[0].file_path, file.to_string_lossy());
+    d.shutdown();
+}
+
+/// Local server: download, pause/resume, cancel, and the queue after a restart.
+#[test]
+fn local_download_pause_cancel_and_restart() {
+    // Larger than fastdl's first request (4 MB): downloaded in pieces, so it can be continued.
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+
+    // Not downloadable: refused, nothing queued.
+    let ext = stream(StreamSource::External { url: "https://example.org".into() }, None);
+    let movie = snapshot("tt9", "movie", "Local Movie", Some(2020), None, None);
+    assert!(matches!(start(&d, ext, movie.clone()), Err(CoreError::Unsupported { .. })));
+    let torrent = stream(
+        StreamSource::Torrent { info_hash: "0123456789abcdef0123456789abcdef01234567".into(), file_idx: None, trackers: vec![] },
+        None,
+    );
+    assert!(matches!(start(&d, torrent, movie.clone()), Err(CoreError::Unsupported { .. })), "torrents are off");
+    assert!(d.list().is_empty() && offline.db().queue().unwrap().is_empty());
+
+    // Start, then pause while it runs.
+    let id = start(&d, stream(StreamSource::Url { url: server.url("/live/Some.Movie.2020.1080p.mkv") }, None), movie.clone()).unwrap();
+    wait_for("bytes to arrive", 30, || d.list().first().is_some_and(|i| i.downloaded_bytes > 0));
+    let item = d.list().remove(0);
+    assert_eq!((item.state, item.total_bytes, item.subtitle.as_str()), (DownloadState::Downloading, Some(content.len() as i64), "2020"));
+    d.pause(id.clone());
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Paused));
+    assert!(!d.has_active());
+    assert_eq!(offline.db().queue().unwrap()[0].state, RowState::Paused);
+    let badge = d.badges("tt9".into()).remove(0);
+    assert_eq!((badge.state, badge.file_path), (DownloadState::Paused, None));
+    // How far it is goes into its row once the transfer has stopped.
+    std::thread::sleep(Duration::from_millis(1000));
+    wait_for("the byte counts to be saved", 10, || offline.db().queue().unwrap()[0].downloaded_bytes == item_of(&d, &id).downloaded_bytes);
+    let paused_at = item_of(&d, &id).downloaded_bytes;
+    assert!(paused_at > 0 && paused_at < content.len() as i64);
+    assert_eq!(offline.db().queue().unwrap()[0].total_bytes, Some(content.len() as i64));
+
+    // "The app is killed and started again": the queue comes back, still paused.
+    let key = item.stream_key.clone();
+    assert_eq!(badge.stream_key.as_deref(), Some(key.as_str()));
+    d.shutdown();
+    std::thread::sleep(Duration::from_millis(800));
+    drop(offline);
+    // As if an older version had queued it: that one stored no stream key.
+    {
+        let conn = rusqlite::Connection::open(ctx.data_dir.join("streamdl.db")).unwrap();
+        assert_eq!(conn.execute("UPDATE downloads SET stream_key = NULL", []).unwrap(), 1);
+    }
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let items = d.list();
+    assert_eq!(items.len(), 1);
+    assert_eq!((items[0].id.as_str(), items[0].state, items[0].title.as_str()), (id.as_str(), DownloadState::Paused, "Local Movie"));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Paused), "a paused download must not start by itself");
+    // Its transfer has not run in this process: the numbers are the saved ones, and they stay.
+    let restored = item_of(&d, &id);
+    assert_eq!((restored.downloaded_bytes, restored.total_bytes), (paused_at, Some(content.len() as i64)), "byte counts after a restart");
+    assert!(restored.progress > 0.0 && restored.progress < 1.0);
+    assert_eq!(d.badges("tt9".into())[0].progress, restored.progress);
+
+    // Resume: it finishes (continuing the partial file), and lands in the layout.
+    let served_before = server.live_bytes.load(SeqCst);
+    d.resume(id.clone());
+    assert!(d.has_active());
+    wait_for("the resumed download to finish", 60, || d.list().is_empty());
+    let file = ctx.downloads_dir.join("Movies").join("Local Movie (2020)").join("Local Movie (2020).mkv");
+    assert_eq!(std::fs::read(&file).unwrap(), *content, "the file's bytes");
+    let served_after = server.live_bytes.load(SeqCst) - served_before;
+    println!("resume after restart: {served_before} bytes before, {served_after} after, file {}", content.len());
+    assert!(served_after < content.len() as u64, "the partial file should be continued, not started again");
+    assert_eq!(offline.library().movies.len(), 1);
+    let badge = d.badges("tt9".into()).remove(0);
+    assert_eq!(
+        (badge.state, badge.stream_key.as_deref()),
+        (DownloadState::Completed, Some(key.as_str())),
+        "a download queued by an older version keeps its stream key when it finishes"
+    );
+    assert!(count(&events, |e| matches!(e, CoreEvent::OfflineLibraryChanged)) >= 1);
+
+    // A second download, cancelled while it runs: gone from the queue, the table and the disk.
+    let ep = snapshot("tt10", "series", "Local Show", None, Some((2, 5)), Some("Five"));
+    let id2 = start(&d, stream(StreamSource::Url { url: server.url("/live/show.s02e05.mkv") }, None), ep).unwrap();
+    assert_ne!(id2, id);
+    wait_for("bytes to arrive", 30, || d.list().first().is_some_and(|i| i.downloaded_bytes > 0));
+    d.cancel(id2.clone());
+    assert!(d.list().is_empty() && !d.has_active());
+    assert!(offline.db().get(&id2).unwrap().is_none());
+    wait_for("the partial file to be deleted", 30, || !paths::staging_dir(&ctx.downloads_dir, &id2).exists());
+    assert!(!ctx.downloads_dir.join("Shows").join("Local Show").join("Season 02").exists());
+    d.cancel("unknown".into());
+    d.pause("unknown".into());
+    d.resume("unknown".into());
+    d.retry("unknown".into());
+
+    // Offline: a new download waits; back online it runs.
+    ctx.set_online(false);
+    d.online_changed();
+    let ep = snapshot("tt10", "series", "Local Show", None, Some((2, 6)), None);
+    // This one also has request headers from the addon.
+    let mut with_headers = stream(StreamSource::Url { url: server.url("/live/show.s02e06.mp4") }, None);
+    with_headers.headers.insert("X-StreamDL-Test".into(), "yes".into());
+    assert_eq!(server.with_header.load(SeqCst), 0);
+    let id3 = start(&d, with_headers, ep).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    let item = d.list().remove(0);
+    assert_eq!((item.state, item.error.as_deref(), item.downloaded_bytes), (DownloadState::Queued, Some("Waiting for a network connection"), 0));
+    assert!(d.has_active());
+    ctx.set_online(true);
+    d.online_changed();
+    wait_for("the download to finish once online", 60, || d.list().is_empty());
+    let file = ctx.downloads_dir.join("Shows").join("Local Show").join("Season 02").join("S02E06.mp4");
+    assert!(server.with_header.load(SeqCst) >= 1, "the stream's request headers must be sent");
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), content.len() as u64);
+    assert_eq!(d.badges("tt10".into()).iter().map(|b| (b.download_id.as_str(), b.state)).collect::<Vec<_>>(), vec![(id3.as_str(), DownloadState::Completed)]);
+    d.shutdown();
+}
+
+/// A direct link that answers 403 (expired): the addon is asked again and the fresh link is
+/// downloaded. With no fresh link the download fails, and `retry` tries again.
+#[test]
+fn expired_link_is_asked_for_again() {
+    let content = test_content(600 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+
+    // The addon has a fresh link.
+    let refetch = fresh(Some(&server.url("/live/movie.mkv")));
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let movie = snapshot("tt20", "movie", "Expired", Some(1999), None, None);
+    let id = start(&d, url_stream(&server.url("/dead/movie.mkv")), movie).unwrap();
+    wait_for("the fresh link to be downloaded", 60, || {
+        if let Some(DownloadState::Failed) = state_of(&d, &id) {
+            panic!("failed: {:?}", d.list()[0].error);
+        }
+        d.list().is_empty()
+    });
+    assert_eq!(refetch.calls.load(SeqCst), 1);
+    let file = ctx.downloads_dir.join("Movies").join("Expired (1999)").join("Expired (1999).mkv");
+    assert_eq!(std::fs::read(&file).unwrap(), *content);
+    d.shutdown();
+
+    // The addon no longer offers it: Failed, with fastdl's reason and no link in the text.
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let movie = snapshot("tt21", "movie", "Gone", None, None, None);
+    let id = start(&d, url_stream(&server.url("/dead/gone.mkv?sig=SECRET")), movie).unwrap();
+    wait_for("the download to fail", 60, || state_of(&d, &id) == Some(DownloadState::Failed));
+    let item = d.list().remove(0);
+    let error = item.error.clone().unwrap_or_default();
+    println!("failure shown to the user: {error}");
+    assert!(!error.is_empty() && !error.contains("SECRET") && !error.contains("gone.mkv"), "{error}");
+    assert!(!d.has_active());
+    assert_eq!(refetch.calls.load(SeqCst), 1);
+    assert_eq!(offline.db().queue().unwrap()[0].state, RowState::Failed);
+    // Retry: asks the addon again, then tries the old link once more; fails again.
+    d.retry(id.clone());
+    wait_for("the retry to start", 10, || refetch.calls.load(SeqCst) == 2);
+    wait_for("the retry to fail", 60, || state_of(&d, &id) == Some(DownloadState::Failed));
+    assert_eq!(refetch.calls.load(SeqCst), 2, "one question per failure, no loop");
+    // A failed download is still there after a restart, and can be cancelled.
+    d.shutdown();
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Failed));
+    assert_eq!(d.list()[0].error.as_deref(), Some(error.as_str()));
+    // The user picks another stream for the failed video: the same download restarts with it.
+    let movie = snapshot("tt21", "movie", "Gone", None, None, None);
+    assert_eq!(start(&d, url_stream(&server.url("/live/other-release.mkv")), movie).unwrap(), id);
+    assert_eq!(d.list().len(), 1);
+    wait_for("the other stream to be downloaded", 60, || d.list().is_empty());
+    let file = ctx.downloads_dir.join("Movies").join("Gone").join("Gone.mkv");
+    assert_eq!(std::fs::read(&file).unwrap(), *content);
+    assert!(offline.db().queue().unwrap().is_empty());
+    wait_for("the staging folder to be removed", 30, || !paths::staging_dir(&ctx.downloads_dir, &id).exists());
+    d.shutdown();
+}
+
+/// The link dies in the middle of the file; the fresh link has another address but is the same
+/// file (same name, size, ETag). Reports whether fastdl continues the partial file.
+#[test]
+fn link_expiring_mid_download_continues_from_the_fresh_link() {
+    let content = test_content(16 * 1024 * 1024);
+    let server = serve(content.clone(), 6 * 1024 * 1024);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(Some(&server.url("/live/movie.mkv")));
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let movie = snapshot("tt30", "movie", "Half Way", Some(2001), None, None);
+    let id = start(&d, url_stream(&server.url("/dying/movie.mkv")), movie).unwrap();
+    wait_for("the download to finish from the fresh link", 120, || {
+        if let Some(DownloadState::Failed) = state_of(&d, &id) {
+            panic!("failed: {:?}", d.list()[0].error);
+        }
+        d.list().is_empty()
+    });
+    let file = ctx.downloads_dir.join("Movies").join("Half Way (2001)").join("Half Way (2001).mkv");
+    assert_eq!(std::fs::read(&file).unwrap(), *content, "the file's bytes after the link changed");
+    let (dying, live) = (server.dying_bytes.load(SeqCst), server.live_bytes.load(SeqCst));
+    println!(
+        "link expired mid-download: {dying} bytes from the old link, {live} from the fresh one, file {} -> {}",
+        content.len(),
+        if live < content.len() as u64 { "the partial file was CONTINUED" } else { "the download RESTARTED from zero" }
+    );
+    assert_eq!(refetch.calls.load(SeqCst), 1);
+    d.shutdown();
+}
+
+/// An addon's short clips are not the video.
+#[test]
+fn placeholder_clips_are_told_apart() {
+    use super::queue::is_placeholder;
+    const MB: u64 = 1024 * 1024;
+    // Far smaller than the size the addon named.
+    assert!(is_placeholder("Show.S01E03.mkv", 3 * MB, Some(1_500_000_000)));
+    assert!(!is_placeholder("Show.S01E03.mkv", 1_400 * MB, Some(1_500_000_000)));
+    // A small video with a small (or no) size hint is a real file.
+    assert!(!is_placeholder("clip.mp4", 990_000, Some(991_017)));
+    assert!(!is_placeholder("clip.mp4", 990_000, None));
+    // The clips' own names, when no size is known. Never a large file.
+    assert!(is_placeholder("downloading_v2.mp4", 2 * MB, None));
+    assert!(is_placeholder("failed_download_v2.mp4", 2 * MB, None));
+    assert!(!is_placeholder("Downloading.Nemo.2003.mkv", 2 * MB, None));
+    assert!(!is_placeholder("downloading_v2.mp4", 900 * MB, None));
+}
+
+/// The arrow on a stream row downloads that stream: a second, different stream of a video that
+/// is already queued is refused (not silently mapped to the first one).
+#[test]
+fn another_stream_of_a_queued_video_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    ctx.set_online(false);
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let meta = snapshot("tt1", "series", "Show", Some(2008), Some((1, 3)), Some("Pilot"));
+    let a = stream(StreamSource::Url { url: "http://127.0.0.1:9/a.mkv".into() }, Some("Show.S01E03.720p.mkv"));
+    let id = start(&d, a.clone(), meta.clone()).unwrap();
+    // The same stream with a newly signed link: the same download.
+    let again = StreamItem { source: StreamSource::Url { url: "http://127.0.0.1:9/a.mkv?sig=2".into() }, ..a.clone() };
+    assert_eq!(start(&d, again, meta.clone()).unwrap(), id);
+    // Another stream of the same episode: refused, the queue is unchanged.
+    let b = stream(StreamSource::Url { url: "http://127.0.0.1:9/b.mkv".into() }, Some("Show.S01E03.1080p.mkv"));
+    assert!(matches!(start(&d, b, meta.clone()), Err(CoreError::InvalidInput { .. })));
+    // The same file name with another size is another file, and its row has another key: it
+    // is refused as well, not taken for the queued one (its row would show no download).
+    let sized = StreamItem { size_bytes: Some(700_000_000), ..a.clone() };
+    assert_ne!(stream_key(&sized), stream_key(&a));
+    assert!(matches!(start(&d, sized, meta.clone()), Err(CoreError::InvalidInput { .. })));
+    // A row that only opens a page never shares a key with a link of the same file name.
+    let page = StreamItem { source: StreamSource::External { url: "http://127.0.0.1:9/a.mkv".into() }, ..a.clone() };
+    assert_ne!(stream_key(&page), stream_key(&a));
+    assert_eq!(d.list().len(), 1);
+    d.cancel(id);
+    d.shutdown();
+}
+
+#[test]
+fn torrent_stream_is_queued_and_waits_for_torrents_to_be_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hash = "0123456789abcdef0123456789abcdef01234567";
+    let torrent = || stream(StreamSource::Torrent { info_hash: hash.into(), file_idx: Some(1), trackers: vec![] }, Some("Show.S01E01.mkv"));
+    let ep = snapshot("tt40", "series", "Torrent Show", Some(2022), Some((1, 1)), Some("One"));
+
+    let (ctx, _events) = test_ctx(tmp.path());
+    ctx.set_online(false);
+    ctx.set_torrent_options(torrents(true));
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let id = start(&d, torrent(), ep.clone()).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    let item = d.list().remove(0);
+    assert_eq!((item.state, item.error.as_deref()), (DownloadState::Queued, Some("Waiting for a network connection")));
+    assert_eq!(item.subtitle, "S01E01 - One");
+    let row = offline.db().get(&id).unwrap().unwrap();
+    assert!(row.stream_json.contains(hash));
+    d.shutdown();
+
+    // Restart with torrents off, after it failed for that reason with a part of the file there as
+    // a plain download. The part goes, the download waits.
+    offline.db().set_state(&id, RowState::Failed, Some("Torrents are off. Turn them on in Settings")).unwrap();
+    let staging = paths::staging_dir(&ctx.downloads_dir, &id);
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("Show.S01E01.mkv.part"), b"a part").unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    ctx.set_online(false);
+    ctx.set_torrent_options(torrents(false));
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let item = d.list().remove(0);
+    assert_eq!(item.id, id);
+    assert_eq!((item.state, item.error.as_deref()), (DownloadState::Failed, Some("Torrents are off. Turn them on in Settings")));
+    assert!(!d.has_active() && !staging.exists());
+    // Turned on: it is queued again by itself.
+    ctx.set_torrent_options(torrents(true));
+    d.torrent_options_changed();
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Queued));
+    assert!(d.has_active());
+    d.cancel(id.clone());
+    assert!(d.list().is_empty() && offline.db().queue().unwrap().is_empty());
+    d.shutdown();
+}
+
+/// Paused by the user: turning torrents off and on does not start it, also with the app started in
+/// between.
+#[test]
+fn a_paused_torrent_stays_paused_while_torrents_are_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hash = "0123456789abcdef0123456789abcdef01234567";
+    let torrent = stream(StreamSource::Torrent { info_hash: hash.into(), file_idx: Some(1), trackers: vec![] }, Some("Show.S01E01.mkv"));
+    let ep = snapshot("tt42", "series", "Paused Show", Some(2022), Some((1, 1)), Some("One"));
+    let open = |on: bool| {
+        let (ctx, _events) = test_ctx(tmp.path());
+        ctx.set_online(false);
+        ctx.set_torrent_options(torrents(on));
+        let offline = Offline::open(ctx.clone()).unwrap();
+        (ctx.clone(), Downloads::with_refetch(ctx, offline, fresh(None)).unwrap())
+    };
+    let set = |ctx: &Ctx, d: &Downloads, on: bool| {
+        ctx.set_torrent_options(torrents(on));
+        d.torrent_options_changed();
+    };
+
+    let (ctx, d) = open(true);
+    let id = start(&d, torrent, ep).unwrap();
+    d.pause(id.clone());
+    for on in [false, true, false] {
+        set(&ctx, &d, on);
+        assert_eq!(state_of(&d, &id), Some(DownloadState::Paused), "torrents on: {on}");
+    }
+    d.shutdown();
+    drop(d);
+
+    let (ctx, d) = open(false);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Paused), "started with torrents off");
+    set(&ctx, &d, true);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Paused), "turned on after the start");
+    assert!(!d.has_active());
+    // Resumed while they are off: it says why, and goes on once they are on.
+    set(&ctx, &d, false);
+    d.resume(id.clone());
+    let item = d.list().remove(0);
+    assert_eq!((item.state, item.error.as_deref()), (DownloadState::Failed, Some("Torrents are off. Turn them on in Settings")));
+    set(&ctx, &d, true);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Queued));
+    d.shutdown();
+}
+
+/// The storage key cannot be read at one start (the Keystore did not answer): that run cannot
+/// open the stream of an unfinished download. It must leave the row and the partial file
+/// alone, so that the next start, which has the key again, continues the download.
+#[test]
+fn a_run_without_the_storage_key_keeps_the_queue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hash = "0123456789abcdef0123456789abcdef01234567";
+    let torrent = stream(StreamSource::Torrent { info_hash: hash.into(), file_idx: Some(1), trackers: vec![] }, Some("Show.S01E01.mkv"));
+    let ep = snapshot("tt41", "series", "Kept Show", Some(2022), Some((1, 1)), Some("One"));
+
+    let (ctx, _events) = test_ctx_with(tmp.path(), false, Some(vec![7u8; 32]));
+    ctx.set_torrent_options(torrents(true));
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let id = start(&d, torrent.clone(), ep.clone()).unwrap();
+    d.shutdown();
+    drop((d, offline));
+    let staging = paths::staging_dir(&ctx.downloads_dir, &id);
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("part"), b"what was downloaded so far").unwrap();
+
+    // The run with no storage key: the download is not in the queue, and nothing of it is gone.
+    let (keyless, _events) = test_ctx_with(tmp.path(), false, None);
+    keyless.set_torrent_options(torrents(true));
+    let offline = Offline::open(keyless.clone()).unwrap();
+    let d = Downloads::with_refetch(keyless, offline.clone(), fresh(None)).unwrap();
+    assert!(d.list().is_empty());
+    assert_eq!(offline.db().queue().unwrap().len(), 1, "the row stays");
+    assert!(staging.join("part").exists(), "the partial file stays");
+    // Asked for again in this run, with the same stream or another one: refused, and the row of
+    // the earlier run is neither replaced nor removed.
+    let other = stream(StreamSource::Url { url: "https://cdn.example/Show.S01E01.mkv".into() }, Some("Show.S01E01.mkv"));
+    for picked in [torrent.clone(), other] {
+        let refused = start(&d, picked, ep.clone());
+        assert!(matches!(refused, Err(CoreError::Storage { .. })), "{refused:?}");
+    }
+    assert!(d.list().is_empty());
+    let rows = offline.db().queue().unwrap();
+    assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec![id.as_str()], "the row stays");
+    assert!(staging.join("part").exists(), "the partial file stays");
+    d.shutdown();
+    drop((d, offline));
+
+    // The next run has the key: the download is back, with its stream and its partial file.
+    let (ctx, _events) = test_ctx_with(tmp.path(), false, Some(vec![7u8; 32]));
+    ctx.set_torrent_options(torrents(true));
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx, offline.clone(), fresh(None)).unwrap();
+    let item = d.list().remove(0);
+    assert_eq!((item.id.as_str(), item.state), (id.as_str(), DownloadState::Queued));
+    assert!(offline.db().get(&id).unwrap().unwrap().stream_json.contains(hash));
+    assert!(staging.join("part").exists());
+    d.shutdown();
+}
+
+/// With no network a torrent is not looked for: the answer comes at once.
+#[test]
+fn a_torrent_fails_fast_with_no_network() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx_with(tmp.path(), false, Some(vec![7u8; 32]));
+    ctx.set_torrent_options(torrents(true));
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline, fresh(None)).unwrap();
+    let hash = "0123456789abcdef0123456789abcdef01234567";
+    let torrent = stream(StreamSource::Torrent { info_hash: hash.into(), file_idx: Some(1), trackers: vec![] }, None);
+    let started = Instant::now();
+    let rt = crate::ctx::runtime();
+    assert!(matches!(rt.block_on(d.resolve_stream(torrent)), Err(CoreError::Network { .. })));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // What needs no network still answers: a direct link.
+    assert!(rt.block_on(d.resolve_stream(url_stream("http://127.0.0.1:9/a.mkv"))).is_ok());
+    d.shutdown();
+}
+
+/// The supervisor looks at the Manager only while a download can change by itself: not with an
+/// empty queue, not while everything waits for the network or is paused. A change wakes it.
+#[test]
+fn the_supervisor_sleeps_while_nothing_can_change() {
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx_with(tmp.path(), false, Some(vec![7u8; 32]));
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline, fresh(None)).unwrap();
+    let asleep = |what: &str| {
+        std::thread::sleep(Duration::from_millis(1200));
+        let looks = d.looks();
+        std::thread::sleep(Duration::from_millis(1200));
+        assert_eq!(d.looks(), looks, "the supervisor should sleep: {what}");
+    };
+    asleep("the queue is empty");
+
+    // No network: the download waits, and nothing is looked at.
+    let movie = snapshot("tt45", "movie", "Sleeper", None, None, None);
+    let id = start(&d, url_stream(&server.url("/live/sleeper.mkv")), movie).unwrap();
+    asleep("the only download waits for the network");
+    assert_eq!(item_of(&d, &id).error.as_deref(), Some(WAITING));
+
+    // The network is back: it wakes up and follows the download.
+    set_online(&ctx, &d, true);
+    wait_for("bytes to arrive", 30, || item_of(&d, &id).downloaded_bytes > 0);
+    let looks = d.looks();
+    d.pause(id.clone());
+    asleep("the only download is paused");
+    assert!(d.looks() > looks, "the pause is followed until the transfer has stopped");
+    let paused_at = item_of(&d, &id).downloaded_bytes;
+    assert!(paused_at > 0);
+
+    d.resume(id.clone());
+    wait_for("the download to finish", 60, || d.list().is_empty());
+    assert_eq!(std::fs::metadata(ctx.downloads_dir.join("Movies").join("Sleeper").join("Sleeper.mkv")).unwrap().len(), content.len() as u64);
+    asleep("everything is downloaded");
+    d.shutdown();
+}
+
+/// The fresh link comes with request headers of its own: they replace the old ones.
+#[test]
+fn a_fresh_link_brings_its_own_headers() {
+    let content = test_content(300 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(Some(&server.url("/live/movie.mkv")));
+    refetch.headers.lock().unwrap().insert("X-StreamDL-Test".into(), "yes".into());
+    let d = Downloads::with_refetch(ctx.clone(), offline, refetch.clone()).unwrap();
+    let movie = snapshot("tt44", "movie", "Fresh Headers", None, None, None);
+    let id = start(&d, url_stream(&server.url("/dead/movie.mkv")), movie).unwrap();
+    wait_for("the fresh link to be downloaded", 60, || {
+        assert_ne!(state_of(&d, &id), Some(DownloadState::Failed), "{:?}", d.list()[0].error);
+        d.list().is_empty()
+    });
+    assert_eq!(refetch.calls.load(SeqCst), 1);
+    assert!(server.with_header.load(SeqCst) >= 1, "the fresh link's request headers must be sent");
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Fresh Headers").join("Fresh Headers.mkv")).unwrap(), *content);
+    d.shutdown();
+}
+
+/// Retry while the addon cannot be reached although the app thinks it is online: it is asked
+/// once, the old link is tried once more, and that failure ends the retry.
+#[test]
+fn a_retry_with_an_unreachable_addon_asks_it_once() {
+    let server = serve(test_content(1024), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    refetch.set(Reply::Unreachable);
+    let d = Downloads::with_refetch(ctx.clone(), offline, refetch.clone()).unwrap();
+    let movie = snapshot("tt43", "movie", "Unreachable", None, None, None);
+    let id = start(&d, url_stream(&server.url("/dead/movie.mkv")), movie).unwrap();
+    wait_for("the dead link to fail", 60, || state_of(&d, &id) == Some(DownloadState::Failed));
+    assert_eq!(refetch.calls.load(SeqCst), 1);
+
+    d.retry(id.clone());
+    wait_for("the retry to ask the addon", 10, || refetch.calls.load(SeqCst) == 2);
+    wait_for("the retry to fail", 60, || state_of(&d, &id) == Some(DownloadState::Failed));
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Failed));
+    assert_eq!(refetch.calls.load(SeqCst), 2, "the old link's failure must not ask the addon again");
+    d.shutdown();
+}
+
+fn torrents(on: bool) -> TorrentOptions {
+    TorrentOptions { enabled: on, accepted: on, mobile_data: false }
+}
+
+// ---- the network goes away, the addon is asked again: the states in between ----------------------
+
+fn item_of(d: &Downloads, id: &str) -> DownloadItem {
+    d.list().into_iter().find(|i| i.id == id).expect("the download is in the queue")
+}
+
+fn set_online(ctx: &Ctx, d: &Downloads, online: bool) {
+    ctx.set_online(online);
+    d.online_changed();
+}
+
+const WAITING: &str = "Waiting for a network connection";
+
+/// The app starts with no network (`BridgeConfig.online` = false): a new download and the
+/// restored queue wait, nothing is requested, no retries are used up. Online: they run.
+#[test]
+fn an_offline_start_waits_for_the_network() {
+    let content = test_content(300 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx_with(tmp.path(), false, Some(vec![7u8; 32]));
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let movie = snapshot("tt40", "movie", "Offline Start", None, None, None);
+    let link = server.url("/live/not-a-real-token/offline.mkv");
+    let id = start(&d, url_stream(&link), movie).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    let item = item_of(&d, &id);
+    assert_eq!((item.state, item.error.as_deref()), (DownloadState::Queued, Some(WAITING)));
+    assert!(d.has_active(), "a waiting download keeps the background work alive");
+
+    // "The app is killed and started again", still with no network.
+    d.shutdown();
+    std::thread::sleep(Duration::from_millis(500));
+    // The picked stream is in the database, but not readable there.
+    for name in ["streamdl.db", "streamdl.db-wal"] {
+        let bytes = std::fs::read(ctx.data_dir.join(name)).unwrap_or_default();
+        assert!(!bytes.windows(16).any(|w| w == b"not-a-real-token"), "the link is in {name}");
+    }
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    let item = item_of(&d, &id);
+    assert_eq!((item.state, item.error.as_deref()), (DownloadState::Queued, Some(WAITING)));
+    assert_eq!(server.live_bytes.load(SeqCst), 0, "nothing may be requested while offline");
+
+    set_online(&ctx, &d, true);
+    wait_for("the download to finish once online", 60, || d.list().is_empty());
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Offline Start").join("Offline Start.mkv")).unwrap(), *content);
+    assert_eq!(refetch.calls.load(SeqCst), 0);
+    d.shutdown();
+}
+
+/// Retry of a failed direct link with no network: it waits (the dead link is not started, the
+/// addon is not "asked"), and asks the addon when the network is back.
+#[test]
+fn a_retry_while_offline_asks_the_addon_when_online_again() {
+    let content = test_content(300 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let movie = snapshot("tt41", "movie", "Offline Retry", None, None, None);
+    let id = start(&d, url_stream(&server.url("/dead/movie.mkv")), movie).unwrap();
+    wait_for("the dead link to fail", 60, || state_of(&d, &id) == Some(DownloadState::Failed));
+    assert_eq!(refetch.calls.load(SeqCst), 1);
+
+    set_online(&ctx, &d, false);
+    refetch.set(Reply::Link(server.url("/live/movie.mkv")));
+    d.retry(id.clone());
+    std::thread::sleep(Duration::from_millis(700));
+    let item = item_of(&d, &id);
+    assert_eq!((item.state, item.error.as_deref()), (DownloadState::Queued, Some(WAITING)));
+    assert!(d.has_active());
+    assert_eq!(refetch.calls.load(SeqCst), 1, "the addon cannot be asked without a network");
+    // Pause and resume while it waits: still waiting, still not asked.
+    d.pause(id.clone());
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Paused));
+    d.resume(id.clone());
+    assert_eq!(item_of(&d, &id).error.as_deref(), Some(WAITING));
+    assert_eq!(refetch.calls.load(SeqCst), 1);
+
+    set_online(&ctx, &d, true);
+    wait_for("the fresh link to be downloaded", 60, || {
+        assert_ne!(state_of(&d, &id), Some(DownloadState::Failed), "{:?}", d.list()[0].error);
+        d.list().is_empty()
+    });
+    assert_eq!(refetch.calls.load(SeqCst), 2);
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Offline Retry").join("Offline Retry.mkv")).unwrap(), *content);
+    d.shutdown();
+}
+
+/// Pause and resume while the addon is being asked: the answer is neither lost nor asked for
+/// twice, and the dead link is not started again.
+#[test]
+fn pause_and_resume_while_the_addon_is_asked() {
+    let content = test_content(300 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(Some(&server.url("/live/movie.mkv")));
+    refetch.hold(true);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+
+    // Resumed before the answer is there.
+    let movie = snapshot("tt42", "movie", "Asked One", None, None, None);
+    let id = start(&d, url_stream(&server.url("/dead/one.mkv")), movie).unwrap();
+    wait_for("the addon to be asked", 60, || refetch.calls.load(SeqCst) == 1);
+    wait_for("the state to show it", 10, || state_of(&d, &id) == Some(DownloadState::Preparing));
+    d.pause(id.clone());
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Paused));
+    d.resume(id.clone());
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Preparing), "resumed: it waits for the answer again");
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Preparing), "the dead link must not be started");
+    refetch.hold(false);
+    wait_for("the fresh link to be downloaded", 60, || {
+        assert_ne!(state_of(&d, &id), Some(DownloadState::Failed), "{:?}", d.list()[0].error);
+        d.list().is_empty()
+    });
+    assert_eq!(refetch.calls.load(SeqCst), 1, "one question, one answer");
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Asked One").join("Asked One.mkv")).unwrap(), *content);
+
+    // The answer arrives while it is paused: it stays paused, and resume uses the fresh link.
+    refetch.hold(true);
+    let before = server.live_bytes.load(SeqCst);
+    let movie = snapshot("tt43", "movie", "Asked Two", None, None, None);
+    let id = start(&d, url_stream(&server.url("/dead/two.mkv")), movie).unwrap();
+    wait_for("the addon to be asked", 60, || refetch.calls.load(SeqCst) == 2);
+    d.pause(id.clone());
+    refetch.hold(false);
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Paused));
+    assert_eq!(server.live_bytes.load(SeqCst), before, "a paused download must not start");
+    d.resume(id.clone());
+    wait_for("the fresh link to be downloaded", 60, || {
+        assert_ne!(state_of(&d, &id), Some(DownloadState::Failed), "{:?}", d.list()[0].error);
+        d.list().is_empty()
+    });
+    assert_eq!(refetch.calls.load(SeqCst), 2);
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Asked Two").join("Asked Two.mkv")).unwrap(), *content);
+    d.shutdown();
+}
+
+/// The network goes away while the addon is asked: the download waits for the network, it does
+/// not fail. And when the addon is not reached although the app thinks it is online, the failed
+/// download is tried again the next time the network comes back.
+#[test]
+fn a_network_drop_waits_instead_of_failing() {
+    let content = test_content(300 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    refetch.set(Reply::Unreachable);
+    refetch.hold(true);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+
+    // Android reports "offline" while the question is on its way.
+    let movie = snapshot("tt44", "movie", "Dropped One", None, None, None);
+    let id = start(&d, url_stream(&server.url("/dead/one.mkv")), movie).unwrap();
+    wait_for("the addon to be asked", 60, || refetch.calls.load(SeqCst) == 1);
+    set_online(&ctx, &d, false);
+    refetch.hold(false);
+    wait_for("the download to wait for the network", 10, || item_of(&d, &id).error.as_deref() == Some(WAITING));
+    std::thread::sleep(Duration::from_millis(600));
+    let item = item_of(&d, &id);
+    assert_eq!((item.state, item.error.as_deref()), (DownloadState::Queued, Some(WAITING)));
+    assert_eq!(offline.db().queue().unwrap()[0].state, RowState::Queued, "not saved as failed");
+    refetch.set(Reply::Link(server.url("/live/one.mkv")));
+    set_online(&ctx, &d, true);
+    wait_for("the fresh link to be downloaded", 60, || {
+        assert_ne!(state_of(&d, &id), Some(DownloadState::Failed), "{:?}", d.list()[0].error);
+        d.list().is_empty()
+    });
+    assert_eq!(refetch.calls.load(SeqCst), 2);
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Dropped One").join("Dropped One.mkv")).unwrap(), *content);
+
+    // The addon is not reached while the app still thinks it is online: failed for now...
+    refetch.set(Reply::Unreachable);
+    let movie = snapshot("tt45", "movie", "Dropped Two", None, None, None);
+    let id = start(&d, url_stream(&server.url("/dead/two.mkv")), movie).unwrap();
+    wait_for("the download to fail", 60, || state_of(&d, &id) == Some(DownloadState::Failed));
+    assert_eq!(refetch.calls.load(SeqCst), 3);
+    // ... "online" told again changes nothing (no loop of questions) ...
+    set_online(&ctx, &d, true);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!((state_of(&d, &id), refetch.calls.load(SeqCst)), (Some(DownloadState::Failed), 3));
+    // ... and when the network has been away and comes back, the addon is asked again.
+    set_online(&ctx, &d, false);
+    refetch.set(Reply::Link(server.url("/live/two.mkv")));
+    set_online(&ctx, &d, true);
+    wait_for("the fresh link to be downloaded", 60, || d.list().is_empty());
+    assert_eq!(refetch.calls.load(SeqCst), 4);
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Dropped Two").join("Dropped Two.mkv")).unwrap(), *content);
+    d.shutdown();
+}
+
+// ---- subtitles saved with a download ------------------------------------------------------------
+
+fn subtitle(lang: &str, url: String) -> SubtitleTrack {
+    SubtitleTrack { id: url.clone(), lang: lang.into(), label: None, url, addon_name: "Subs".into() }
+}
+
+const SRT: &[u8] = b"1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\n";
+
+#[test]
+fn subtitles_are_saved_with_a_download_and_go_with_it() {
+    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let video = serve(test_content(4 * 1024 * 1024), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let addon = fresh(None);
+    *addon.subtitles.lock().unwrap() = vec![
+        subtitle("spa", subs.url("/live/es.srt")),
+        subtitle("eng", subs.url("/dead/en.srt")),
+        subtitle("eng", subs.url("/live/1.srt")),
+        subtitle("English", subs.url("/live/2.srt")),
+        subtitle("en", subs.url("/live/3.srt")),
+        subtitle("en", subs.url("/live/4.srt")),
+    ];
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), addon).unwrap();
+    let save = |id: &str| crate::ctx::runtime().block_on(d.save_subtitles(id, "en"));
+
+    let show = || snapshot("tt60", "series", "Subbed", None, Some((1, 1)), None);
+    let id = start(&d, url_stream(&video.url("/live/a.mkv")), show()).unwrap();
+    // English only, the dead link skipped, three at most; there already while it downloads.
+    assert_eq!(save(&id).unwrap(), 3);
+    let saved = offline.saved_subtitles("tt60", "tt60:1:1");
+    assert_eq!(saved.iter().map(|t| t.lang.as_str()).collect::<Vec<_>>(), vec!["eng", "English", "en"]);
+    assert!(saved.iter().all(|t| std::fs::read(&t.url).unwrap() == SRT && t.addon_name == "Subs"));
+    assert!(offline.saved_subtitles("tt60", "tt60:1:2").is_empty());
+    let index = std::fs::read_to_string(offline.subs_dir(&id).join("index.json")).unwrap();
+    assert!(!index.contains("http"), "a link was stored: {index}");
+    // Asked again: they are there.
+    assert_eq!(save(&id).unwrap(), 3);
+
+    wait_for("the download", 60, || d.list().is_empty());
+    assert_eq!(offline.saved_subtitles("tt60", "tt60:1:1").len(), 3);
+    offline.delete(vec![id.clone()]).unwrap();
+    assert!(!offline.subs_dir(&id).exists());
+    assert!(matches!(save(&id), Err(CoreError::NotFound { .. })));
+
+    // A cancelled download takes them along too.
+    let id = start(&d, url_stream(&video.url("/live/a.mkv")), show()).unwrap();
+    assert_eq!(save(&id).unwrap(), 3);
+    d.cancel(id.clone());
+    assert!(!offline.subs_dir(&id).exists());
+    d.shutdown();
+}
+
+#[test]
+fn missing_subtitles_are_asked_for_again_when_the_download_is_finished() {
+    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let video = serve(test_content(2 * 1024 * 1024), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let addon = fresh(None);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), addon.clone()).unwrap();
+    let movie = snapshot("tt61", "movie", "Late Subs", None, None, None);
+    let id = start(&d, url_stream(&video.url("/live/a.mkv")), movie).unwrap();
+    // The addons have nothing yet.
+    assert_eq!(crate::ctx::runtime().block_on(d.save_subtitles(&id, "en")).unwrap(), 0);
+    *addon.subtitles.lock().unwrap() = vec![subtitle("eng", subs.url("/live/1.srt"))];
+    wait_for("the subtitles", 60, || offline.saved_subtitles("tt61", "tt61").len() == 1);
+    assert!(d.list().is_empty());
+
+    // Not asked for: none are fetched.
+    let movie = snapshot("tt62", "movie", "No Subs", None, None, None);
+    let id = start(&d, url_stream(&video.url("/live/b.mkv")), movie).unwrap();
+    wait_for("the download", 60, || d.list().is_empty());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!offline.subs_dir(&id).exists());
+    d.shutdown();
+}
+
+// ---- external transfers (iOS) ------------------------------------------------------------------
+
+fn transfers(events: &Events) -> Vec<Transfer> {
+    engine::transfers_in(&events.lock().unwrap())
+}
+
+fn controls(events: &Events) -> Vec<(String, TransferAction)> {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            CoreEvent::TransferControl { download_id, action } => Some((download_id.clone(), *action)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the app does with a transfer: downloads the URL (with the headers) to `staging_path`.
+fn fetch_to_staging(ctx: &Ctx, t: &Transfer) {
+    let mut req = ctx.http.get(&t.url);
+    for (k, v) in &t.headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    let bytes = crate::ctx::runtime().block_on(async { req.send().await.unwrap().error_for_status().unwrap().bytes().await.unwrap() });
+    std::fs::write(&t.staging_path, &bytes).unwrap();
+}
+
+#[test]
+fn external_transfer_end_to_end() {
+    let content = test_content(256 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, events) = test_ctx_full(tmp.path(), true, Some(vec![7u8; 32]), true);
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let movie = snapshot("tt30", "movie", "Handed Over", Some(2021), None, None);
+    let mut s = url_stream(&server.url("/live/Handed.Over.2021.1080p.mkv"));
+    s.headers = HashMap::from([("X-StreamDL-Test".to_string(), "yes".to_string())]);
+    let id = start(&d, s, movie).unwrap();
+
+    // Rust resolves the link and hands it over: Rust itself downloads nothing.
+    wait_for("TransferReady", 20, || !transfers(&events).is_empty());
+    let t = transfers(&events).remove(0);
+    assert_eq!(t.download_id, id);
+    assert_eq!(t.url, server.url("/live/Handed.Over.2021.1080p.mkv"));
+    assert_eq!(t.headers.get("X-StreamDL-Test").map(String::as_str), Some("yes"));
+    assert_eq!(t.expected_size, Some(content.len() as i64));
+    assert!(t.staging_path.ends_with("Handed.Over.2021.1080p.mkv"), "{}", t.staging_path);
+    assert!(server.live_bytes.load(SeqCst) <= 1, "only the 1-byte probe");
+    assert_eq!(d.active_transfers(), vec![t.clone()]);
+
+    // Progress reports show in the queue.
+    d.transfer_progress(id.clone(), 1000, Some(content.len() as i64));
+    wait_for("the progress to show", 10, || item_of(&d, &id).downloaded_bytes == 1000);
+    assert_eq!(item_of(&d, &id).state, DownloadState::Downloading);
+
+    // The app finishes: the file goes into the library like any download.
+    fetch_to_staging(&ctx, &t);
+    d.transfer_finished(id.clone(), t.staging_path.clone()).unwrap();
+    wait_for("the download to finish", 30, || d.list().is_empty());
+    let file = ctx.downloads_dir.join("Movies").join("Handed Over (2021)").join("Handed Over (2021).mkv");
+    assert_eq!(std::fs::read(&file).unwrap(), *content);
+    assert!(d.active_transfers().is_empty());
+    assert!(matches!(d.transfer_finished(id, t.staging_path), Err(CoreError::NotFound { .. })));
+    assert_eq!(refetch.calls.load(SeqCst), 0);
+    d.shutdown();
+}
+
+#[test]
+fn external_transfer_pause_resume_fail_and_cancel() {
+    let content = test_content(64 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, events) = test_ctx_full(tmp.path(), true, Some(vec![7u8; 32]), true);
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(Some(&server.url("/live/fresh.mkv")));
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let movie = snapshot("tt31", "movie", "Controlled", None, None, None);
+    let id = start(&d, url_stream(&server.url("/live/first.mkv")), movie).unwrap();
+    wait_for("TransferReady", 20, || transfers(&events).len() == 1);
+
+    // Pause: the app is told to stop (and keep its resume data). Resume: a new TransferReady.
+    d.pause(id.clone());
+    assert_eq!(controls(&events), vec![(id.clone(), TransferAction::Pause)]);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Paused));
+    assert!(d.active_transfers().is_empty());
+    d.transfer_progress(id.clone(), 5, None); // late report of the stopped task: ignored
+    d.resume(id.clone());
+    wait_for("TransferReady after resume", 20, || transfers(&events).len() == 2);
+    assert_eq!(transfers(&events)[1].url, server.url("/live/first.mkv"));
+
+    // A 5xx: the same link again, later (no addon question).
+    d.transfer_failed(id.clone(), Some(503), "Service Unavailable".into());
+    assert!(d.active_transfers().is_empty());
+    assert_eq!(refetch.calls.load(SeqCst), 0);
+
+    // A 403 (the link expired): the addon is asked, and its fresh link is handed over.
+    wait_for("TransferReady after the 503", 20, || transfers(&events).len() == 3);
+    d.transfer_failed(id.clone(), Some(403), "Forbidden".into());
+    wait_for("the fresh link", 20, || transfers(&events).iter().any(|t| t.url.ends_with("/live/fresh.mkv")));
+    assert_eq!(refetch.calls.load(SeqCst), 1);
+
+    // Cancel: the app drops the task; the download is gone.
+    d.cancel(id.clone());
+    assert!(controls(&events).contains(&(id.clone(), TransferAction::Cancel)));
+    assert!(d.list().is_empty());
+    assert!(d.active_transfers().is_empty());
+    d.shutdown();
+}
+
+#[test]
+fn external_transfer_follows_redirects_and_drops_headers_across_servers() {
+    let content = test_content(16 * 1024);
+    let server = serve(content.clone(), 0);
+    // A second server that redirects every request to the first one.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let target = server.url("/live/Final.Name.mkv");
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut buf = [0u8; 4096];
+            let _ = conn.read(&mut buf);
+            let reply = format!("HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = conn.write_all(reply.as_bytes());
+        }
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, events) = test_ctx_full(tmp.path(), true, Some(vec![7u8; 32]), true);
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let mut s = url_stream(&format!("http://127.0.0.1:{port}/redirect/start"));
+    s.headers = HashMap::from([("X-StreamDL-Test".to_string(), "yes".to_string())]);
+    let id = start(&d, s, snapshot("tt32", "movie", "Moved", None, None, None)).unwrap();
+    wait_for("TransferReady", 20, || !transfers(&events).is_empty());
+    let t = transfers(&events).remove(0);
+    assert_eq!((t.download_id.as_str(), t.url.as_str()), (id.as_str(), server.url("/live/Final.Name.mkv").as_str()));
+    assert!(t.headers.is_empty(), "headers must not go to another server");
+    assert_eq!(server.with_header.load(SeqCst), 0);
+    assert!(t.staging_path.ends_with("Final.Name.mkv"));
+    d.shutdown();
+}
+
+#[test]
+fn external_transfer_finishing_after_a_relaunch_is_taken() {
+    let content = test_content(32 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, events) = test_ctx_full(tmp.path(), true, Some(vec![7u8; 32]), true);
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let id = start(&d, url_stream(&server.url("/live/Relaunch.mkv")), snapshot("tt33", "movie", "Relaunch", None, None, None)).unwrap();
+    wait_for("TransferReady", 20, || !transfers(&events).is_empty());
+    let t = transfers(&events).remove(0);
+    // "The app is killed"; the background session finishes the file while it is not running.
+    d.shutdown();
+    std::thread::sleep(Duration::from_millis(500));
+    drop(offline);
+    fetch_to_staging(&ctx, &t);
+
+    // Relaunched (here with no network, so nothing is resolved again): the report is taken.
+    let (ctx, _events) = test_ctx_full(tmp.path(), false, Some(vec![7u8; 32]), true);
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    assert_eq!(d.list().len(), 1);
+    assert!(d.active_transfers().is_empty());
+    d.transfer_finished(id.clone(), t.staging_path.clone()).unwrap();
+    wait_for("the download to finish", 30, || d.list().is_empty());
+    let file = ctx.downloads_dir.join("Movies").join("Relaunch").join("Relaunch.mkv");
+    assert_eq!(std::fs::read(&file).unwrap(), *content);
+    d.shutdown();
+}

@@ -1,0 +1,124 @@
+package dev.streamdl.app.platform
+
+import coil3.ImageLoader
+import dev.streamdl.app.live.Listening
+import dev.streamdl.app.player.PlayRequest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.time.TimeSource
+
+/**
+ * What the shared UI needs from the platform it runs on (docs/IOS_DESIGN.md 1.1). Android: :app's
+ * `AndroidPlatform` (connectivity, JobScheduler/foreground service, notifications, Keystore,
+ * PlayerActivity). iOS: :iosframework's `IosPlatform` (NWPathMonitor, background URLSession,
+ * Keychain, the VLCKit player). Set once, before the UI or the core starts: [Platform.current].
+ */
+interface AppPlatform {
+    /** "0.2.0". */
+    val appVersion: String
+
+    /** A debug build: shows the developer extras in Settings. */
+    val isDebug: Boolean
+
+    /** "Android" / "iOS": for texts that name the platform. */
+    val name: String
+
+    /** Whether the device has a usable network connection right now. */
+    fun isOnline(): Boolean
+
+    /** The connectivity, now and on every change. */
+    fun observeOnline(): Flow<Boolean>
+
+    /** Whether the network in use costs money by the byte (mobile data, a phone's hotspot). Asked only with [hasTorrentEngine]. */
+    fun isMetered(): Boolean = false
+
+    /** The core can fetch torrents here (Android). False: torrent streams cannot be used. */
+    val hasTorrentEngine: Boolean get() = false
+
+    /** A download was started or resumed: keep the platform's background work running for it. */
+    fun ensureDownloadsRunning()
+
+    /** These finished downloads were deleted: their "finished" notifications go too. */
+    fun cancelFinishedNotifications(downloadIds: List<String>)
+
+    /** Opens the full-screen player. */
+    fun play(request: PlayRequest)
+
+    /** Radio, music and podcasts that go on when the app is left. Null: not on this platform, everything opens in the player. */
+    val listening: Listening? get() = null
+
+    /** The app may reach other devices at home. Used through [HomeNetwork]. */
+    val homeNetworkAllowed: Boolean get() = true
+
+    /** Asks the user for that; returns whether the app may now. */
+    suspend fun askHomeNetwork(): Boolean = true
+
+    /** What a menu calls handing a video to another app ("Open in another app"); null: not offered. */
+    val otherPlayerLabel: String? get() = null
+
+    /** [playElsewhere] takes downloaded files, too. */
+    val otherPlayerTakesFiles: Boolean get() = false
+
+    /**
+     * Hands [request] to another video app, to start at [startMs] if it can. Returns what went
+     * wrong, in words, or null. Called through [dev.streamdl.app.player.OtherPlayer].
+     */
+    suspend fun playElsewhere(request: PlayRequest, startMs: Long): String? = null
+
+    /** [share] works here. */
+    val canShare: Boolean get() = false
+
+    /** Opens the system's sheet to send [text] to somebody. */
+    fun share(text: String) = Unit
+
+    /** True when a download notification asked to open the Downloads tab. */
+    val openDownloadsRequest: StateFlow<Boolean>
+
+    /** The Downloads tab was opened for [openDownloadsRequest]. */
+    fun downloadsShown()
+
+    /** A folder for the poster cache (an absolute path). */
+    val imageCacheDir: String
+
+    /** One of the app's own pictures ("welcome", "mark"), as its file is. Null: not there. Blocking. */
+    fun picture(name: String): ByteArray? = null
+
+    /** Where finished downloads are, for Settings ("Files app > On My iPhone > StreamDL"). Null: not shown. */
+    val downloadsLocationText: String?
+
+    /** Licence notes of the libraries this platform ships, for Settings -> About. Null: none shown. */
+    val licenceNotice: String? get() = null
+
+    /** Adds to the app's image loader what this platform needs (Android: no download of a huge picture). */
+    fun setUpPictures(loader: ImageLoader.Builder) = Unit
+
+    /** The device's distance from UTC at a moment (seconds since 1970), in seconds: for "Today" and "Tomorrow". */
+    fun utcOffsetSeconds(epochSeconds: Long): Int = 0
+
+    /** Small key-value settings of the app (nothing secret): [name] is the group ("player"). */
+    fun settings(name: String): KeyValueStore
+}
+
+/** Plain, non-secret preferences (Android SharedPreferences, iOS NSUserDefaults). */
+interface KeyValueStore {
+    fun getString(key: String): String?
+    fun putString(key: String, value: String?)
+    fun getBoolean(key: String, default: Boolean): Boolean
+    fun putBoolean(key: String, value: Boolean)
+}
+
+object Platform {
+    private var platform: AppPlatform? = null
+
+    /** The platform of this process. Set by the app at start-up, before anything else runs. */
+    var current: AppPlatform
+        get() = platform ?: error("Platform.current is not set: the app sets it at start-up")
+        set(value) {
+            platform = value
+        }
+}
+
+private val processStart = TimeSource.Monotonic.markNow()
+
+/** Milliseconds on a monotonic clock (Android's `SystemClock.elapsedRealtime` in the UI's use: differences only). */
+fun monotonicMillis(): Long = processStart.elapsedNow().inWholeMilliseconds

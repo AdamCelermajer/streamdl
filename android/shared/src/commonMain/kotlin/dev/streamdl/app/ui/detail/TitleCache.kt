@@ -1,0 +1,71 @@
+package dev.streamdl.app.ui.detail
+
+import dev.streamdl.app.bridge.LibraryItem
+import dev.streamdl.app.bridge.MetaDetail
+import dev.streamdl.app.bridge.MetaPreview
+import dev.streamdl.app.platform.monotonicMillis
+
+/**
+ * What the app knows of a title before its addons are asked: the poster that was tapped (name,
+ * picture, year), or the details loaded a while ago. A title's page opens with that and fills in
+ * the rest. In memory only; main thread only.
+ */
+object TitleCache {
+    private const val MAX_HINTS = 40
+    private const val MAX_DETAILS = 20
+
+    /** New episodes and changed pages come through on every visit anyway; this only limits what is shown for a moment. */
+    private const val DETAILS_MS = 60 * 60_000L
+
+    private class Loaded(val meta: MetaDetail, val at: Long)
+
+    /** Oldest first. */
+    private val hints = LinkedHashMap<String, MetaDetail>()
+    private val details = LinkedHashMap<String, Loaded>()
+
+    private fun key(kind: String, id: String) = "$kind|$id"
+
+    /** A poster was tapped. */
+    fun tapped(item: MetaPreview) = hint(
+        MetaDetail(
+            id = item.id, kind = item.kind, name = item.name, poster = item.poster, background = item.background, logo = item.logo,
+            description = item.description, releaseInfo = item.releaseInfo, year = item.year, runtime = null,
+            imdbRating = item.imdbRating, genres = item.genres, cast = emptyList(), directors = emptyList(),
+            videos = emptyList(), defaultVideoId = null, inLibrary = false, watched = false,
+            resumeVideoId = null, resumePositionMs = 0,
+        ),
+    )
+
+    /** A poster of the library or of Continue watching was tapped. */
+    fun tapped(item: LibraryItem) = hint(
+        MetaDetail(
+            id = item.id, kind = item.kind, name = item.name, poster = item.poster, background = null, logo = null,
+            description = null, releaseInfo = null, year = null, runtime = null,
+            imdbRating = null, genres = emptyList(), cast = emptyList(), directors = emptyList(),
+            videos = emptyList(), defaultVideoId = null, inLibrary = false, watched = false,
+            resumeVideoId = null, resumePositionMs = 0,
+        ),
+    )
+
+    private fun hint(meta: MetaDetail) {
+        val key = key(meta.kind, meta.id)
+        hints.remove(key)
+        hints[key] = meta
+        while (hints.size > MAX_HINTS) hints.remove(hints.keys.first())
+    }
+
+    /** What the tapped poster said of the title: enough for the top of its page, nothing to play. */
+    fun hint(kind: String, id: String): MetaDetail? = hints[key(kind, id)]
+
+    /** The title's details were loaded. */
+    fun loaded(kind: String, id: String, meta: MetaDetail) {
+        val key = key(kind, id)
+        details.remove(key)
+        details[key] = Loaded(meta, monotonicMillis())
+        while (details.size > MAX_DETAILS) details.remove(details.keys.first())
+    }
+
+    /** The details as they were loaded last, if that was not long ago. */
+    fun details(kind: String, id: String): MetaDetail? =
+        details[key(kind, id)]?.takeIf { monotonicMillis() - it.at < DETAILS_MS }?.meta
+}
