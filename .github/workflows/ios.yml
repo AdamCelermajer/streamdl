@@ -71,10 +71,11 @@ jobs:
         run: |
           cargo run --locked -q -p uniffi-bindgen -- generate "target/x86_64-unknown-linux-gnu/$RUST_PROFILE/libstremio_bridge.so" \
             --language kotlin --no-format --out-dir "$RUNNER_TEMP/kotlin"
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-        with:
-          distribution: temurin
-          java-version: "21"
+      # The JDK that comes with the runner: nothing to download.
+      - name: Java 21
+        run: |
+          "$JAVA_HOME_21_X64/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
           cache-read-only: false
@@ -123,10 +124,11 @@ jobs:
             cargo rustc --locked -p bridge --lib --profile "$RUST_PROFILE" --target "$t" --crate-type staticlib -- --print native-static-libs
             ls -la "target/$t/$RUST_PROFILE/libstremio_bridge.a"
           done
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-        with:
-          distribution: temurin
-          java-version: "21"
+      # The JDK that comes with the runner: nothing to download.
+      - name: Java 21
+        run: |
+          "$JAVA_HOME_21_arm64/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
           cache-read-only: false
@@ -182,11 +184,12 @@ jobs:
       # The player: MobileVLCKit 3.7.5 from VideoLAN (LGPL, a dynamic framework), checked by sha256.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: vlckit
+        if: ${{ !cancelled() && steps.framework.outcome == 'success' }}
         with:
           path: ios/Vendor/MobileVLCKit.xcframework
           key: mobilevlckit-3.7.5-a213fd11
       - name: MobileVLCKit
-        if: ${{ steps.vlckit.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.framework.outcome == 'success' && steps.vlckit.outputs.cache-hit != 'true' }}
         timeout-minutes: 10
         run: |
           curl -sSL -o "$RUNNER_TEMP/vlckit.tar.xz" https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz
