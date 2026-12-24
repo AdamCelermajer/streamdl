@@ -54,6 +54,8 @@ android {
                 storePassword = key.getProperty("storePassword")
                 keyAlias = key.getProperty("keyAlias")
                 keyPassword = key.getProperty("keyPassword")
+                // Lets the key be changed one day (Android 9+). Older versions read v2.
+                enableV3Signing = true
             }
         }
     }
