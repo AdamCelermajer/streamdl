@@ -9,7 +9,7 @@
 - **Save it, watch it anywhere.** Pause, resume, restart: nothing is lost, and it plays without a network.
 - **One tap.** The arrow on an episode picks a good version within your size limit, and saves the subtitles too.
 - **Your addons.** Sign in with Stremio to bring them along, or start as a guest.
-- **A real player.** Subtitles, sound tracks, speed, picture-in-picture, next episode.
+- **A real player.** Subtitles, sound tracks, speed, picture-in-picture, skip intro, next episode.
 - **Also** torrents (Android), live TV, radio and podcasts.
 
 <img src="docs/images/screens.webp" alt="Three screens of the app: a film, the home page and the downloads">
@@ -18,7 +18,7 @@
 
 **Android 8 or newer:** get the APK from [Releases](../../releases/latest), or add this page to
 [Obtainium](https://github.com/ImranR98/Obtainium) for updates.<br>
-**iPhone and iPad:** a ready file follows soon. It installs with SideStore, [step by step](docs/IOS_INSTALL.md). No torrents there.
+**iPhone and iPad (iOS 16 or newer):** get the IPA from [Releases](../../releases/latest). It installs with SideStore, [step by step](docs/IOS_INSTALL.md). No torrents there.
 
 This is a young app, tested mostly on emulators. If something breaks, please open an issue.
 
