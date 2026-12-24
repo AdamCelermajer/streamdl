@@ -172,6 +172,62 @@ class NextEpisodeRulesTest {
     }
 
     @Test
+    fun introByItsChapter() {
+        val length = 1_440_000L
+        fun at(vararg chapters: Pair<Long, String?>) = introOf(chapters.map { Chapter(it.first, it.second) }, length)
+        for (name in listOf("Intro", "OP", "Opening", "Opening Credits", "Main Title", "Main Titles", "Title Sequence", "Theme Song", "Chapter 2: Opening", "02 - Intro", "OP1", "OP - A Song", "Intro Credits")) {
+            assertEquals(60_000L until 150_000L, at(0L to "Scene", 60_000L to name, 150_000L to "Part A"), name)
+        }
+        // In any order, and from the very start.
+        assertEquals(0L until 90_000L, at(90_000L to null, 0L to "Intro"))
+        // Beside a clearer name, "Intro" and "Opening" are the scene before the titles.
+        assertEquals(60_000L until 150_000L, at(0L to "Intro", 60_000L to "OP", 150_000L to "Part A"))
+        assertEquals(60_000L until 150_000L, at(0L to "Opening", 60_000L to "Opening Credits", 150_000L to "Part A"))
+        // Scenes.
+        for (name in listOf("Chapter 2", null, "Prologue", "Cold Open", "Opening the door", "Introductions", "Op. 27", "Operation", "Credits", "End Credits", "Ending Theme", "Title")) {
+            assertNull(at(0L to "Scene", 60_000L to name, 150_000L to "Part A"), name)
+        }
+        // Too long, too short, too late, without an end.
+        assertNull(at(0L to "Opening", 400_000L to "Part A"))
+        assertNull(at(0L to "Intro", 2_000L to "Part A"))
+        assertNull(at(1_200_000L to "OP", 1_290_000L to "Part C"))
+        assertNull(at(0L to "Part A", 60_000L to "OP"))
+        assertNull(introOf(listOf(Chapter(0, "OP"), Chapter(90_000, null)), 0))
+    }
+
+    @Test
+    fun skipIntroButton() {
+        val skip = SkipIntro()
+        val length = 1_440_000L
+        skip.onPosition(61_000, length)
+        assertFalse(skip.offered)
+        skip.onChapters(listOf(Chapter(0, "Scene"), Chapter(60_000, "OP"), Chapter(150_000, "Part A")))
+        skip.onPosition(59_000, length)
+        assertFalse(skip.offered)
+        skip.onPosition(60_100, length)
+        assertTrue(skip.offered && skip.fresh)
+        skip.onPosition(71_000, length)
+        assertTrue(skip.offered && !skip.fresh)
+        assertEquals(150_000, skip.skip())
+        assertNull(skip.skip())
+        // Still on its way there, then there.
+        skip.onPosition(71_200, length)
+        assertFalse(skip.offered)
+        skip.onPosition(150_000, length)
+        assertFalse(skip.offered)
+        // Back into it by hand: offered again, but not for its last moment.
+        skip.onPosition(149_000, length)
+        assertFalse(skip.offered)
+        skip.onPosition(100_000, length)
+        assertTrue(skip.offered)
+        // The next episode has other chapters.
+        skip.reset()
+        assertFalse(skip.offered)
+        skip.onPosition(100_000, length)
+        assertFalse(skip.offered)
+    }
+
+    @Test
     fun whenItIsOffered() {
         // By the length: 45 s at most, 15 s at least, never more than a third.
         assertEquals(NextUpTiming(3_600_000 - 45_000, null), nextUpTiming(3_600_000, null))

@@ -225,6 +225,7 @@ private class Session(
     val ui: PlayerUi,
     private val carried: PlayerChoices,
     private val follows: Boolean,
+    private val onChapters: (List<Chapter>) -> Unit,
     val onOver: () -> Boolean,
     val onClose: () -> Unit,
 ) {
@@ -399,6 +400,18 @@ private class Session(
             else -> if (state == EngineState.PLAYING || playing) onPlaying()
         }
         if (started && choosingTicks > 0) chooseAsBefore()
+        if (started && chapterTicks > 0) lookForChapters()
+    }
+
+    /** VLC knows the chapters soon after it has opened the file: they are asked for during the first 5 s. */
+    private var chapterTicks = 20
+
+    private fun lookForChapters() {
+        chapterTicks--
+        val found = engine.chapters()
+        if (found.isEmpty()) return
+        chapterTicks = 0
+        onChapters(found.map { Chapter(it.startMs, it.name) })
     }
 
     /** The tracks chosen by hand, in this episode or the one before: VLC knows them by their names only. */
@@ -724,11 +737,17 @@ private fun clock(ms: Long): String {
  */
 private class Episodes(request: PlayRequest, private val engines: VideoEngineFactory, scope: CoroutineScope, private val onClose: () -> Unit) : NextUpPlayer {
     val nextUp: NextUp = NextUp(scope, CoreNextUpSource, this, autoplay = { session.prefs.autoplayNext })
+    val skipIntro = SkipIntro()
     var session by mutableStateOf(open(request, CarriedChoices.of(request.metaId, request.videoId), follows = false))
         private set
 
     private fun open(request: PlayRequest, choices: PlayerChoices, follows: Boolean) =
-        Session(request, engines.create(), PlayerUi(), choices, follows, onOver = { nextUp.onEnded() }, onClose = ::closed)
+        Session(request, engines.create(), PlayerUi(), choices, follows, ::onChapters, onOver = { nextUp.onEnded() }, onClose = ::closed)
+
+    private fun onChapters(chapters: List<Chapter>) {
+        nextUp.onChapters(chapters)
+        skipIntro.onChapters(chapters)
+    }
 
     private fun closed() {
         nextUp.stop()
@@ -740,6 +759,7 @@ private class Episodes(request: PlayRequest, private val engines: VideoEngineFac
         if (before.closed) return
         before.leave(finished)
         UIApplication.sharedApplication.idleTimerDisabled = true
+        skipIntro.reset()
         session = open(request, before.choices(), follows = true)
         nextUp.start(request)
     }
@@ -774,12 +794,12 @@ internal fun IosPlayerScreen(request: PlayRequest, engines: VideoEngineFactory, 
             nextUp.stop()
         }
     }
-    key(episodes.session) { EpisodeScreen(episodes.session, episodes.nextUp) }
+    key(episodes.session) { EpisodeScreen(episodes.session, episodes.nextUp, episodes.skipIntro) }
 }
 
 /** One video (VLC's view) with Compose controls, menus and the error screen. */
 @Composable
-private fun EpisodeScreen(session: Session, nextUp: NextUp) {
+private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro) {
     val ui = session.ui
     val engine = session.engine
     val request = session.request
@@ -798,6 +818,7 @@ private fun EpisodeScreen(session: Session, nextUp: NextUp) {
             delay(250)
             session.tick()
             if (session.started && !session.failed && !session.ended && !session.closed) {
+                if (!session.live.live) skipIntro.onPosition(session.lastPositionMs, session.lastDurationMs)
                 nextUp.onPosition(session.lastPositionMs, session.lastDurationMs, session.speed)
             }
             val now = dev.streamdl.app.platform.monotonicMillis()
@@ -866,7 +887,15 @@ private fun EpisodeScreen(session: Session, nextUp: NextUp) {
                 Controls(request, ui, session, onTouch = ::touched, onSeekTo = { engine.seekTo(it) }, onNext = if (next.next != null) nextUp::next else null)
             }
             if (ui.error == null) {
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) { NextUpLayer(next, nextUp, small = false) }
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    if (!ui.waiting && !ui.over) {
+                        SkipIntroLayer(skipIntro, ui.controls, onSeekTo = {
+                            touched()
+                            engine.seekTo(it)
+                        })
+                    }
+                    NextUpLayer(next, nextUp, small = false)
+                }
             }
             ui.error?.let { message ->
                 ErrorPanel(

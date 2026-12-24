@@ -139,6 +139,36 @@ fun creditsStart(chapters: List<Chapter>, durationMs: Long): Long? {
 private const val AFTER_CREDITS_MS = 2_000L
 
 /**
+ * The names a chapter with the opening titles can have, the clearest first: "OP", "Opening Credits",
+ * "Main Title"; "Opening", which can also be the first scene; "Intro", which beside one of the
+ * others is the scene before them.
+ */
+private val OPENINGS = listOf(
+    Regex("(the )?(opening|title|main title|intro) (credits?|titles?|theme|song|sequence)|(main|opening) titles?|title sequence|theme( song)?|(nc)?op( ?\\d+)?( ?[-:(].*)?"),
+    Regex("(the )?opening"),
+    Regex("(the )?intro"),
+)
+
+/** "Op. 27" is a piece of music. */
+private val OPUS = Regex("""\bop\. ?\d""", RegexOption.IGNORE_CASE)
+
+/** Opening titles are this long; anything else with their name is a scene, or a mistake. */
+private val OPENING_LENGTH_MS = 5_000L..240_000L
+
+/**
+ * The opening titles, if the file's chapters name them: from the start of that chapter until the
+ * next one begins. Null: not known, or not certain enough to jump over it.
+ */
+fun introOf(chapters: List<Chapter>, durationMs: Long): LongRange? {
+    if (durationMs <= 0) return null
+    val inOrder = chapters.sortedBy { it.startMs }.filterNot { OPUS.containsMatchIn(it.title.orEmpty()) }
+    val opening = OPENINGS.firstNotNullOfOrNull { name -> inOrder.firstOrNull { name.matches(chapterName(it.title)) } } ?: return null
+    val end = inOrder.firstOrNull { it.startMs > opening.startMs }?.startMs ?: return null
+    if (opening.startMs >= durationMs / 2 || end >= durationMs || end - opening.startMs !in OPENING_LENGTH_MS) return null
+    return opening.startMs until end
+}
+
+/**
  * When the next episode is offered and when it starts by itself, as positions in the video.
  * [playAtMs]: null = at its end.
  */

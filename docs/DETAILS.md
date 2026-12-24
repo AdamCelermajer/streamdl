@@ -34,6 +34,9 @@
   download if there is one, else the stream of the same addon and quality (`bingeGroup`); if there
   is neither, the stream sheet opens for that episode. Also from a headset and in
   picture-in-picture. Settings -> Player turns the automatic start off.
+- **Skip intro**: a button during the opening titles, when the video file has a chapter for them
+  ("Opening", "OP", "Intro" and the like). Nothing is looked up online: a file without named
+  chapters has no button.
 - **Live TV**: a channel's page has one button that starts it. The player shows
   "LIVE", lets you go back as far as the channel's server allows, returns with "Go live", and opens
   the stream again by itself when it breaks off. What is live is never resumed, marked as watched or

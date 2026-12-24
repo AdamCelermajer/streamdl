@@ -77,6 +77,8 @@ internal fun PlayerScreen(
     onCloseMenu: () -> Unit,
     /** The "Next episode" button and card. */
     nextUp: NextUp,
+    skipIntro: SkipIntro,
+    onSeekTo: (Long) -> Unit,
     /** Back to the broadcast. */
     onGoLive: () -> Unit = {},
     /** "Open in another app", in the settings menu and on the error screen. Null: not offered. */
@@ -137,6 +139,7 @@ internal fun PlayerScreen(
                 )
             }
 
+            if (state.error == null && !state.waiting && !state.inPip) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side)
             if (state.error == null) NextUpLayer(next, nextUp, small = state.inPip, side = side)
 
             val menu = state.menu

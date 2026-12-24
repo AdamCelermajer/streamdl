@@ -107,6 +107,16 @@ final class VlcEngine: NSObject, VideoEngine {
 
     func selectSubtitle(id: Int32) { player.currentVideoSubTitleIndex = id }
 
+    func chapters() -> [EngineChapter] {
+        // (-1: of the title that plays.)
+        let found = (player.chapterDescriptions(ofTitle: -1) as [Any]?) ?? []
+        return found.compactMap { entry in
+            guard let chapter = entry as? [String: Any],
+                  let start = chapter[VLCChapterDescriptionTimeOffset] as? NSNumber else { return nil }
+            return EngineChapter(startMs: start.int64Value, name: chapter[VLCChapterDescriptionName] as? String)
+        }
+    }
+
     private func tracks(_ ids: [Any]?, _ names: [Any]?) -> [EngineTrack] {
         let ids = ids ?? []
         let names = names ?? []

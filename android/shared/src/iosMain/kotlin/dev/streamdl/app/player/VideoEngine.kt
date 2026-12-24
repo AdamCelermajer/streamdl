@@ -63,7 +63,13 @@ interface VideoEngine {
     /** The shown subtitle track; -1: none. */
     fun currentSubtitle(): Int
     fun selectSubtitle(id: Int)
+
+    /** The chapters of the file; empty while they are not known, or when it has none. */
+    fun chapters(): List<EngineChapter>
 }
+
+/** A chapter as VLC lists it. */
+class EngineChapter(val startMs: Long, val name: String?)
 
 /** A track as VLC lists it. */
 class EngineTrack(val id: Int, val name: String)

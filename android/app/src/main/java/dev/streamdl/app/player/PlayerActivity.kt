@@ -203,6 +203,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** The next episode: which one, when and from what. This activity only does what it says ([nextUpPlayer]). */
     private val nextUp by lazy { NextUp(lifecycleScope, CoreNextUpSource, nextUpPlayer, autoplay = { prefs?.autoplayNext != false }) }
+    private val skipIntro = SkipIntro()
 
     /** What was chosen here or in the episode before. */
     private var choices = PlayerChoices()
@@ -329,6 +330,8 @@ class PlayerActivity : ComponentActivity() {
                 onSpeedChoice = ::chooseSpeed,
                 onCloseMenu = { ui.menu = null },
                 nextUp = nextUp,
+                skipIntro = skipIntro,
+                onSeekTo = { player?.seekTo(it) },
                 onGoLive = { live?.goLive() },
                 otherPlayer = ui.otherPlayer,
                 onOtherPlayer = ::openElsewhere,
@@ -599,12 +602,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun watchProgress() {
-        // Where the video is, for the next episode's card.
+        // Where the video is, for "Skip intro" and the next episode's card.
         lifecycleScope.launch {
             while (isActive) {
                 delay(NEXT_UP_TICK_MS)
                 val player = player ?: continue
-                if (foreground && loaded && !ended && !failed && !ui.live) nextUp.onPosition(player.currentPosition, player.duration, player.playbackParameters.speed)
+                if (!foreground || !loaded || ended || failed || ui.live) continue
+                skipIntro.onPosition(player.currentPosition, player.duration)
+                nextUp.onPosition(player.currentPosition, player.duration, player.playbackParameters.speed)
             }
         }
         // While it says how loading goes, the subtitle that stands still would be behind the text.
@@ -1006,6 +1011,7 @@ class PlayerActivity : ComponentActivity() {
             showError(NO_PLAYER_MESSAGE, canRetry = false)
             return
         }
+        skipIntro.reset()
         nextUp.start(next)
         load(next)
         followTorrent(next)
@@ -1483,7 +1489,9 @@ class PlayerActivity : ComponentActivity() {
             if (failed || ended || tracks.isEmpty) return
             chooseAfterReopening(tracks)
             chooseAsBefore(tracks)
-            nextUp.onChapters(chaptersOf(tracks))
+            val chapters = chaptersOf(tracks)
+            nextUp.onChapters(chapters)
+            skipIntro.onChapters(chapters)
             showLiveControls()
             // What the track selector made of it: a track above the device's stated limits is still tried.
             val playing = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) || tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
