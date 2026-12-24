@@ -18,7 +18,7 @@
 
 **Android 8 or newer:** get the APK from [Releases](../../releases/latest), or add this page to
 [Obtainium](https://github.com/ImranR98/Obtainium) for updates.<br>
-**iPhone and iPad:** with SideStore, [step by step](docs/IOS_INSTALL.md). No torrents there.
+**iPhone and iPad:** a ready file follows soon. It installs with SideStore, [step by step](docs/IOS_INSTALL.md). No torrents there.
 
 This is a young app, tested mostly on emulators. If something breaks, please open an issue.
 
