@@ -2,6 +2,7 @@
 # - everything that does not need macOS runs on Linux first, and the macOS job waits for it;
 # - the macOS job runs only for a version's tag (v*) and by hand (workflow_dispatch), one at a time;
 # - cargo, Gradle and Kotlin/Native downloads are cached; every step has a time limit.
+# - for a version's tag the IPA is added to that version's release, once every test has passed.
 name: iOS
 
 on:
@@ -279,3 +280,27 @@ jobs:
           path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
           retention-days: 14
+
+  release:
+    name: The IPA into the release
+    needs: [rust-linux, ios]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Add StreamDL-ios-<version>.ipa
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n StreamDL-ipa
+          unzip -q -j StreamDL.ipa Payload/StreamDL.app/Info.plist -d plist
+          VERSION=$(python3 -c 'import plistlib; print(plistlib.load(open("plist/Info.plist", "rb"))["CFBundleShortVersionString"])')
+          [ "v$VERSION" = "$TAG" ] || { echo "the app says $VERSION, the tag $TAG"; exit 1; }
+          mv StreamDL.ipa "StreamDL-ios-$VERSION.ipa"
+          gh release view "$TAG" > /dev/null || { echo "there is no release for $TAG"; exit 1; }
+          gh release upload "$TAG" "StreamDL-ios-$VERSION.ipa" --clobber

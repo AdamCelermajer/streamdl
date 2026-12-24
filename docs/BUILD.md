@@ -244,12 +244,14 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
 
 ### CI (`.github/workflows/ios.yml`)
 
-- **Linux jobs, on every push to `ios`:** the Rust tests, the C header and the split bindings
+- **Linux jobs, on every push to `master`:** the Rust tests, the C header and the split bindings
   against a fresh UniFFI run, and the Kotlin/Native and iOS-klib compiles.
 - **macOS job:** only for a version's tag (`v*`), or by hand
   (Actions -> iOS -> Run workflow). It runs the logic tests on the simulator, links the
   framework, builds the unsigned IPA, and runs the UI tests on an iPhone and an iPad simulator.
-  macOS minutes are scarce, so batch changes before starting one.
+- **Release job:** only for a version's tag. When everything passed it adds
+  `StreamDL-ios-<version>.ipa` to the release of that tag (create the release with the APK; that
+  makes the tag). The tag must be the version in `ios/project.yml`.
 - **Artifacts:** `StreamDL-ipa` (`StreamDL.ipa`: unsigned, `Payload/StreamDL.app`, release Kotlin
   framework), `ios-screenshots` (each main screen, iPhone and iPad, and the test-clip download and
   offline playback),
