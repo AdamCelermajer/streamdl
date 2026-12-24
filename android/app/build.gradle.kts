@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.gradle.api.tasks.Exec
 
 plugins {
@@ -23,7 +24,7 @@ val rustProfile = providers.gradleProperty("rustProfile").orNull
 
 // The release key, outside the repository: android/signing.properties (never in git) says where.
 val signing = rootProject.file("signing.properties").takeIf { it.isFile }
-    ?.let { file -> java.util.Properties().apply { file.inputStream().use(::load) } }
+    ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
     namespace = "dev.streamdl.app"
