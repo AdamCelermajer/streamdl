@@ -35,4 +35,10 @@ No ads, no tracking, no server of ours. It is not made by or affiliated with Str
 - [rqbit](https://github.com/ikatson/rqbit) by Igor Katson: the torrent engine.
 - [nextlib](https://github.com/anilbeesetti/nextlib) by Anil Beesetti: plays the formats a phone cannot.
 
+## Support
+
+StreamDL is free and open-source with no ads or tracking. If you find it useful, you can support its development:
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/M4M41VUIC7)
+
 Free software under the [GPL-3.0](LICENSE). [Other licences and the films in the pictures](docs/DETAILS.md#licences-and-source)
