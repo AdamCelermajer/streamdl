@@ -809,9 +809,11 @@ async fn send_to(
 /// blocks it. Trying again helps only when the link leads to another server the next time.
 pub const BLOCKED: &str = "Your network may be blocking this server";
 
-/// The certificate is another server's, or nobody known has signed it.
+/// The certificate is another server's, or a home-made one. (One that is out of date can be the
+/// server's own, or the clock of the phone is wrong.)
 fn is_blocked(cause: &str) -> bool {
-    cause.contains("invalid peer certificate") && (cause.contains("not valid for name") || cause.contains("NotValidForName") || cause.contains("UnknownIssuer"))
+    const OUT_OF_DATE: [&str; 4] = ["certificate expired", "Expired", "certificate not valid yet", "NotValidYet"];
+    cause.contains("invalid peer certificate") && !OUT_OF_DATE.iter().any(|text| cause.contains(text))
 }
 
 fn classify(e: &reqwest::Error) -> Fail {
@@ -2329,7 +2331,10 @@ mod tests {
         assert!(is_blocked("invalid peer certificate: certificate not valid for name \"a.example\"; certificate is only valid for DnsName(\"*.filter.example\")"));
         assert!(is_blocked(&Error::InvalidCertificate(CertificateError::NotValidForName).to_string()));
         assert!(is_blocked(&Error::InvalidCertificate(CertificateError::UnknownIssuer).to_string()));
+        // What a router makes for itself.
+        assert!(is_blocked("invalid peer certificate: Other(OtherError(CaUsedAsEndEntity))"));
         assert!(!is_blocked(&Error::InvalidCertificate(CertificateError::Expired).to_string()));
+        assert!(!is_blocked("invalid peer certificate: certificate expired: verification time 1 (UNIX), but certificate is not valid after 0 (1 seconds ago)"));
         assert!(!is_blocked("connection reset by peer"));
     }
 
