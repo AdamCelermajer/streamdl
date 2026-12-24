@@ -37,6 +37,9 @@ internal object DownloadNotifications {
     /** While downloads run without a job (see [refreshStatus]): at most one update in this time. */
     private const val STATUS_UPDATE_MS = 1_000L
 
+    /** The system lists a notification only some time after it was posted. */
+    private const val STATUS_SETTLE_MS = 2_000L
+
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val progress = NotificationChannel(CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW).apply {
@@ -210,32 +213,38 @@ internal object DownloadNotifications {
         }
         if (!isStatusShown(context)) {
             synchronized(statusLock) {
-                statusMayBeShown = false
-                statusLook = null
+                // Just posted: it is about to appear, and must not stay with an old text.
+                if (SystemClock.elapsedRealtime() - statusPostedAt >= STATUS_SETTLE_MS) {
+                    statusMayBeShown = false
+                    statusLook = null
+                    return
+                }
             }
-            return
         }
         postStatus(context, look)
     }
+
+    // Both talk to the system inside the lock: what is noted here and what is on screen stay in the same order.
 
     fun cancelStatus(context: Context) {
         synchronized(statusLock) {
             if (!statusMayBeShown) return
             statusMayBeShown = false
             statusLook = null
+            runCatching { NotificationManagerCompat.from(context).cancel(STATUS_NOTIFICATION_ID) }
         }
-        runCatching { NotificationManagerCompat.from(context).cancel(STATUS_NOTIFICATION_ID) }
     }
 
     private fun postStatus(context: Context, look: Look) {
+        val notification = build(context, look, ongoing = false)
         synchronized(statusLock) {
             statusLook = look
             statusPostedAt = SystemClock.elapsedRealtime()
             statusMayBeShown = true
-        }
-        runCatching {
-            @Suppress("MissingPermission") // without the permission the notification is just not shown
-            NotificationManagerCompat.from(context).notify(STATUS_NOTIFICATION_ID, build(context, look, ongoing = false))
+            runCatching {
+                @Suppress("MissingPermission") // without the permission the notification is just not shown
+                NotificationManagerCompat.from(context).notify(STATUS_NOTIFICATION_ID, notification)
+            }
         }
     }
 
