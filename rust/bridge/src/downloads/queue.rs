@@ -48,6 +48,10 @@ const KEPT_FOR_LATER: &str = "This video already has a download that cannot be o
                               secure storage. Restart the app, then try again";
 const PLACEHOLDER: &str =
     "The video is not ready yet. Try again in a few minutes";
+/// A stream was of no use, and the next one is being connected to.
+const NEXT_STREAM: &str = "Trying another stream";
+/// Streams kept to be tried when the picked one is of no use.
+const MAX_OTHERS: usize = 4;
 /// An addon's "downloading"/"failed" clip is a few MB.
 const PLACEHOLDER_MAX_BYTES: u64 = 40 * 1024 * 1024;
 
@@ -118,6 +122,11 @@ struct Entry {
     id: String,
     meta: MetaSnapshot,
     stream: StreamItem,
+    /// The app picked the stream: these are the next best ones (`Downloads::next_stream`).
+    /// Empty when the user picked it: nothing else is downloaded in its place then.
+    others: VecDeque<StreamItem>,
+    /// How many streams of the list were of no use since it was last begun.
+    tried: usize,
     /// Its item in the Manager, if it has one.
     mid: Option<ItemId>,
     phase: Phase,
@@ -159,6 +168,8 @@ impl Entry {
             id,
             meta,
             stream,
+            others: VecDeque::new(),
+            tried: 0,
             mid: None,
             phase: Phase::Active,
             net_paused: false,
@@ -230,6 +241,8 @@ struct FinalizeJob {
     /// The size and file name the addon named for the stream.
     size_hint: Option<i64>,
     filename: Option<String>,
+    /// `StreamItem::binge_group` of the stream.
+    group: Option<String>,
 }
 
 /// Download ids are new for every download (also for a video that is downloaded again).
@@ -300,6 +313,19 @@ pub(super) fn is_placeholder(name: &str, len: u64, expected: Option<i64>) -> boo
         "transfer_error",
     ];
     CLIPS.iter().any(|c| stem == *c || stem.strip_prefix(c).is_some_and(|rest| rest.starts_with("_v")))
+}
+
+/// The streams that may take the place of `picked`: not the same one again, and a torrent only for
+/// a torrent (the user was asked about that one, not about a link).
+fn usable_others(picked: &StreamItem, others: Vec<StreamItem>) -> VecDeque<StreamItem> {
+    let mut out: VecDeque<StreamItem> = VecDeque::new();
+    for s in others {
+        let known = stored::same_stream(&s, picked) || out.iter().any(|o| stored::same_stream(&s, o));
+        if !known && stored::link_of(&s).is_some() && (stored::is_torrent(picked) || !stored::is_torrent(&s)) && out.len() < MAX_OTHERS {
+            out.push_back(s);
+        }
+    }
+    out
 }
 
 fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -536,6 +562,7 @@ impl Downloads {
                 }
             }
             let mut e = Entry::new(row.id, row.meta, stream);
+            e.others = stored::others_from_json(&row.stream_json).into();
             // How far it was: shown until its transfer runs again (a paused one: until resumed).
             e.live.downloaded = u64::try_from(row.downloaded_bytes).unwrap_or(0);
             e.live.total = row.total_bytes.and_then(|t| u64::try_from(t).ok()).filter(|t| *t > 0);
@@ -641,7 +668,7 @@ impl Downloads {
     }
 
     fn save_stream(&self, e: &Entry) {
-        let Some(json) = stored::to_json(&e.stream) else { return };
+        let Some(json) = stored::to_json_with(&e.stream, &e.others) else { return };
         if let Err(err) = self.offline.db().set_stream(&e.id, &json, &stream_key(&e.stream), false) {
             log::warn!("saving the download queue failed: {err}");
         }
@@ -782,8 +809,10 @@ impl Downloads {
 
     // ---- commands ---------------------------------------------------------------------------
 
-    pub(super) fn start_download(&self, stream: StreamItem, mut meta: MetaSnapshot) -> CoreResult<String> {
-        let (Some(json), Some(_)) = (stored::to_json(&stream), stored::link_of(&stream)) else {
+    /// `others`: what to try, in this order, when `stream` is of no use.
+    pub(super) fn start_download(&self, stream: StreamItem, others: Vec<StreamItem>, mut meta: MetaSnapshot) -> CoreResult<String> {
+        let others = usable_others(&stream, others);
+        let (Some(json), Some(_)) = (stored::to_json_with(&stream, &others), stored::link_of(&stream)) else {
             return Err(CoreError::unsupported("This stream cannot be downloaded"));
         };
         if let (true, Some(why)) = (stored::is_torrent(&stream), self.torrents_off()) {
@@ -798,7 +827,7 @@ impl Downloads {
         if meta.kind.is_empty() {
             meta.kind = stream.kind.clone();
         }
-        if let Some((id, restarted)) = self.restart_failed(&stream, &meta)? {
+        if let Some((id, restarted)) = self.restart_failed(&stream, &others, &meta)? {
             if restarted {
                 self.emit();
             }
@@ -828,6 +857,7 @@ impl Downloads {
                 .map_err(|e| CoreError::storage(format!("cannot create the download folder: {e}")))?;
             self.offline.db().insert_queued(&id, &meta, &json, &stream_key(&stream))?;
             let mut e = Entry::new(id.clone(), meta.clone(), stream);
+            e.others = others;
             self.enqueue(&mut e);
             self.persist(&e);
             st.entries.push(e);
@@ -849,7 +879,7 @@ impl Downloads {
     /// the partial file of the old stream is dropped). Any other state: nothing changes, and
     /// if the stream picked now is another one, the user is told (the arrow on a stream row
     /// must not pretend that this stream is being downloaded).
-    fn restart_failed(&self, stream: &StreamItem, meta: &MetaSnapshot) -> CoreResult<Option<(String, bool)>> {
+    fn restart_failed(&self, stream: &StreamItem, others: &VecDeque<StreamItem>, meta: &MetaSnapshot) -> CoreResult<Option<(String, bool)>> {
         let mut st = self.lock();
         let Some(e) = st.entries.iter_mut().find(|e| e.meta.meta_id == meta.meta_id && e.meta.video_id == meta.video_id) else {
             return Ok(None);
@@ -871,11 +901,51 @@ impl Downloads {
             }
         }
         e.stream = stream.clone();
+        e.others = others.clone();
+        e.tried = 0;
         e.refetch_bytes = None;
         self.save_stream(e);
         self.enqueue(e);
         self.persist(e);
         Ok(Some((e.id.clone(), true)))
+    }
+
+    /// The entry's stream is of no use (a clip in its place, a dead link, a server that cannot be
+    /// reached): the next one of its list takes its place, for `enqueue`. False: there is none, or
+    /// all were tried. Then the first one is back, so that a retry begins the list again.
+    fn next_stream(&self, e: &mut Entry) -> bool {
+        // (A good part of the file is there: it is kept for a retry, not thrown away.)
+        if e.live.downloaded >= PLACEHOLDER_MAX_BYTES {
+            return false;
+        }
+        let Some(next) = e.others.pop_front() else { return false };
+        if let Some(mid) = e.mid.take() {
+            self.manager.remove(&[mid], false);
+        }
+        let dir = self.staging(&e.id);
+        self.start_over(e, &dir);
+        let old = std::mem::replace(&mut e.stream, next);
+        if torrent_hash(&old) != torrent_hash(&e.stream) {
+            self.discard_torrent(&old);
+        }
+        e.others.push_back(old);
+        e.refetch_bytes = None;
+        e.tried += 1;
+        let more = e.tried <= e.others.len();
+        if !more {
+            e.tried = 0;
+        }
+        self.save_stream(e);
+        more
+    }
+
+    /// The entry stopped for good with this reason, unless another stream can be tried.
+    fn next_or_fail(&self, e: &mut Entry, msg: String) {
+        if self.next_stream(e) {
+            self.enqueue(e);
+        } else {
+            e.phase = Phase::Failed(msg);
+        }
     }
 
     /// What the built-in engine has of this stream goes, unless another download needs it.
@@ -1187,7 +1257,9 @@ impl Downloads {
                     e.stale = false;
                     e.samples.clear();
                 }
-                if !e.stale {
+                // (A clip in place of the video: its numbers would show a finished download.)
+                let clip = mid < torrents::FIRST_ID && v.progress.size().is_some_and(|size| is_placeholder("", size, e.stream.size_bytes));
+                if !e.stale && !clip {
                     e.live.downloaded = received;
                     e.live.total = v.progress.size();
                 }
@@ -1221,6 +1293,7 @@ impl Downloads {
                             // the whole torrent.)
                             size_hint: e.stream.size_bytes.filter(|_| mid < torrents::FIRST_ID),
                             filename: e.stream.filename.clone(),
+                            group: e.stream.binge_group.clone(),
                         });
                         changed = true;
                         continue;
@@ -1253,7 +1326,10 @@ impl Downloads {
                             if active {
                                 let off = self.torrents_off().filter(|_| stored::is_torrent(&e.stream));
                                 e.torrents_off = off.is_some();
-                                e.phase = Phase::Failed(off.map_or(msg, String::from));
+                                match off {
+                                    Some(off) => e.phase = Phase::Failed(off.into()),
+                                    None => self.next_or_fail(e, msg),
+                                }
                                 self.persist(e);
                             }
                         }
@@ -1280,7 +1356,10 @@ impl Downloads {
                         }
                     };
                     e.live.state = state;
-                    e.live.note = note;
+                    e.live.note = match note {
+                        None if e.tried > 0 && state == DownloadState::Preparing => Some(NEXT_STREAM.into()),
+                        note => note,
+                    };
                     if state == DownloadState::Downloading {
                         e.samples.push_back((now, e.live.downloaded));
                         while e.samples.front().is_some_and(|(t, _)| now.duration_since(*t) > SPEED_WINDOW) {
@@ -1349,7 +1428,13 @@ impl Downloads {
                             if let Some(mid) = e.mid.take() {
                                 self.manager.remove(&[mid], false);
                             }
-                            e.phase = Phase::Failed(msg.clone());
+                            if msg == PLACEHOLDER {
+                                let dir = self.staging(&e.id);
+                                self.start_over(e, &dir);
+                                self.next_or_fail(e, msg.clone());
+                            } else {
+                                e.phase = Phase::Failed(msg.clone());
+                            }
                             self.persist(e);
                         }
                     }
@@ -1389,7 +1474,7 @@ impl Downloads {
         let target = move_into_library(&self.ctx.downloads_dir, &dir, job, |target, size| {
             self.offline
                 .db()
-                .mark_completed(&job.id, &target.to_string_lossy(), size.min(i64::MAX as u64) as i64)
+                .mark_completed(&job.id, &target.to_string_lossy(), size.min(i64::MAX as u64) as i64, job.group.as_deref())
                 .map_err(|err| err.to_string())
         })?;
         if let Some(mid) = job.mid {
@@ -1423,7 +1508,7 @@ impl Downloads {
             let paused = matches!(e.phase, Phase::Paused);
             match answer {
                 Answer::Fresh(s) => {
-                    if let Some(json) = stored::to_json(&s) {
+                    if let Some(json) = stored::to_json_with(&s, &e.others) {
                         if let Err(err) = self.offline.db().set_stream(&e.id, &json, &stream_key(&s), true) {
                             log::warn!("saving a fresh link failed: {err}");
                         }
@@ -1470,7 +1555,7 @@ impl Downloads {
                     }
                     match failure {
                         _ if paused => {}
-                        Some(msg) => e.phase = Phase::Failed(msg),
+                        Some(msg) => self.next_or_fail(e, msg),
                         // The user's retry: the old link is tried once more.
                         None => self.enqueue(e),
                     }
@@ -1514,7 +1599,7 @@ mod unit {
     use crate::offline::tests::snapshot;
 
     fn job(id: &str) -> FinalizeJob {
-        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), mid: None, size_hint: None, filename: None }
+        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), mid: None, size_hint: None, filename: None, group: None }
     }
 
     /// A finished file is in the library only together with its record.

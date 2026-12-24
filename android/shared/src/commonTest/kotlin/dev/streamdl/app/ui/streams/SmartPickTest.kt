@@ -55,6 +55,34 @@ class SmartPickTest {
     }
 
     @Test
+    fun whatToTryNext() {
+        fun link(name: String, height: Int, extra: String = "") = stream("Direct\n${height}p", "Some.Show.S01E02.${height}p.WEB-DL.$extra 💾 3 GB", filename = name)
+        val best = link("a", 1080)
+        val second = link("b", 720)
+        val others = (1..6).map { link("c$it", 1080) }
+        // The best first, no more than four after it, the better ones before the worse one.
+        assertEquals(listOf(best) + others.take(4), pickStreams(listOf(second, best) + others, wish))
+        assertEquals(listOf(best, second), pickStreams(listOf(second, best), wish))
+        // Not one in a language nobody asked for, nor a torrent in the place of a link.
+        val dub = link("d", 1080, "ITA")
+        val torrent = examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL", "3 GB").copy(source = StreamSource.Torrent("a".repeat(40), null, emptyList()))
+        assertEquals(listOf(best), pickStreams(listOf(best, dub, torrent.copy(name = "x\n720p")), wish))
+        assertTrue(pickStreams(emptyList(), wish).isEmpty())
+    }
+
+    @Test
+    fun moreOfWhatWorked() {
+        val web = stream("A\n1080p", "Some.Show.S01E02.1080p.WEB-DL 💾 3 GB").copy(bingeGroup = "a")
+        val rip = stream("B\n1080p", "Some.Show.S01E02.1080p.WEBRip 💾 2.5 GB").copy(bingeGroup = "b")
+        val small = stream("C\n720p", "Some.Show.S01E02.720p.WEB-DL 💾 2 GB").copy(bingeGroup = "c")
+        val all = listOf(web, rip, small)
+        assertEquals(web, pickStream(all, wish))
+        assertEquals(rip, pickStream(all, wish.copy(worked = "b")))
+        // Not at the cost of the picture.
+        assertEquals(web, pickStream(all, wish.copy(worked = "c")))
+    }
+
+    @Test
     fun theLimitIsNeverExceeded() {
         val streams = listOf(examplio("1080p", "Some.Show.S01E02.1080p.BluRay.REMUX", "9 GB"), stream("Direct\n1080p", "Some.Show.S01E02.1080p.mkv"))
         assertNull(pickStream(streams, wish))

@@ -84,7 +84,7 @@ fn add_finished(offline: &Offline, ctx: &Ctx, id: &str, meta: &MetaSnapshot, siz
     std::fs::write(&file, vec![7u8; size]).unwrap();
     let db = offline.db();
     db.insert_queued(id, meta, "{}", "").unwrap();
-    db.mark_completed(id, &file.to_string_lossy(), size as i64).unwrap();
+    db.mark_completed(id, &file.to_string_lossy(), size as i64, None).unwrap();
     file
 }
 
@@ -363,11 +363,20 @@ fn a_schema_2_database_gets_the_byte_counts() {
     assert_eq!((row.downloaded_bytes, row.total_bytes, row.stream_json.as_str()), (0, None, "{\"kept\":true}"));
     offline.db().set_bytes("d8", 1200, Some(1500)).unwrap();
     drop(offline);
-    let offline = Offline::open(ctx).unwrap();
+    let offline = Offline::open(ctx.clone()).unwrap();
     let row = offline.db().queue().unwrap().remove(0);
     assert_eq!((row.downloaded_bytes, row.total_bytes, row.stream_key.as_deref()), (1200, Some(1500), Some("key8")));
+    // The version before (schema 3, no group of the stream) is taken over the same way.
+    drop(offline);
+    {
+        let conn = rusqlite::Connection::open(&db_file).unwrap();
+        conn.execute_batch("ALTER TABLE downloads DROP COLUMN stream_group; PRAGMA user_version = 3;").unwrap();
+    }
+    let offline = Offline::open(ctx).unwrap();
+    assert_eq!(offline.db().queue().unwrap().len(), 1);
     // A finished download keeps its file size; the byte counts are for unfinished ones.
-    assert!(offline.db().mark_completed("d8", "x.mkv", 1500).unwrap());
+    assert!(offline.db().mark_completed("d8", "x.mkv", 1500, Some("addon|1080p")).unwrap());
+    assert_eq!(offline.db().last_group("tt8").as_deref(), Some("addon|1080p"));
     offline.db().set_bytes("d8", 7, None).unwrap();
     assert_eq!(offline.db().get("d8").unwrap().unwrap().downloaded_bytes, 1200);
 }
@@ -402,8 +411,8 @@ fn queued_streams_are_stored_sealed() {
     let row = offline.db().get("d1").unwrap().unwrap();
     assert_eq!((row.stream_json.as_str(), row.stream_key.as_deref(), row.refetched), ("{\"fresh\":1}", Some("key-3"), true));
     // Finished: the stream goes, its key stays.
-    assert!(offline.db().mark_completed("d1", "/nowhere/file.mkv", 5).unwrap());
-    assert!(!offline.db().mark_completed("gone", "/nowhere/file.mkv", 5).unwrap());
+    assert!(offline.db().mark_completed("d1", "/nowhere/file.mkv", 5, None).unwrap());
+    assert!(!offline.db().mark_completed("gone", "/nowhere/file.mkv", 5, None).unwrap());
     let row = offline.db().get("d1").unwrap().unwrap();
     assert_eq!((row.stream_json.as_str(), row.stream_key.as_deref(), raw("d1").as_str()), ("", Some("key-3"), ""));
     drop(offline);

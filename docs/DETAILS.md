@@ -11,6 +11,8 @@
   The limits are in Settings -> Smart download: largest episode (2 GB to begin with) and movie
   (3 GB), highest resolution, subtitle language. When nothing fits, the stream sheet opens and
   says why. To pick a stream yourself, tap the episode.
+  A stream that turns out to be of no use (a clip in place of the video, a dead link, a server that
+  cannot be reached) is replaced by the next best one. A stream you picked yourself never is.
 - **Browse**: Home (hero, continue watching, catalog rows; the rows of the last time are there at
   once and are renewed as the addons answer), Discover with type, catalog and genre filters,
   search, and a detail screen with seasons, episodes, watched marks and Resume. All of it comes

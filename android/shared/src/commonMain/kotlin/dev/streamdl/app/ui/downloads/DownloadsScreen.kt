@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -99,7 +100,7 @@ fun DownloadsScreen(
     app: AppViewModel,
     onOpenShow: (metaId: String) -> Unit,
     onBrowse: () -> Unit,
-    /** "Choose another stream" on a failed download: the title's page, with the streams of that video. */
+    /** The title's page. "Choose another stream" on a failed download opens it with the streams of that video. */
     onOpenTitle: (kind: String, metaId: String) -> Unit,
 ) {
     val downloads by app.downloads.collectAsStateWithLifecycle()
@@ -140,7 +141,7 @@ fun DownloadsScreen(
                 }
                 items(downloads, key = { "q:${it.id}" }, contentType = { "download" }) { item ->
                     DownloadRow(
-                        item, onPause = { app.pause(item.id) }, onResume = { app.resume(item.id) }, onRetry = { app.retry(item.id) },
+                        item, onOpen = { onOpenTitle(item.kind, item.metaId) }, onPause = { app.pause(item.id) }, onResume = { app.resume(item.id) }, onRetry = { app.retry(item.id) },
                         onOtherStream = {
                             // The page opens the streams sheet of this video (as "Other streams" in the player does).
                             PlayerLauncher.requestOtherStreams(
@@ -262,11 +263,11 @@ private fun Legend(color: Color, text: String, outlined: Boolean = false) {
 
 @Composable
 private fun DownloadRow(
-    item: DownloadItem, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onCancel: () -> Unit,
+    item: DownloadItem, onOpen: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onCancel: () -> Unit,
     onOtherStream: () -> Unit,
 ) {
     val failed = item.state == DownloadState.FAILED
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${item.title}", onClick = onOpen).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Artwork(item.poster, item.title, Modifier.width(46.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall), showTitle = false)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -385,9 +386,9 @@ private fun TitleRow(
     }
 }
 
-/** The downloaded episodes of one show, by season. Works offline. */
+/** The downloaded episodes of one show, by season. Works offline. A tap on the show itself opens its page, with every episode. */
 @Composable
-fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit) {
+fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onOpenTitle: (kind: String, metaId: String) -> Unit) {
     val offline by app.offline.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
@@ -414,7 +415,7 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit) {
             return@Column
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "summary", contentType = "summary") { ShowSummary(show) }
+            item(key = "summary", contentType = "summary") { ShowSummary(show, onOpen = { onOpenTitle(show.kind, show.metaId) }) }
             if (editing) {
                 item(key = "deleteAll", contentType = "deleteAll") {
                     TextButton(
@@ -460,10 +461,13 @@ private fun OfflineEpisode.playRequest(show: OfflineShow) = PlayRequest(
 )
 
 @Composable
-private fun ShowSummary(show: OfflineShow) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+private fun ShowSummary(show: OfflineShow, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "All episodes", onClick = onOpen).padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
         Artwork(show.posterPath, show.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small))
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(listOfNotNull(show.name, show.year?.let { "($it)" }).joinToString(" "), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}  ·  ${formatBytes(show.sizeBytes)}",
@@ -474,6 +478,7 @@ private fun ShowSummary(show: OfflineShow) {
                 Text(description, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
         }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Palette.TextFaint)
     }
 }
 

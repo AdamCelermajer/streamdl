@@ -26,7 +26,7 @@ import dev.streamdl.app.ui.streams.SmartPrefsStore
 import dev.streamdl.app.ui.streams.describePick
 import dev.streamdl.app.ui.streams.gatherStreams
 import dev.streamdl.app.ui.streams.isAcceptable
-import dev.streamdl.app.ui.streams.pickStream
+import dev.streamdl.app.ui.streams.pickStreams
 import dev.streamdl.app.ui.streams.whyNothingFits
 import dev.streamdl.app.torrents.Torrents
 import kotlinx.coroutines.CancellationException
@@ -320,7 +320,7 @@ class AppViewModel : ViewModel() {
                     onResult(null)
                     return@launch
                 }
-                val id = queue(core, stream, meta)
+                val id = queue(core) { startDownload(stream, meta) }
                 onResult(null)
                 saveSubtitles(core, id, stream, meta)
             } catch (t: Throwable) {
@@ -330,8 +330,8 @@ class AppViewModel : ViewModel() {
         }
     }
 
-    private suspend fun queue(core: StreamCore, stream: StreamItem, meta: MetaSnapshot): String {
-        val id = core.startDownload(stream, meta)
+    private suspend fun queue(core: StreamCore, start: suspend StreamCore.() -> String): String {
+        val id = core.start()
         ensureWork()
         // The queue event may have been sent before this call returned.
         setDownloads(withContext(ioDispatcher) { core.downloads() })
@@ -378,7 +378,8 @@ class AppViewModel : ViewModel() {
 
     /**
      * The download button of an episode or a movie: asks the addons, picks the best stream that
-     * fits the settings ([smartPrefs]) and queues it, with its subtitles. It goes on when the
+     * fits the settings ([smartPrefs]) and queues it, with its subtitles; the core goes on with
+     * the next best one when that is of no use. It goes on when the
      * page is left. [onNothing] gets the reason when no stream fits (null: there are none), so
      * that the user can pick one: a limit is never exceeded without asking.
      */
@@ -394,17 +395,19 @@ class AppViewModel : ViewModel() {
             val name = episodeCode(video.season, video.episode) ?: video.name
             try {
                 val core = CoreProvider.await()
-                val wish = _smartPrefs.value.wishFor(video, runtime)
-                val (streams, stream) = pickingSlots.withPermit {
+                val worked = withContext(ioDispatcher) { core.downloadedGroup(video.metaId) }
+                val wish = _smartPrefs.value.wishFor(video, runtime).copy(worked = worked)
+                val (streams, picked) = pickingSlots.withPermit {
                     val streams = gatherStreams(core, video) { isAcceptable(it, wish) }
-                    streams to withContext(Dispatchers.Default) { pickStream(streams, wish) }
+                    streams to withContext(Dispatchers.Default) { pickStreams(streams, wish) }
                 }
+                val stream = picked.firstOrNull()
                 if (stream == null) {
                     onNothing(whyNothingFits(streams, wish, Torrents.gate.whyNot))
                     return@launch
                 }
                 if (!Torrents.gate.before(stream, watching = false)) return@launch
-                val id = queue(core, stream, video)
+                val id = queue(core) { startBestDownload(picked, video) }
                 _picking.update { it - key }
                 val what = if (Torrents.gate.waitsForWifi(stream)) "$name waits for Wi-Fi" else "Downloading $name"
                 say(listOf(what, describePick(stream, video.name)).filter { it.isNotEmpty() }.joinToString(": "))

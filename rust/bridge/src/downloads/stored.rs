@@ -25,6 +25,9 @@ struct Stored {
     kind: String,
     meta_id: String,
     video_id: String,
+    /// The streams to try when this one is of no use (`others_from_json`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    others: Vec<Stored>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,6 +46,17 @@ enum StoredSource {
 
 /// None for a stream that cannot be downloaded (external page, unsupported).
 pub fn to_json(s: &StreamItem) -> Option<String> {
+    serde_json::to_string(&pack(s)?).ok()
+}
+
+/// `to_json` with the streams to try after it.
+pub fn to_json_with<'a>(s: &StreamItem, others: impl IntoIterator<Item = &'a StreamItem>) -> Option<String> {
+    let mut stored = pack(s)?;
+    stored.others = others.into_iter().filter_map(pack).collect();
+    serde_json::to_string(&stored).ok()
+}
+
+fn pack(s: &StreamItem) -> Option<Stored> {
     let source = match &s.source {
         StreamSource::Url { url } => StoredSource::Url { url: url.clone() },
         StreamSource::Torrent { info_hash, file_idx, trackers } => {
@@ -50,7 +64,7 @@ pub fn to_json(s: &StreamItem) -> Option<String> {
         }
         StreamSource::External { .. } | StreamSource::Unsupported { .. } => return None,
     };
-    serde_json::to_string(&Stored {
+    Some(Stored {
         id: s.id.clone(),
         name: s.name.clone(),
         description: s.description.clone(),
@@ -64,13 +78,21 @@ pub fn to_json(s: &StreamItem) -> Option<String> {
         kind: s.kind.clone(),
         meta_id: s.meta_id.clone(),
         video_id: s.video_id.clone(),
+        others: Vec::new(),
     })
-    .ok()
 }
 
 pub fn from_json(json: &str) -> Option<StreamItem> {
-    let s: Stored = serde_json::from_str(json).ok()?;
-    Some(StreamItem {
+    serde_json::from_str(json).ok().map(unpack)
+}
+
+/// The streams `to_json_with` kept with a stream.
+pub fn others_from_json(json: &str) -> Vec<StreamItem> {
+    serde_json::from_str::<Stored>(json).map(|s| s.others.into_iter().map(unpack).collect()).unwrap_or_default()
+}
+
+fn unpack(s: Stored) -> StreamItem {
+    StreamItem {
         id: s.id,
         name: s.name,
         description: s.description,
@@ -89,7 +111,7 @@ pub fn from_json(json: &str) -> Option<StreamItem> {
         video_id: s.video_id,
         playable: true,
         downloadable: true,
-    })
+    }
 }
 
 pub fn torrent_request(info_hash: &str, file_idx: Option<i32>, filename: Option<&str>, trackers: &[String]) -> TorrentRequest {

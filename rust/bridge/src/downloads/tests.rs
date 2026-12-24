@@ -564,6 +564,120 @@ fn placeholder_clips_are_told_apart() {
     assert!(!is_placeholder("downloading_v2.mp4", 900 * MB, None));
 }
 
+// ---- the next stream when the picked one is of no use ------------------------------------------
+
+fn start_best(d: &Downloads, streams: Vec<StreamItem>, m: MetaSnapshot) -> CoreResult<String> {
+    crate::ctx::runtime().block_on(d.start_best(streams, m))
+}
+
+/// A stream with a name of its own (`same_stream` tells it from the others).
+fn named(url: &str, name: &str, size: Option<i64>) -> StreamItem {
+    StreamItem { size_bytes: size, binge_group: Some(format!("group {name}")), ..stream(StreamSource::Url { url: url.into() }, Some(name)) }
+}
+
+fn queued(ctx: &Arc<Ctx>, id: &str) -> StreamItem {
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let row = offline.db().get(id).unwrap().unwrap();
+    stored::from_json(&row.stream_json).unwrap()
+}
+
+/// A clip in place of the video, then a dead link: the third stream is downloaded, with the same
+/// download id, and nothing of the clip is left.
+#[test]
+fn the_next_stream_takes_the_place_of_a_useless_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let (clip, video) = (serve(test_content(120_000), 0), serve(test_content(600_000), 0));
+    let meta = snapshot("tt1", "series", "Show", Some(2008), Some((1, 3)), Some("Pilot"));
+    let streams = vec![
+        named(&clip.url("/live/a.mp4"), "a.mkv", Some(1_400_000_000)),
+        named(&video.url("/dead/b.mkv"), "b.mkv", None),
+        named(&video.url("/live/c.mkv"), "c.mkv", None),
+    ];
+    let id = start_best(&d, streams, meta).unwrap();
+    wait_for("the third stream", 30, || {
+        assert_ne!(state_of(&d, &id), Some(DownloadState::Failed), "{:?}", d.list()[0].error);
+        d.list().is_empty()
+    });
+    let row = offline.db().get(&id).unwrap().unwrap();
+    assert!(row.state == RowState::Completed && row.size_bytes == 600_000);
+    // The dead link was asked for again once; the clip was not a dead link.
+    assert_eq!(refetch.calls.load(SeqCst), 1);
+    assert_eq!(d.downloaded_group("tt1").as_deref(), Some("group c.mkv"));
+    assert_eq!(d.downloaded_group("tt2"), None);
+    // The clip never looked like a download that is nearly done.
+    let full = |i: &DownloadItem| i.downloaded_bytes > 0 && i.total_bytes == Some(120_000);
+    assert_eq!(count(&events, |e| matches!(e, CoreEvent::DownloadsChanged { items } if items.iter().any(full))), 0);
+    d.shutdown();
+}
+
+/// Every stream is of no use: each is tried once, the download fails, and a retry begins with
+/// the best one again. The list survives a restart.
+#[test]
+fn a_list_of_useless_streams_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let server = serve(test_content(1000), 0);
+    let meta = snapshot("tt1", "series", "Show", Some(2008), Some((1, 3)), Some("Pilot"));
+    let streams = ["a.mkv", "b.mkv", "c.mkv"].map(|n| named(&server.url(&format!("/dead/{n}")), n, None)).to_vec();
+    let id = start_best(&d, streams, meta).unwrap();
+    wait_for("the last failure", 30, || state_of(&d, &id) == Some(DownloadState::Failed));
+    assert_eq!(refetch.calls.load(SeqCst), 3);
+    assert_eq!(queued(&ctx, &id).filename.as_deref(), Some("a.mkv"));
+    d.shutdown();
+    drop(d);
+
+    let d = Downloads::with_refetch(ctx.clone(), Offline::open(ctx.clone()).unwrap(), refetch.clone()).unwrap();
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Failed));
+    d.retry(id.clone());
+    // One question for the user's retry, then the two others are asked for as before.
+    wait_for("the list to end again", 30, || state_of(&d, &id) == Some(DownloadState::Failed) && refetch.calls.load(SeqCst) >= 6);
+    assert_eq!(queued(&ctx, &id).filename.as_deref(), Some("a.mkv"));
+    d.shutdown();
+}
+
+/// The user picked the stream: no other one is downloaded in its place, and a failed clip does
+/// not look like a finished download.
+#[test]
+fn a_stream_the_user_picked_is_not_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let d = Downloads::with_refetch(ctx.clone(), Offline::open(ctx.clone()).unwrap(), fresh(None)).unwrap();
+    let clip = serve(test_content(120_000), 0);
+    let meta = snapshot("tt1", "series", "Show", Some(2008), Some((1, 3)), Some("Pilot"));
+    let id = start(&d, named(&clip.url("/live/a.mp4"), "a.mkv", Some(1_400_000_000)), meta).unwrap();
+    wait_for("the failure", 30, || state_of(&d, &id) == Some(DownloadState::Failed));
+    let item = item_of(&d, &id);
+    assert!(item.error.unwrap().contains("not ready yet"));
+    assert_eq!((item.downloaded_bytes, item.progress), (0, 0.0));
+    d.shutdown();
+}
+
+/// What may take a stream's place: never the same one, and a torrent only for a torrent.
+#[test]
+fn a_link_is_not_replaced_by_a_torrent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx_with(tmp.path(), false, Some(vec![7u8; 32]));
+    let d = Downloads::with_refetch(ctx.clone(), Offline::open(ctx.clone()).unwrap(), fresh(None)).unwrap();
+    let link = |n: &str| named(&format!("https://files.example/{n}"), n, None);
+    let torrent = stream(StreamSource::Torrent { info_hash: "a".repeat(40), file_idx: None, trackers: vec![] }, Some("t.mkv"));
+    let meta = snapshot("tt1", "series", "Show", Some(2008), Some((1, 3)), Some("Pilot"));
+    let mut streams = vec![link("a"), link("a"), torrent, link("b"), link("b")];
+    streams.extend(["c", "d", "e", "f"].map(link));
+    let id = start_best(&d, streams, meta).unwrap();
+    let row = Offline::open(ctx.clone()).unwrap().db().get(&id).unwrap().unwrap();
+    let others: Vec<_> = stored::others_from_json(&row.stream_json).into_iter().filter_map(|s| s.filename).collect();
+    assert_eq!(others, ["b", "c", "d", "e"]);
+    assert!(start_best(&d, vec![], snapshot("tt9", "movie", "None", None, None, None)).is_err());
+    d.shutdown();
+}
+
 /// The arrow on a stream row downloads that stream: a second, different stream of a video that
 /// is already queued is refused (not silently mapped to the first one).
 #[test]

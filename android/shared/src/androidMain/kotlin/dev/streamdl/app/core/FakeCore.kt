@@ -648,6 +648,10 @@ class FakeCore : StreamCore {
         }
     }
 
+    override suspend fun startBestDownload(streams: List<StreamItem>, meta: MetaSnapshot): String = startDownload(streams.first(), meta)
+
+    override fun downloadedGroup(metaId: String): String? = null
+
     override suspend fun startDownload(stream: StreamItem, meta: MetaSnapshot): String {
         if (!stream.downloadable) throw CoreException.Unsupported("This stream cannot be downloaded")
         val id = "dl-${meta.videoId}"

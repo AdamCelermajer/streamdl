@@ -805,8 +805,20 @@ async fn send_to(
     Err(Fail::fatal("too many redirects"))
 }
 
+/// Somebody else answers for the server: a filter in the network (a router's, a provider's) that
+/// blocks it. Trying again helps only when the link leads to another server the next time.
+pub const BLOCKED: &str = "Your network may be blocking this server";
+
+/// The certificate is another server's, or nobody known has signed it.
+fn is_blocked(cause: &str) -> bool {
+    cause.contains("invalid peer certificate") && (cause.contains("not valid for name") || cause.contains("NotValidForName") || cause.contains("UnknownIssuer"))
+}
+
 fn classify(e: &reqwest::Error) -> Fail {
     let cause = root_cause(e);
+    if is_blocked(&cause) {
+        return Fail::retry(BLOCKED).after(Some(Duration::from_secs(2)));
+    }
     if e.is_redirect() {
         return Fail::fatal("too many redirects");
     }
@@ -2306,6 +2318,19 @@ mod tests {
         assert_eq!(cr("bytes 9-3/100"), None);
         assert_eq!(cr("bytes 0-100/100"), None);
         assert_eq!(cr("items 0-1/2"), None);
+    }
+
+    /// Another server's certificate, or one nobody known has signed: a filter in between. (The
+    /// texts are rustls's: `reqwest::Error` gives nothing else to tell them by.)
+    #[test]
+    #[cfg(not(windows))]
+    fn a_blocking_filter_is_told_from_other_failures() {
+        use rustls::{CertificateError, Error};
+        assert!(is_blocked("invalid peer certificate: certificate not valid for name \"a.example\"; certificate is only valid for DnsName(\"*.filter.example\")"));
+        assert!(is_blocked(&Error::InvalidCertificate(CertificateError::NotValidForName).to_string()));
+        assert!(is_blocked(&Error::InvalidCertificate(CertificateError::UnknownIssuer).to_string()));
+        assert!(!is_blocked(&Error::InvalidCertificate(CertificateError::Expired).to_string()));
+        assert!(!is_blocked("connection reset by peer"));
     }
 
     #[test]

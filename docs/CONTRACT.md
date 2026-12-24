@@ -392,7 +392,7 @@ each `StreamsLoaded` fills one section; `StreamsFinished` ends loading; closing 
   an address on this device (`http://127.0.0.1:<port>/<secret>/<n>/video.<ext>`), good until
   `releaseStream`. Every call gives a new one: release each. An address that never reached a player
   is released, too.
-- Download: `startDownload(stream, metaSnapshot)`.
+- Download: `startDownload(stream, metaSnapshot)`; one the app picked: `startBestDownload(streams, metaSnapshot)`.
 
 Stream identity: `streamKey(stream)` is the same for the same stream of the same addon and video
 in every request and after a restart (a hash of the addon URL, the video id and what names the
@@ -469,6 +469,11 @@ start_download(stream: StreamItem, meta: MetaSnapshot) async -> String download_
     // the video is already queued with this same stream, or downloaded: the existing id.
     // queued with ANOTHER stream: InvalidInput (the arrow downloads the stream it is on).
     // a finished file that is only an addon's placeholder clip is not put into the library: the download fails with a "try again" text.
+start_best_download(streams: [StreamItem], meta: MetaSnapshot) async -> String download_id
+    // a stream the app picked: the first one, then up to four others, one after the other, when it
+    // is of no use (a placeholder clip, a dead link, a server that cannot be reached). Same id. All of
+    // no use: the download fails, and a retry begins with the first again. A torrent only for a torrent.
+downloaded_group(meta_id) -> String?                  // binge_group of the title's newest finished download
 pause_download(id) / resume_download(id) / retry_download(id) / cancel_download(id)   // id: String; unknown ids ignored
 pause_all_downloads() / resume_all_downloads()        // resume all also retries the failed ones
 downloads() -> [DownloadItem]                         // the queue = everything not finished

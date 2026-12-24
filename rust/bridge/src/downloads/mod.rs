@@ -98,7 +98,19 @@ impl Downloads {
     /// Already queued with another stream: `InvalidInput` (the user cancels that one first).
     /// Emits DownloadsChanged.
     pub async fn start(&self, stream: StreamItem, meta: MetaSnapshot) -> CoreResult<String> {
-        self.start_download(stream, meta)
+        self.start_download(stream, Vec::new(), meta)
+    }
+
+    /// `start` with the first of `streams`; the next ones are tried when it is of no use.
+    pub async fn start_best(&self, streams: Vec<StreamItem>, meta: MetaSnapshot) -> CoreResult<String> {
+        let mut streams = streams.into_iter();
+        let first = streams.next().ok_or_else(|| CoreError::invalid("There is no stream to download"))?;
+        self.start_download(first, streams.collect(), meta)
+    }
+
+    /// `StreamItem::binge_group` of the title's newest finished download.
+    pub fn downloaded_group(&self, meta_id: &str) -> Option<String> {
+        self.offline.db().last_group(meta_id)
     }
 
     /// Unknown ids are ignored by all of these. Each emits DownloadsChanged.

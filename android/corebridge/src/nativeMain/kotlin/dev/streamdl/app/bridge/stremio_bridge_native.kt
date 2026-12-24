@@ -36,6 +36,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_discover_catalogs(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_discover_catalogs().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_dismiss_continue_watching(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_dismiss_continue_watching().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_download_badges(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_download_badges().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_downloaded_group(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_downloaded_group().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_downloads(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_finish_browser_login(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_finish_browser_login().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_forget_search(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_forget_search().toInt()
@@ -78,6 +79,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_set_metered(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_metered().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_online(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_online().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_start_best_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_best_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_start_browser_login(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_browser_login().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_start_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_storage_stats(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_storage_stats().toInt()
@@ -122,6 +124,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_discover_catalogs(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_discover_catalogs(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_dismiss_continue_watching(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_dismiss_continue_watching(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_download_badges(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_download_badges(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_downloaded_group(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_downloaded_group(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_downloads(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_finish_browser_login(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_finish_browser_login(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_forget_search(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_forget_search(p0.toULong(), p1, p2)
@@ -164,6 +167,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_set_metered(p0: Long, p1: Byte, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_metered(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_online(p0: Long, p1: Byte, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_online(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_start_download(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_download(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_storage_stats(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_storage_stats(p0.toULong(), p1)
@@ -301,6 +305,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_download_badges() and 0xFFFF) != 22673) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_downloaded_group() and 0xFFFF) != 30932) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_downloads() and 0xFFFF) != 5979) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -425,6 +432,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options() and 0xFFFF) != 42315) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_start_best_download() and 0xFFFF) != 50124) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_start_browser_login() and 0xFFFF) != 56814) {
@@ -900,6 +910,24 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_stremio_bridge_fn_method_bridge_download_badges(
+        it,
+        
+        FfiConverterString.lower(`metaId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * `StreamItem.binge_group` of the title's newest finished download: a stream of the same
+     * group most likely works for another episode too. None: nothing finished, or not known.
+     */override fun `downloadedGroup`(`metaId`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_downloaded_group(
         it,
         
         FfiConverterString.lower(`metaId`),_status)
@@ -1770,6 +1798,34 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     }
     
     
+
+    
+    /**
+     * `start_download` of a stream the app picked: the first of `streams`, best one first. When
+     * it turns out to be of no use (a clip in place of the video, a dead link, a server that
+     * cannot be reached), the next one is tried, up to four of them. The download keeps its id.
+     * A torrent takes the place of a torrent only.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `startBestDownload`(`streams`: List<StreamItem>, `meta`: MetaSnapshot) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_start_best_download(
+                uniffiHandle,
+                
+        FfiConverterSequenceTypeStreamItem.lower(`streams`),
+        FfiConverterTypeMetaSnapshot.lower(`meta`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**

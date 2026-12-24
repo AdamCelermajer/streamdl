@@ -313,6 +313,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                                         app = app,
                                         metaId = backStack.arguments?.read { getStringOrNull("metaId") }.orEmpty(),
                                         onBack = back(backStack),
+                                        onOpenTitle = open(backStack),
                                     )
                                 }
                             }

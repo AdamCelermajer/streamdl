@@ -276,6 +276,12 @@ public interface BridgeInterface {
     fun `downloadBadges`(`metaId`: kotlin.String): List<DownloadBadge>
     
     /**
+     * `StreamItem.binge_group` of the title's newest finished download: a stream of the same
+     * group most likely works for another episode too. None: nothing finished, or not known.
+     */
+    fun `downloadedGroup`(`metaId`: kotlin.String): kotlin.String?
+    
+    /**
      * The queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
      */
     fun `downloads`(): List<DownloadItem>
@@ -517,6 +523,14 @@ public interface BridgeInterface {
      * the unfinished ones stop, and what is there of them is deleted.
      */
     fun `setTorrentOptions`(`options`: TorrentOptions)
+    
+    /**
+     * `start_download` of a stream the app picked: the first of `streams`, best one first. When
+     * it turns out to be of no use (a clip in place of the video, a dead link, a server that
+     * cannot be reached), the next one is tried, up to four of them. The download keeps its id.
+     * A torrent takes the place of a torrent only.
+     */
+    suspend fun `startBestDownload`(`streams`: List<StreamItem>, `meta`: MetaSnapshot): kotlin.String
     
     /**
      * Signing in on Stremio's own page, step 1: the pages to open in the browser, one of them.

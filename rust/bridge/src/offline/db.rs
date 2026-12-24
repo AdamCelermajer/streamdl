@@ -77,7 +77,7 @@ pub struct Row {
     pub completed_at: i64,
 }
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 /// Last streams kept (the oldest go first).
 const LAST_STREAMS_MAX: i64 = 500;
 
@@ -181,6 +181,15 @@ impl Db {
             }
             if !has("total_bytes")? {
                 conn.execute_batch("ALTER TABLE downloads ADD COLUMN total_bytes INTEGER;").map_err(db_err)?;
+            }
+        }
+        if version < 4 {
+            // Version 4: the group (`StreamItem::binge_group`) of a finished download's stream.
+            let has: i64 = conn
+                .query_row("SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = 'stream_group'", [], |r| r.get(0))
+                .map_err(db_err)?;
+            if has == 0 {
+                conn.execute_batch("ALTER TABLE downloads ADD COLUMN stream_group TEXT;").map_err(db_err)?;
             }
         }
         if version < SCHEMA_VERSION {
@@ -382,18 +391,34 @@ impl Db {
         Ok(())
     }
 
-    /// False: there is no such row (the download was cancelled meanwhile).
-    pub fn mark_completed(&self, id: &str, file_path: &str, size_bytes: i64) -> CoreResult<bool> {
+    /// `group`: `StreamItem::binge_group` of the stream; an addon's own text, so it is stored
+    /// like a stream. False: there is no such row (the download was cancelled meanwhile).
+    pub fn mark_completed(&self, id: &str, file_path: &str, size_bytes: i64, group: Option<&str>) -> CoreResult<bool> {
         let n = self
             .conn
             .execute(
                 "UPDATE downloads SET state = 'completed', error = NULL, file_path = ?2, size_bytes = ?3, completed_at = ?4,
-                    stream = ''
+                    stream = '', stream_group = ?5
                  WHERE id = ?1",
-                params![id, file_path, size_bytes, now_secs()],
+                params![id, file_path, size_bytes, now_secs(), group.map(|g| self.stored_stream(g))],
             )
             .map_err(db_err)?;
         Ok(n > 0)
+    }
+
+    /// The group of the title's newest finished download (`mark_completed`).
+    pub fn last_group(&self, meta_id: &str) -> Option<String> {
+        let stored: String = self
+            .conn
+            .query_row(
+                "SELECT stream_group FROM downloads WHERE meta_id = ?1 AND state = 'completed' AND stream_group != ''
+                 ORDER BY completed_at DESC, seq DESC LIMIT 1",
+                params![meta_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()??;
+        Some(self.opened_stream(&stored)).filter(|g| !g.is_empty())
     }
 
     /// Points a finished download at its file again (the downloads folder moved).

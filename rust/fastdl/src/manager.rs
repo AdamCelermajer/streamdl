@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinSet;
 
-use crate::engine::{self, Ctx, Job, Outcome};
+use crate::engine::{self, Ctx, Job, Outcome, BLOCKED};
 use crate::hosts::{HostPermit, Hosts};
 use crate::progress::{fmt_bytes, fmt_duration, FileProgress, Logger, Stats};
 use crate::tuner::{Load, Tuner, MAX_FILES};
@@ -908,9 +908,10 @@ impl Manager {
                         // This doesn't count as a failed attempt.
                         retry_after.unwrap_or(Duration::from_secs(10)).clamp(Duration::from_secs(1), Duration::from_secs(300))
                     } else {
-                        job.attempts += 1;
+                        // (A blocked server stays blocked: fewer tries.)
+                        job.attempts += if msg == BLOCKED { 2 } else { 1 };
                         if job.attempts > retries {
-                            let why = if retries == 0 { msg } else { format!("{msg} (gave up after {retries} retries)") };
+                            let why = if retries == 0 || msg == BLOCKED { msg } else { format!("{msg} (gave up after {retries} retries)") };
                             let _ = self.log.send(format!("[FAILED] {}  {why}", job.label()));
                             it.status = Status::Failed;
                             it.message = why;
@@ -931,7 +932,7 @@ impl Manager {
                     ));
                     job.not_before = Instant::now() + delay;
                     it.status = Status::Waiting;
-                    it.message = format!("{msg} ({tries})");
+                    it.message = if msg == BLOCKED { msg } else { format!("{msg} ({tries})") };
                 }
             }
         }

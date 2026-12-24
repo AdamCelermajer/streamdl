@@ -354,6 +354,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_dismiss_continue_watching(uint64
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_download_badges(uint64_t ptr, RustBuffer meta_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DOWNLOADED_GROUP
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DOWNLOADED_GROUP
+RustBuffer uniffi_stremio_bridge_fn_method_bridge_downloaded_group(uint64_t ptr, RustBuffer meta_id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DOWNLOADS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DOWNLOADS
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_downloads(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -562,6 +567,11 @@ void uniffi_stremio_bridge_fn_method_bridge_set_online(uint64_t ptr, int8_t onli
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 void uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(uint64_t ptr, RustBuffer options, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_START_BEST_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_START_BEST_DOWNLOAD
+uint64_t uniffi_stremio_bridge_fn_method_bridge_start_best_download(uint64_t ptr, RustBuffer streams, RustBuffer meta
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_START_BROWSER_LOGIN
@@ -1003,6 +1013,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_download_badges(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DOWNLOADED_GROUP
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DOWNLOADED_GROUP
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_downloaded_group(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DOWNLOADS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DOWNLOADS
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_downloads(void
@@ -1252,6 +1268,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_online(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_START_BEST_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_START_BEST_DOWNLOAD
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_start_best_download(void
     
 );
 #endif

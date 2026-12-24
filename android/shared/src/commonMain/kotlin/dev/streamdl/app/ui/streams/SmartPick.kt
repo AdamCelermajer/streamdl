@@ -25,22 +25,29 @@ data class SmartWish(
     val languages: Set<String> = setOf("en"),
     /** Prefer files that say they have subtitles inside. */
     val subtitles: Boolean = true,
+    /** `StreamItem.bingeGroup` of what was downloaded of this show before: more of the same is preferred. */
+    val worked: String? = null,
 )
 
 /** The best of [streams] for [wish], or null when none is acceptable. The first of equals wins (the addons' own order). */
-fun pickStream(streams: List<StreamItem>, wish: SmartWish): StreamItem? {
-    var best: StreamItem? = null
-    var bestScore = Int.MIN_VALUE
-    for (stream in streams) {
+fun pickStream(streams: List<StreamItem>, wish: SmartWish): StreamItem? = pickStreams(streams, wish).firstOrNull()
+
+/**
+ * The best of [streams] for [wish], then what to try when it turns out to be of no use: the next
+ * best ones, but none that is much worse. For a link only links: a torrent is asked about first.
+ */
+fun pickStreams(streams: List<StreamItem>, wish: SmartWish): List<StreamItem> {
+    val ranked = streams.mapNotNull { stream ->
         val facts = factsOf(stream, wish.title)
-        if (!isAcceptable(stream, facts, wish)) continue
-        val score = score(facts, wish) + if (needsPeople(stream)) peoplePoints(facts.seeders) else 0
-        if (score > bestScore) {
-            best = stream
-            bestScore = score
-        }
-    }
-    return best
+        if (!isAcceptable(stream, facts, wish)) return@mapNotNull null
+        val people = if (needsPeople(stream)) peoplePoints(facts.seeders) else 0
+        val worked = if (wish.worked != null && stream.bingeGroup == wish.worked) WORKED_POINTS else 0
+        stream to score(facts, wish) + people + worked
+    }.sortedByDescending { it.second }
+    val (best, bestScore) = ranked.firstOrNull() ?: return emptyList()
+    return ranked
+        .filter { (stream, score) -> score >= bestScore - MUCH_WORSE && (needsPeople(best) || !needsPeople(stream)) }
+        .take(1 + OTHERS).map { it.first }
 }
 
 /** True if [stream] may be downloaded for [wish] at all. */
@@ -168,6 +175,15 @@ private fun peoplePoints(seeders: Int?): Int = when {
     seeders < 25 -> -20
     else -> 0
 }
+
+/** Less than one step of resolution: an episode that had to be taken smaller does not make the next ones small. */
+private const val WORKED_POINTS = 60
+
+/** Two steps of resolution, or a dub in another language. */
+private const val MUCH_WORSE = 220
+
+/** Streams to try after the best one (the core takes no more). */
+private const val OTHERS = 4
 
 /** With no limit the points for size go up to this. */
 private const val NO_LIMIT_SCALE = 40_000_000_000L

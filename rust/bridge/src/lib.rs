@@ -498,6 +498,21 @@ impl Bridge {
         on_runtime(async move { d.start(stream, meta).await }).await
     }
 
+    /// `start_download` of a stream the app picked: the first of `streams`, best one first. When
+    /// it turns out to be of no use (a clip in place of the video, a dead link, a server that
+    /// cannot be reached), the next one is tried, up to four of them. The download keeps its id.
+    /// A torrent takes the place of a torrent only.
+    pub async fn start_best_download(&self, streams: Vec<StreamItem>, meta: MetaSnapshot) -> Result<String, CoreError> {
+        let d = self.downloads.clone();
+        on_runtime(async move { d.start_best(streams, meta).await }).await
+    }
+
+    /// `StreamItem.binge_group` of the title's newest finished download: a stream of the same
+    /// group most likely works for another episode too. None: nothing finished, or not known.
+    pub fn downloaded_group(&self, meta_id: String) -> Option<String> {
+        self.downloads.downloaded_group(&meta_id)
+    }
+
     /// Saves subtitles in `language` ("en", "es", ...) from the subtitle addons next to this
     /// download (queued or finished), so that they are there with no connection. Returns how
     /// many files the download has now (0: the addons have none, or could not be asked: then it
