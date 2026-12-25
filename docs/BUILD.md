@@ -246,16 +246,18 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
 
 - **Linux jobs, on every push to `master`:** the Rust tests, the C header and the split bindings
   against a fresh UniFFI run, and the Kotlin/Native and iOS-klib compiles.
-- **macOS job:** only for a version's tag (`v*`), or by hand
-  (Actions -> iOS -> Run workflow). It runs the logic tests on the simulator, links the
-  framework, builds the unsigned IPA, and runs the UI tests on an iPhone and an iPad simulator.
+- **macOS jobs, side by side:** `Unsigned IPA` (its artifact is there as soon as that job is done), the
+  logic tests on the simulator, and the UI tests on an iPhone and on an iPad simulator. By hand
+  (Actions -> iOS -> Run workflow) and for a version's tag (`v*`); pushes to `master` only build the
+  IPA, which also fills the caches other branches use.
+- **A tag builds nothing again** when a run by hand of the same commit has passed: it takes that IPA.
 - **Release job:** only for a version's tag. When everything passed it adds
   `StreamDL-ios-<version>.ipa` to the release of that tag (create the release with the APK; that
   makes the tag). The tag must be the version in `ios/project.yml`.
 - **Artifacts:** `StreamDL-ipa` (`StreamDL.ipa`: unsigned, `Payload/StreamDL.app`, release Kotlin
-  framework), `ios-screenshots` (each main screen, iPhone and iPad, and the test-clip download and
+  framework), `ios-screenshots-iPhone` and `-iPad` (each main screen, and the test-clip download and
   offline playback),
-  and `ios-build-logs` (xcodebuild logs and `StreamDLShared.h`, also after a failure).
+  and `ios-build-logs-…` (xcodebuild logs and `StreamDLShared.h`, also after a failure).
 
 ## Emulator
 

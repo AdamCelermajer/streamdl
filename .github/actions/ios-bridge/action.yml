@@ -1,0 +1,39 @@
+# What every macOS job starts with: the bridge as a static library for one target, Java, and the caches.
+name: The bridge for iOS
+description: Builds rust/bridge for one iOS target and sets up Gradle
+inputs:
+  target:
+    description: The Rust target
+    required: true
+  profile:
+    description: The cargo profile
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Rust target
+      shell: bash
+      run: rustup target add "${{ inputs.target }}"
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        workspaces: rust -> target
+        shared-key: ${{ inputs.target }}
+    - name: Bridge static library
+      shell: bash
+      working-directory: rust
+      run: |
+        cargo rustc --locked -p bridge --lib --profile "${{ inputs.profile }}" --target "${{ inputs.target }}" --crate-type staticlib -- --print native-static-libs
+        ls -la "target/${{ inputs.target }}/${{ inputs.profile }}/libstremio_bridge.a"
+    # The JDK that comes with the runner: nothing to download.
+    - name: Java 21
+      shell: bash
+      run: |
+        "$JAVA_HOME_21_arm64/bin/java" -version
+        echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
+    - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      with:
+        cache-read-only: false
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/.konan
+        key: konan-macos-${{ hashFiles('android/build.gradle.kts') }}

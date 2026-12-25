@@ -399,37 +399,15 @@ To do on iPad:
 
 ## 8. CI design (`.github/workflows/ios.yml`)
 
-macOS minutes are scarce, so the cheap checks go first:
+What the jobs do is in the file itself and in docs/BUILD.md. The rules behind it:
 
-1. **Linux first, on `ubuntu-24.04` at 1x.** The macOS job `needs:` it.
-   - `linux`:
-     - builds the bridge for `x86_64-unknown-linux-gnu` (cdylib + staticlib in one
-       `cargo rustc`);
-     - regenerates the C header and `diff`s it against the committed one;
-     - compiles `:corebridge` for linuxX64;
-     - tries `linuxX64Test`, best effort. Kotlin/Native links against its own old glibc sysroot,
-       which may refuse a library built on a new glibc.
-   - `rust-linux`: `cargo test -p bridge` on a non-Windows, non-Android cfg. It does not gate
-     macOS.
-2. **One macOS job** (`macos-26`, Xcode 26.6 pinned through `DEVELOPER_DIR`,
-   `timeout-minutes: 60`, a limit on every step). Each step after the simulator test is
-   `if: !cancelled()`, so one run reports on all parts. The steps:
-   1. `rustup target add`, then `cargo rustc --crate-type staticlib` for `aarch64-apple-ios` and
-      `aarch64-apple-ios-sim` (profile `android`: no LTO, so faster), printing
-      `native-static-libs`.
-   2. `:corebridge:iosSimulatorArm64Test` on an available iPhone simulator (picked from
-      `simctl list`).
-   3. `:shared:linkDebugFrameworkIosArm64` and `...IosSimulatorArm64`; `nm` checks that the
-      bridge's symbols are inside.
-   4. XcodeGen (release binary, no Homebrew), then `xcodebuild -sdk iphoneos`,
-      `CODE_SIGNING_ALLOWED=NO`. The step checks the `.app`'s slices with `lipo` and its
-      Info.plist keys, zips `Payload/` into `StreamDL-unsigned.ipa`, and uploads it as an
-      artifact (14 days).
-   5. A simulator build of the app, installed and launched on an iPad simulator. After 20 s it
-      takes a screenshot (an artifact) and checks that the app still runs.
-3. **Triggers:** pushes to `master` (not `docs/**` or `*.md`), tags `v*` and `workflow_dispatch`, with
-   `concurrency: cancel-in-progress`.
-4. **Caches:** `Swatinem/rust-cache` (one key per job), `gradle/actions/setup-gradle` (`cache-read-only: false`) and `~/.konan`.
+1. **The IPA does not wait for tests.** It is a job of its own; the simulator tests run beside it on
+   other machines. Only the release job waits for all of them.
+2. **Nothing is built twice for a release:** a tag takes the IPA of a run by hand of the same commit.
+3. **Linux checks what does not need macOS:** the Rust tests, the C header and the bindings against a
+   fresh UniFFI run, and the compile for iOS (klibs).
+4. **Caches:** `Swatinem/rust-cache` (one key per target), `setup-gradle` and `~/.konan`. A branch sees only
+   its own caches and those of `master`, so `master` builds the IPA as well.
 5. **Secrets:** none. Nothing signs; the IPA is unsigned by design.
 
 Later, when the app is real: a release Kotlin framework and an `ios-release` Rust profile for
