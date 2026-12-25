@@ -1,5 +1,15 @@
 package dev.streamdl.app.ui.streams
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import dev.streamdl.app.ui.common.imageModel
+import dev.streamdl.app.core.ioDispatcher
+import dev.streamdl.app.core.CoreProvider
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.produceState
+import dev.streamdl.app.player.amberChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
@@ -9,12 +19,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.OpenInNew
 import dev.streamdl.app.ui.icons.Close
@@ -97,14 +104,15 @@ import dev.streamdl.app.ui.common.openOutside
 import dev.streamdl.app.ui.common.placeOf
 import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.offlineKey
+import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
 /** The first visible row of the list when the screen was left: its key, index and offset in the viewport. */
 private class ScrollAnchor(val key: Any, val index: Int, val offset: Int)
 
 /**
- * The streams of one movie/episode, grouped by addon. Every row has its own Play button and its
- * own Download arrow: the user downloads exactly the stream they picked.
+ * The streams of one movie/episode, grouped by addon. A tap on a row plays it, and every row has its
+ * own download arrow: the user downloads exactly the stream they picked.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,7 +196,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
             item(key = "header") {
                 // The page of a film or a channel has just shown its picture and what it is about.
                 if (snapshot.episode != null && !target.channel) EpisodeHeader(target) else Column(Modifier.padding(horizontal = 20.dp)) {
-                    Text(target.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(target.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (!target.subtitle.isNullOrBlank()) {
                         Text(target.subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -199,7 +207,13 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                 // They stay in sight: an addon can have hundreds of streams, and what went wrong
                 // is said where the finger is.
                 stickyHeader(key = CHOICES) {
-                    Column(Modifier.fillMaxWidth().background(Palette.Night)) {
+                    Column(
+                        Modifier.fillMaxWidth().background(Palette.Night).drawWithContent {
+                            drawContent()
+                            // Where rows run under it.
+                            if (listState.firstVisibleItemIndex > 0) drawRect(Palette.Line, topLeft = Offset(0f, size.height - 1.dp.toPx()), size = Size(size.width, 1.dp.toPx()))
+                        },
+                    ) {
                         if (choices.isNotEmpty()) {
                             AddonChoices(choices, chosen) { key ->
                                 vm.choose(key)
@@ -244,7 +258,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     }
                     ActionBanner(
                         text = text,
-                        color = if (failed) Palette.Rose else Palette.Cyan,
+                        color = if (failed) Palette.Rose else Palette.Amber,
                         actions = if (failed) {
                             listOf("Retry" to { app.retry(queuedForVideo.id) }, "Remove" to { app.cancel(queuedForVideo.id) })
                         } else {
@@ -280,7 +294,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     if (!section.pending && streams.isEmpty()) return@forEach
                     item(key = "h:${section.key}", contentType = "addon") {
                         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(section.addonName.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.Amber, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(section.addonName.uppercase(), style = Overline, color = Palette.Amber, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (section.pending) {
                                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp), color = Palette.TextFaint)
                             } else if (streams.isNotEmpty()) {
@@ -302,6 +316,11 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                                 asSentence(error), style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim,
                                 modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                             )
+                            val setUp by produceState<String?>(null, section.addonUrl) { value = configurePage(section.addonUrl) }
+                            setUp?.let { page ->
+                                // (The address can hold the user's keys: it is not named.)
+                                TextButton(onClick = { if (!uriHandler.openOutside(page)) vm.notice("No browser can open the page of ${section.addonName}") }) { Text("Configure") }
+                            }
                             TextButton(onClick = vm::reload, enabled = !state.loading) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -320,6 +339,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     )
                     StreamRow(
                         stream = stream,
+                        addon = section.group?.addonName ?: section.addonName,
                         arrow = arrow,
                         offersDownload = !target.channel,
                         // This video is downloaded, or in the queue, with another stream: the
@@ -385,7 +405,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     app.cancel(item.id)
                 }) { Text("Cancel download", color = Palette.Rose) }
             },
-            dismissButton = { TextButton(onClick = { cancelling = null }) { Text("Keep") } },
+            dismissButton = { TextButton(onClick = { cancelling = null }) { Text("Keep", color = Palette.TextDim) } },
             containerColor = Palette.Slate,
         )
     }
@@ -393,50 +413,48 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
 
 private const val CHOICES = "addons"
 
-/** What an episode looks like and is about, above its streams. */
+/** Where the installed addon at [addonUrl] is set up; null: there is nothing to set up. */
+private suspend fun configurePage(addonUrl: String): String? = try {
+    val core = CoreProvider.await()
+    withContext(ioDispatcher) { core.addons().firstOrNull { it.transportUrl == addonUrl }?.configureUrl }
+} catch (t: Throwable) {
+    if (t is CancellationException) throw t
+    null
+}
+
+/** What an episode looks like and is about, above its streams: low, so that they are in sight at once. */
 @Composable
 private fun EpisodeHeader(target: StreamsTarget) {
     val episode = target.snapshot
     val code = episodeCode(episode.season, episode.episode)
-    val picture = @Composable { modifier: Modifier ->
-        EpisodeArtwork(
-            episode.episodeThumbnail, episode.background ?: episode.poster, target.title,
-            modifier.aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium), showTitle = false,
-        )
-    }
-    val words = @Composable { modifier: Modifier ->
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(target.title, style = MaterialTheme.typography.labelLarge, color = Palette.Amber, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(episode.episodeTitle?.takeIf { it.isNotBlank() } ?: code.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val now = remember(target) { Clock.System.now() }
-            val day = releasedAt(target.released)?.let { (if (it > now) "Out " else "") + releaseDay(it, now, DeviceOffset) }
-            Text(
-                listOfNotNull(code, day).joinToString("  ·  "),
-                style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim,
+    val instead = episode.background ?: episode.poster
+    var picture by remember(target) { mutableStateOf(imageModel(episode.episodeThumbnail) != null || imageModel(instead) != null) }
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (picture) EpisodeArtwork(
+                episode.episodeThumbnail, instead, target.title,
+                Modifier.width(if (windowDp().width >= 520) 160.dp else 112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small),
+                showTitle = false, onNothing = { picture = false },
             )
-            val about = episode.episodeOverview?.takeIf { it.isNotBlank() } ?: episode.description
-            if (!about.isNullOrBlank()) {
-                var expanded by rememberSaveable(episode.videoId) { mutableStateOf(false) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(target.title, style = MaterialTheme.typography.labelMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(episode.episodeTitle?.takeIf { it.isNotBlank() } ?: code.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val now = remember(target) { Clock.System.now() }
+                val day = releasedAt(target.released)?.let { (if (it > now) "Out " else "") + releaseDay(it, now, DeviceOffset) }
                 Text(
-                    about, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim,
-                    maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp).clickable { expanded = !expanded },
+                    listOfNotNull(code, day).joinToString("  ·  "),
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                 )
             }
         }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
-        // Beside each other where a picture across the whole width would fill the screen.
-        if (maxWidth >= 520.dp) {
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                picture(Modifier.width(240.dp))
-                words(Modifier.weight(1f))
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                picture(Modifier.fillMaxWidth())
-                words(Modifier.fillMaxWidth())
-            }
+        val about = episode.episodeOverview?.takeIf { it.isNotBlank() } ?: episode.description
+        if (!about.isNullOrBlank()) {
+            var expanded by rememberSaveable(episode.videoId) { mutableStateOf(false) }
+            Text(
+                about, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { expanded = !expanded },
+            )
         }
     }
 }
@@ -459,7 +477,7 @@ private fun AddonChoices(choices: List<AddonChoice>, chosen: String?, onChoose: 
                     choice.failed -> ({ Icon(Icons.Rounded.Refresh, contentDescription = "No answer", modifier = Modifier.size(14.dp)) })
                     else -> null
                 },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.Amber, selectedLabelColor = Palette.Ink, selectedTrailingIconColor = Palette.Ink),
+                colors = amberChip(),
             )
         }
     }
@@ -531,6 +549,8 @@ private fun Banner(
 @Composable
 private fun StreamRow(
     stream: StreamItem,
+    /** Its name stands above its streams already. */
+    addon: String,
     arrow: ArrowState,
     resolving: Boolean,
     onPlay: () -> Unit,
@@ -545,85 +565,94 @@ private fun StreamRow(
     /** Not for a live channel. */
     offersDownload: Boolean = true,
 ) {
-    val source = stream.source
-    val external = source is StreamSource.External
+    val external = stream.source is StreamSource.External
     val canPlay = stream.playable || external
-    val title = stream.name?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString("  ·  ")
-    // What a screen reader names the row's buttons by: the addon's name and quality, and the
-    // first line of the description (usually the release), so that rows can be told apart.
-    val spoken = listOfNotNull(
-        title?.replace("  ·  ", " ")?.takeIf { it.isNotBlank() },
-        stream.description?.lines()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() },
-    ).joinToString(", ").ifBlank { "this stream" }
-    val playLabel = if (source is StreamSource.External) "Open ${placeOf(source.url)}: $spoken" else "Play $spoken"
-    // The whole row plays the stream, as the Play button does.
+    val words = remember(stream, addon) { wordsOf(stream, addon) }
     Row(
         Modifier
             .fillMaxWidth()
-            .clickableWithMenu(menu, enabled = canPlay, onClickLabel = if (resolving) "Stop loading" else playLabel, role = Role.Button, onClick = if (resolving) onCancelPlay else onPlay)
-            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            .clickableWithMenu(menu, enabled = canPlay, onClickLabel = if (resolving) "Stop loading" else words.play, role = Role.Button, onClick = if (resolving) onCancelPlay else onPlay)
+            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowMenuPopup(menu)
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
             if (lastPlayed) Tag("Last played", Palette.Amber, Modifier.padding(bottom = 4.dp))
-            if (!title.isNullOrBlank()) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (words.title.isNotEmpty()) {
+                Text(
+                    words.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (canPlay) Palette.Text else Palette.TextFaint,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
             }
-            val description = stream.description?.trim()
-            if (!description.isNullOrBlank()) {
-                // A long release or file name is cut short, the line with the size and the
-                // seeders never: it is what streams are compared by.
-                val (body, facts) = splitDescription(description)
-                if (body.isNotEmpty()) {
-                    Text(body, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
-                if (facts.isNotEmpty()) {
-                    Text(facts, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
+            // A long release or file name is cut short, the line with the size and the
+            // seeders never: it is what streams are compared by.
+            if (words.body.isNotEmpty()) {
+                Text(words.body, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            val facts = listOfNotNull(
-                // Most addons say it in their own words already.
-                stream.sizeBytes?.takeIf { it > 0 && !SaysSize.containsMatchIn(stream.description.orEmpty()) }?.let(::formatBytes),
-                when (source) {
-                    is StreamSource.External -> "Opens ${placeOf(source.url)}"
-                    is StreamSource.Unsupported -> source.reason
+            if (words.facts.isNotEmpty()) {
+                Text(words.facts, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            val more = listOfNotNull(words.own, if (stream.source is StreamSource.Torrent && !stream.downloadable) Torrents.gate.whyNot else null).joinToString("  ·  ")
+            if (more.isNotBlank()) {
+                Text(more, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, modifier = Modifier.padding(top = 3.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        // One place at the end, always of the same width: that the row is starting, that it leads
+        // out of the app, or its download.
+        when {
+            resolving -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp).semantics { contentDescription = "Loading ${words.spoken}" }, color = Palette.Amber)
+            }
+            external -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = words.play, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+            }
+            offersDownload -> DownloadArrow(
+                arrow, words.spoken, enabled = stream.downloadable && !blocked, onClick = onDownload,
+                whyNot = when {
+                    blocked -> "This video is already downloaded or in the queue"
+                    stream.playable && !stream.downloadable -> "This stream can only be played"
                     else -> null
                 },
-                if (source is StreamSource.Torrent && !stream.downloadable) Torrents.gate.whyNot else null,
-            ).joinToString("  ·  ")
-            if (facts.isNotBlank()) {
-                Text(facts, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, modifier = Modifier.padding(top = 3.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            )
+            else -> Spacer(Modifier.width(48.dp))
         }
-        Spacer(Modifier.width(8.dp))
-
-        // Play
-        Box(
-            Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(if (canPlay) Palette.Amber else Palette.SlateHigh)
-                .clickable(enabled = canPlay, onClickLabel = if (resolving) "Stop loading" else playLabel, role = Role.Button, onClick = if (resolving) onCancelPlay else onPlay),
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                resolving -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "Loading $spoken" }, color = Palette.Ink)
-                external -> Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = playLabel, tint = Palette.Ink, modifier = Modifier.size(20.dp))
-                else -> Icon(Icons.Rounded.PlayArrow, contentDescription = playLabel, tint = if (canPlay) Palette.Ink else Palette.TextFaint)
-            }
-        }
-        // Download (for this exact stream)
-        if (offersDownload) Spacer(Modifier.width(8.dp))
-        if (offersDownload) DownloadArrow(
-            arrow, spoken, enabled = stream.downloadable && !blocked, onClick = onDownload,
-            whyNot = when {
-                blocked -> "This video is already downloaded or in the queue"
-                stream.playable && !stream.downloadable -> "This stream can only be played"
-                else -> null
-            },
-        )
     }
+}
+
+/** What a row says of its stream. */
+private class StreamWords(
+    /** The addon's name is not in it: it is above the streams. */
+    val title: String,
+    val body: String,
+    val facts: String,
+    /** The app's own words: the size if the addon does not say it, where a link leads. */
+    val own: String?,
+    /** What a screen reader calls the row's buttons by: the name and the first line of the description (usually the release), so that rows can be told apart. */
+    val spoken: String,
+    val play: String,
+)
+
+private fun wordsOf(stream: StreamItem, addon: String): StreamWords {
+    val source = stream.source
+    val description = stream.description?.trim().orEmpty()
+    val name = stream.name?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+    val spoken = listOfNotNull(name.joinToString(" ").ifEmpty { null }, description.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }).joinToString(", ").ifBlank { "this stream" }
+    val whole = name.joinToString("  ·  ")
+    val (body, facts) = if (description.isEmpty()) "" to "" else splitDescription(description)
+    val own = listOfNotNull(
+        // Most addons say it in their own words already.
+        stream.sizeBytes?.takeIf { it > 0 && !SaysSize.containsMatchIn(description) }?.let(::formatBytes),
+        when (source) {
+            is StreamSource.External -> "Opens ${placeOf(source.url)}"
+            is StreamSource.Unsupported -> source.reason
+            else -> null
+        },
+    ).joinToString("  ·  ").ifEmpty { null }
+    return StreamWords(
+        title = withoutAddon(whole, addon).ifEmpty { if (description.isEmpty()) whole else "" },
+        body = body, facts = facts, own = own, spoken = spoken,
+        play = if (source is StreamSource.External) "Open ${placeOf(source.url)}: $spoken" else "Play $spoken",
+    )
 }
 
 /** A line of an addon's description with the file's size or its seeders ("👤 12 💾 1.4 GB ⚙️ Example"). */

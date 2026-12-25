@@ -27,7 +27,7 @@ private fun TorrentQuestionDialog(question: TorrentQuestion) {
         title = { Text("Watch on mobile data?") },
         text = { Text("It can use more data than the size of the video$size.") },
         confirmButton = { TextButton(onClick = { question.answer(TorrentAnswer.YES) }) { Text("Watch") } },
-        dismissButton = { TextButton(onClick = { question.answer(TorrentAnswer.NO) }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { question.answer(TorrentAnswer.NO) }) { Text("Cancel", color = Palette.TextDim) } },
         containerColor = Palette.Slate,
     )
 }

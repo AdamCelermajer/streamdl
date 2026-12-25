@@ -99,4 +99,17 @@ class StreamSectionsTest {
         val sections = startSections(listOf("Planet | SampleHost", "Planet | Mine", "| odd"), listOf(url("e"), url("m"), url("o")))
         assertEquals(listOf("All", "Planet | SampleHost", "Planet | Mine", "| odd"), addonChoices(sections, loading = true).map { it.label })
     }
+
+    @Test
+    fun aStreamDoesNotRepeatItsAddonsName() {
+        assertEquals("4K HDR", withoutAddon("Planet 4K HDR", "Planet"))
+        assertEquals("1080p", withoutAddon("Planet  ·  1080p", "Planet | SampleHost"))
+        assertEquals("1080p", withoutAddon("planet | samplehost - 1080p", "Planet | SampleHost"))
+        assertEquals("", withoutAddon("Planet", "Planet"))
+        // Another name, or not in front.
+        assertEquals("Planets 4K", withoutAddon("Planets 4K", "Planet"))
+        assertEquals("Planet+ 4K", withoutAddon("Planet+ 4K", "Planet"))
+        assertEquals("[+] Planet 4K", withoutAddon("[+] Planet 4K", "Planet"))
+        assertEquals("4K", withoutAddon("4K", ""))
+    }
 }

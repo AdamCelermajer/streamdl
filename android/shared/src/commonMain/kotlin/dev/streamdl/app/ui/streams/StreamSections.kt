@@ -104,3 +104,17 @@ fun addonChoices(sections: List<StreamSection>, loading: Boolean): List<AddonCho
 
 /** "Planet | SampleHost" -> "Planet": who runs the addon does not fit on a button. */
 private fun shortName(name: String): String = name.substringBefore(" | ").trim().ifEmpty { name }
+
+/** What may stand between an addon's name and the rest. */
+private val BETWEEN = charArrayOf(' ', '\u00A0', '\t', '\n', '·', '•', '|', ':', '-', '–', '—')
+
+/** A stream's [name] without the name of its addon in front, which stands above its streams already: "Planet 4K" -> "4K". */
+fun withoutAddon(name: String, addon: String): String {
+    for (known in listOf(addon.trim(), shortName(addon))) {
+        if (known.isEmpty() || !name.startsWith(known, ignoreCase = true)) continue
+        val rest = name.substring(known.length)
+        // "Planets", "Planet+": another name.
+        if (rest.isEmpty() || rest[0] in BETWEEN) return rest.trimStart(*BETWEEN)
+    }
+    return name
+}
