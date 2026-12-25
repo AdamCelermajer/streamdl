@@ -35,7 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.streamdl.app.ui.common.Artwork
+import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.SkipNext
 import dev.streamdl.app.ui.theme.Palette
@@ -93,7 +93,7 @@ private fun Card(
             // With the largest text it can be higher than the screen: the words scroll, the buttons stay.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(next.picture, next.title, Modifier.width(96.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small), showTitle = false)
+                    EpisodeArtwork(next.picture, next.showPicture, next.title, Modifier.width(96.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small), showTitle = false)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(heading.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.Amber)
                         Text(next.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

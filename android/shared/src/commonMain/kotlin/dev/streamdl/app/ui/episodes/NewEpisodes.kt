@@ -51,7 +51,7 @@ import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.LinkedVideo
-import dev.streamdl.app.ui.common.Artwork
+import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.PullableMessage
 import dev.streamdl.app.ui.common.ScreenHeader
@@ -159,7 +159,7 @@ fun NewEpisodesState.hasCards(): Boolean = episodeCards(episodes, Clock.System.n
 private fun Card(card: EpisodeCard, onClick: () -> Unit) {
     val e = card.episode
     Column(Modifier.width(176.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onClick)) {
-        Artwork(e.thumbnail ?: e.poster, e.name, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small))
+        EpisodeArtwork(e.thumbnail, e.poster, e.name, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small))
         Text(
             card.day, style = MaterialTheme.typography.labelSmall, color = if (card.out) Palette.Amber else Palette.TextDim,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp),
@@ -232,7 +232,7 @@ private fun EpisodeLine(e: CalendarEpisode, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(e.thumbnail ?: e.poster, e.name, Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small))
+        EpisodeArtwork(e.thumbnail, e.poster, e.name, Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(e.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val line = listOfNotNull(episodeCode(e.season, e.episode), e.title.ifBlank { null }).joinToString(" · ")

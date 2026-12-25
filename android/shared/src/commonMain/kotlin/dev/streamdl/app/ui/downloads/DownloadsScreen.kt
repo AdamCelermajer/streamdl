@@ -61,6 +61,7 @@ import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.Artwork
+import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.RoundProgress
@@ -438,6 +439,7 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
                 items(season.episodes, key = { "ep:${it.downloadId}" }, contentType = { "episode" }) { episode ->
                     OfflineEpisodeRow(
                         episode = episode,
+                        showPicture = show.posterPath,
                         editing = editing,
                         onClick = { PlayerLauncher.play(episode.playRequest(show)) },
                         onMenu = { app.openElsewhere(episode.playRequest(show)) },
@@ -483,7 +485,7 @@ private fun ShowSummary(show: OfflineShow, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun OfflineEpisodeRow(episode: OfflineEpisode, editing: Boolean, onClick: () -> Unit, onMenu: () -> Unit, onDelete: () -> Unit) {
+private fun OfflineEpisodeRow(episode: OfflineEpisode, showPicture: String?, editing: Boolean, onClick: () -> Unit, onMenu: () -> Unit, onDelete: () -> Unit) {
     // Long press: "Open in another app".
     val menu = rememberRowMenu(OtherPlayer.labelForFile())
     Row(
@@ -492,7 +494,7 @@ private fun OfflineEpisodeRow(episode: OfflineEpisode, editing: Boolean, onClick
     ) {
         RowMenuPopup(menu, onMenu)
         Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.extraSmall)) {
-            Artwork(episode.thumbnailPath, episode.episode.toString(), Modifier.fillMaxSize())
+            EpisodeArtwork(episode.thumbnailPath, showPicture, episode.episode.toString(), Modifier.fillMaxSize(), number = episode.episode.toString())
             if (episode.watched) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = "Watched", tint = Palette.Amber, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
             } else if (episode.durationMs > 0 && episode.positionMs > 0) {

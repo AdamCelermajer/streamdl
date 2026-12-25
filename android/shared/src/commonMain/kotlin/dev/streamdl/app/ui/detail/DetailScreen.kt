@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,11 +19,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Movie
@@ -58,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -93,7 +98,7 @@ import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.OfflineFile
 import dev.streamdl.app.ui.addons.AppLinks
-import dev.streamdl.app.ui.common.Artwork
+import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.ScreenHeader
@@ -662,7 +667,8 @@ fun DetailScreen(
             val resumeLeft = if (resumeMs > 0 && state.resumeDurationMs > resumeMs) state.resumeDurationMs - resumeMs else 0
             // A channel that has its programme in the list of videos.
             val onNow = remember(meta, state.channel) { if (state.channel) meta.onNow(Clock.System.now()) else null }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+            val list = rememberLazyListState()
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
                 item(key = "hero", contentType = "hero") {
                     Hero(meta, onBack, state.channel)
                 }
@@ -814,6 +820,7 @@ fun DetailScreen(
                     val file = offlineFiles[offlineKey(meta.id, video.id)]
                     EpisodeRow(
                         video = video,
+                        showPicture = meta.background ?: meta.poster,
                         queued = queueByVideo[video.id],
                         offline = file,
                         // Offline, a downloaded episode plays at once (its streams cannot be asked).
@@ -834,6 +841,13 @@ fun DetailScreen(
                     )
                 }
             }
+            // The page does not run into the clock when it is scrolled.
+            Box(
+                Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).drawBehind {
+                    val scrolled = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / 96.dp.toPx()).coerceAtMost(1f)
+                    drawRect(Palette.Ink, alpha = 0.9f * scrolled)
+                },
+            )
         }
     }
 
@@ -942,6 +956,8 @@ private fun DownloadTag(queued: DownloadItem?, offline: OfflineFile?, modifier: 
 @Composable
 private fun EpisodeRow(
     video: Video,
+    /** For an episode without a picture of its own. */
+    showPicture: String?,
     queued: DownloadItem?,
     offline: OfflineFile?,
     onClick: () -> Unit,
@@ -954,7 +970,8 @@ private fun EpisodeRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
-            Artwork(video.thumbnail, video.episode?.toString() ?: "", Modifier.fillMaxSize())
+            val number = video.episode?.toString().orEmpty()
+            EpisodeArtwork(video.thumbnail, showPicture, number, Modifier.fillMaxSize(), number = number)
             if (video.progress > 0f && !video.watched) ThinProgress(video.progress, Modifier.align(Alignment.BottomCenter))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

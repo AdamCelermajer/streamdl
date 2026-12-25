@@ -60,8 +60,8 @@ interface NextUpPlayer {
     fun closePlayer()
 }
 
-/** The next episode as the button and the card name it. [picture]: a link or a file, for `imageModel`. */
-data class NextUpEpisode(val code: String?, val title: String, val picture: String?) {
+/** The next episode as the button and the card name it. [picture], and [showPicture] where it has none: a link or a file, for `imageModel`. */
+data class NextUpEpisode(val code: String?, val title: String, val picture: String?, val showPicture: String? = null) {
     val name: String get() = listOfNotNull(code, title.takeIf { it.isNotBlank() }).joinToString(" - ")
 }
 
@@ -406,7 +406,7 @@ class NextUp(
             mobileDataAgreed = false
         }
         _state.value = _state.value.copy(
-            next = after?.video?.let { NextUpEpisode(episodeCode(it.season, it.episode), it.title, it.thumbnail ?: request.poster) },
+            next = after?.video?.let { NextUpEpisode(episodeCode(it.season, it.episode), it.title, it.thumbnail, request.poster) },
         )
     }
 

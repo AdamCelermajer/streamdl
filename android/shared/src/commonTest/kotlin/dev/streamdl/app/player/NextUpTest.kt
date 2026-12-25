@@ -119,7 +119,7 @@ class NextUpTest {
     fun theNextEpisodeStartsAtTheEnd() {
         nextUp.start(request())
         assertEquals("S01E02 - Episode 2", nextUp.state.value.next?.name)
-        assertEquals("poster", nextUp.state.value.next?.picture)
+        assertEquals("poster", nextUp.state.value.next?.showPicture)
         at(600_000)
         assertEquals(0, source.searches)
         // Looked for well before the card, once.

@@ -87,6 +87,7 @@ fun Artwork(
     contentScale: ContentScale = ContentScale.Crop,
     imagePadding: Dp = 0.dp,
     tile: Brush = PlaceholderBrush,
+    onFailed: () -> Unit = {},
 ) {
     val model = imageModel(source)
     // Once the picture covers the cell, the title under it is not laid out or drawn any more.
@@ -116,8 +117,31 @@ fun Artwork(
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize().padding(imagePadding),
                 onSuccess = { loaded = true },
-                onError = { failed = true },
+                onError = {
+                    failed = true
+                    onFailed()
+                },
             )
+        }
+    }
+}
+
+/**
+ * The picture of an episode. Many have none, above all before they are out: then the show's own,
+ * [instead], takes its place, darker and with the episode's [number] on it. [title]: what it is of.
+ */
+@Composable
+fun EpisodeArtwork(picture: String?, instead: String?, title: String, modifier: Modifier = Modifier, number: String? = null, showTitle: Boolean = true) {
+    var missing by remember(picture) { mutableStateOf(imageModel(picture) == null) }
+    if (!missing || imageModel(instead) == null) {
+        Artwork(picture, title, modifier, showTitle, onFailed = { missing = true })
+        return
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Artwork(instead, title, Modifier.fillMaxSize(), showTitle = showTitle && number == null)
+        if (number != null) {
+            Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = 0.55f)))
+            Text(number, style = MaterialTheme.typography.titleLarge, color = Color.White)
         }
     }
 }
