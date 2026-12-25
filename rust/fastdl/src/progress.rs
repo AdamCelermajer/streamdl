@@ -40,6 +40,8 @@ pub struct FileProgress {
     note: Mutex<String>,
     /// Plugins are being asked about the link: the file waits, it does not download yet.
     resolving: AtomicBool,
+    /// See `early`; 0: never.
+    early_below: AtomicU64,
 }
 
 impl FileProgress {
@@ -57,7 +59,17 @@ impl FileProgress {
             phase: AtomicU8::new(Phase::Connecting as u8),
             note: Mutex::new(String::new()),
             resolving: AtomicBool::new(false),
+            early_below: AtomicU64::new(0),
         }
+    }
+    /// The file can be had elsewhere and not much of it is here: a server that does not send it
+    /// is given up soon.
+    pub fn early(&self) -> bool {
+        self.received.load(Relaxed) < self.early_below.load(Relaxed)
+    }
+    /// `early` while there are fewer bytes than `below`; 0: never.
+    pub fn set_early_below(&self, below: u64) {
+        self.early_below.store(below, Relaxed);
     }
     /// See the field `resolving`.
     pub fn resolving(&self) -> bool {

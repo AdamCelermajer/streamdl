@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering::{Relaxed, SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use fastdl::engine::NO_ANSWER;
 use fastdl::manager::{ItemId, ItemView, Manager, Mode, Settings, Status};
 
 #[cfg(not(target_os = "ios"))]
@@ -1311,13 +1312,16 @@ impl Downloads {
                         e.live.speed = 0;
                         let active = matches!(e.phase, Phase::Active);
                         let asked_already = e.refetch_bytes.is_some_and(|b| e.live.downloaded <= b);
+                        // Its server does not answer, and another stream can take its place: a
+                        // fresh link would most likely lead to the same server.
+                        let next_now = msg == NO_ANSWER && v.progress.early();
                         if active && !online {
                             // Most likely the connection that went away, not the link: the
                             // item stays, and `apply_online` starts it again.
                             e.net_paused = true;
                             e.live.state = DownloadState::Queued;
                             e.live.note = Some(WAITING_NETWORK.into());
-                        } else if active && !stored::is_torrent(&e.stream) && !asked_already {
+                        } else if active && !stored::is_torrent(&e.stream) && !asked_already && !next_now {
                             // The link has probably expired: ask the addon for it again. The
                             // failed item stays in the Manager and gets the fresh link
                             // (`replace_link`), so its partial file is continued.

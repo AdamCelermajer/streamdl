@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Relaxed, SeqCst}};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use fastdl::engine::{no_answer, NO_ANSWER};
 use fastdl::manager::{ItemId, ItemView, Manager, Status};
 use fastdl::progress::{FileProgress, Phase as NetPhase};
 use fastdl::torrent::parse_magnet;
@@ -149,6 +150,8 @@ const RETRIES: u32 = 5;
 const MAX_REDIRECTS: usize = 10;
 /// How often the engine looks for items to resolve when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
+/// How long a server may take to answer while a link is resolved.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 
 struct Item {
     id: ItemId,
@@ -207,16 +210,19 @@ impl Item {
         }
         self.failed_at = received;
         self.failures += 1;
+        // (Another stream can take its place: one more try, none when the server does not answer.)
+        let early = self.progress.early();
+        let retries = if !early { RETRIES } else if msg == NO_ANSWER { 0 } else { 1 };
         self.ready = None;
         self.resolving = false;
         self.progress.set_resolving(false);
         self.progress.set_note("");
-        if self.failures > RETRIES {
+        if self.failures > retries {
             self.status = Status::Failed;
             self.message = msg;
         } else {
             self.status = Status::Waiting;
-            self.retry_at = Some(Instant::now() + Duration::from_secs(5u64 << (self.failures - 1).min(4)));
+            self.retry_at = Some(Instant::now() + Duration::from_secs(if early { 2 } else { 5u64 << (self.failures - 1).min(4) }));
             self.message = msg;
         }
     }
@@ -365,10 +371,10 @@ impl ExternalEngine {
     }
 
     async fn resolve_item(&self, id: ItemId, generation: u64) {
-        let Some((link, headers)) = self.lock().iter().find(|i| i.id == id).map(|i| (i.link.clone(), i.headers.clone())) else {
+        let Some((link, headers, progress)) = self.lock().iter().find(|i| i.id == id).map(|i| (i.link.clone(), i.headers.clone(), i.progress.clone())) else {
             return;
         };
-        let resolved = self.resolve(&link, headers).await;
+        let resolved = self.resolve(&link, headers, &progress).await;
         let mut items = self.lock();
         let Some(i) = items.iter_mut().find(|i| i.id == id && i.generation == generation && i.resolving) else { return };
         i.resolving = false;
@@ -406,11 +412,11 @@ impl ExternalEngine {
         }
     }
 
-    async fn resolve(&self, link: &str, headers: Vec<(String, String)>) -> Resolved {
+    async fn resolve(&self, link: &str, headers: Vec<(String, String)>, progress: &FileProgress) -> Resolved {
         if !self.ctx.is_online() {
             return Resolved::Retry("There is no network connection".into());
         }
-        match self.follow(link, headers).await {
+        match self.follow(link, headers, progress).await {
             Ok((url, headers, name, size)) => Resolved::Ready { url: url.to_string(), headers, name, size },
             Err(e) => e,
         }
@@ -424,6 +430,7 @@ impl ExternalEngine {
         &self,
         url: &str,
         mut headers: Vec<(String, String)>,
+        progress: &FileProgress,
     ) -> Result<(Url, Vec<(String, String)>, Option<String>, Option<u64>), Resolved> {
         let mut url = Url::parse(url).map_err(|_| Resolved::Fail("The download link is not valid".into()))?;
         for _ in 0..=MAX_REDIRECTS {
@@ -431,7 +438,10 @@ impl ExternalEngine {
             for (k, v) in &headers {
                 req = req.header(k.as_str(), v.as_str());
             }
-            let resp = req.send().await.map_err(|e| Resolved::Retry(format!("Cannot reach the server: {}", net_reason(&e))))?;
+            let resp = tokio::select! {
+                r = req.send() => r.map_err(|e| Resolved::Retry(net_reason(&e).into()))?,
+                _ = no_answer(progress, ANSWER_TIMEOUT) => return Err(Resolved::Retry(NO_ANSWER.into())),
+            };
             let status = resp.status();
             if status.is_redirection() {
                 let next = resp
@@ -516,6 +526,12 @@ impl Engine for ExternalEngine {
         true
     }
 
+    fn give_up_early(&self, id: ItemId, below: u64) {
+        if let Some(i) = self.lock().iter().find(|i| i.id == id) {
+            i.progress.set_early_below(below);
+        }
+    }
+
     fn pause(&self, ids: &[ItemId]) {
         let mut stop = Vec::new();
         for i in self.lock().iter_mut().filter(|i| ids.contains(&i.id) && !i.status.is_finished()) {
@@ -578,11 +594,11 @@ fn same_server(a: &Url, b: &Url) -> bool {
 /// The reason of a failed request, without its URL (signed links carry secrets).
 fn net_reason(e: &reqwest::Error) -> &'static str {
     if e.is_timeout() {
-        "timed out"
+        NO_ANSWER
     } else if e.is_connect() {
-        "cannot connect"
+        "Cannot reach the server: cannot connect"
     } else {
-        "the connection failed"
+        "Cannot reach the server: the connection failed"
     }
 }
 

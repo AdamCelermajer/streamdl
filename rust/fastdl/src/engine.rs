@@ -63,7 +63,10 @@ const CHUNK_SECS_PER_TTFB: f64 = 40.0;
 const TAIL_STEAL_ETA: f64 = 2.0;
 /// Data is written to disk in blocks of this size.
 const BUF_SIZE: usize = 1024 * 1024;
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// A server that is there accepts the connection in a moment.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a server may take to answer the first request when the file can be had elsewhere.
+const ANSWER_SOON: Duration = Duration::from_secs(20);
 /// Waiting for an answer or for data: give up after this long when other connections of the
 /// same file are receiving data meanwhile...
 const STALL_SHORT: Duration = Duration::from_secs(15);
@@ -620,7 +623,10 @@ async fn probe(
     loop {
         let range = use_range.then(|| format!("bytes=0-{}", first - 1));
         let sent = Instant::now();
-        let resp = send_to(ctx, &src.addr, range, cancel, None).await?;
+        let resp = tokio::select! {
+            r = send_to(ctx, &src.addr, range, cancel, None) => r?,
+            _ = no_answer(&conn.fp, Duration::MAX) => return Err(Fail::retry(NO_ANSWER)),
+        };
         let status = resp.status();
         let (size, ranges, last) = match status.as_u16() {
             206 if use_range => match parse_content_range(resp.headers()) {
@@ -757,7 +763,7 @@ async fn send(
             _ = tokio::time::sleep(STALL_SHORT) => {
                 waited += STALL_SHORT;
                 if waited >= STALL_LONG || file.is_some_and(|f| f.others_receiving()) {
-                    return Err(Fail::retry("the server did not answer in time"));
+                    return Err(Fail::retry(NO_ANSWER));
                 }
             }
         }
@@ -809,6 +815,18 @@ async fn send_to(
 /// blocks it. Trying again helps only when the link leads to another server the next time.
 pub const BLOCKED: &str = "Your network may be blocking this server";
 
+/// No connection, or no word from the server, in the time it has.
+pub const NO_ANSWER: &str = "The server does not answer";
+
+/// Returns when a server has had enough time to answer: `usual`, or `ANSWER_SOON` when the file
+/// can be had elsewhere (`FileProgress::early`).
+pub async fn no_answer(fp: &FileProgress, usual: Duration) {
+    let asked = Instant::now();
+    while asked.elapsed() < if fp.early() { ANSWER_SOON.min(usual) } else { usual } {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 /// The certificate is another server's, or a home-made one. (One that is out of date can be the
 /// server's own, or the clock of the phone is wrong.)
 fn is_blocked(cause: &str) -> bool {
@@ -828,7 +846,7 @@ fn classify(e: &reqwest::Error) -> Fail {
         return Fail::fatal(format!("invalid link ({cause})"));
     }
     if e.is_timeout() {
-        return Fail::retry("timed out");
+        return Fail::retry(NO_ANSWER);
     }
     if e.is_connect() {
         let msg = format!("could not connect: {cause}");

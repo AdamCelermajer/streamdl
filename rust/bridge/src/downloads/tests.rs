@@ -672,6 +672,30 @@ fn a_server_that_is_down_does_not_hold_up_the_next_stream() {
     d.shutdown();
 }
 
+/// A server that takes the connection and says nothing, and an address where nobody is: each is
+/// waited for once, and the addon is not asked for the same link again.
+#[test]
+fn a_silent_server_does_not_hold_up_the_next_stream() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let refetch = fresh(None);
+    let d = Downloads::with_refetch(ctx.clone(), Offline::open(ctx.clone()).unwrap(), refetch.clone()).unwrap();
+    let video = serve(test_content(600_000), 0);
+    let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let begun = Instant::now();
+    let ids = [format!("http://{}/a.mkv", mute.local_addr().unwrap()), "http://192.0.2.1/a.mkv".into()].map(|url| {
+        let meta = snapshot("tt1", "series", "Show", Some(2008), Some((1, url.len() as i32)), Some("Pilot"));
+        start_best(&d, vec![named(&url, "a.mkv", None), named(&video.url("/live/b.mkv"), "b.mkv", None)], meta).unwrap()
+    });
+    for (id, limit) in [(&ids[1], 16), (&ids[0], 26)] {
+        wait_for("the second stream", 130, || state_of(&d, id).is_none());
+        println!("the second stream was there after {:.1} s", begun.elapsed().as_secs_f32());
+        assert!(begun.elapsed() < Duration::from_secs(limit));
+    }
+    assert_eq!(refetch.calls.load(SeqCst), 0);
+    d.shutdown();
+}
+
 /// Every stream is of no use: each is tried once, the download fails, and a retry begins with
 /// the best one again. The list survives a restart.
 #[test]

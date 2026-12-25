@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinSet;
 
-use crate::engine::{self, Ctx, Job, Outcome, BLOCKED};
+use crate::engine::{self, Ctx, Job, Outcome, BLOCKED, NO_ANSWER};
 use crate::hosts::{HostPermit, Hosts};
 use crate::progress::{fmt_bytes, fmt_duration, FileProgress, Logger, Stats};
 use crate::tuner::{Load, Tuner, MAX_FILES};
@@ -192,8 +192,6 @@ struct Item {
     started_seq: u64,
     /// A folder: its plugin replaced it by the links that follow it in the list.
     folder: bool,
-    /// One retry is enough while it has fewer bytes than this (`give_up_early`); 0: never.
-    early_below: u64,
     /// Times in a row the host asked to wait.
     waits: u32,
     /// How many folder links led to this one (0 for a link the user added).
@@ -355,7 +353,6 @@ impl Manager {
             after: After::Nothing,
             started_seq: 0,
             folder: false,
-            early_below: 0,
             waits: 0,
             depth: 0,
             restored: false,
@@ -386,10 +383,11 @@ impl Manager {
     }
 
     /// Item `id` can be had elsewhere: while it has fewer than `below` bytes, it is tried only
-    /// once more when it fails, so the other place gets its turn soon. 0: as usual.
+    /// once more when it fails, and not again when its server does not answer at all, so the
+    /// other place gets its turn soon. 0: as usual.
     pub fn give_up_early(&self, id: ItemId, below: u64) {
-        if let Some(it) = lock(&self.items).iter_mut().find(|it| it.id == id) {
-            it.early_below = below;
+        if let Some(it) = lock(&self.items).iter().find(|it| it.id == id) {
+            it.fp.set_early_below(below);
         }
     }
 
@@ -912,7 +910,8 @@ impl Manager {
                     if progressed {
                         job.attempts = 0;
                     }
-                    let early = it.fp.received.load(Relaxed) < it.early_below;
+                    let early = it.fp.early();
+                    let hopeless = msg == BLOCKED || (early && msg == NO_ANSWER);
                     let wait_for_server = busy && host_still_busy && !early;
                     let retries = if early { self.settings.retries.min(1) } else { self.settings.retries };
                     let delay = if wait_for_server {
@@ -921,9 +920,9 @@ impl Manager {
                         retry_after.unwrap_or(Duration::from_secs(10)).clamp(Duration::from_secs(1), Duration::from_secs(300))
                     } else {
                         // (A blocked server stays blocked: fewer tries.)
-                        job.attempts += if msg == BLOCKED { 2 } else { 1 };
+                        job.attempts += if hopeless { 2 } else { 1 };
                         if job.attempts > retries {
-                            let why = if retries == 0 || msg == BLOCKED { msg } else { format!("{msg} (gave up after {retries} retries)") };
+                            let why = if retries == 0 || hopeless { msg } else { format!("{msg} (gave up after {retries} retries)") };
                             let _ = self.log.send(format!("[FAILED] {}  {why}", job.label()));
                             it.status = Status::Failed;
                             it.message = why;

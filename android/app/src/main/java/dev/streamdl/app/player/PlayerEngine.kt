@@ -454,14 +454,16 @@ internal fun Throwable.isPlaceholderClip(): Boolean {
 /**
  * A placeholder clip stays one however often the link is asked, and a server at home that Android
  * keeps the app from ([closed]) does not answer the next time either: the player does not try again.
- * A server that does not answer at all when the video is opened is asked once more, not three times.
+ * A server that does not answer at all when the video is opened is asked once more, not three times,
+ * and not again when it took the connection and was waited for as long as it goes.
  */
 @OptIn(UnstableApi::class)
 private class SomeAreFinal(private val closed: Boolean) : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
         val shut = closed && (error as? HttpDataSource.HttpDataSourceException)?.type == HttpDataSource.HttpDataSourceException.TYPE_OPEN
-        val silent = loadErrorInfo.errorCount > 1 && loadErrorInfo.loadEventInfo.dataSpec.position == 0L && error.isSilence()
+        val waited = loadErrorInfo.errorCount > 1 || loadErrorInfo.loadEventInfo.loadDurationMs > 2 * CONNECT_TIMEOUT_MS
+        val silent = waited && loadErrorInfo.loadEventInfo.dataSpec.position == 0L && error.isSilence()
         return if (shut || silent || error.isPlaceholderClip()) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
     }
 }
