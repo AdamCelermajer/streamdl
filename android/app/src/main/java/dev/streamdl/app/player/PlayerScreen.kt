@@ -1,6 +1,8 @@
 package dev.streamdl.app.player
 
+import android.graphics.drawable.GradientDrawable
 import android.view.View
+import android.view.ViewGroup
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -107,7 +109,7 @@ internal fun PlayerScreen(
                 AndroidView(
                     factory = { videoView },
                     update = { view ->
-                        view.findViewById<View>(androidx.media3.ui.R.id.exo_controller)?.setPadding(sidePx, 0, sidePx, 0)
+                        keepControlsClear(view, sidePx)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -187,6 +189,23 @@ internal fun PlayerScreen(
             }
         }
     }
+}
+
+/**
+ * The controls stay [side] pixels away from both edges, the dark layer behind them goes to the edges. The
+ * bottom bar has no dark strip of its own (it would end where the controls do): the layer is darker there.
+ */
+internal fun keepControlsClear(playerView: View, side: Int) {
+    val controller = playerView.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_controller) ?: return
+    if (controller.clipToPadding) {
+        controller.clipToPadding = false
+        controller.findViewById<View>(androidx.media3.ui.R.id.exo_bottom_bar)?.background = null
+        controller.findViewById<View>(androidx.media3.ui.R.id.exo_controls_background)?.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0x99000000.toInt(), 0x99000000.toInt(), 0xE0000000.toInt()),
+        )
+    }
+    controller.setPadding(side, 0, side, 0)
 }
 
 /** How near the first picture is. */
