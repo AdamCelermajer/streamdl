@@ -34,6 +34,8 @@ pub(super) struct Watch {
     pub open: AtomicUsize,
     /// Where in the video the player has read last.
     pub read_to: AtomicU64,
+    /// Where it began to read last (not: a look at the end of the file, where many have their index).
+    pub from: AtomicU64,
     /// The player's next request finds out soon whether anybody sends again.
     pub silent: AtomicBool,
     /// The start of the video, asked for until the player reads by itself.
@@ -49,6 +51,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Watch {
     pub fn touch(&self) {
         *lock(&self.used) = Instant::now();
+    }
+
+    /// The player asks for the video from `from` on.
+    pub fn reads_from(&self, from: u64) {
+        self.read_to.store(from, SeqCst);
+        if self.len - from >= start_bytes(self.len) {
+            self.from.store(from, SeqCst);
+        }
     }
 
     /// The player reads by itself now.
@@ -70,6 +80,12 @@ impl Watch {
             lock(&self.lease).take();
         }
     }
+}
+
+/// About what a player has to have before it shows the first picture: two to three seconds of a
+/// video of usual length.
+pub(super) fn start_bytes(len: u64) -> u64 {
+    (len / 1000).clamp(2_000_000, 16_000_000).min(len)
 }
 
 fn mime(extension: Option<&str>) -> &'static str {
@@ -145,6 +161,7 @@ impl Torrents {
             used: Mutex::new(Instant::now()),
             open: AtomicUsize::new(0),
             read_to: AtomicU64::new(0),
+            from: AtomicU64::new(0),
             silent: AtomicBool::new(false),
             head: Mutex::new(Some(head)),
             ended: signal::channel(false).0,

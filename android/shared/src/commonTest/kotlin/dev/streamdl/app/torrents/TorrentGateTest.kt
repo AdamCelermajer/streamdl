@@ -203,14 +203,34 @@ class TorrentGateTest {
     @Test
     fun whatIsSaidMeanwhile() {
         assertEquals("Looking for seeders", torrentStatusText(null))
-        assertEquals("Looking for seeders", torrentStatusText(TorrentStatus(found = false, people = 0, speedBps = 0, loaded = 0, ahead = 0, size = 0)))
-        assertEquals("Waiting for seeders", torrentStatusText(TorrentStatus(found = true, people = 0, speedBps = 0, loaded = 0, ahead = 0, size = 0)))
-        assertEquals("Connected to 1 person", torrentStatusText(TorrentStatus(found = false, people = 1, speedBps = 300, loaded = 0, ahead = 0, size = 0)))
-        assertEquals("Connected to 12 people, 2.4\u00A0MB/s", torrentStatusText(TorrentStatus(found = true, people = 12, speedBps = 2_400_000, loaded = 0, ahead = 0, size = 0)))
+        assertEquals("Looking for seeders", torrentStatusText(TorrentStatus(found = false, people = 0, speedBps = 0, loaded = 0, ahead = 0, start = 0f, size = 0)))
+        assertEquals("Waiting for seeders", torrentStatusText(TorrentStatus(found = true, people = 0, speedBps = 0, loaded = 0, ahead = 0, start = 0f, size = 0)))
+        assertEquals("Connected to 1 person, 0\u00A0KB/s", torrentStatusText(TorrentStatus(found = false, people = 1, speedBps = 300, loaded = 0, ahead = 0, start = 0f, size = 0)))
+        assertEquals("Connected to 12 people, 2.4\u00A0MB/s", torrentStatusText(TorrentStatus(found = true, people = 12, speedBps = 2_400_000, loaded = 0, ahead = 0, start = 0f, size = 0)))
         assertEquals(
             "Connected to 12 people, 2.4\u00A0MB/s\n34.0\u00A0MB of 2.1\u00A0GB loaded",
-            torrentStatusText(TorrentStatus(found = true, people = 12, speedBps = 2_400_000, loaded = 34_000_000, ahead = 0, size = 2_100_000_000)),
+            torrentStatusText(TorrentStatus(found = true, people = 12, speedBps = 2_400_000, loaded = 34_000_000, ahead = 0, start = 0f, size = 2_100_000_000)),
         )
+    }
+
+    @Test
+    fun theBarUntilTheFirstPicture() {
+        fun at(start: Float, found: Boolean = true) = TorrentStatus(found = found, people = 3, speedBps = 0, loaded = 0, ahead = 0, start = start, size = 0)
+        val bar = StartProgress()
+        assertNull(bar.next(null))
+        assertNull(bar.next(at(0f, found = false)))
+        assertEquals(0f, bar.next(at(0f)))
+        assertEquals(0.485f, bar.next(at(0.5f))!!, 0.001f)
+        assertEquals(0.485f, bar.next(null)!!, 0.001f)
+        // Another place of the video: from here on, not from the beginning.
+        assertEquals(0.485f, bar.next(at(0f))!!, 0.001f)
+        assertEquals(0.727f, bar.next(at(0.5f))!!, 0.001f)
+        assertEquals(0.97f, bar.next(at(1f))!!, 0.001f)
+
+        val resumed = StartProgress().apply { resumes = true }
+        assertEquals(0.5f, resumed.next(at(1f))!!, 0.001f)
+        assertEquals(0.5f, resumed.next(at(0f))!!, 0.001f)
+        assertEquals(0.97f, resumed.next(at(1f))!!, 0.001f)
     }
 
     @Test

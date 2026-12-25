@@ -10,7 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class OpeningTest {
-    private fun status(ahead: Long, size: Long) = TorrentStatus(found = true, people = 3, speedBps = 0, loaded = ahead, ahead = ahead, size = size)
+    private fun status(ahead: Long, size: Long) = TorrentStatus(found = true, people = 3, speedBps = 0, loaded = ahead, ahead = ahead, start = 0f, size = size)
 
     private fun request(url: String, kind: String = "movie", stream: StreamItem? = torrent) =
         PlayRequest(url = url, title = "T", kind = kind, metaId = "m", videoId = "v", stream = stream)

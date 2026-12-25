@@ -804,7 +804,7 @@ class FakeCore : StreamCore {
         val secs = (System.currentTimeMillis() - torrentSince) / 1000
         return TorrentStatus(
             found = secs > 0, people = (secs * 7).toInt().coerceAtMost(40), speedBps = secs * 1_200_000,
-            loaded = secs * secs * 600_000, ahead = secs * secs * 600_000, size = if (secs > 0) 1_400_000_000 else 0,
+            loaded = secs * secs * 600_000, ahead = secs * secs * 600_000, start = (secs / 8f).coerceAtMost(1f), size = if (secs > 0) 1_400_000_000 else 0,
         )
     }
 

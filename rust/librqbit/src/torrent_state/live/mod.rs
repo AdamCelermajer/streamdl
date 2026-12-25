@@ -234,7 +234,9 @@ impl TorrentStateLive {
             .upgrade()
             .context("session is dead, cannot start torrent")?;
         let session_stats = session.stats.clone();
-        let down_speed_estimator = SpeedEstimator::default();
+        // StreamDL: over 2 seconds (a snapshot every 100 ms). Over half a second, as it was, the speed
+        // of a few slow peers jumps between nothing and too much.
+        let down_speed_estimator = SpeedEstimator::new(20);
         let up_speed_estimator = SpeedEstimator::default();
 
         let have_bytes = paused.chunk_tracker.get_hns().have_bytes;

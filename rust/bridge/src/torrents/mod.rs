@@ -704,21 +704,22 @@ impl Torrents {
                 let live = stats.live;
                 let file = pick::pick(&r.files, req);
                 // (The newest address: the player that was opened last.)
-                let read_to = file.and_then(|file| {
+                let (read_to, from) = file.and_then(|file| {
                     let st = self.lock();
                     let newest = st.watches.iter().filter(|(_, w)| w.hash == hash && w.file == file).max_by_key(|(id, _)| **id);
-                    newest.map(|(_, w)| w.read_to.load(SeqCst))
-                });
+                    newest.map(|(_, w)| (w.read_to.load(SeqCst), w.from.load(SeqCst)))
+                }).unwrap_or_default();
                 TorrentStatus {
                     found: true,
                     people: live.as_ref().map(|l| l.snapshot.peer_stats.live as i32).unwrap_or(0),
                     speed_bps: live.map(|l| l.download_speed.as_bytes() as i64).unwrap_or(0),
                     loaded: file.and_then(|f| stats.file_progress.get(f)).map_or(0, |b| *b as i64),
-                    ahead: file.map_or(0, |f| r.handle.bytes_ahead(f, read_to.unwrap_or(0)) as i64),
+                    ahead: file.map_or(0, |f| r.handle.bytes_ahead(f, read_to) as i64),
+                    start: file.map_or(0., |f| r.handle.arrived_ahead(f, from, watch::start_bytes(r.files[f].len))),
                     size: file.map_or(0, |f| r.files[f].len as i64),
                 }
             }
-            _ => TorrentStatus { found: false, people: 0, speed_bps: 0, loaded: 0, ahead: 0, size: 0 },
+            _ => TorrentStatus { found: false, people: 0, speed_bps: 0, loaded: 0, ahead: 0, start: 0., size: 0 },
         })
     }
 

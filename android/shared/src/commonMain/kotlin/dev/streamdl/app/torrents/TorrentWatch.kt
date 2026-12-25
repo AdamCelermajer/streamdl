@@ -28,10 +28,39 @@ fun torrentStatusText(status: TorrentStatus?): String =
 private fun peopleText(status: TorrentStatus?): String = when {
     status == null || (!status.found && status.people == 0) -> "Looking for seeders"
     status.people == 0 -> "Waiting for seeders"
-    else -> listOfNotNull(
+    else -> listOf(
         "Connected to ${status.people} ${if (status.people == 1) "person" else "people"}",
-        status.speedBps.takeIf { it >= 1_000 }?.let(::formatSpeed),
+        // Also when it is nothing: that is why the video does not start.
+        if (status.speedBps < 1_000) "0\u00A0KB/s" else formatSpeed(status.speedBps),
     ).joinToString(", ")
+}
+
+/**
+ * The bar until the first picture, out of [TorrentStatus.start]. It never goes back: when the
+ * player jumps to where the video was left, what is needed there takes the rest of the bar.
+ */
+class StartProgress {
+    /** The video goes on in the middle: its start is only half of the way. */
+    var resumes = false
+    private var last = 0f
+    private var floor = 0f
+    private var shown = 0f
+
+    /** Null: nothing to show yet, people are still being looked for. */
+    fun next(status: TorrentStatus?): Float? {
+        if (status == null || !status.found) return shown.takeIf { it > 0f }
+        val now = status.start.coerceIn(0f, 1f)
+        if (now < last - 0.05f) floor = shown
+        last = now
+        val room = if (resumes && floor == 0f) 0.5f else FULL
+        shown = maxOf(shown, floor + (room - floor).coerceAtLeast(0f) * now)
+        return shown
+    }
+
+    private companion object {
+        /** Full is only what plays. */
+        const val FULL = 0.97f
+    }
 }
 
 /** How fetching [stream] goes now. A failure to ask is null, as when nothing is known. */

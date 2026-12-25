@@ -1779,6 +1779,12 @@ data class TorrentStatus (
     var `ahead`: kotlin.Long
     , 
     /**
+     * How much of what the player needs for its first picture has arrived, 0 to 1. An estimate;
+     * it also counts what is not checked yet.
+     */
+    var `start`: kotlin.Float
+    , 
+    /**
      * Bytes of the whole video. 0: not known yet.
      */
     var `size`: kotlin.Long

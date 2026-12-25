@@ -80,6 +80,7 @@ import dev.streamdl.app.torrents.Torrents
 import dev.streamdl.app.torrents.askTorrentStatus
 import dev.streamdl.app.torrents.isTorrentAddress
 import dev.streamdl.app.torrents.releaseTorrent
+import dev.streamdl.app.torrents.StartProgress
 import dev.streamdl.app.torrents.torrentStatusText
 import dev.streamdl.app.torrents.torrentErrorMessage
 import kotlinx.coroutines.CancellationException
@@ -146,6 +147,9 @@ internal class PlayerUiState {
 
     /** Under either spinner: "Connected to 12 people, 2.4 MB/s". */
     var loadingText by mutableStateOf<String?>(null)
+
+    /** The bar with it while [waiting]: how near the first picture is. Null: no bar. */
+    var loadingProgress by mutableStateOf<Float?>(null)
 
     /**
      * The player's own controls are on screen. False until the video is ready: the controller
@@ -260,6 +264,7 @@ class PlayerActivity : ComponentActivity() {
     private var restored = false      // made again by the system: the address of a torrent can be from before the app was closed
     private var following: Job? = null // [followTorrent] of the video that plays
     private var status: TorrentStatus? = null // what [followTorrent] was told last
+    private var startProgress = StartProgress()
     private var linking: Job? = null  // the link of the stream is being got ([getLink])
     private var stoppedReported = false
     private var pausedByStop = false
@@ -583,6 +588,7 @@ class PlayerActivity : ComponentActivity() {
             val resumeMs = if (startMs >= 0) startMs else runCatching {
                 withContext(Dispatchers.IO) { CoreProvider.get().resumePosition(request.metaId, request.videoId) }
             }.getOrDefault(0L)
+            startProgress.resumes = resumeMs > 0
             val player = player ?: return@launch
             if (failed) return@launch
             val subtitles = subtitlesJob.await()
@@ -636,6 +642,8 @@ class PlayerActivity : ComponentActivity() {
     private fun followTorrent(request: PlayRequest) {
         following?.cancel()
         ui.loadingText = null
+        ui.loadingProgress = null
+        startProgress = StartProgress()
         status = null
         val stream = request.stream.takeIf { torrent } ?: return
         following = lifecycleScope.launch {
@@ -645,6 +653,7 @@ class PlayerActivity : ComponentActivity() {
                     val asks = waits || ui.controlsVisible
                     if (asks) status = runCatching { CoreProvider.await() }.getOrNull()?.let { askTorrentStatus(it, stream) }
                     ui.loadingText = if (waits) torrentStatusText(status) else null
+                    ui.loadingProgress = if (ui.waiting) startProgress.next(status) else null
                     // (Often while the seek bar is there: after a jump the last answer counts from the old place.)
                     delay(if (waits && !ui.controlsVisible) 1_000L else 250L)
                 }

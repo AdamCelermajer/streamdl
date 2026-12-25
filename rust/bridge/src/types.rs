@@ -75,6 +75,9 @@ pub struct TorrentStatus {
     pub loaded: i64,
     /// Those of them that follow without a gap on what the player has read last.
     pub ahead: i64,
+    /// How much of what the player needs for its first picture has arrived, 0 to 1. An estimate;
+    /// it also counts what is not checked yet.
+    pub start: f32,
     /// Bytes of the whole video. 0: not known yet.
     pub size: i64,
 }

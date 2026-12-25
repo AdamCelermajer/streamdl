@@ -62,6 +62,10 @@ struct Seeder {
 impl Seeder {
     /// `bps`: at most this many bytes per second.
     fn new(files: &[(&str, usize)], bps: Option<u32>) -> Seeder {
+        Self::with_pieces(files, bps, PIECE)
+    }
+
+    fn with_pieces(files: &[(&str, usize)], bps: Option<u32>, piece: u32) -> Seeder {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("Pack");
         for (i, (name, len)) in files.iter().enumerate() {
@@ -71,7 +75,7 @@ impl Seeder {
         }
         let asked = Arc::new(AtomicUsize::new(0));
         let (session, handle, port) = block_on(async {
-            let options = CreateTorrentOptions { name: Some("Pack"), trackers: vec![], piece_length: Some(PIECE) };
+            let options = CreateTorrentOptions { name: Some("Pack"), trackers: vec![], piece_length: Some(piece) };
             let torrent = librqbit::create_torrent(&root, options, &BlockingSpawner::new(2)).await.unwrap().as_bytes().unwrap();
             let session = Session::new_with_opts(
                 dir.path().to_path_buf(),
@@ -298,6 +302,7 @@ fn a_video_is_watched_while_it_arrives() {
     get(&video.url, "GET", Some("bytes=1000000-1000999"));
     let status = app.downloads.torrent_status(&s).unwrap();
     assert_eq!((status.loaded, status.ahead, status.size), (5_000_003, 5_000_003 - 1_001_000, 5_000_003));
+    assert_eq!(status.start, 1.);
 
     // Nobody else gets it: another path, or another method.
     let wrong = video.url.replace("/video.mkv", "9/video.mkv");
@@ -457,7 +462,7 @@ fn nobody_shares_it() {
         async move { me.resolve_stream(s).await }
     });
     wait_for("it is looked for", || app.is_open());
-    assert_eq!(app.downloads.torrent_status(&s), Some(TorrentStatus { found: false, people: 0, speed_bps: 0, loaded: 0, ahead: 0, size: 0 }));
+    assert_eq!(app.downloads.torrent_status(&s), Some(TorrentStatus { found: false, people: 0, speed_bps: 0, loaded: 0, ahead: 0, start: 0., size: 0 }));
     search.abort();
     wait_for("the search is over", || !app.is_open());
 
@@ -576,6 +581,32 @@ fn downloads_end_in_the_library() {
     assert!(!app.downloads.has_active());
     assert!(app.events.lock().unwrap().iter().any(|e| matches!(e, CoreEvent::OfflineLibraryChanged)));
     app.close();
+}
+
+/// Large pieces on a slow line: nothing is finished for seconds, but it is seen that it arrives.
+#[test]
+fn how_far_the_start_is() {
+    let seeder = Seeder::with_pieces(&[("Film.mkv", 12_000_000)], Some(1_500_000), 4 << 20);
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), rules());
+    let s = seeder.stream("Film.mkv", "tt9");
+    let me = app.downloads.clone();
+    let opening = runtime().spawn({
+        let s = s.clone();
+        async move { me.resolve_stream(s).await }
+    });
+    let mut seen = vec![];
+    wait_for("the first piece", || {
+        if let Some(status) = app.downloads.torrent_status(&s).filter(|t| t.found && t.loaded == 0) {
+            seen.push((status.start, status.speed_bps));
+        }
+        opening.is_finished()
+    });
+    block_on(opening).unwrap().unwrap();
+    assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "never less: {seen:?}");
+    assert!(seen.iter().any(|(start, _)| (0.1..0.9).contains(start)), "{seen:?}");
+    let last = seen.last().unwrap();
+    assert!(last.0 > 0.5 && last.1 > 200_000, "{last:?}");
 }
 
 /// Watched for a while, closed, then downloaded: what was kept for watching goes too.

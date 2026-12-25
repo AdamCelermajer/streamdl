@@ -24,6 +24,8 @@ the video took 9 to over 90 seconds.
   30 s when the last stream ends, for the next one. An open stream no longer holds one of the few permits for work
   with files (eight open streams stopped all downloads).
 - `ManagedTorrent::bytes_ahead(file, position)`: how much is there from a place in the file on, for the seek bar.
+- `ManagedTorrent::arrived_ahead(file, position, len)`: how much of what playing needs first has arrived, counted in
+  blocks, for the bar while a video starts. The download speed is measured over 2 s, not half a second.
 - `ManagedTorrent::forget_files`: the data of a file was moved away; the torrent goes on without it.
 - **People are not lost while a torrent opens** (`live/mod.rs`, `streaming.rs`). A torrent with nothing selected counts
   as finished, and peers with everything are sent away. When a stream was opened in that moment, they were never

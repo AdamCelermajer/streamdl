@@ -435,6 +435,36 @@ impl ManagedTorrent {
         ((first as u64 + there) * piece_len).min(file.offset_in_torrent + file.len).saturating_sub(from)
     }
 
+    /// StreamDL: how much of the pieces with the `len` bytes from `position` on has arrived, 0 to 1.
+    /// Counted in blocks, also of pieces that are not finished: those are up to 16 MB large.
+    pub fn arrived_ahead(&self, file_id: usize, position: u64, len: u64) -> f32 {
+        let metadata = self.metadata.load();
+        let Some(metadata) = metadata.as_ref() else { return 0. };
+        let Some(file) = metadata.file_infos.get(file_id) else { return 0. };
+        let lengths = metadata.info.lengths();
+        let end = position.saturating_add(len).min(file.len);
+        if position >= end {
+            return 0.;
+        }
+        let pieces = lengths.iter_pieces_within_offset(file.offset_in_torrent + position, end - position);
+        let live = self.live();
+        let live = live.as_ref().map(|l| l.lock_read("arrived_ahead"));
+        let arrived = |piece| live.as_ref().and_then(|l| l.pieces.as_ref()).map_or(0, |p| p.arrived(piece));
+        let pieces: Vec<_> = pieces
+            .filter_map(|p| lengths.validate_piece_index(p))
+            .map(|p| (p.get_usize(), lengths.chunks_per_piece(p) as usize, arrived(p)))
+            .collect();
+        drop(live);
+        let all: usize = pieces.iter().map(|(_, blocks, _)| blocks).sum();
+        let there = self
+            .with_chunk_tracker(|ct| {
+                let have = ct.get_have_pieces().as_slice();
+                pieces.iter().map(|(i, blocks, arrived)| if have.get(*i).is_some_and(|b| *b) { *blocks } else { *arrived.min(blocks) }).sum()
+            })
+            .unwrap_or(0usize);
+        if all == 0 { 0. } else { there as f32 / all as f32 }
+    }
+
     pub async fn stream(self: Arc<Self>, file_id: usize) -> anyhow::Result<FileStream> {
         self.stream_from(file_id, 0).await
     }

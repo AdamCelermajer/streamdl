@@ -3271,6 +3271,7 @@ public object FfiConverterTypeTorrentStatus: FfiConverterRustBuffer<TorrentStatu
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterFloat.read(buf),
             FfiConverterLong.read(buf),
         )
     }
@@ -3281,6 +3282,7 @@ public object FfiConverterTypeTorrentStatus: FfiConverterRustBuffer<TorrentStatu
             FfiConverterLong.allocationSize(value.`speedBps`) +
             FfiConverterLong.allocationSize(value.`loaded`) +
             FfiConverterLong.allocationSize(value.`ahead`) +
+            FfiConverterFloat.allocationSize(value.`start`) +
             FfiConverterLong.allocationSize(value.`size`)
     )
 
@@ -3290,6 +3292,7 @@ public object FfiConverterTypeTorrentStatus: FfiConverterRustBuffer<TorrentStatu
             FfiConverterLong.write(value.`speedBps`, buf)
             FfiConverterLong.write(value.`loaded`, buf)
             FfiConverterLong.write(value.`ahead`, buf)
+            FfiConverterFloat.write(value.`start`, buf)
             FfiConverterLong.write(value.`size`, buf)
     }
 }

@@ -211,6 +211,11 @@ impl PieceTracker {
         &self.chunks
     }
 
+    /// Blocks of an unfinished piece that have arrived. They are not checked yet.
+    pub fn arrived(&self, piece: ValidPieceIndex) -> usize {
+        self.started.get(&piece).map_or(0, |s| s.written)
+    }
+
     /// The torrent is paused: what was started goes back into the queue.
     pub fn into_chunks(mut self) -> ChunkTracker {
         for piece in self.started.into_keys() {

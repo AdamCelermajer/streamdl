@@ -356,6 +356,7 @@ record TorrentStatus {
   speed_bps: i64
   loaded: i64             // bytes of this video on the device, checked (0.6.1; so are the next two)
   ahead: i64              // of them, those that follow without a gap on what the player read last
+  start: f32              // 0..1: of what the first picture needs, how much has arrived (checked or not); an estimate
   size: i64               // of the whole video; 0: not known yet
 }
 
