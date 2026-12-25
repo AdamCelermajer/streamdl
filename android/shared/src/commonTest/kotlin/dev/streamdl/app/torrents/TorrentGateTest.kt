@@ -216,7 +216,7 @@ class TorrentGateTest {
     @Test
     fun theBarUntilTheFirstPicture() {
         fun at(start: Float, found: Boolean = true) = TorrentStatus(found = found, people = 3, speedBps = 0, loaded = 0, ahead = 0, start = start, size = 0)
-        val bar = StartProgress()
+        val bar = StartProgress().apply { resumes = false }
         assertNull(bar.next(null))
         assertNull(bar.next(at(0f, found = false)))
         assertEquals(0f, bar.next(at(0f)))
@@ -231,6 +231,12 @@ class TorrentGateTest {
         assertEquals(0.5f, resumed.next(at(1f))!!, 0.001f)
         assertEquals(0.5f, resumed.next(at(0f))!!, 0.001f)
         assertEquals(0.97f, resumed.next(at(1f))!!, 0.001f)
+
+        // The saved position is read after the first answer.
+        val early = StartProgress()
+        assertEquals(0.5f, early.next(at(1f))!!, 0.001f)
+        early.resumes = false
+        assertEquals(0.97f, early.next(at(1f))!!, 0.001f)
     }
 
     @Test

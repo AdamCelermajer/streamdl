@@ -40,8 +40,8 @@ private fun peopleText(status: TorrentStatus?): String = when {
  * player jumps to where the video was left, what is needed there takes the rest of the bar.
  */
 class StartProgress {
-    /** The video goes on in the middle: its start is only half of the way. */
-    var resumes = false
+    /** The video goes on in the middle: its start is only half of the way. True until it is known. */
+    var resumes = true
     private var last = 0f
     private var floor = 0f
     private var shown = 0f

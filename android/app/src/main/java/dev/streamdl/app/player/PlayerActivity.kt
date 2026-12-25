@@ -350,6 +350,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         if (view != null) {
+            followTorrent(request)
             if (request.unresolved) {
                 getLink(request)
             } else {
@@ -357,7 +358,6 @@ class PlayerActivity : ComponentActivity() {
                 nextUp.start(request)
             }
             watchProgress()
-            followTorrent(request)
             if (!localFile) lifecycleScope.launch { askWhenWifiIsGone() }
         }
     }
@@ -1081,8 +1081,8 @@ class PlayerActivity : ComponentActivity() {
         }
         skipIntro.reset()
         nextUp.start(next)
-        load(next)
         followTorrent(next)
+        load(next)
     }
 
     private fun reportEnded() {
