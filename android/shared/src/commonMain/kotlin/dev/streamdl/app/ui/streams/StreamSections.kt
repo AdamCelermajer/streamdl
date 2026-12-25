@@ -60,6 +60,12 @@ fun List<StreamSection>.answered(group: StreamGroup): List<StreamSection> {
 /** No more answers come. */
 fun List<StreamSection>.finished(): List<StreamSection> = map { it.copy(waiting = 0) }
 
+/** Why there is nothing, when not one addon could be asked: the reason if it is the same for all. */
+fun commonFailure(sections: List<StreamSection>): String? {
+    if (sections.isEmpty() || sections.any { it.error == null }) return null
+    return sections.mapNotNull { it.error }.distinct().singleOrNull() ?: "your addons did not answer"
+}
+
 /** One of the buttons above the list: an addon, or all of them ([key] null). */
 data class AddonChoice(
     val key: String?,
@@ -69,6 +75,8 @@ data class AddonChoice(
     val pending: Boolean = false,
     /** False: it answered, and has nothing. */
     val enabled: Boolean = true,
+    /** It could not be asked; its part of the list says why. */
+    val failed: Boolean = false,
 )
 
 /**
@@ -89,6 +97,7 @@ fun addonChoices(sections: List<StreamSection>, loading: Boolean): List<AddonCho
             count = section.streams.size.takeIf { it > 0 || (!section.pending && section.error == null) },
             pending = section.pending,
             enabled = section.pending || section.filled,
+            failed = !section.pending && section.error != null,
         )
     }
 }

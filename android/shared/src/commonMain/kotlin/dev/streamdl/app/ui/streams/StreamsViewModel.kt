@@ -43,6 +43,10 @@ data class StreamsTarget(
     val snapshot: MetaSnapshot,
     /** A live channel or a station: nothing of it can be downloaded. */
     val channel: Boolean = false,
+    /** When the episode came or comes out, as its addon says it. */
+    val released: String? = null,
+    /** Nobody can have it yet; addons then answer with nothing, or with all kinds of errors. */
+    val notOut: Boolean = false,
 )
 
 data class StreamsState(

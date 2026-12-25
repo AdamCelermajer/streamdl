@@ -14,6 +14,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -66,6 +67,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.saveable.rememberSaveable
+import dev.streamdl.app.player.releasedAt
+import dev.streamdl.app.ui.common.EpisodeArtwork
+import dev.streamdl.app.ui.common.episodeCode
+import dev.streamdl.app.ui.episodes.DeviceOffset
+import dev.streamdl.app.ui.episodes.releaseDay
+import kotlin.time.Clock
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.StreamItem
@@ -127,7 +136,10 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
     // rows have another height in landscape, and banners above come and go.
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val choices = remember(state.sections, state.loading) { addonChoices(state.sections, state.loading) }
+    // Not out yet, and nothing to play (a leaked episode is shown as any other): just that is said.
+    val notOut = target.notOut && !state.loading && state.sections.none { s -> s.streams.any { it.source !is StreamSource.External } }
+    val sections = if (notOut) emptyList() else state.sections
+    val choices = remember(sections, state.loading) { addonChoices(sections, state.loading) }
     // An addon that turned out to have nothing has no button any more.
     val chosen = state.addon?.takeIf { key -> choices.any { it.key == key && it.enabled } }
     var anchor by remember(target) { mutableStateOf<ScrollAnchor?>(null) }
@@ -165,10 +177,11 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
         contentColor = Palette.Text,
     ) {
         // With a row of addons the sheet keeps its full height, also for one with few streams: the
-        // buttons must not move away under the finger.
-        LazyColumn(if (choices.isEmpty()) Modifier.fillMaxWidth() else Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
+        // buttons must not move away under the finger. (The buttons of an episode that is not out go when all have answered.)
+        LazyColumn(if (choices.isEmpty() && !target.notOut) Modifier.fillMaxWidth() else Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
             item(key = "header") {
-                Column(Modifier.padding(horizontal = 20.dp)) {
+                // The page of a film or a channel has just shown its picture and what it is about.
+                if (snapshot.episode != null && !target.channel) EpisodeHeader(target) else Column(Modifier.padding(horizontal = 20.dp)) {
                     Text(target.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!target.subtitle.isNullOrBlank()) {
                         Text(target.subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -234,25 +247,31 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     )
                 }
             }
-            if (state.sections.isEmpty() && state.loading) {
+            if (sections.isEmpty() && state.loading) {
                 item(key = "loading") { LoadingLine("Asking your addons") }
             }
-            if (!state.loading && state.sections.none { it.filled } && state.notice == null) {
+            if (chosen == null && !state.loading && sections.none { it.streams.isNotEmpty() } && state.notice == null) {
                 item(key = "none") {
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 24.dp)) {
-                        Text("No streams found", style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = {
-                            vm.close()
-                            AppLinks.browseAddons(Provides.Streams)
-                        }, contentPadding = PaddingValues(0.dp)) { Text("Browse addons") }
+                        val failure = commonFailure(sections)
+                        Text(if (notOut) "Not out yet" else "No streams found", style = MaterialTheme.typography.titleMedium)
+                        if (failure != null) Text(asSentence(failure), style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.padding(top = 4.dp))
+                        if (!notOut) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            if (sections.any { it.error != null }) TextButton(onClick = vm::reload, contentPadding = PaddingValues(0.dp)) { Text("Retry") }
+                            TextButton(onClick = {
+                                vm.close()
+                                AppLinks.browseAddons(Provides.Streams)
+                            }, contentPadding = PaddingValues(0.dp)) { Text("Browse addons") }
+                        }
                     }
                 }
             }
-            state.sections.forEach { section ->
+            sections.forEach { section ->
                 val streams = section.streams
                 if (chosen == null) {
-                    // Finished addons with nothing to say stay out of the way.
-                    if (!section.pending && !section.filled) return@forEach
+                    // Finished addons without streams stay out of the way. Why one failed is
+                    // said behind its button.
+                    if (!section.pending && streams.isEmpty()) return@forEach
                     item(key = "h:${section.key}", contentType = "addon") {
                         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(section.addonName.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.Amber, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -268,13 +287,13 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     if (section.key != chosen) return@forEach
                     if (section.pending && streams.isEmpty()) item(key = "w:${section.key}") { LoadingLine("Asking ${section.addonName}") }
                 }
-                section.error?.let { error ->
+                section.error?.takeIf { chosen != null }?.let { error ->
                     item(key = "e:${section.key}", contentType = "error") {
                         // The addon could not be asked (no connection, a timeout): asked again here,
                         // without closing the sheet.
                         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                asSentence(error), style = MaterialTheme.typography.bodySmall, color = Palette.Rose,
+                                asSentence(error), style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim,
                                 modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                             )
                             TextButton(onClick = vm::reload, enabled = !state.loading) {
@@ -333,7 +352,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     )
                 }
             }
-            if (state.loading && state.sections.isNotEmpty() && state.sections.none { it.pending }) {
+            if (state.loading && sections.isNotEmpty() && sections.none { it.pending }) {
                 item(key = "more") { LoadingLine("Waiting for more addons") }
             }
         }
@@ -357,6 +376,54 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
 
 private const val CHOICES = "addons"
 
+/** What an episode looks like and is about, above its streams. */
+@Composable
+private fun EpisodeHeader(target: StreamsTarget) {
+    val episode = target.snapshot
+    val code = episodeCode(episode.season, episode.episode)
+    val picture = @Composable { modifier: Modifier ->
+        EpisodeArtwork(
+            episode.episodeThumbnail, episode.background ?: episode.poster, target.title,
+            modifier.aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium), showTitle = false,
+        )
+    }
+    val words = @Composable { modifier: Modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(target.title, style = MaterialTheme.typography.labelLarge, color = Palette.Amber, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(episode.episodeTitle?.takeIf { it.isNotBlank() } ?: code.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val now = remember(target) { Clock.System.now() }
+            val day = releasedAt(target.released)?.let { (if (it > now) "Out " else "") + releaseDay(it, now, DeviceOffset) }
+            Text(
+                listOfNotNull(code, day).joinToString("  ·  "),
+                style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim,
+            )
+            val about = episode.episodeOverview?.takeIf { it.isNotBlank() } ?: episode.description
+            if (!about.isNullOrBlank()) {
+                var expanded by rememberSaveable(episode.videoId) { mutableStateOf(false) }
+                Text(
+                    about, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim,
+                    maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp).clickable { expanded = !expanded },
+                )
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
+        // Beside each other where a picture across the whole width would fill the screen.
+        if (maxWidth >= 520.dp) {
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                picture(Modifier.width(240.dp))
+                words(Modifier.weight(1f))
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                picture(Modifier.fillMaxWidth())
+                words(Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
 /** "All", and a button for each addon: the list shows the streams of the chosen one alone. */
 @Composable
 private fun AddonChoices(choices: List<AddonChoice>, chosen: String?, onChoose: (String?) -> Unit) {
@@ -370,7 +437,11 @@ private fun AddonChoices(choices: List<AddonChoice>, chosen: String?, onChoose: 
                 onClick = { onChoose(choice.key) },
                 enabled = choice.enabled,
                 label = { Text(listOfNotNull(choice.label, choice.count?.toString()).joinToString("\u00A0\u00A0"), maxLines = 1) },
-                trailingIcon = if (choice.pending) ({ CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(12.dp), color = LocalContentColor.current) }) else null,
+                trailingIcon = when {
+                    choice.pending -> ({ CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(12.dp), color = LocalContentColor.current) })
+                    choice.failed -> ({ Icon(Icons.Rounded.Refresh, contentDescription = "No answer", modifier = Modifier.size(14.dp)) })
+                    else -> null
+                },
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.Amber, selectedLabelColor = Palette.Ink, selectedTrailingIconColor = Palette.Ink),
             )
         }

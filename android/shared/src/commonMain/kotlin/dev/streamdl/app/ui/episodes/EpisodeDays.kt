@@ -38,6 +38,24 @@ internal fun dayLabel(day: Long, today: Long): String = when (day - today) {
     }
 }
 
+private val NO_TITLE_YET = Regex("""(tba|tbd|to be announced|episode \d+)?""", RegexOption.IGNORE_CASE)
+
+/**
+ * Not out: its date is in the future, or it has neither a date nor a real title while others of
+ * the series ([all]) have a date.
+ */
+fun Video.notOutYet(all: List<Video>, now: Instant): Boolean {
+    val at = releasedAt(released) ?: return NO_TITLE_YET.matches(title.trim()) && all.any { releasedAt(it.released) != null }
+    return at > now
+}
+
+/** The day of a moment within a sentence: "Fri 25 Dec", "tomorrow". */
+fun releaseDay(at: Instant, now: Instant, offset: UtcOffset): String {
+    val day = localDay(at, offset)
+    val today = localDay(now, offset)
+    return dayLabel(day, today).let { if (day - today in -1L..1L) it.lowercase() else it }
+}
+
 /** By day. [out]: what is out, the newest day first; else what is to come, the next day first. */
 fun episodeDays(episodes: List<CalendarEpisode>, out: Boolean, now: Instant, offset: UtcOffset): List<EpisodeDay> {
     val today = localDay(now, offset)

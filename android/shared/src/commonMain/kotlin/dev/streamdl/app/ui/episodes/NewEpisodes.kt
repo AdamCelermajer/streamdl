@@ -126,7 +126,7 @@ class NewEpisodesViewModel : ViewModel() {
 
 private val CalendarEpisode.key: String get() = "$metaId|$videoId"
 
-private val DeviceOffset = UtcOffset { Platform.current.utcOffsetSeconds(it) }
+internal val DeviceOffset = UtcOffset { Platform.current.utcOffsetSeconds(it) }
 
 /** Opens the title's page at the episode, with its list of streams if it is out. */
 private fun open(e: CalendarEpisode, onOpen: (kind: String, id: String) -> Unit) {

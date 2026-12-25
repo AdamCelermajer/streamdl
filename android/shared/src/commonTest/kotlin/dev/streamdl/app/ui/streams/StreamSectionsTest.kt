@@ -70,6 +70,17 @@ class StreamSectionsTest {
         val after = addonChoices(sections, loading = false)
         assertEquals(listOf("All", "Examplio", "Planet", "Broken"), after.map { it.label })
         assertEquals(listOf<Int?>(4, 3, 1, null), after.map { it.count })
+        assertEquals(listOf(false, false, false, true), after.map { it.failed })
+        assertNull(commonFailure(sections))
+    }
+
+    @Test
+    fun whyThereIsNothing() {
+        val asked = startSections(listOf("A", "B"), listOf(url("a"), url("b")))
+        assertNull(commonFailure(emptyList()))
+        assertNull(commonFailure(asked.answered(group("A", "a", error = "no connection")).answered(group("B", "b"))))
+        assertEquals("no connection", commonFailure(asked.answered(group("A", "a", error = "no connection")).answered(group("B", "b", error = "no connection"))))
+        assertEquals("your addons did not answer", commonFailure(asked.answered(group("A", "a", error = "no connection")).answered(group("B", "b", error = "refused"))))
     }
 
     @Test

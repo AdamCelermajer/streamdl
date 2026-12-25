@@ -34,6 +34,8 @@ class EpisodeDaysTest {
         // 9 pm on the 22nd in New York.
         val at = Instant.parse("2026-12-23T02:00:00Z")
         assertEquals("Today", dayLabel(localDay(at, utc), localDay(now, utc)))
+        assertEquals("today", releaseDay(at, now, utc))
+        assertEquals(label("2027-03-01"), releaseDay(Instant.parse("2027-03-01T00:00:00Z"), now, utc))
         val newYork = UtcOffset { -5 * 3600 }
         assertEquals("Yesterday", dayLabel(localDay(at, newYork), localDay(now, newYork)))
         val auckland = UtcOffset { 13 * 3600 }
@@ -88,5 +90,17 @@ class EpisodeDaysTest {
         assertNull(next(video(1, 1, true), video(1, 2, false, "2027-01-01T00:00:00Z"), video(0, 1, false)))
         assertEquals("1:2", next(video(1, 1, true), video(1, 2, false, released = null)))
         assertNull(next(video(1, 1, true)))
+    }
+
+    @Test
+    fun whatIsNotOutYet() {
+        fun video(title: String, released: String?) = Video("v", title, 4, 1, released, null, null, false, 0f)
+        val old = video("Farewell", "2020-09-04T00:00:00Z")
+        val soon = video("Farewell", "2099-01-01T00:00:00Z")
+        val unknown = video("TBA", null)
+        assertEquals(listOf(false, true, true), listOf(old, soon, unknown).map { it.notOutYet(listOf(old, soon, unknown), now) })
+        // A real title without a date, and a series without any dates: nothing can be said.
+        assertEquals(false, video("The Return", null).notOutYet(listOf(old), now))
+        assertEquals(false, video("Episode 3", null).notOutYet(listOf(unknown), now))
     }
 }

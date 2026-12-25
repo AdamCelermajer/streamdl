@@ -123,6 +123,7 @@ import dev.streamdl.app.ui.streams.StreamsTarget
 import dev.streamdl.app.ui.streams.StreamsViewModel
 import dev.streamdl.app.ui.streams.arrowState
 import dev.streamdl.app.ui.episodes.nextToWatch
+import dev.streamdl.app.ui.episodes.notOutYet
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.CancellationException
 import dev.streamdl.app.core.ioDispatcher
@@ -505,7 +506,7 @@ private fun targetOf(meta: MetaDetail, video: Video?): StreamsTarget {
         code != null -> "$code - ${video.title}"
         else -> video.title
     }
-    return StreamsTarget(title = meta.name, subtitle = subtitle, snapshot = snapshotOf(meta, video))
+    return StreamsTarget(title = meta.name, subtitle = subtitle, snapshot = snapshotOf(meta, video), released = video?.released, notOut = video?.notOutYet(meta.videos, Clock.System.now()) ?: false)
 }
 
 /** A channel or a station: its page has one video, whatever the addon lists. */
