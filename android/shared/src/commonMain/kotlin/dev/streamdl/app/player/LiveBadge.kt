@@ -22,13 +22,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
 /** "LIVE" in a small box: coloured while the broadcast is what plays, grey behind it. */
 @Composable
 fun LiveTag(atTheBroadcast: Boolean = true, modifier: Modifier = Modifier) {
     Text(
-        "LIVE", style = MaterialTheme.typography.labelSmall, color = if (atTheBroadcast) Palette.Ink else Palette.Text, maxLines = 1,
+        "LIVE", style = Overline, color = if (atTheBroadcast) Palette.Ink else Palette.Text, maxLines = 1,
         modifier = modifier
             .clip(RoundedCornerShape(4.dp)).background(if (atTheBroadcast) Palette.Rose else Palette.Line)
             .padding(horizontal = 6.dp, vertical = 2.dp)

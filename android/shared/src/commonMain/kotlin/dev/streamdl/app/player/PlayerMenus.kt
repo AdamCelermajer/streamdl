@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
 /** The player's own menus, opened by the controller's subtitle (CC) and settings (gear) buttons. */
@@ -206,7 +207,7 @@ private fun LazyListScope.choices(list: List<MenuChoice>, onChoose: (Int) -> Uni
 private fun SectionTitle(text: String) {
     Text(
         text.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
+        style = Overline,
         color = Palette.Amber,
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
     )
@@ -244,11 +245,12 @@ private fun ChoiceRow(choice: MenuChoice, onClick: () -> Unit) {
 fun speedLabel(speed: Float): String =
     if (speed == 1f) "Normal" else (if (speed % 1f == 0f) speed.toInt().toString() else speed.toString().trimEnd('0')) + "x"
 
-/** A chosen chip of the player (text size, speed) in amber, as its other choices are marked. */
+/** A chosen chip, the same all over the app: amber words on a dark amber ground. */
 @Composable
 fun amberChip() = FilterChipDefaults.filterChipColors(
     selectedContainerColor = Palette.AmberDeep,
     selectedLabelColor = Palette.Amber,
+    selectedTrailingIconColor = Palette.Amber,
 )
 
 /** The system back gesture closes a menu (Android). iOS has no system back: menus close by a tap. */

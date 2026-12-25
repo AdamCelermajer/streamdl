@@ -3,10 +3,12 @@ package dev.streamdl.app.ui.common
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,8 +21,13 @@ import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.MoreVert
 import dev.streamdl.app.ui.theme.Palette
 
-/** One line of a row's menu. */
-class RowAction(val label: String, val run: () -> Unit)
+/** One line of a row's menu. [danger]: it throws something away. */
+class RowAction(val label: String, val danger: Boolean = false, val run: () -> Unit)
+
+/** The small menus of the app, all of one shape. */
+@Composable
+fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.medium, containerColor = Palette.SlateHigh, content = content)
 
 /** A small menu, opened by a long press on a row (and by [RowMenuButton]). No [actions]: there is none. */
 class RowMenu {
@@ -50,10 +57,10 @@ fun Modifier.clickableWithMenu(menu: RowMenu, enabled: Boolean = true, onClickLa
 @Composable
 fun RowMenuPopup(menu: RowMenu) {
     if (menu.actions.isEmpty()) return
-    DropdownMenu(expanded = menu.open, onDismissRequest = { menu.open = false }, containerColor = Palette.SlateHigh) {
+    Menu(expanded = menu.open, onDismiss = { menu.open = false }) {
         menu.actions.forEach { action ->
             DropdownMenuItem(
-                text = { Text(action.label) },
+                text = { Text(action.label, color = if (action.danger) Palette.Rose else Palette.Text) },
                 onClick = {
                     menu.open = false
                     action.run()

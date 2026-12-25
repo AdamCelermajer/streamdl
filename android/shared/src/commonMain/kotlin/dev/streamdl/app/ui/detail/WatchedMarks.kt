@@ -5,7 +5,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
+import dev.streamdl.app.ui.common.Menu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -97,7 +97,7 @@ fun WatchedCheck(video: Video, all: () -> List<Video>, onMark: (List<Video>, Boo
         // The lines stay while the menu closes.
         var shown by remember { mutableStateOf(choices) }
         if (choices.isNotEmpty()) shown = choices
-        DropdownMenu(expanded = choices.isNotEmpty(), onDismissRequest = { choices = emptyList() }, containerColor = Palette.SlateHigh) {
+        Menu(expanded = choices.isNotEmpty(), onDismiss = { choices = emptyList() }) {
             shown.forEach { choice ->
                 DropdownMenuItem(
                     text = { Text(choice.label) },

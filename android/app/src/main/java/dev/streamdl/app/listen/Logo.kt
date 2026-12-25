@@ -52,7 +52,7 @@ private fun onSquare(picture: Bitmap): Bitmap {
     val h = picture.height * scale
     Canvas(square).apply {
         // As behind the logos in the app (LogoTile): light and dark ones show on it.
-        drawColor(0xFF4A5367.toInt())
+        drawColor(0xFF575048.toInt())
         drawBitmap(picture, null, RectF((SIZE - w) / 2, (SIZE - h) / 2, (SIZE + w) / 2, (SIZE + h) / 2), Paint(Paint.FILTER_BITMAP_FLAG))
     }
     return square

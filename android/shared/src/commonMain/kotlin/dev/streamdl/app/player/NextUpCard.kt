@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.SkipNext
+import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
 /** The "Next episode" button of the player's title bar. */
@@ -95,7 +96,7 @@ private fun Card(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     EpisodeArtwork(next.picture, next.showPicture, next.title, Modifier.width(96.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small), showTitle = false)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(heading.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.Amber)
+                        Text(heading.uppercase(), style = Overline, color = Palette.Amber)
                         Text(next.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }

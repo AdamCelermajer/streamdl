@@ -1,15 +1,17 @@
 package dev.streamdl.app.ui.library
 
+import androidx.compose.foundation.layout.size
+import dev.streamdl.app.ui.icons.ArrowDropDown
+import dev.streamdl.app.player.amberChip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.DropdownMenu
+import dev.streamdl.app.ui.common.Menu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,8 +99,7 @@ class LibraryFilterViewModel : ViewModel() {
 /** Above the titles: their order at the label, and chips for the type and what was watched. Scrolls edge to edge. */
 @Composable
 fun LibraryFilterBar(filter: LibraryFilter, kinds: List<String>, onChange: (LibraryFilter) -> Unit) {
-    val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.Amber, selectedLabelColor = Palette.Ink)
-    val quiet = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.SlateHigh, selectedLabelColor = Palette.Text, containerColor = Color.Transparent)
+    val colors = amberChip()
     Column {
         SectionLabel("All titles") { SortMenu(filter.sort, onSelect = { onChange(filter.copy(sort = it)) }) }
         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -112,7 +113,7 @@ fun LibraryFilterBar(filter: LibraryFilter, kinds: List<String>, onChange: (Libr
             for ((label, watched) in listOf("Not watched" to false, "Watched" to true)) {
                 item(key = label) {
                     val selected = filter.watched == watched
-                    FilterChip(selected = selected, onClick = { onChange(filter.copy(watched = if (selected) null else watched)) }, label = { Text(label) }, colors = quiet)
+                    FilterChip(selected = selected, onClick = { onChange(filter.copy(watched = if (selected) null else watched)) }, label = { Text(label) }, colors = colors)
                 }
             }
         }
@@ -123,8 +124,11 @@ fun LibraryFilterBar(filter: LibraryFilter, kinds: List<String>, onChange: (Libr
 private fun SortMenu(sort: LibrarySort, onSelect: (LibrarySort) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) { Text(sort.label, Modifier.semantics { contentDescription = "Order: ${sort.label}" }) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.SlateHigh) {
+        TextButton(onClick = { open = true }, contentPadding = PaddingValues(start = 12.dp, end = 6.dp)) {
+            Text(sort.label, Modifier.semantics { contentDescription = "Order: ${sort.label}" })
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, modifier = Modifier.size(22.dp))
+        }
+        Menu(expanded = open, onDismiss = { open = false }) {
             LibrarySort.entries.forEach { entry ->
                 DropdownMenuItem(
                     text = { Text(entry.label) },

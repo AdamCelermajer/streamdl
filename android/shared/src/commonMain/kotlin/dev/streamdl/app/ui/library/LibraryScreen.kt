@@ -1,6 +1,5 @@
 package dev.streamdl.app.ui.library
 
-import dev.streamdl.app.ui.account.AccountButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -149,7 +148,7 @@ fun LibraryScreen(
     val shown = remember(state.items, filter) { filter.of(state.items) }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Library") { AccountButton(app, onSignIn) }
+        ScreenHeader("Library")
         if (state.loading) {
             LoadingBox()
             return@Column

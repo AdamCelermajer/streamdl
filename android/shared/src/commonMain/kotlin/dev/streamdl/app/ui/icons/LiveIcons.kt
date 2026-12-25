@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// More of the same icons, for live TV and radio: see MaterialIcons.kt.
+// More of the same icons: see MaterialIcons.kt.
 
 package dev.streamdl.app.ui.icons
 
@@ -196,3 +196,60 @@ val Icons.Rounded.Stop: ImageVector
     }
 
 private var _stop: ImageVector? = null
+
+private var _arrowDropDown: ImageVector? = null
+val Icons.Rounded.ArrowDropDown: ImageVector
+    get() {
+        if (_arrowDropDown != null) {
+            return _arrowDropDown!!
+        }
+        _arrowDropDown = materialIcon(name = "Rounded.ArrowDropDown") {
+            materialPath {
+                moveTo(8.71f, 11.71f)
+                lineToRelative(2.59f, 2.59f)
+                curveToRelative(0.39f, 0.39f, 1.02f, 0.39f, 1.41f, 0.0f)
+                lineToRelative(2.59f, -2.59f)
+                curveToRelative(0.63f, -0.63f, 0.18f, -1.71f, -0.71f, -1.71f)
+                horizontalLineTo(9.41f)
+                curveToRelative(-0.89f, 0.0f, -1.33f, 1.08f, -0.7f, 1.71f)
+                close()
+            }
+        }
+        return _arrowDropDown!!
+    }
+
+private var _folderOpen: ImageVector? = null
+val Icons.Rounded.FolderOpen: ImageVector
+    get() {
+        if (_folderOpen != null) {
+            return _folderOpen!!
+        }
+        _folderOpen = materialIcon(name = "Rounded.FolderOpen") {
+            materialPath {
+                moveTo(20.0f, 6.0f)
+                horizontalLineToRelative(-8.0f)
+                lineToRelative(-1.41f, -1.41f)
+                curveToRelative(-0.38f, -0.38f, -0.89f, -0.59f, -1.42f, -0.59f)
+                horizontalLineTo(4.0f)
+                curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                verticalLineToRelative(12.0f)
+                curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                horizontalLineToRelative(16.0f)
+                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                verticalLineTo(8.0f)
+                curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                close()
+                moveTo(19.0f, 18.0f)
+                horizontalLineTo(5.0f)
+                curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+                verticalLineTo(9.0f)
+                curveToRelative(0.0f, -0.55f, 0.45f, -1.0f, 1.0f, -1.0f)
+                horizontalLineToRelative(14.0f)
+                curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+                verticalLineToRelative(8.0f)
+                curveToRelative(0.0f, 0.55f, -0.45f, 1.0f, -1.0f, 1.0f)
+                close()
+            }
+        }
+        return _folderOpen!!
+    }

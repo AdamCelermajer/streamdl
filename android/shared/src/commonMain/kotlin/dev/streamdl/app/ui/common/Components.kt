@@ -1,5 +1,7 @@
 package dev.streamdl.app.ui.common
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -132,48 +134,56 @@ fun Artwork(
 /**
  * The picture of an episode. Many have none, above all before they are out: then the show's own,
  * [instead], takes its place, darker and with the episode's [number] on it. [title]: what it is of.
+ * [onNothing]: there is no picture at all.
  */
 @Composable
-fun EpisodeArtwork(picture: String?, instead: String?, title: String, modifier: Modifier = Modifier, number: String? = null, showTitle: Boolean = true) {
+fun EpisodeArtwork(
+    picture: String?, instead: String?, title: String, modifier: Modifier = Modifier, number: String? = null, showTitle: Boolean = true, onNothing: () -> Unit = {},
+) {
     var missing by remember(picture) { mutableStateOf(imageModel(picture) == null) }
-    if (!missing || imageModel(instead) == null) {
-        Artwork(picture, title, modifier, showTitle, mark = !showTitle, onFailed = { missing = true })
+    val quiet = !showTitle || number != null
+    if (!missing) {
+        Artwork(picture, title, modifier, showTitle = !quiet, mark = quiet, onFailed = {
+            missing = true
+            if (imageModel(instead) == null) onNothing()
+        })
         return
     }
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Artwork(instead, title, Modifier.fillMaxSize(), showTitle = showTitle && number == null, mark = !showTitle && number == null)
-        if (number != null) {
-            Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = 0.55f)))
-            Text(number, style = MaterialTheme.typography.titleLarge, color = Color.White)
+    Box(modifier) {
+        Artwork(instead, title, Modifier.fillMaxSize(), showTitle = !quiet, mark = quiet, onFailed = onNothing)
+        if (!number.isNullOrEmpty()) {
+            Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = 0.4f)))
+            Text(
+                "E$number", style = MaterialTheme.typography.labelSmall, color = Palette.Text, maxLines = 1,
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Ink.copy(alpha = 0.8f)).padding(horizontal = 6.dp, vertical = 1.dp),
+            )
         }
     }
 }
 
 /**
  * A tile for something that has no poster of its own: a file of the user's own, a
- * title an addon lists by name only. The name is the content, so it is set large enough to read
- * and wraps; a picture, if there is one, stays behind it as a dim backdrop.
+ * title an addon lists by name only, a poster that could not be loaded. The name is the content, so
+ * it is set large enough to read and wraps; a picture, if there is one, stays behind it as a dim
+ * backdrop. [icon]: for what is not a film.
  */
 @Composable
-fun TextTile(name: String, modifier: Modifier = Modifier, backdrop: String? = null, icon: ImageVector = Icons.Rounded.Movie) {
+fun TextTile(name: String, modifier: Modifier = Modifier, backdrop: String? = null, icon: ImageVector? = null) {
     val model = imageModel(backdrop)
     Box(modifier.background(PlaceholderBrush).border(1.dp, Palette.Line, MaterialTheme.shapes.small)) {
         if (model != null) {
             AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.18f, modifier = Modifier.fillMaxSize())
         }
-        Column(Modifier.fillMaxSize().padding(10.dp)) {
-            Icon(icon, contentDescription = null, tint = Palette.Amber, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.height(6.dp))
-            // Takes the rest of the tile; the ellipsis falls on the last line that fits.
-            Text(
-                tileText(name),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = Palette.Text,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).semantics { contentDescription = name },
-            )
-        }
+        if (icon != null) Icon(icon, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.padding(10.dp).size(18.dp))
+        // The ellipsis falls on the last line that fits.
+        Text(
+            tileText(name),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = Palette.Text,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, top = if (icon != null) 34.dp else 10.dp, bottom = 10.dp).semantics { contentDescription = name },
+        )
     }
 }
 
@@ -191,43 +201,42 @@ fun MetaPreview.showsAsText(): Boolean {
     return fileLike || name.length > 60 || ReleaseWords.containsMatchIn(name)
 }
 
-/** Under a tile: the name (unless the tile itself shows it) and the year, which tells titles with the same name apart. */
+/**
+ * Under a tile: the name (unless the tile itself shows it) and the year, which tells titles with the
+ * same name apart. [room]: as high as with the name, for a tile that only now turned out to have no picture.
+ */
 @Composable
-private fun TileCaption(name: String?, year: Int?) {
-    if (name != null) {
+private fun TileCaption(name: String?, year: Int?, room: Boolean = false) {
+    val first = name ?: year?.toString() ?: if (room) "" else return
+    Text(
+        first, style = MaterialTheme.typography.bodySmall, color = if (name != null) Palette.TextDim else Palette.TextFaint,
+        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp),
+    )
+    if (year != null && (name != null || room)) {
         Text(
-            name,
-            style = MaterialTheme.typography.bodySmall,
-            color = Palette.TextDim,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
+            if (name != null) year.toString() else "", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint,
+            maxLines = 1, modifier = Modifier.padding(top = 1.dp),
         )
     }
-    if (year != null) {
-        Text(
-            year.toString(),
-            style = MaterialTheme.typography.labelSmall,
-            color = Palette.TextFaint,
-            maxLines = 1,
-            modifier = Modifier.padding(top = if (name != null) 1.dp else 6.dp),
-        )
+}
+
+/** A title's tile with what is under it. The name is there once: under the picture, or in its place. */
+@Composable
+private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, progress: Float? = null) {
+    var failed by remember(source) { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).clip(MaterialTheme.shapes.small)) {
+        if (asText || failed) TextTile(name, Modifier.fillMaxSize(), backdrop = source.takeIf { !failed }, icon = kindIcon(kind).takeIf { it != Icons.Rounded.Movie })
+        else TitlePicture(kind, source, name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
+        if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
     }
+    TileCaption(name.takeIf { !asText && !failed }, year, room = failed)
 }
 
 @Composable
 fun PosterCard(item: MetaPreview, width: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.width(width).clickable(onClick = onClick)) {
-        val cell = Modifier.fillMaxWidth().aspectRatio(Kinds.shape(item.kind, item.posterShape).ratio()).clip(MaterialTheme.shapes.small)
         val asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }
-        if (asText) {
-            // The name is on the tile itself.
-            TextTile(item.name, cell, backdrop = item.poster, icon = kindIcon(item.kind))
-            TileCaption(null, item.year)
-        } else {
-            TitlePicture(item.kind, item.poster, item.name, item.posterShape, cell)
-            TileCaption(item.name, item.year)
-        }
+        Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText)
     }
 }
 
@@ -237,14 +246,7 @@ fun PosterTile(
     source: String?, name: String, shape: PosterShape, onClick: () -> Unit, modifier: Modifier = Modifier,
     progress: Float? = null, year: Int? = null, asFile: Boolean = false, kind: String = "",
 ) {
-    Column(modifier.clickable(onClick = onClick)) {
-        val textTile = asFile || source.isNullOrBlank()
-        Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).clip(MaterialTheme.shapes.small)) {
-            if (textTile) TextTile(name, Modifier.fillMaxSize(), backdrop = source, icon = kindIcon(kind)) else TitlePicture(kind, source, name, shape, Modifier.fillMaxSize())
-            if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
-        }
-        TileCaption(if (textTile) null else name, year)
-    }
+    Column(modifier.clickable(onClick = onClick)) { Tile(name, year, kind, shape, source, asText = asFile || source.isNullOrBlank(), progress) }
 }
 
 /** A flat progress line (no animation, cheap in lists). */
@@ -258,7 +260,7 @@ fun ThinProgress(progress: Float, modifier: Modifier = Modifier, color: Color = 
 }
 
 @Composable
-fun RoundProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Cyan, height: Dp = 5.dp) {
+fun RoundProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Amber, height: Dp = 5.dp) {
     Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(Palette.Line)) {
         Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(height).clip(RoundedCornerShape(50)).background(color))
     }
@@ -331,9 +333,9 @@ fun Modifier.takesClearedFocus(): Modifier {
     return focusProperties { canFocus = input.inputMode == InputMode.Touch }.focusTarget()
 }
 
-/** Large screen title with optional actions; pads for the status bar. */
+/** Large screen title with optional actions; pads for the status bar. [titleAlpha]: read when it is drawn. */
 @Composable
-fun ScreenHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun ScreenHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Unit)? = null, titleAlpha: (() -> Float)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack != null) 4.dp else 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -346,7 +348,7 @@ fun ScreenHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Un
             style = if (onBack != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).then(if (titleAlpha != null) Modifier.graphicsLayer { alpha = titleAlpha() } else Modifier),
         )
         actions()
     }
@@ -355,7 +357,7 @@ fun ScreenHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Un
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
     Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = if (LocalDensity.current.fontScale > 1.3f) 2 else 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }
 }

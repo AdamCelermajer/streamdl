@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.DropdownMenu
+import dev.streamdl.app.ui.common.Menu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.KeyboardArrowRight
+import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
 // Settings are rows: a name, and what is chosen. The choices are in a menu, not on the page.
@@ -42,7 +43,7 @@ import dev.streamdl.app.ui.theme.Palette
 internal fun Card(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(Palette.Night).padding(vertical = 6.dp)) {
         if (title != null) {
-            Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = Palette.Amber, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp))
+            Text(title.uppercase(), style = Overline, color = Palette.Amber, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp))
         }
         content()
     }
@@ -85,7 +86,7 @@ internal fun MenuRow(name: String, value: String, items: List<MenuItem>) {
             // The menu opens at the value, not at the empty space before it.
             Box {
                 Value(value)
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.SlateHigh) {
+                Menu(expanded = open, onDismiss = { open = false }) {
                     items.forEach { item ->
                         DropdownMenuItem(
                             text = { Text(item.label, color = if (item.chosen) Palette.Amber else Palette.Text) },

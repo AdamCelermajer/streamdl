@@ -23,7 +23,7 @@ import dev.streamdl.app.ui.icons.Radio
 // A film poster fills its cell; a logo is shown whole.
 
 /** Behind a logo with a transparent background: channels draw them in white as well as in black. */
-val LogoTile: Brush = Brush.linearGradient(listOf(Color(0xFF5C667C), Color(0xFF4A5367)))
+val LogoTile: Brush = Brush.linearGradient(listOf(Color(0xFF6B6259), Color(0xFF575048)))
 
 fun kindIcon(kind: String): ImageVector = when {
     Kinds.isSoundOnly(kind) && Kinds.isOnAir(kind) -> Icons.Rounded.Radio
@@ -34,13 +34,15 @@ fun kindIcon(kind: String): ImageVector = when {
 
 /** A title's picture in its cell ([Kinds.shape]): a poster cut to fill it, a logo or a cover whole. */
 @Composable
-fun TitlePicture(kind: String, source: String?, name: String, shape: PosterShape, modifier: Modifier = Modifier) {
+fun TitlePicture(
+    kind: String, source: String?, name: String, shape: PosterShape, modifier: Modifier = Modifier, showTitle: Boolean = true, onFailed: () -> Unit = {},
+) {
     when {
-        !Kinds.hasLogo(kind) -> Artwork(source, name, modifier)
-        Kinds.isForListening(kind) && !Kinds.isOnAir(kind) -> Artwork(source, name, modifier, contentScale = ContentScale.Fit)
+        !Kinds.hasLogo(kind) -> Artwork(source, name, modifier, showTitle, onFailed = onFailed)
+        Kinds.isForListening(kind) && !Kinds.isOnAir(kind) -> Artwork(source, name, modifier, showTitle, contentScale = ContentScale.Fit, onFailed = onFailed)
         // No shape was named: it can be any logo, and gets some room around it.
         else -> Artwork(
-            source, name, modifier, contentScale = ContentScale.Fit,
+            source, name, modifier, showTitle, contentScale = ContentScale.Fit, onFailed = onFailed,
             imagePadding = if (shape == PosterShape.POSTER) 10.dp else 0.dp, tile = LogoTile,
         )
     }

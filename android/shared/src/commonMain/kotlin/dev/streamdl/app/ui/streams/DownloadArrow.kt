@@ -18,7 +18,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.ui.icons.ArrowDownward
@@ -74,19 +76,12 @@ internal fun DownloadArrow(
     outlined: Boolean = true,
 ) {
     val active = enabled || arrow !is ArrowState.Idle
-    val ring = when (arrow) {
-        is ArrowState.Done -> Palette.Mint
-        is ArrowState.Failed -> Palette.Rose
-        else -> if (active) Palette.Cyan else Palette.Line
-    }
+    // The mark is smaller than what a finger can hit.
+    val mark = if (outlined) 40.dp else 32.dp
     Box(
         modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .then(
-                if (outlined) Modifier.border(1.5.dp, ring.copy(alpha = if (arrow is ArrowState.Running || arrow is ArrowState.Paused) 0.25f else 0.8f), CircleShape)
-                else Modifier,
-            )
             .clickable(
                 enabled = when (arrow) {
                     is ArrowState.Idle -> enabled
@@ -103,25 +98,38 @@ internal fun DownloadArrow(
             ),
         contentAlignment = Alignment.Center,
     ) {
+        val ring = when (arrow) {
+            is ArrowState.Done -> Palette.Mint
+            is ArrowState.Failed -> Palette.Rose
+            is ArrowState.Running, is ArrowState.Paused -> null
+            else -> if (active) Palette.Outline else Palette.Line
+        }
+        if (outlined && ring != null) Box(Modifier.size(mark).border(1.dp, ring, CircleShape))
         when (arrow) {
             is ArrowState.Idle -> Icon(
                 icon, contentDescription = if (!enabled && whyNot != null) "Download $spoken. $whyNot" else "Download $spoken",
-                tint = if (active) Palette.Cyan else Palette.TextFaint, modifier = Modifier.size(22.dp),
+                tint = if (active) Palette.TextDim else Palette.Outline, modifier = Modifier.size(22.dp),
             )
             is ArrowState.Starting -> CircularProgressIndicator(
-                strokeWidth = 2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "Starting the download of $spoken" }, color = Palette.Cyan,
+                strokeWidth = 2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "Starting the download of $spoken" }, color = Palette.Amber,
             )
-            is ArrowState.Queued -> Icon(Icons.Rounded.Schedule, contentDescription = "Queued", tint = Palette.Cyan, modifier = Modifier.size(20.dp))
+            is ArrowState.Queued -> Icon(Icons.Rounded.Schedule, contentDescription = "Queued", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
             is ArrowState.Running -> {
-                CircularProgressIndicator(progress = { arrow.progress.coerceIn(0f, 1f) }, strokeWidth = 2.5.dp, modifier = Modifier.size(44.dp), color = Palette.Cyan, trackColor = Color.Transparent)
-                Text("${(arrow.progress * 100).toInt()}", style = MaterialTheme.typography.labelSmall, color = Palette.Cyan)
+                Ring(arrow.progress, Palette.Amber, mark)
+                Text("${(arrow.progress * 100).toInt()}", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = Palette.Amber)
             }
             is ArrowState.Paused -> {
-                CircularProgressIndicator(progress = { arrow.progress.coerceIn(0f, 1f) }, strokeWidth = 2.5.dp, modifier = Modifier.size(44.dp), color = Palette.TextDim, trackColor = Color.Transparent)
-                Icon(Icons.Rounded.Pause, contentDescription = "Paused, tap to resume", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                Ring(arrow.progress, Palette.TextDim, mark)
+                Icon(Icons.Rounded.Pause, contentDescription = "Paused, tap to resume", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
             }
             is ArrowState.Failed -> Icon(Icons.Rounded.Refresh, contentDescription = "Failed, tap to retry", tint = Palette.Rose, modifier = Modifier.size(20.dp))
             is ArrowState.Done -> Icon(Icons.Rounded.DownloadDone, contentDescription = "Downloaded", tint = Palette.Mint, modifier = Modifier.size(22.dp))
         }
     }
 }
+
+/** How far it is, on a whole circle. */
+@Composable
+internal fun Ring(progress: Float, color: Color, size: Dp) = CircularProgressIndicator(
+    progress = { progress.coerceIn(0f, 1f) }, strokeWidth = 2.5.dp, modifier = Modifier.size(size), color = color, trackColor = Palette.Line, gapSize = 0.dp,
+)
