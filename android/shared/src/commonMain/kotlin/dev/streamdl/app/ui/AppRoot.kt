@@ -2,6 +2,7 @@ package dev.streamdl.app.ui
 
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -72,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -79,6 +81,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
+import androidx.navigation.compose.DefaultNavTransitions
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -266,7 +269,16 @@ fun StreamDlRoot(startRoute: String? = null) {
                                 { if (from.isFront()) nav.popBackStack() }
                             }
                             val signIn = { nav.navigate(Routes.SIGN_IN) { launchSingleTop = true } }
-                            NavHost(navController = nav, startDestination = start) {
+                            NavHost(
+                                navController = nav, startDestination = start,
+                                // The pages' own movements are for a tap on Back. This is the swipe: the page goes with the finger.
+                                predictivePopEnterTransition = { edge ->
+                                    if (Platform.current.name == "iOS") DefaultNavTransitions.predictivePopEnterTransition(this, edge) else slideInHorizontally(swipe) { -it / 12 * away(edge) }
+                                },
+                                predictivePopExitTransition = { edge ->
+                                    if (Platform.current.name == "iOS") DefaultNavTransitions.predictivePopExitTransition(this, edge) else slideOutHorizontally(swipe) { it * away(edge) }
+                                },
+                            ) {
                                 page(Tab.Home.route) {
                                     HomeScreen(
                                         app = app,
@@ -401,6 +413,14 @@ private fun TabIcon(tab: Tab, activeDownloads: Int) {
 
 private fun NavBackStackEntry.isFront(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
+/** Even: how far the page is follows the finger, and once that has let go the rest takes no longer than this. */
+private val swipe = tween<IntOffset>(200, easing = LinearEasing)
+
+private const val RIGHT_EDGE = 1 // NavigationEvent.EDGE_RIGHT
+
+/** Away from the edge the finger came from: 1 is to the right. */
+private fun away(edge: Int): Int = if (edge == RIGHT_EDGE) -1 else 1
+
 /**
  * A page of the app. Tabs and the search fade; a page that opens on top of another comes in from the
  * side and goes back there, the one below moves a little with it. Only shifts and fades: nothing is
@@ -436,7 +456,11 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
             Move.System -> null
         }
     },
-    content = content,
+    // Not see-through: two pages lie over each other while one of them moves.
+    content = { entry ->
+        val scope = this
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { scope.content(entry) }
+    },
 )
 
 private enum class Move { Fade, Push, System }
