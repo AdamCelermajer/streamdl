@@ -19,6 +19,7 @@
 
 pub(crate) mod engine;
 mod queue;
+pub(crate) use queue::new_id;
 pub(crate) mod stored;
 mod subtitles;
 

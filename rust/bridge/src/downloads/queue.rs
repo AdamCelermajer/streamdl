@@ -248,7 +248,7 @@ struct FinalizeJob {
 }
 
 /// Download ids are new for every download (also for a video that is downloaded again).
-fn new_id(meta: &MetaSnapshot) -> String {
+pub(crate) fn new_id(meta: &MetaSnapshot) -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let mut h = Sha256::new();
     h.update(meta.meta_id.as_bytes());
@@ -367,35 +367,12 @@ fn usable_others(picked: &StreamItem, others: Vec<StreamItem>) -> VecDeque<Strea
     out
 }
 
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
-    }
-    // Briefly locked (a scanner), or not the same volume after all: wait a moment, then copy.
-    std::thread::sleep(Duration::from_millis(200));
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
-    }
-    if let Err(e) = std::fs::copy(from, to) {
-        // Not half a file in the library.
-        let _ = std::fs::remove_file(to);
-        return Err(e);
-    }
-    let _ = std::fs::remove_file(from);
-    Ok(())
-}
-
-/// Moves the finished file of a staging folder into the library layout and has it recorded.
-/// `record(file, size)`: Ok(false) = the download is gone from the queue (cancelled meanwhile).
-/// Whatever fails, nothing is left in the library without its record: the file is back in the
+/// The finished file of a staging folder goes into the library and is recorded there.
+/// `record(address, size)`: Ok(false) = the download is gone from the queue (cancelled meanwhile).
+/// Whatever fails, nothing is left in the library without its record: the file is in the
 /// staging folder (a retry finds it there), or removed when the download was cancelled.
 /// Blocking file work: never under the state lock, never on a runtime worker.
-fn move_into_library(
-    downloads_dir: &Path,
-    staging: &Path,
-    job: &FinalizeJob,
-    record: impl FnOnce(&Path, u64) -> Result<bool, String>,
-) -> Result<PathBuf, String> {
+fn move_into_library(offline: &Offline, staging: &Path, job: &FinalizeJob, record: impl FnOnce(&str, u64) -> Result<bool, String>) -> Result<String, String> {
     let file = finished_file(staging).ok_or_else(|| "The downloaded file is missing".to_string())?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let len = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
@@ -405,24 +382,7 @@ fn move_into_library(
         return Err(PLACEHOLDER.to_string());
     }
     let ext = paths::pick_extension(&name, job.filename.as_deref());
-    let target = paths::free_path(paths::target_path(downloads_dir, &job.meta, &ext));
-    let parent = target.parent().ok_or_else(|| "The download folder is not valid".to_string())?;
-    std::fs::create_dir_all(parent).map_err(|err| format!("Cannot create the folder for {}: {err}", job.meta.name))?;
-    move_file(&file, &target).map_err(|err| format!("Cannot move the finished file into the library: {err}"))?;
-    let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-    match record(&target, size) {
-        Ok(true) => Ok(target),
-        Ok(false) => {
-            let _ = std::fs::remove_file(&target);
-            Err("The download was cancelled".to_string())
-        }
-        Err(err) => {
-            if move_file(&target, &file).is_err() {
-                let _ = std::fs::remove_file(&target);
-            }
-            Err(err)
-        }
-    }
+    offline.put_finished(&file, &job.meta, &ext, record)
 }
 
 /// Saves the image at `url` as `dest` (nothing happens if `dest` exists). Best effort.
@@ -768,7 +728,7 @@ impl Downloads {
             return;
         }
         e.poster_checked = Some(Instant::now());
-        let file = paths::poster_path(&self.ctx.downloads_dir, &e.meta);
+        let file = self.offline.poster_file(&e.meta.meta_id);
         if file.is_file() {
             e.poster_file = Some(file.to_string_lossy().into_owned());
         }
@@ -828,7 +788,7 @@ impl Downloads {
         };
         let rows = self.offline.db().for_meta(meta_id).unwrap_or_default();
         for row in rows {
-            let Some(path) = row.file_path.filter(|p| row.state == RowState::Completed && Path::new(p).is_file()) else { continue };
+            let Some(path) = row.file_path.filter(|p| row.state == RowState::Completed && self.offline.is_there(p)) else { continue };
             if badges.iter().any(|b| b.download_id == row.id) {
                 continue;
             }
@@ -879,7 +839,7 @@ impl Downloads {
             }
             let existing = self.offline.db().find(&meta.meta_id, &meta.video_id)?;
             if let Some(row) = existing {
-                let has_file = row.file_path.as_deref().is_some_and(|p| Path::new(p).is_file());
+                let has_file = row.file_path.as_deref().is_some_and(|p| self.offline.is_there(p));
                 if row.state == RowState::Completed && has_file {
                     return Ok(row.id);
                 }
@@ -902,9 +862,9 @@ impl Downloads {
             st.entries.push(e);
             id
         };
-        // Poster (next to the files) and the episode's thumbnail, for the offline library.
+        // Poster and the episode's thumbnail, for the offline library.
         if let Some(url) = meta.poster.clone() {
-            runtime().spawn(save_image(self.ctx.http.clone(), url, paths::poster_path(&self.ctx.downloads_dir, &meta)));
+            runtime().spawn(save_image(self.ctx.http.clone(), url, self.offline.poster_file(&meta.meta_id)));
         }
         if let Some(url) = meta.episode_thumbnail.clone() {
             runtime().spawn(save_image(self.ctx.http.clone(), url, self.offline.thumb_path(&id)));
@@ -1488,8 +1448,8 @@ impl Downloads {
             // Cancelled while its file was being moved. If the file was recorded before the
             // cancel removed the row, it is in the library with no row: it goes too.
             if let Ok(target) = &result {
-                let _ = std::fs::remove_file(target);
                 let _ = self.offline.db().delete(&id);
+                self.offline.take_back(target, &meta);
             }
             self.offline.remove_subtitles(&id);
             self.offline.cleanup_title(&meta);
@@ -1512,12 +1472,12 @@ impl Downloads {
 
     /// The blocking part of `finalize_task`: the finished file goes from its staging folder
     /// into the library layout and is recorded. If recording fails, the move is undone.
-    fn finalize(&self, job: &FinalizeJob) -> Result<PathBuf, String> {
+    fn finalize(&self, job: &FinalizeJob) -> Result<String, String> {
         let dir = self.staging(&job.id);
-        let target = move_into_library(&self.ctx.downloads_dir, &dir, job, |target, size| {
+        let target = move_into_library(&self.offline, &dir, job, |target, size| {
             self.offline
                 .db()
-                .mark_completed(&job.id, &target.to_string_lossy(), size.min(i64::MAX as u64) as i64, job.group.as_deref())
+                .mark_completed(&job.id, target, size.min(i64::MAX as u64) as i64, job.group.as_deref())
                 .map_err(|err| err.to_string())
         })?;
         if let Some(mid) = job.mid {
@@ -1526,7 +1486,11 @@ impl Downloads {
         let _ = std::fs::remove_dir_all(&dir);
         // The poster, if it could not be saved when the download was added (no network then).
         if let Some(url) = job.meta.poster.clone() {
-            runtime().spawn(save_image(self.ctx.http.clone(), url, paths::poster_path(&self.ctx.downloads_dir, &job.meta)));
+            let (http, offline, meta, target) = (self.ctx.http.clone(), self.offline.clone(), job.meta.clone(), target.clone());
+            runtime().spawn(async move {
+                save_image(http, url, offline.poster_file(&meta.meta_id)).await;
+                let _ = tokio::task::spawn_blocking(move || offline.poster_beside(&target, &meta)).await;
+            });
         }
         Ok(target)
     }
@@ -1649,7 +1613,9 @@ mod unit {
     #[test]
     fn a_failed_record_undoes_the_move() {
         let tmp = tempfile::tempdir().unwrap();
-        let downloads = tmp.path().join("Downloads");
+        let (ctx, _events) = crate::offline::tests::test_ctx(tmp.path());
+        let offline = Offline::open(ctx.clone()).unwrap();
+        let downloads = ctx.downloads_dir.clone();
         let staging = paths::staging_dir(&downloads, "d1");
         std::fs::create_dir_all(&staging).unwrap();
         let staged = staging.join("Moved.2001.1080p.mkv");
@@ -1658,24 +1624,24 @@ mod unit {
         let target = downloads.join("Movies").join("Moved (2001)").join("Moved (2001).mkv");
 
         // The database refuses: the file is back in its staging folder, where a retry finds it.
-        let failed = move_into_library(&downloads, &staging, &job("d1"), |file, size| {
-            assert!(file.is_file() && size == 4096);
+        let failed = move_into_library(&offline, &staging, &job("d1"), |file, size| {
+            assert!(Path::new(file).is_file() && size == 4096);
             Err("the downloads database failed".to_string())
         });
         assert_eq!(failed, Err("the downloads database failed".to_string()));
         assert!(staged.is_file() && !target.exists());
 
         // The download was cancelled meanwhile (no row): nothing stays in the library.
-        let cancelled = move_into_library(&downloads, &staging, &job("d1"), |_, _| Ok(false));
+        let cancelled = move_into_library(&offline, &staging, &job("d1"), |_, _| Ok(false));
         assert!(cancelled.is_err() && !target.exists() && !staged.exists());
 
         // Recorded: the file is in the library layout.
         std::fs::write(&staged, vec![1u8; 4096]).unwrap();
-        assert_eq!(move_into_library(&downloads, &staging, &job("d1"), |_, _| Ok(true)), Ok(target.clone()));
+        assert_eq!(move_into_library(&offline, &staging, &job("d1"), |_, _| Ok(true)), Ok(target.to_string_lossy().into_owned()));
         assert!(target.is_file() && !staged.exists());
 
         // Nothing downloaded: an error, no panic.
         std::fs::remove_file(staging.join("other.mkv.part")).unwrap();
-        assert!(move_into_library(&downloads, &staging, &job("d1"), |_, _| Ok(true)).is_err());
+        assert!(move_into_library(&offline, &staging, &job("d1"), |_, _| Ok(true)).is_err());
     }
 }

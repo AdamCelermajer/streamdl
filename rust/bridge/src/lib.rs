@@ -24,7 +24,8 @@ pub mod types;
 
 use std::sync::Arc;
 
-use ctx::{on_runtime, on_runtime_or_stop, Ctx};
+use ctx::{on_blocking, on_runtime, on_runtime_or_stop, Ctx};
+pub use offline::place::{PickedFile, PickedFolders, PickedSpace};
 pub use types::*;
 
 /// Implemented by Kotlin. Called from Rust runtime threads: return quickly, never block, never
@@ -97,6 +98,23 @@ pub struct Bridge {
     offline: Arc<offline::Offline>,
 }
 
+impl Bridge {
+    fn start(config: BridgeConfig, listener: Box<dyn EventListener>, folders: Option<Arc<dyn PickedFolders>>) -> Result<Arc<Bridge>, CoreError> {
+        for dir in [&config.data_dir, &config.cache_dir, &config.downloads_dir] {
+            std::fs::create_dir_all(dir).map_err(|e| CoreError::storage(format!("cannot create {dir}: {e}")))?;
+        }
+        let ctx = Ctx::new(config, listener)?;
+        let stremio = stremio::Stremio::new(ctx.clone())?;
+        let offline = offline::Offline::open_with(ctx.clone(), folders)?;
+        let downloads = downloads::Downloads::new(ctx.clone(), stremio.clone(), offline.clone())?;
+        // The last played streams hold the links of the account's addons: they go at every
+        // logout, also one the server causes (the session ended).
+        let streams = offline.clone();
+        stremio.on_logged_out(move || streams.forget_streams());
+        Ok(Arc::new(Bridge { ctx, stremio, downloads, offline }))
+    }
+}
+
 #[uniffi::export]
 impl Bridge {
     /// Opens the local state (Stremio storage, SQLite, the download queue) and resumes
@@ -104,18 +122,14 @@ impl Bridge {
     /// main thread. Fails with `Storage` if the folders cannot be used.
     #[uniffi::constructor]
     pub fn new(config: BridgeConfig, listener: Box<dyn EventListener>) -> Result<Arc<Bridge>, CoreError> {
-        for dir in [&config.data_dir, &config.cache_dir, &config.downloads_dir] {
-            std::fs::create_dir_all(dir).map_err(|e| CoreError::storage(format!("cannot create {dir}: {e}")))?;
-        }
-        let ctx = Ctx::new(config, listener)?;
-        let stremio = stremio::Stremio::new(ctx.clone())?;
-        let offline = offline::Offline::open(ctx.clone())?;
-        let downloads = downloads::Downloads::new(ctx.clone(), stremio.clone(), offline.clone())?;
-        // The last played streams hold the links of the account's addons: they go at every
-        // logout, also one the server causes (the session ended).
-        let streams = offline.clone();
-        stremio.on_logged_out(move || streams.forget_streams());
-        Ok(Arc::new(Bridge { ctx, stremio, downloads, offline }))
+        Self::start(config, listener, None)
+    }
+
+    /// The same, for an app whose user can pick a folder for the finished downloads
+    /// (`BridgeConfig.library_dir`, `set_library_dir`). `folders` reads and writes there.
+    #[uniffi::constructor]
+    pub fn with_folders(config: BridgeConfig, listener: Box<dyn EventListener>, folders: Arc<dyn PickedFolders>) -> Result<Arc<Bridge>, CoreError> {
+        Self::start(config, listener, Some(folders))
     }
 
     /// Self-test of the whole path: runs on the Rust runtime, sends `CoreEvent::Hello` from a
@@ -593,10 +607,10 @@ impl Bridge {
         self.downloads.badges(meta_id)
     }
 
-    /// True while a download is queued, preparing or running: keep the background job /
+    /// True while a download is queued, preparing or running, or `move_library` runs: keep the background job /
     /// foreground service alive.
     pub fn has_active_downloads(&self) -> bool {
-        self.downloads.has_active()
+        self.downloads.has_active() || self.offline.is_moving()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -619,6 +633,34 @@ impl Bridge {
 
     pub fn storage_stats(&self) -> StorageStats {
         self.offline.storage_stats()
+    }
+
+    /// Finished downloads go to `dir` from now on (as `BridgeConfig.library_dir`, which the app
+    /// passes at the next start). Downloads of the app that are in it join the library; those in
+    /// the old folder stay there and play. Reads folders: call it off the main thread.
+    pub async fn set_library_dir(&self, dir: String) -> Result<(), CoreError> {
+        let o = self.offline.clone();
+        on_blocking(move || { o.set_library(dir); Ok(()) }).await
+    }
+
+    /// Looks at the folders again: the user can move, rename and delete videos outside the app.
+    /// `OfflineLibraryChanged` when something is different. (It is done at start, too.)
+    pub async fn refresh_library(&self) -> Result<(), CoreError> {
+        let o = self.offline.clone();
+        on_blocking(move || { o.refresh(); Ok(()) }).await
+    }
+
+    /// Moves the finished downloads that are in other folders (`StorageStats.elsewhere`) to the
+    /// library folder. Returns how many when it is done or stopped; the first that cannot be
+    /// moved ends it with `Storage`. `OfflineLibraryChanged` after each one.
+    pub async fn move_library(&self) -> Result<i32, CoreError> {
+        let o = self.offline.clone();
+        on_blocking(move || o.move_all()).await
+    }
+
+    /// `move_library` ends after the video it is at.
+    pub fn stop_moving_library(&self) {
+        self.offline.stop_moving()
     }
 
     // ---------------------------------------------------------------------------------------

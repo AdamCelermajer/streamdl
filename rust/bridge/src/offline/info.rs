@@ -11,13 +11,25 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::place::join;
 use crate::types::MetaSnapshot;
 
 pub const FILE: &str = ".streamdl.json";
 
+/// `.streamdl.json`, or `.streamdl-2.json`: beside one that an earlier installation of the app
+/// wrote, and this one may not touch.
+pub fn is_info(name: &str) -> bool {
+    name.starts_with(".streamdl") && name.ends_with(".json")
+}
+
+/// The names to try for a new one.
+pub fn names() -> impl Iterator<Item = String> {
+    std::iter::once(FILE.to_owned()).chain((2..=9).map(|i| format!(".streamdl-{i}.json")))
+}
+
 const VERSION: u32 = 1;
 /// Longer than any real one; a bigger file is not ours.
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TEXT: usize = 10_000;
 /// `Shows/<Show>/Season 01` below the chosen folder, and two folders of the user's around it.
 const MAX_DEPTH: usize = 5;
@@ -160,10 +172,15 @@ pub fn with_video(bytes: Option<&[u8]>, file: &str, size: u64, completed_at: i64
     serde_json::to_vec_pretty(&info).ok()
 }
 
-/// `bytes` without this video. None: nothing is left to say, the file goes.
-pub fn without_video(bytes: &[u8], meta_id: &str, video_id: &str) -> Option<Vec<u8>> {
+/// Whether the app can read it: another file of that name is left alone.
+pub fn is_ours(bytes: &[u8]) -> bool {
+    parse(bytes).is_some()
+}
+
+/// `bytes` without this video (`video_id` None: without the title). None: nothing is left to say, the file goes.
+pub fn without_video(bytes: &[u8], meta_id: &str, video_id: Option<&str>) -> Option<Vec<u8>> {
     let mut info = parse(bytes)?;
-    info.videos.retain(|v| v.meta_id != meta_id || v.video_id != video_id);
+    info.videos.retain(|v| v.meta_id != meta_id || video_id.is_some_and(|id| v.video_id != id));
     if info.videos.is_empty() {
         return None;
     }
@@ -180,10 +197,6 @@ pub struct Found {
     pub completed_at: i64,
 }
 
-fn join(dir: &str, name: &str) -> String {
-    if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") }
-}
-
 /// Every download of the app in this folder, however its folders are called now.
 pub fn scan(files: &dyn Files) -> Vec<Found> {
     let mut found = Vec::new();
@@ -196,15 +209,20 @@ pub fn scan(files: &dyn Files) -> Vec<Found> {
             break;
         }
         let items = files.list(&dir);
-        let has_info = items.iter().any(|i| !i.is_dir && i.name == FILE);
+        let infos: Vec<Video> = items
+            .iter()
+            .filter(|i| !i.is_dir && is_info(&i.name))
+            .filter_map(|i| parse(&files.read(&join(&dir, &i.name), MAX_BYTES)?))
+            .flat_map(|info| info.videos)
+            .collect();
         let below: Vec<&Item> = items.iter().filter(|i| i.is_dir && !i.name.starts_with('.')).collect();
-        if let Some(info) = has_info.then(|| files.read(&join(&dir, FILE), MAX_BYTES)).flatten().as_deref().and_then(parse) {
+        if !infos.is_empty() {
             // The title's own videos: here and in its season folders.
             let mut videos: Vec<(String, u64)> = here(&items, "");
             for season in &below {
                 videos.extend(here(&files.list(&join(&dir, &season.name)), &season.name));
             }
-            for (video, file) in matched(info, videos) {
+            for (video, file) in matched(infos, videos) {
                 if seen.insert((video.meta_id.clone(), video.video_id.clone())) {
                     let (size, completed_at) = (video.size, video.completed_at);
                     found.push(Found { meta: video.meta(), file: join(&dir, &file), size, completed_at });
@@ -223,8 +241,8 @@ fn here(items: &[Item], dir: &str) -> Vec<(String, u64)> {
 
 /// Which file is which video: the one with its name, else (renamed) the only other one of exactly
 /// its size.
-fn matched(info: Info, files: Vec<(String, u64)>) -> Vec<(Video, String)> {
-    let videos: Vec<Video> = info.videos.into_iter().filter(Video::usable).collect();
+fn matched(videos: Vec<Video>, files: Vec<(String, u64)>) -> Vec<(Video, String)> {
+    let videos: Vec<Video> = videos.into_iter().filter(Video::usable).collect();
     let mut taken: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     let mut renamed = Vec::new();
@@ -349,9 +367,9 @@ mod tests {
         let e = |n| snapshot("tt1", "series", "Show", None, Some((1, n)), None);
         let bytes = with_video(None, "a.mkv", 3, 1, &e(1)).unwrap();
         let bytes = with_video(Some(&bytes), "b.mkv", 3, 1, &e(2)).unwrap();
-        let rest = without_video(&bytes, "tt1", "tt1:1:1").unwrap();
+        let rest = without_video(&bytes, "tt1", Some("tt1:1:1")).unwrap();
         assert_eq!(parse(&rest).unwrap().videos.iter().map(|v| v.file.as_str()).collect::<Vec<_>>(), ["b.mkv"]);
-        assert_eq!(without_video(&rest, "tt1", "tt1:1:2"), None);
+        assert_eq!(without_video(&rest, "tt1", Some("tt1:1:2")), None);
         // Downloaded again, under another name: one entry.
         let again = with_video(Some(&bytes), "a (2).mkv", 9, 2, &e(1)).unwrap();
         assert_eq!(parse(&again).unwrap().videos.len(), 2);

@@ -35,24 +35,36 @@ pub(crate) fn test_ctx_full(
     storage_key: Option<Vec<u8>>,
     external_transfers: bool,
 ) -> (Arc<Ctx>, Events) {
+    test_ctx_config(root, |c| {
+        c.online = online;
+        c.storage_key = storage_key;
+        c.external_transfers = external_transfers;
+    })
+}
+
+/// The same, with any other change to the configuration.
+pub(crate) fn test_ctx_config(root: &Path, change: impl FnOnce(&mut BridgeConfig)) -> (Arc<Ctx>, Events) {
     let events: Events = Arc::default();
     let dir = |name: &str| {
         let p = root.join(name);
         std::fs::create_dir_all(&p).unwrap();
         p.to_string_lossy().into_owned()
     };
-    let config = BridgeConfig {
+    let mut config = BridgeConfig {
         data_dir: dir("data"),
         cache_dir: dir("cache"),
         downloads_dir: dir("Downloads"),
         app_version: "test".into(),
         device_name: "test".into(),
-        online,
-        storage_key,
-        external_transfers,
+        online: true,
+        storage_key: Some(vec![7u8; 32]),
+        external_transfers: false,
         torrents: None,
         metered: false,
+        library_dir: None,
+        library_roots: Vec::new(),
     };
+    change(&mut config);
     (Ctx::new(config, Box::new(Recorder(events.clone()))).unwrap(), events)
 }
 

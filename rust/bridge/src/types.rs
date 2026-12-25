@@ -20,7 +20,8 @@ pub struct BridgeConfig {
     pub data_dir: String,
     /// Cache folder (`Context.cacheDir`).
     pub cache_dir: String,
-    /// Root of the downloads tree: `<Context.getExternalFilesDir(null)>/Downloads`.
+    /// The app's own downloads folder: `<Context.getExternalFilesDir(null)>/Downloads`.
+    /// Unfinished downloads are here, and finished ones when `library_dir` cannot take them.
     pub downloads_dir: String,
     /// e.g. "0.1.0".
     pub app_version: String,
@@ -47,6 +48,13 @@ pub struct BridgeConfig {
     /// updates it later.
     #[uniffi(default = false)]
     pub metered: bool,
+    /// Where finished downloads go: a plain path, or a folder the user picked (`content://...`,
+    /// see `PickedFolders`). None: `downloads_dir`.
+    #[uniffi(default = None)]
+    pub library_dir: Option<String>,
+    /// The folders it was before: finished downloads that are still there are in the library too.
+    #[uniffi(default = [])]
+    pub library_roots: Vec<String>,
 }
 
 /// How the app gets the streams that are plain torrents (`StreamSource::Torrent`). Android only.
@@ -96,6 +104,8 @@ impl std::fmt::Debug for BridgeConfig {
             .field("external_transfers", &self.external_transfers)
             .field("torrents", &self.torrents)
             .field("metered", &self.metered)
+            .field("library_dir", &self.library_dir)
+            .field("library_roots", &self.library_roots)
             .finish()
     }
 }
@@ -999,6 +1009,10 @@ pub struct StorageStats {
     /// fields above. "Other" in the storage bar = `total - free - downloads`, floored at 0.
     /// 0 = the size could not be read: show no bar.
     pub total_bytes: i64,
-    /// The downloads root, for the Settings screen.
+    /// Where finished downloads go (`BridgeConfig.library_dir`, `Bridge.set_library_dir`).
     pub downloads_dir: String,
+    /// Finished downloads that are in another folder than that one (`Bridge.move_library`).
+    pub elsewhere: i32,
+    /// They are being moved there now.
+    pub moving: bool,
 }

@@ -421,6 +421,22 @@ impl Db {
         Some(self.opened_stream(&stored)).filter(|g| !g.is_empty())
     }
 
+    /// Points a finished download at its file, which is at another place now.
+    pub fn set_file(&self, id: &str, file_path: &str, size_bytes: i64) -> CoreResult<()> {
+        self.conn
+            .execute("UPDATE downloads SET file_path = ?2, size_bytes = ?3 WHERE id = ?1", params![id, file_path, size_bytes])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// A finished download that was found in the library folder.
+    pub fn insert_completed(&self, id: &str, meta: &MetaSnapshot, file_path: &str, size_bytes: i64, completed_at: i64) -> CoreResult<()> {
+        self.insert_queued(id, meta, "", "")?;
+        self.mark_completed(id, file_path, size_bytes, None)?;
+        self.conn.execute("UPDATE downloads SET stream = '', completed_at = ?2 WHERE id = ?1", params![id, completed_at]).map_err(db_err)?;
+        Ok(())
+    }
+
     /// Points a finished download at its file again (the downloads folder moved).
     pub fn set_file_path(&self, id: &str, file_path: &str) -> CoreResult<()> {
         self.conn.execute("UPDATE downloads SET file_path = ?2 WHERE id = ?1", params![id, file_path]).map_err(db_err)?;

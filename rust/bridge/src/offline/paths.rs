@@ -121,6 +121,19 @@ pub fn target_path(downloads_dir: &Path, meta: &MetaSnapshot, ext: &str) -> Path
     }
 }
 
+/// `target_path` and `title_dir` seen from the library folder, with `/` between the names.
+pub fn rel_target(meta: &MetaSnapshot, ext: &str) -> String {
+    slashes(&target_path(Path::new(""), meta, ext))
+}
+
+pub fn rel_title_dir(meta: &MetaSnapshot) -> String {
+    slashes(&title_dir(Path::new(""), meta))
+}
+
+fn slashes(path: &Path) -> String {
+    path.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
 /// `path`, or `<stem> (2).<ext>`, `(3)`... if something else already has that name.
 pub fn free_path(path: PathBuf) -> PathBuf {
     if !path.exists() {
@@ -162,6 +175,8 @@ pub fn dir_size(dir: &Path) -> u64 {
     for e in rd.flatten() {
         match e.file_type() {
             Ok(t) if t.is_dir() => total += dir_size(&e.path()),
+            // (The list of what is in a title's folder is not a download.)
+            Ok(t) if t.is_file() && super::info::is_info(&e.file_name().to_string_lossy()) => {}
             Ok(t) if t.is_file() => total += e.metadata().map(|m| m.len()).unwrap_or(0),
             _ => {}
         }

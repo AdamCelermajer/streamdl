@@ -40,6 +40,14 @@ where
     }
 }
 
+/// Runs file work on the blocking pool and waits for it.
+pub async fn on_blocking<T: Send + 'static>(work: impl FnOnce() -> CoreResult<T> + Send + 'static) -> CoreResult<T> {
+    match runtime().spawn_blocking(work).await {
+        Ok(r) => r,
+        Err(e) => Err(CoreError::internal(format!("task failed: {e}"))),
+    }
+}
+
 /// Like `on_runtime`, but dropping the returned future (a cancelled Kotlin coroutine) stops
 /// `fut` too: for work that is only of use to whoever waits for it.
 pub async fn on_runtime_or_stop<T, F>(fut: F) -> CoreResult<T>

@@ -63,6 +63,8 @@ fn stremio() -> &'static Arc<Stremio> {
             external_transfers: false,
             torrents: None,
             metered: false,
+            library_dir: None,
+            library_roots: Vec::new(),
         };
         let ctx = Ctx::new(config, Box::new(Listener)).expect("ctx");
         Stremio::new(ctx).expect("stremio")

@@ -1,8 +1,9 @@
 //! The offline library. SQLite (`<data_dir>/streamdl.db`, rusqlite) holds
 //! the metadata of every download, so the Downloads tab works with no network; the files are
-//! under `ctx.downloads_dir`:
+//! in the library folder (`places`), which is `ctx.downloads_dir` or one the app names:
 //!   Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>   (+ poster.jpg in the show folder)
 //!   Movies/<Movie (Year)>/<Movie (Year)>.<ext>                      (+ poster.jpg)
+//! and `.streamdl.json` in every title's folder (`info`), by which they are found again.
 //!
 //! This file is the module's surface (docs/CONTRACT.md).
 //!
@@ -12,35 +13,73 @@
 pub mod db;
 pub(crate) mod info;
 pub mod paths;
+pub(crate) mod place;
 pub(crate) mod subs;
 
 #[cfg(test)]
+mod library_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::ctx::Ctx;
 use crate::types::*;
 
 use db::{Db, Row};
+use info::Files;
+use place::{PickedFolders, Place};
 
 pub struct Offline {
     ctx: Arc<Ctx>,
     db: Mutex<Db>,
     /// Last played streams that could not be stored (there is no storage key): for this run.
     last_streams: Mutex<std::collections::HashMap<(String, String), StreamItem>>,
+    folders: Option<Arc<dyn PickedFolders>>,
+    /// Where finished downloads go: a plain path or a picked folder.
+    library_root: Mutex<String>,
+    /// Where they went before.
+    known_roots: Mutex<Vec<String>>,
+    /// The videos in picked folders, as of the last look (`refresh`): asking the system for each
+    /// one, each time, would take too long.
+    present: Mutex<HashSet<String>>,
+    /// One look, one change to the files of the library at a time.
+    files: Mutex<()>,
+    moving: AtomicBool,
+    stop_moving: AtomicBool,
 }
 
 impl Offline {
     /// Opens (creates, migrates) the database. No network. Called once per process.
+    #[cfg(test)]
     pub fn open(ctx: Arc<Ctx>) -> CoreResult<Arc<Offline>> {
+        Self::open_with(ctx, None)
+    }
+
+    /// The same. `folders`: for the folders the user picked with the system's picker.
+    pub fn open_with(ctx: Arc<Ctx>, folders: Option<Arc<dyn PickedFolders>>) -> CoreResult<Arc<Offline>> {
         std::fs::create_dir_all(&ctx.data_dir)
             .map_err(|e| CoreError::storage(format!("cannot create the data folder: {e}")))?;
         let db = Db::open(&ctx.data_dir.join("streamdl.db"), ctx.clone())?;
-        let me = Arc::new(Offline { ctx, db: Mutex::new(db), last_streams: Mutex::default() });
+        let library_root = ctx.config.library_dir.clone().unwrap_or_else(|| ctx.config.downloads_dir.clone());
+        let known_roots = ctx.config.library_roots.clone();
+        let me = Arc::new(Offline {
+            ctx,
+            db: Mutex::new(db),
+            last_streams: Mutex::default(),
+            folders,
+            library_root: Mutex::new(library_root),
+            known_roots: Mutex::new(known_roots),
+            present: Mutex::default(),
+            files: Mutex::new(()),
+            moving: AtomicBool::new(false),
+            stop_moving: AtomicBool::new(false),
+        });
         me.reroot_moved_files();
+        me.refresh_now();
         Ok(me)
     }
 
@@ -126,11 +165,11 @@ impl Offline {
         let mut shows: Vec<(OfflineShow, BTreeMap<i32, Vec<OfflineEpisode>>)> = Vec::new();
         let mut movies = Vec::new();
         for row in rows {
-            let Some(file_path) = row.file_path.clone().filter(|p| Path::new(p).is_file()) else { continue };
+            let Some(file_path) = row.file_path.clone().filter(|p| self.is_there(p)) else { continue };
             let file = PathBuf::from(&file_path);
             let m = &row.meta;
             if paths::is_episode(m) {
-                let title_dir = file.parent().and_then(Path::parent);
+                let title_dir = file.parent().and_then(Path::parent).filter(|_| !place::is_picked(&file_path));
                 let season = m.season.unwrap_or(1).max(0);
                 let episode = OfflineEpisode {
                     download_id: row.id.clone(),
@@ -156,7 +195,7 @@ impl Offline {
                                 kind: m.kind.clone(),
                                 name: m.name.clone(),
                                 year: m.year,
-                                poster_path: title_dir.and_then(|d| existing(d.join("poster.jpg"))),
+                                poster_path: existing(self.poster_file(&m.meta_id)).or_else(|| title_dir.and_then(|d| existing(d.join("poster.jpg")))),
                                 description: m.description.clone(),
                                 episode_count: 0,
                                 size_bytes: 0,
@@ -179,7 +218,7 @@ impl Offline {
                     video_id: m.video_id.clone(),
                     name: m.name.clone(),
                     year: m.year,
-                    poster_path: file.parent().and_then(|d| existing(d.join("poster.jpg"))),
+                    poster_path: existing(self.poster_file(&m.meta_id)).or_else(|| existing(file.with_file_name("poster.jpg"))),
                     description: m.description.clone(),
                     file_path,
                     size_bytes: row.size_bytes,
@@ -231,15 +270,30 @@ impl Offline {
     }
 
     pub fn storage_stats(&self) -> StorageStats {
-        let root = &self.ctx.downloads_dir;
-        let downloads_bytes = disk_usage(root) as i64;
-        let free_bytes = fastdl::platform::free_space(root).map(|b| b.min(i64::MAX as u64) as i64).unwrap_or(0);
+        let own = Place::Plain(self.ctx.downloads_dir.clone());
+        let library = self.library_place();
+        let mut downloads_bytes = disk_usage(&self.ctx.downloads_dir) as i64;
+        let mut elsewhere = 0;
+        let rows = self.db().completed().unwrap_or_default();
+        for row in rows {
+            let Some(file) = row.file_path.filter(|p| self.is_there(p)) else { continue };
+            // (A public folder can also hold what is not the app's: only its videos count.)
+            if own.rel_of(&file).is_none() {
+                downloads_bytes += row.size_bytes;
+            }
+            if library.as_ref().is_some_and(|l| l.rel_of(&file).is_none()) && self.place_of(&file).is_some() {
+                elsewhere += 1;
+            }
+        }
+        // 0 when it cannot be read (the app then shows no bar).
+        let (free, total) = library.unwrap_or(own).space();
         StorageStats {
             downloads_bytes,
-            free_bytes,
-            // The volume's real size; 0 when it cannot be read (the app then shows no bar).
-            total_bytes: fastdl::platform::total_space(root).map(|b| b.min(i64::MAX as u64) as i64).unwrap_or(0),
-            downloads_dir: self.ctx.config.downloads_dir.clone(),
+            free_bytes: free.min(i64::MAX as u64) as i64,
+            total_bytes: total.min(i64::MAX as u64) as i64,
+            downloads_dir: self.library_root.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            elsewhere,
+            moving: self.is_moving(),
         }
     }
 
@@ -324,47 +378,71 @@ impl Offline {
     /// A title has no downloads left (queued or finished): its poster and empty folders go.
     pub(crate) fn cleanup_title(&self, meta: &MetaSnapshot) {
         if self.db().for_meta(&meta.meta_id).map(|r| r.is_empty()).unwrap_or(false) {
-            self.remove_title_dir(&paths::title_dir(&self.ctx.downloads_dir, meta));
-        }
-    }
-
-    fn remove_title_dir(&self, title_dir: &Path) {
-        if !self.inside_downloads(title_dir) {
-            return;
-        }
-        let _ = std::fs::remove_file(title_dir.join("poster.jpg"));
-        if let Ok(rd) = std::fs::read_dir(title_dir) {
-            for e in rd.flatten() {
-                if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                    paths::remove_if_empty(&e.path());
-                }
+            let _ = std::fs::remove_file(self.poster_file(&meta.meta_id));
+            let dir = paths::rel_title_dir(meta);
+            for place in self.places().into_iter().filter(|p| matches!(p, Place::Plain(_))) {
+                self.leave_title_dir(&place, &dir, &meta.meta_id, None);
             }
         }
-        paths::remove_if_empty(title_dir);
     }
 
-    /// True for paths below the downloads folder (nothing else is ever deleted).
-    fn inside_downloads(&self, path: &Path) -> bool {
-        path.starts_with(&self.ctx.downloads_dir) && path != self.ctx.downloads_dir
+    /// A video of the title went from its folder `dir` (`video_id`; None: the title is not
+    /// downloaded at all). What is the app's own there goes with the last one; files of the
+    /// user's stay, and with them the folder.
+    fn leave_title_dir(&self, place: &Place, dir: &str, meta_id: &str, video_id: Option<&str>) {
+        if dir.is_empty() || !dir.contains('/') {
+            return; // never the library folder itself, or Shows and Movies
+        }
+        let items = place.list(dir);
+        for i in items.iter().filter(|i| i.is_dir) {
+            place.remove_if_empty(&place::join(dir, &i.name));
+        }
+        let own = |i: &info::Item| !i.is_dir && (info::is_info(&i.name) || i.name == "poster.jpg");
+        let items = place.list(dir);
+        // (What the info file says of a video that was removed outside the app does not count.)
+        let mut videos_left = false;
+        if items.iter().any(|i| !own(i)) {
+            for i in items.iter().filter(|i| !i.is_dir && info::is_info(&i.name)) {
+                let rel = place::join(dir, &i.name);
+                // Not readable: another installation's, for what is left here.
+                let Some(bytes) = place.read(&rel, info::MAX_BYTES).filter(|b| info::is_ours(b)) else { continue };
+                match info::without_video(&bytes, meta_id, video_id) {
+                    Some(rest) => {
+                        videos_left = true;
+                        if rest != bytes {
+                            place.write(&rel, &rest);
+                        }
+                    }
+                    None => _ = place.remove(&rel),
+                }
+            }
+        } else {
+            for i in items.iter().filter(|i| i.name != "poster.jpg") {
+                place.remove(&place::join(dir, &i.name));
+            }
+        }
+        if !videos_left {
+            place.remove(&place::join(dir, "poster.jpg"));
+            place.remove_if_empty(dir);
+        }
     }
 
     fn delete_rows(&self, rows: Vec<Row>) -> CoreResult<()> {
         if rows.is_empty() {
             return Ok(());
         }
+        let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let mut first_err = None;
         for row in &rows {
-            let file = row.file_path.as_deref().map(PathBuf::from);
-            if let Some(file) = file.as_deref().filter(|f| self.inside_downloads(f)) {
-                match std::fs::remove_file(file) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => {
-                        // Keep the row: the file is still there.
-                        first_err.get_or_insert(CoreError::storage(format!("cannot delete {}: {e}", row.meta.name)));
-                        continue;
-                    }
+            // (Nothing outside the app's folders is ever deleted.)
+            let at = row.file_path.as_deref().and_then(|f| self.place_of(f));
+            if let Some((place, rel)) = &at {
+                if !place.remove(rel) {
+                    // Keep the row: the file is still there.
+                    first_err.get_or_insert(CoreError::storage(format!("cannot delete {}", row.meta.name)));
+                    continue;
                 }
+                self.present().remove(&place.address(rel));
             }
             let _ = std::fs::remove_file(self.thumb_path(&row.id));
             self.remove_subtitles(&row.id);
@@ -373,24 +451,12 @@ impl Offline {
                 continue;
             }
             // Empty folders: the season, then (when the title has nothing left) poster + title.
-            if let Some(file) = file.as_deref().filter(|f| self.inside_downloads(f)) {
-                let parent = file.parent();
-                let title_dir = if paths::is_episode(&row.meta) {
-                    if let Some(season_dir) = parent.filter(|d| self.inside_downloads(d)) {
-                        paths::remove_if_empty(season_dir);
-                    }
-                    parent.and_then(Path::parent)
-                } else {
-                    parent
-                };
-                let none_left = self.db().for_meta(&row.meta.meta_id).map(|r| r.is_empty()).unwrap_or(false);
-                if let (true, Some(dir)) = (none_left, title_dir) {
-                    // Only a folder directly under Shows/ or Movies/.
-                    let top = dir.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
-                    if matches!(top.as_deref(), Some("Shows") | Some("Movies")) {
-                        self.remove_title_dir(dir);
-                    }
-                }
+            if let Some((place, rel)) = &at {
+                let dir = title_dir_of(rel, &row.meta);
+                self.leave_title_dir(place, dir, &row.meta.meta_id, Some(&row.meta.video_id));
+            }
+            if self.db().for_meta(&row.meta.meta_id).map(|r| r.is_empty()).unwrap_or(false) {
+                let _ = std::fs::remove_file(self.poster_file(&row.meta.meta_id));
             }
         }
         self.ctx.emit(CoreEvent::OfflineLibraryChanged);
@@ -399,6 +465,307 @@ impl Offline {
             None => Ok(()),
         }
     }
+
+    // ---- the folders ------------------------------------------------------------------------
+
+    fn present(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.present.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether a finished download's file is there now.
+    pub(crate) fn is_there(&self, address: &str) -> bool {
+        if place::is_picked(address) {
+            self.present().contains(address)
+        } else {
+            Path::new(address).is_file()
+        }
+    }
+
+    /// The title's poster, for the app itself: in its private folder, so it can be shown without
+    /// asking for the library's.
+    pub(crate) fn poster_file(&self, meta_id: &str) -> PathBuf {
+        use sha2::{Digest, Sha256};
+        self.ctx.data_dir.join("posters").join(format!("{}.jpg", hex::encode(&Sha256::digest(meta_id.as_bytes())[..12])))
+    }
+
+    fn library_place(&self) -> Option<Place> {
+        let root = self.library_root.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Place::of(&root, self.folders.as_ref())
+    }
+
+    /// Every folder that can hold finished downloads: the library first, the app's own last.
+    fn places(&self) -> Vec<Place> {
+        let roots = self.known_roots.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let known = roots.iter().filter_map(|root| Place::of(root, self.folders.as_ref()));
+        let own = Place::Plain(self.ctx.downloads_dir.clone());
+        let mut places: Vec<Place> = Vec::new();
+        for place in self.library_place().into_iter().chain(known).chain([own]) {
+            if !places.iter().any(|p| p.same_as(&place)) {
+                places.push(place);
+            }
+        }
+        places
+    }
+
+    fn place_of(&self, address: &str) -> Option<(Place, String)> {
+        self.places().into_iter().find_map(|p| p.rel_of(address).map(|rel| (p, rel)))
+    }
+
+    /// Finished downloads go to this folder from now on (a plain path or a picked folder), and
+    /// those that are in it are in the library. The ones elsewhere stay where they are
+    /// (`move_all`). Blocking.
+    pub fn set_library(&self, root: String) {
+        let old = std::mem::replace(&mut *self.library_root.lock().unwrap_or_else(|e| e.into_inner()), root);
+        self.known_roots.lock().unwrap_or_else(|e| e.into_inner()).push(old);
+        self.refresh_now();
+        self.ctx.emit(CoreEvent::OfflineLibraryChanged);
+    }
+
+    /// Looks what is in the folders now: files can be moved, renamed and removed outside the app.
+    /// Blocking.
+    pub fn refresh(&self) {
+        if self.refresh_now() {
+            self.ctx.emit(CoreEvent::OfflineLibraryChanged);
+        }
+    }
+
+    /// True if the library is another one than before.
+    fn refresh_now(&self) -> bool {
+        let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let before: Vec<bool> = self.db().completed().unwrap_or_default().iter().map(|r| r.file_path.as_deref().is_some_and(|p| self.is_there(p))).collect();
+        let mut changed = false;
+        let mut present = HashSet::new();
+        let mut known = HashSet::new();
+        let looked: Vec<(Place, Vec<info::Found>)> = self.places().into_iter().map(|p| { let found = info::scan(&p); (p, found) }).collect();
+        for (place, found) in &looked {
+            present.extend(found.iter().map(|f| place.address(&f.file)).filter(|a| place::is_picked(a)));
+        }
+        *self.present() = present;
+        for (place, found) in looked {
+            for f in found {
+                let address = place.address(&f.file);
+                known.insert(address.clone());
+                match self.take_in(&place, &f, &address) {
+                    Ok(taken) => changed |= taken,
+                    Err(e) => log::warn!("offline library: {e}"),
+                }
+            }
+        }
+        let rows = self.db().completed().unwrap_or_default();
+        // Finished by an older version, which left nothing by which they could be found again.
+        for row in &rows {
+            if row.file_path.as_deref().is_some_and(|p| !known.contains(p) && !place::is_picked(p) && self.is_there(p)) {
+                self.note(row);
+            }
+        }
+        changed || before != rows.iter().map(|r| r.file_path.as_deref().is_some_and(|p| self.is_there(p))).collect::<Vec<_>>()
+    }
+
+    /// A video that was found in a folder: its row points at it. True if that is news.
+    fn take_in(&self, place: &Place, f: &info::Found, address: &str) -> CoreResult<bool> {
+        let row = self.db().find(&f.meta.meta_id, &f.meta.video_id)?;
+        let size = f.size.min(i64::MAX as u64) as i64;
+        match row {
+            Some(row) if row.state != db::RowState::Completed => return Ok(false), // it is being downloaded again
+            Some(row) if row.file_path.as_deref().is_some_and(|p| self.is_there(p)) => return Ok(false),
+            Some(row) => self.db().set_file(&row.id, address, size)?,
+            None => self.db().insert_completed(&crate::downloads::new_id(&f.meta), &f.meta, address, size, f.completed_at)?,
+        }
+        let poster = self.poster_file(&f.meta.meta_id);
+        if !poster.exists() {
+            let there = place::join(title_dir_of(&f.file, &f.meta), "poster.jpg");
+            if let Some(bytes) = place.read(&there, MAX_POSTER_BYTES) {
+                let _ = std::fs::create_dir_all(poster.parent().unwrap_or(&self.ctx.data_dir));
+                let _ = std::fs::write(&poster, bytes);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Writes down in the title's folder what the row's file is.
+    fn note(&self, row: &Row) {
+        let Some((place, rel)) = row.file_path.as_deref().and_then(|p| self.place_of(p)) else { return };
+        let dir = title_dir_of(&rel, &row.meta);
+        let Some(file) = rel.strip_prefix(dir).map(|f| f.trim_start_matches('/')).filter(|_| !dir.is_empty()) else { return };
+        for name in info::names() {
+            let at = place::join(dir, &name);
+            let now = place.read(&at, info::MAX_BYTES);
+            let Some(bytes) = info::with_video(now.as_deref(), file, row.size_bytes.max(0) as u64, row.completed_at, &row.meta) else { return };
+            if place.write(&at, &bytes) {
+                break;
+            }
+        }
+        self.poster_beside(row.file_path.as_deref().unwrap_or_default(), &row.meta);
+    }
+
+    /// The title's poster goes into its folder, next to the video at `address`.
+    pub(crate) fn poster_beside(&self, address: &str, meta: &MetaSnapshot) {
+        let Some((place, rel)) = self.place_of(address).filter(|_| self.is_there(address)) else { return };
+        let poster = place::join(title_dir_of(&rel, meta), "poster.jpg");
+        if !place.has_file(&poster) {
+            if let Ok(bytes) = std::fs::read(self.poster_file(&meta.meta_id)) {
+                place.write(&poster, &bytes);
+            }
+        }
+    }
+
+    /// The finished file at `from` goes into the library; into the app's own folder when that
+    /// one cannot take it (the card is out, no space). `record(address, size)`: Ok(false) = the
+    /// download is gone from the queue. Whatever fails, `from` is there as before, or removed
+    /// when the download was cancelled. Blocking.
+    pub(crate) fn put_finished(
+        &self,
+        from: &Path,
+        meta: &MetaSnapshot,
+        ext: &str,
+        record: impl FnOnce(&str, u64) -> Result<bool, String>,
+    ) -> Result<String, String> {
+        let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let from_text = from.to_string_lossy().into_owned();
+        let size = std::fs::metadata(from).map_err(|e| format!("The downloaded file is missing: {e}"))?.len();
+        let rel = paths::rel_target(meta, ext);
+        let mut places = self.library_place().into_iter().collect::<Vec<_>>();
+        places.push(Place::Plain(self.ctx.downloads_dir.clone()));
+        places.dedup_by(|a, b| a.same_as(b));
+        let mut failed = String::new();
+        let mut put = None;
+        for place in places {
+            match place.put(&from_text, size, &rel, self.folders.as_ref()) {
+                Ok(done) => {
+                    put = Some((place, done));
+                    break;
+                }
+                Err(e) => failed = e,
+            }
+        }
+        let Some((place, put)) = put else { return Err(failed) };
+        if place::is_picked(&put.address) {
+            self.present().insert(put.address.clone());
+        }
+        let undo = |back: bool| {
+            if !(put.moved && back && std::fs::rename(&put.address, from).is_ok()) {
+                place.remove(&put.rel);
+            }
+            self.present().remove(&put.address);
+        };
+        match record(&put.address, put.size) {
+            Ok(true) => {
+                if !put.moved {
+                    let _ = std::fs::remove_file(from);
+                }
+                let row = self.db().find(&meta.meta_id, &meta.video_id);
+                if let Ok(Some(row)) = row {
+                    self.note(&row);
+                }
+                Ok(put.address)
+            }
+            Ok(false) => {
+                undo(false);
+                Err("The download was cancelled".to_string())
+            }
+            Err(e) => {
+                undo(true);
+                Err(e)
+            }
+        }
+    }
+
+    /// A finished file goes again (the download was cancelled while it was put there).
+    pub(crate) fn take_back(&self, address: &str, meta: &MetaSnapshot) {
+        let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((place, rel)) = self.place_of(address) {
+            place.remove(&rel);
+            self.present().remove(address);
+            self.leave_title_dir(&place, title_dir_of(&rel, meta), &meta.meta_id, Some(&meta.video_id));
+        }
+    }
+
+    pub fn is_moving(&self) -> bool {
+        self.moving.load(SeqCst)
+    }
+
+    pub fn stop_moving(&self) {
+        self.stop_moving.store(true, SeqCst);
+    }
+
+    /// Moves every finished download that is elsewhere into the library folder, one after the
+    /// other (OfflineLibraryChanged after each). What was not moved stays as it is and plays.
+    /// The number of videos moved. Blocking, and long where they have to be copied.
+    pub fn move_all(&self) -> CoreResult<i32> {
+        if self.moving.swap(true, SeqCst) {
+            return Ok(0);
+        }
+        self.stop_moving.store(false, SeqCst);
+        self.ctx.emit(CoreEvent::OfflineLibraryChanged);
+        let result = self.move_each();
+        self.moving.store(false, SeqCst);
+        self.ctx.emit(CoreEvent::OfflineLibraryChanged);
+        result
+    }
+
+    fn move_each(&self) -> CoreResult<i32> {
+        let library = self.library_place().ok_or_else(|| CoreError::storage("The download folder cannot be used"))?;
+        let mut moved = 0;
+        // (A statement of its own: the loop must not hold the database.)
+        let ids: Vec<String> = self.db().completed()?.into_iter().map(|r| r.id).collect();
+        for id in ids {
+            if self.stop_moving.load(SeqCst) {
+                break;
+            }
+            // (Deleted, or moved by the user, since the list was made.)
+            let Some(row) = self.db().get(&id)?.filter(|r| r.state == db::RowState::Completed) else { continue };
+            let Some(from) = row.file_path.clone().filter(|p| self.is_there(p)) else { continue };
+            let Some((old, old_rel)) = self.place_of(&from).filter(|(p, _)| !p.same_as(&library)) else { continue };
+            let ext = paths::extension_of(place::split(&old_rel).1).unwrap_or_default();
+            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref()).map_err(CoreError::storage)?;
+            let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+            // Deleted while it was copied: the copy goes too.
+            let still = self.db().get(&id)?.is_some_and(|r| r.file_path.as_deref() == Some(from.as_str()));
+            if !still || self.db().set_file(&id, &put.address, row.size_bytes).is_err() {
+                if !(put.moved && still && std::fs::rename(&put.address, &from).is_ok()) {
+                    library.remove(&put.rel);
+                }
+                continue;
+            }
+            if place::is_picked(&put.address) {
+                self.present().insert(put.address.clone());
+            }
+            let now = self.db().get(&id);
+            if let Ok(Some(row)) = now {
+                self.keep_poster(&old, &old_rel, &row.meta);
+                self.note(&row);
+            }
+            if !put.moved {
+                old.remove(&old_rel);
+            }
+            self.present().remove(&from);
+            self.leave_title_dir(&old, title_dir_of(&old_rel, &row.meta), &row.meta.meta_id, Some(&row.meta.video_id));
+            moved += 1;
+            drop(_files);
+            self.ctx.emit(CoreEvent::OfflineLibraryChanged);
+        }
+        Ok(moved)
+    }
+
+    /// The poster of an older version is only in the title's folder.
+    fn keep_poster(&self, place: &Place, rel: &str, meta: &MetaSnapshot) {
+        let own = self.poster_file(&meta.meta_id);
+        if own.exists() {
+            return;
+        }
+        if let Some(bytes) = place.read(&place::join(title_dir_of(rel, meta), "poster.jpg"), MAX_POSTER_BYTES) {
+            let _ = std::fs::create_dir_all(own.parent().unwrap_or(&self.ctx.data_dir));
+            let _ = std::fs::write(&own, bytes);
+        }
+    }
+}
+
+const MAX_POSTER_BYTES: usize = 20 * 1024 * 1024;
+
+/// The title's folder of a video in the library: the one above its season, if it has one.
+fn title_dir_of<'a>(rel: &'a str, meta: &MetaSnapshot) -> &'a str {
+    let dir = place::split(rel).0;
+    if paths::is_episode(meta) { place::split(dir).0 } else { dir }
 }
 
 /// The episode's title for the list: the addon's, else "Episode 3".
