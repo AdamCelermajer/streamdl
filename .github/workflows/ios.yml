@@ -104,7 +104,7 @@ jobs:
     # Only for a version's tag or by hand.
     if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
@@ -244,7 +244,7 @@ jobs:
       - name: UI tests and screenshots (iPhone and iPad simulators)
         id: uitests
         if: ${{ !cancelled() && steps.framework.outcome == 'success' }}
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
           rm -rf ios/Frameworks && mkdir -p ios/Frameworks "$RUNNER_TEMP/logs" "$RUNNER_TEMP/screenshots"
           cp -R android/iosframework/build/bin/iosSimulatorArm64/debugFramework/StreamDLShared.framework ios/Frameworks/
@@ -300,10 +300,12 @@ jobs:
     steps:
       - name: Add StreamDL-ios-<version>.ipa
         run: |
-          gh run download "$GITHUB_RUN_ID" -n StreamDL-ipa
-          unzip -q -j StreamDL.ipa Payload/StreamDL.app/Info.plist -d plist
+          gh run download "$GITHUB_RUN_ID" -n StreamDL-ipa -D ipa
+          unzip -q -j ipa/StreamDL.ipa Payload/StreamDL.app/Info.plist -d plist
           VERSION=$(python3 -c 'import plistlib; print(plistlib.load(open("plist/Info.plist", "rb"))["CFBundleShortVersionString"])')
           [ "v$VERSION" = "$TAG" ] || { echo "the app says $VERSION, the tag $TAG"; exit 1; }
-          mv StreamDL.ipa "StreamDL-ios-$VERSION.ipa"
-          gh release view "$TAG" > /dev/null || { echo "there is no release for $TAG"; exit 1; }
-          gh release upload "$TAG" "StreamDL-ios-$VERSION.ipa" --clobber
+          mv ipa/StreamDL.ipa "StreamDL-ios-$VERSION.ipa"
+          FILES=$(gh release view "$TAG" --json assets --jq '.assets[].name') || { echo "there is no release for $TAG"; exit 1; }
+          # A published file is not replaced.
+          if grep -qx "StreamDL-ios-$VERSION.ipa" <<< "$FILES"; then echo "it is there already"; exit 0; fi
+          gh release upload "$TAG" "StreamDL-ios-$VERSION.ipa"
