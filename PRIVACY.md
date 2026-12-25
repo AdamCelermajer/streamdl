@@ -4,7 +4,7 @@ StreamDL has no server of its own. It has no advertising, no analytics, no crash
 tracking of any kind. The people who make it get no data from it.
 
 **What stays on your device:** the list of your addons, your library and progress (without an account),
-downloads, settings. The session of a Stremio account and the addresses of your addons are encrypted
+downloads, settings, and the details of the last 100 titles you opened. The session of a Stremio account and the addresses of your addons are encrypted
 with a key of the system (Android Keystore, iOS Keychain). On Android none of this is in the phone's backup. Removing the app deletes it.
 Downloads are deleted with it on iPhone; on Android they stay in the phone's `Download/StreamDL` folder, or the one you
 chose, unless you keep them only in the app. That folder has the names and descriptions of the videos, no links.
