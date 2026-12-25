@@ -37,8 +37,8 @@ android {
         applicationId = "io.github.adamcelermajer.streamdl"
         minSdk = 26
         targetSdk = 37
-        versionCode = 18
-        versionName = "0.7.1"
+        versionCode = 19
+        versionName = "0.7.2"
         ndk {
             // What the Rust library is built for: an app without it for the phone's ABI cannot
             // start. Also the FFmpeg decoders' and JNA's libraries.
