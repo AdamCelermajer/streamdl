@@ -622,6 +622,10 @@ pub struct StreamGroup {
     pub streams: Vec<StreamItem>,
     /// The addon failed (shown in place of its streams).
     pub error: Option<String>,
+    /// `error` is a refusal: setting the addon up again (its configure page) can help. For any
+    /// other error it cannot, and that page is mostly on the same server as the addon.
+    #[uniffi(default = false)]
+    pub refused: bool,
     /// `Bridge.stream_key` of each stream, in the same order.
     #[uniffi(default = [])]
     pub keys: Vec<String>,

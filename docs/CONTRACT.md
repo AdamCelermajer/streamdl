@@ -353,7 +353,7 @@ record StreamItem {
   playable: bool; downloadable: bool   // Url, or Torrent when torrents are on; a playlist (.m3u8, .mpd, ...) is not downloadable
   subtitles: [SubtitleTrack]           // files the addon sent with the stream: the player lists them first, downloads save them
 }
-record StreamGroup { addon_name, addon_url: String, streams: [StreamItem], error: String?, keys: [String] }   // keys: stream_key of each of streams, in their order
+record StreamGroup { addon_name, addon_url: String, streams: [StreamItem], error: String?, refused: bool, keys: [String] }   // refused: error is a refusal, its configure page can help; keys: stream_key of each of streams, in their order
 record PlayableStream { url: String, headers: {String: String} }
 record TorrentStatus {
   found: bool             // the list of files is there

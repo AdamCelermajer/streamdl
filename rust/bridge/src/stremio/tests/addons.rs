@@ -9,6 +9,9 @@ use stremio_core::types::addon::DescriptorFlags;
 use super::super::addons::*;
 use super::*;
 
+/// A page with this text is refused with 403.
+const FORBIDDEN: &str = "forbidden";
+
 /// A local web server: what it answers for each path (the text after "GET "), 404 for the rest.
 pub(super) struct Site {
     port: u16,
@@ -36,8 +39,15 @@ impl Site {
                 }
                 let text = String::from_utf8_lossy(&buf).into_owned();
                 let path = text.split(' ').nth(1).unwrap_or("").to_owned();
+                if path == "/stop" {
+                    break;
+                }
                 let page = served.lock().unwrap().get(&path).cloned();
-                let (status, body) = page.map(|p| ("200 OK", p)).unwrap_or(("404 Not Found", "not here".to_owned()));
+                let (status, body) = match page {
+                    Some(p) if p == FORBIDDEN => ("403 Forbidden", p),
+                    Some(p) => ("200 OK", p),
+                    None => ("404 Not Found", "not here".to_owned()),
+                };
                 let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = conn.write_all(head.as_bytes());
                 let _ = conn.write_all(body.as_bytes());
@@ -49,6 +59,13 @@ impl Site {
     pub(super) fn put(&self, path: &str, body: impl Into<String>) -> String {
         self.pages.lock().unwrap().insert(path.to_owned(), body.into());
         format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    /// Nobody listens there any more.
+    fn stop(self) {
+        let mut conn = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        conn.write_all(b"GET /stop HTTP/1.1\r\n\r\n").unwrap();
+        let _ = conn.read(&mut [0u8; 1]);
     }
 
     pub(super) fn pages_remove(&self, path: &str) {
@@ -519,4 +536,45 @@ fn an_address_that_is_not_encrypted_is_shown_as_such() {
     assert_eq!(label("https://a.example.org/manifest.json"), "a.example.org");
     assert_eq!(label("http://a.example.org:8080/manifest.json"), "http://a.example.org:8080");
     assert_eq!(label("http://192.168.1.5:7000/manifest.json"), "192.168.1.5:7000");
+}
+
+// ---- streams --------------------------------------------------------------------------------
+
+/// An addon that is offline, one that refuses, and one that has nothing are three things; only
+/// the one that refuses is helped by setting it up again.
+#[test]
+fn an_addon_that_is_offline_refuses_or_has_nothing() {
+    let _home = home_lock();
+    let s = stremio();
+    let (site, off) = (Site::new(), Site::new());
+    // A kind of its own: no other addon is asked.
+    let of = |id: &str| manifest(id, id, "1.0.0", r#"{"configurable":true}"#).replace("movie", "sheettest");
+    // This machine under a name that is not taken for the Stremio desktop app's own addon.
+    let named = |url: String| url.replace("127.0.0.1", "localhost.");
+    let gone = named(off.put("/manifest.json", of("Gone")));
+    let refuses = named(site.put("/refuses/manifest.json", of("Refuses")));
+    let empty = named(site.put("/empty/manifest.json", of("Empty")));
+    site.put("/refuses/stream/sheettest/x1.json", FORBIDDEN);
+    site.put("/empty/stream/sheettest/x1.json", r#"{"streams":[]}"#);
+    for url in [&gone, &refuses, &empty] {
+        runtime().block_on(s.install_addon(url.clone())).expect("install");
+    }
+    off.stop();
+
+    let id = 4207;
+    s.request_streams(id, "sheettest".to_owned(), "x1".to_owned(), "x1".to_owned());
+    wait_until("StreamsFinished", Duration::from_secs(20), || stream_events(id).iter().any(|e| matches!(e, CoreEvent::StreamsFinished { .. })));
+    let mut got: Vec<(String, Option<String>, bool)> = stream_events(id)
+        .into_iter()
+        .filter_map(|e| if let CoreEvent::StreamsLoaded { group, .. } = e { Some((group.addon_name, group.error, group.refused)) } else { None })
+        .collect();
+    got.sort();
+    for url in [gone, refuses, empty] {
+        runtime().block_on(s.remove_addon(url)).expect("remove");
+    }
+    assert_eq!(got, [
+        ("Empty".to_owned(), None, false),
+        ("Gone".to_owned(), Some("this addon is offline".to_owned()), false),
+        ("Refuses".to_owned(), Some("the addon refused. It may have to be set up again".to_owned()), true),
+    ]);
 }

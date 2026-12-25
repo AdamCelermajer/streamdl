@@ -1841,6 +1841,12 @@ data class StreamGroup (
     var `error`: kotlin.String?
     , 
     /**
+     * `error` is a refusal: setting the addon up again (its configure page) can help. For any
+     * other error it cannot, and that page is mostly on the same server as the addon.
+     */
+    var `refused`: kotlin.Boolean = false 
+    , 
+    /**
      * `Bridge.stream_key` of each stream, in the same order.
      */
     var `keys`: List<kotlin.String> = listOf() 

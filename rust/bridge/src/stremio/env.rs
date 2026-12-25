@@ -29,6 +29,8 @@ use crate::ctx::{is_sealed, runtime, Ctx};
 
 /// How the reason of a failed request begins when the server answered with an error status.
 pub(super) const STATUS_REASON: &str = "Unexpected HTTP status code ";
+/// The reason when no connection came about: no such server (any more), or it is off.
+pub(super) const CONNECT_REASON: &str = "cannot connect to the server";
 
 /// One request to the Stremio API or to an addon.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -201,7 +203,7 @@ pub fn net_reason(e: reqwest::Error) -> String {
     if e.is_timeout() {
         "the request timed out".to_owned()
     } else if e.is_connect() {
-        "cannot connect to the server".to_owned()
+        CONNECT_REASON.to_owned()
     } else if e.is_body() || e.is_decode() {
         "the answer could not be read".to_owned()
     } else {

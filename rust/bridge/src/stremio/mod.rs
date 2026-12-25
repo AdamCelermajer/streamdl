@@ -144,16 +144,22 @@ fn env_reason(e: &EnvError) -> String {
     }
 }
 
+/// The addon knows who asks, or wants to, and says no.
+const REFUSED: &str = "the addon refused. It may have to be set up again";
+
 /// What an addon's error status means for the user; another reason stays as it is.
 fn in_words(reason: String) -> String {
     match reason.strip_prefix(env::STATUS_REASON).and_then(|code| code.parse::<u16>().ok()) {
-        Some(401 | 403) => "the addon refused. It may have to be set up first: Settings, Addons, Configure".to_owned(),
+        Some(401 | 403) => REFUSED.to_owned(),
         Some(429) => "the addon got too many questions. Try again in a minute".to_owned(),
         Some(code) if code >= 500 => format!("the addon has a problem right now (error {code}). Try again later"),
         Some(code) => format!("the addon answered with error {code}"),
         None => reason,
     }
 }
+
+/// The addon's server is off or gone. Not the same as an answer without streams.
+const UNREACHABLE: &str = "this addon is offline";
 
 /// More than this in an address is no address any more. (stremio-core panics at 64 KB, after
 /// writing what is not a letter as three.)
@@ -166,7 +172,11 @@ async fn resource(base: &Url, path: &ResourcePath, timeout: Duration) -> Result<
     }
     match tokio::time::timeout(timeout, resource_future(base, path)).await {
         Ok(Ok(response)) => Ok(response),
-        Ok(Err(e)) => Err(in_words(env_reason(&e))),
+        Ok(Err(e)) => Err(match env_reason(&e) {
+            // Next to the addon's name "the server" says little: it reads as the stream's.
+            reason if reason == env::CONNECT_REASON => UNREACHABLE.to_owned(),
+            reason => in_words(reason),
+        }),
         Err(_) => Err("the addon did not answer in time".to_owned()),
     }
 }
@@ -1295,7 +1305,8 @@ impl Stremio {
                             Err(reason) => (Vec::new(), Some(reason)),
                         };
                         let keys = streams.iter().map(stream_key).collect();
-                        let group = StreamGroup { addon_name, addon_url, streams, error, keys };
+                        let refused = error.as_deref() == Some(REFUSED);
+                        let group = StreamGroup { addon_name, addon_url, streams, error, refused, keys };
                         this.ctx.emit(CoreEvent::StreamsLoaded { request_id, group });
                     }
                 }
@@ -1323,7 +1334,7 @@ impl Stremio {
             map::StreamOrigin { addon_url: &addon_url, addon_name: &addon_name, kind, meta_id, video_id, id_prefix: "own", torrents: self.ctx.torrents_usable() };
         let streams: Vec<StreamItem> = streams.iter().enumerate().map(|(i, s)| map::stream_item(s, i, &origin)).collect();
         let keys = streams.iter().map(stream_key).collect();
-        (!streams.is_empty()).then_some(StreamGroup { addon_name, addon_url, streams, error: None, keys })
+        (!streams.is_empty()).then_some(StreamGroup { addon_name, addon_url, streams, error: None, refused: false, keys })
     }
 
     /// Stops a request: no more StreamsLoaded for it. Unknown or finished ids are ignored.

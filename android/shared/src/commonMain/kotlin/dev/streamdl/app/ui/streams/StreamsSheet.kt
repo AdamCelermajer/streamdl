@@ -318,7 +318,9 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                                 asSentence(error), style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim,
                                 modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                             )
-                            val setUp by produceState<String?>(null, section.addonUrl) { value = configurePage(section.addonUrl) }
+                            // Only when that can help: the page of an addon that is offline does not open either.
+                            val refused = section.group?.refused == true
+                            val setUp by produceState<String?>(null, section.addonUrl, refused) { value = if (refused) configurePage(section.addonUrl) else null }
                             setUp?.let { page ->
                                 // (The address can hold the user's keys: it is not named.)
                                 TextButton(onClick = { if (!uriHandler.openOutside(page)) vm.notice("No browser can open the page of ${section.addonName}") }) { Text("Configure") }

@@ -3736,6 +3736,7 @@ public object FfiConverterTypeStreamGroup: FfiConverterRustBuffer<StreamGroup> {
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeStreamItem.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceString.read(buf),
         )
     }
@@ -3745,6 +3746,7 @@ public object FfiConverterTypeStreamGroup: FfiConverterRustBuffer<StreamGroup> {
             FfiConverterString.allocationSize(value.`addonUrl`) +
             FfiConverterSequenceTypeStreamItem.allocationSize(value.`streams`) +
             FfiConverterOptionalString.allocationSize(value.`error`) +
+            FfiConverterBoolean.allocationSize(value.`refused`) +
             FfiConverterSequenceString.allocationSize(value.`keys`)
     )
 
@@ -3753,6 +3755,7 @@ public object FfiConverterTypeStreamGroup: FfiConverterRustBuffer<StreamGroup> {
             FfiConverterString.write(value.`addonUrl`, buf)
             FfiConverterSequenceTypeStreamItem.write(value.`streams`, buf)
             FfiConverterOptionalString.write(value.`error`, buf)
+            FfiConverterBoolean.write(value.`refused`, buf)
             FfiConverterSequenceString.write(value.`keys`, buf)
     }
 }
