@@ -73,7 +73,7 @@ internal fun MoveQuestion(app: AppViewModel, folder: DownloadFolder, stats: Stor
         title = { Text("Move ${videos(stats.elsewhere)}?") },
         text = { Text(if (now.usual == Usual.APP_ONLY) "Downloads are now kept in the app only." else "Downloads now go to ${now.name}.") },
         confirmButton = { TextButton(onClick = { answer(true) }) { Text("Move") } },
-        dismissButton = { TextButton(onClick = { answer(false) }) { Text("Not now") } },
+        dismissButton = { TextButton(onClick = { answer(false) }) { Text("Not now", color = Palette.TextDim) } },
         containerColor = Palette.Slate,
     )
 }

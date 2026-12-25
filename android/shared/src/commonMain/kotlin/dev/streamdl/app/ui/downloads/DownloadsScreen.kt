@@ -1,5 +1,8 @@
 package dev.streamdl.app.ui.downloads
 
+import androidx.compose.ui.platform.LocalDensity
+import dev.streamdl.app.ui.icons.FolderOpen
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -79,6 +82,7 @@ import dev.streamdl.app.ui.common.episodeCode
 import dev.streamdl.app.ui.common.formatBytes
 import dev.streamdl.app.ui.common.formatEta
 import dev.streamdl.app.ui.common.formatSpeed
+import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
 /** What a confirmation dialog is about to delete. */
@@ -94,7 +98,7 @@ private fun ConfirmDelete(pending: PendingDelete?, onDone: () -> Unit) {
         confirmButton = {
             TextButton(onClick = { pending.run(); onDone() }) { Text(pending.confirm, color = Palette.Rose) }
         },
-        dismissButton = { TextButton(onClick = onDone) { Text("Keep") } },
+        dismissButton = { TextButton(onClick = onDone) { Text("Keep", color = Palette.TextDim) } },
         containerColor = Palette.Slate,
     )
 }
@@ -128,7 +132,7 @@ fun DownloadsScreen(
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Downloads") {
-            if (hasOffline && !editing && folderNow?.canOpen == true) TextButton(onClick = { app.changeFolder { it.open() } }) { Text("Open folder") }
+            if (hasOffline && !editing && folderNow?.canOpen == true) IconButton(onClick = { app.changeFolder { it.open() } }) { Icon(Icons.Rounded.FolderOpen, contentDescription = "Open folder", tint = Palette.TextDim) }
             if (hasOffline) TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
         }
         if (library == null) {
@@ -198,6 +202,11 @@ fun DownloadsScreen(
                     )
                 }
                 items(movies, key = { "movie:${it.downloadId}" }, contentType = { "title" }) { movie ->
+                    val delete = {
+                        pending = PendingDelete("Delete ${movie.name}?", formatBytes(movie.sizeBytes)) {
+                            app.deleteOffline(listOf(movie.downloadId))
+                        }
+                    }
                     TitleRow(
                         poster = movie.posterPath,
                         name = movie.name,
@@ -205,12 +214,8 @@ fun DownloadsScreen(
                         editing = editing,
                         progress = if (movie.durationMs > 0 && !movie.watched) movie.positionMs.toFloat() / movie.durationMs else null,
                         onClick = { PlayerLauncher.play(movie.playRequest()) },
-                        menu = rememberRowMenu(fileActions(app) { movie.playRequest() }),
-                        onDelete = {
-                            pending = PendingDelete("Delete ${movie.name}?", formatBytes(movie.sizeBytes)) {
-                                app.deleteOffline(listOf(movie.downloadId))
-                            }
-                        },
+                        menu = rememberRowMenu(listOf(RowAction("Open details") { onOpenTitle(movie.kind, movie.metaId) }) + fileActions(app, delete) { movie.playRequest() }),
+                        onDelete = delete,
                         chevron = false,
                     )
                 }
@@ -263,14 +268,14 @@ private fun StorageBar(stats: StorageStats, online: Boolean) {
             Legend(Palette.Amber, "StreamDL ${formatBytes(stats.downloadsBytes)}")
             if (known) Legend(OtherColor, "Other ${formatBytes(otherBytes)}")
             Legend(FreeColor, "Free ${formatBytes(stats.freeBytes)}", outlined = true)
-            if (!online) Text("OFFLINE", style = MaterialTheme.typography.labelSmall, color = Palette.Rose)
+            if (!online) Text("OFFLINE", style = Overline, color = Palette.Rose)
         }
     }
 }
 
 /** The storage bar's other apps and free space: grey tones that still read on the dark page. */
-private val OtherColor = Color(0xFF6B7280)
-private val FreeColor = Color(0xFF3B4252)
+private val OtherColor = Color(0xFF8A8176)
+private val FreeColor = Palette.Line
 
 @Composable
 private fun Legend(color: Color, text: String, outlined: Boolean = false) {
@@ -288,8 +293,8 @@ private fun DownloadRow(
 ) {
     val failed = item.state == DownloadState.FAILED
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${item.title}", onClick = onOpen).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(item.poster, item.title, Modifier.width(46.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall), showTitle = false)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Artwork(item.poster, item.title, Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall), showTitle = false)
+        Column(Modifier.weight(1f).padding(start = 14.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (item.subtitle.isNotBlank()) {
                 Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -301,7 +306,7 @@ private fun DownloadRow(
                     item.progress,
                     color = when (item.state) {
                         DownloadState.FAILED, DownloadState.PAUSED -> Palette.TextFaint
-                        else -> Palette.Cyan
+                        else -> Palette.Amber
                     },
                 )
             }
@@ -397,7 +402,7 @@ private fun TitleRow(
         Modifier.fillMaxWidth().clickableWithMenu(actions, onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(60.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall)) {
+        Box(Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall)) {
             Artwork(poster, name, Modifier.fillMaxSize(), showTitle = false)
             if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
         }
@@ -413,10 +418,11 @@ private fun TitleRow(
     }
 }
 
-/** What can be done with a downloaded file. */
-private fun fileActions(app: AppViewModel, request: () -> PlayRequest): List<RowAction> = listOfNotNull(
+/** What can be done with a downloaded file. [delete] asks first. */
+private fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> PlayRequest): List<RowAction> = listOfNotNull(
     OtherPlayer.labelForFile()?.let { RowAction(it) { app.openElsewhere(request()) } },
     RowAction("Share") { app.shareVideo(request()) },
+    RowAction("Delete", danger = true, run = delete),
 )
 
 /** The downloaded episodes of one show, by season. Works offline. A tap on the show itself opens its page, with every episode. */
@@ -438,7 +444,12 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(show?.name.orEmpty(), onBack = onBack) {
+        // The name is large at the top of the page: up here only when that has been scrolled away.
+        val list = rememberLazyListState()
+        val far = with(LocalDensity.current) { 40.dp.toPx() }
+        ScreenHeader(show?.name.orEmpty(), onBack = onBack, titleAlpha = {
+            if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / far - 1f).coerceIn(0f, 1f)
+        }) {
             if (show != null) {
                 TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
             }
@@ -447,7 +458,7 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
             LoadingBox()
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "summary", contentType = "summary") { ShowSummary(show, onOpen = { onOpenTitle(show.kind, show.metaId) }) }
             if (editing) {
                 item(key = "deleteAll", contentType = "deleteAll") {
@@ -469,17 +480,18 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
                     }
                 }
                 items(season.episodes, key = { "ep:${it.downloadId}" }, contentType = { "episode" }) { episode ->
+                    val delete = {
+                        pending = PendingDelete("Delete this episode?", "${episodeCode(episode.season, episode.episode)} - ${episode.title}, ${formatBytes(episode.sizeBytes)}") {
+                            app.deleteOffline(listOf(episode.downloadId))
+                        }
+                    }
                     OfflineEpisodeRow(
                         episode = episode,
                         showPicture = show.posterPath,
                         editing = editing,
                         onClick = { PlayerLauncher.play(episode.playRequest(show)) },
-                        menu = rememberRowMenu(fileActions(app) { episode.playRequest(show) }),
-                        onDelete = {
-                            pending = PendingDelete("Delete this episode?", "${episodeCode(episode.season, episode.episode)} - ${episode.title}, ${formatBytes(episode.sizeBytes)}") {
-                                app.deleteOffline(listOf(episode.downloadId))
-                            }
-                        },
+                        menu = rememberRowMenu(fileActions(app, delete) { episode.playRequest(show) }),
+                        onDelete = delete,
                     )
                 }
             }
@@ -500,12 +512,12 @@ private fun ShowSummary(show: OfflineShow, onOpen: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClickLabel = "All episodes", onClick = onOpen).padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(show.posterPath, show.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small))
+        Artwork(show.posterPath, show.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(listOfNotNull(show.name, show.year?.let { "($it)" }).joinToString(" "), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}  ·  ${formatBytes(show.sizeBytes)}",
-                style = MaterialTheme.typography.labelSmall, color = Palette.Amber,
+                style = MaterialTheme.typography.labelSmall, color = Palette.TextDim,
             )
             val description = show.description
             if (!description.isNullOrBlank()) {
