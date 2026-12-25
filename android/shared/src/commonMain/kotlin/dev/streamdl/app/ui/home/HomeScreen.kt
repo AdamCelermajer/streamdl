@@ -1,9 +1,19 @@
 package dev.streamdl.app.ui.home
 
+import dev.streamdl.app.ui.common.rememberPulse
+import dev.streamdl.app.ui.common.pulse
+import dev.streamdl.app.ui.common.loading
+import dev.streamdl.app.ui.common.TextScale
+import dev.streamdl.app.ui.common.BlankPosterRow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
-import dev.streamdl.app.ui.account.BarText
 import dev.streamdl.app.ui.account.AppPicture
 import dev.streamdl.app.ui.account.AccountButton
 import androidx.compose.foundation.background
@@ -12,8 +22,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import dev.streamdl.app.ui.common.Menu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.remember
 import dev.streamdl.app.ui.icons.Close
@@ -82,7 +91,6 @@ import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.Provides
 import dev.streamdl.app.ui.Routes
 import dev.streamdl.app.ui.common.Artwork
-import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.PullableMessage
 import dev.streamdl.app.ui.common.PosterCard
 import dev.streamdl.app.ui.common.SectionLabel
@@ -91,6 +99,7 @@ import dev.streamdl.app.ui.common.WidePicture
 import dev.streamdl.app.ui.common.episodeCode
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.episodes.NewMark
+import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.CancellationException
 import dev.streamdl.app.core.ioDispatcher
@@ -107,7 +116,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class HomeState(
-    /** Nothing to show yet: a spinner in place of the rows. */
+    /** Nothing to show yet: blank shapes in place of the rows. */
     val loading: Boolean = true,
     /** The catalogs are being asked (rows may be on screen already). */
     val updating: Boolean = true,
@@ -264,9 +273,9 @@ class HomeViewModel : ViewModel() {
     private fun showBoard(final: Boolean, filling: Boolean = false, error: String? = null) {
         val rows = board.rows
         _state.update {
-            // While the first rows come in, the picture goes by the first of them; after a pull
-            // to refresh it is chosen anew. Otherwise it stays.
-            val keep = if (filling || (final && it.refreshing && error == null)) null else it.featured
+            // The picture stays, also while the first rows come in (it would change under the finger);
+            // after a pull to refresh it is chosen anew.
+            val keep = if (final && it.refreshing && error == null) null else it.featured
             it.copy(
                 loading = rows.isEmpty() && !final && !it.refreshing, updating = !final, filling = filling && !final,
                 rows = rows, featured = featuredOf(rows, keep), error = error,
@@ -340,7 +349,7 @@ fun HomeScreen(
             retry = vm::load,
         )
         if (state.loading || (reconnecting && state.rows.isEmpty())) {
-            LoadingBox()
+            BlankHome()
             return@Column
         }
         // Pulling down syncs the account and loads the catalogs again, also from an empty or failed screen.
@@ -396,14 +405,32 @@ fun HomeScreen(
                     }
                     if (state.filling) {
                         item(key = "filling", contentType = "filling") {
-                            Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                            }
+                            Box(Modifier.pulse(rememberPulse()).loading()) { BlankPosterRow() }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** The page before anything is known: its picture and its rows as shapes. */
+@Composable
+private fun BlankHome() {
+    Column(Modifier.fillMaxSize().clipToBounds().wrapContentHeight(Alignment.Top, unbounded = true).pulse(rememberPulse()).loading()) {
+        Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(featuredHeight()).background(Palette.Slate, MaterialTheme.shapes.large))
+        repeat(3) { BlankPosterRow() }
+    }
+}
+
+/** Less in a low window (a phone on its side), where the rows would be off the screen; more on a tablet. */
+@Composable
+private fun featuredHeight(): Dp {
+    val window = windowDp()
+    return when {
+        window.height < 480 -> 168.dp
+        window.width >= 600 -> 260.dp
+        else -> 210.dp
     }
 }
 
@@ -416,14 +443,16 @@ private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Uni
     ) {
         AppPicture("mark", Modifier.size(40.dp).clip(CircleShape))
         Spacer(Modifier.width(10.dp))
-        Row(
-            Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Palette.Slate)
-                .clickable(role = Role.Button, onClickLabel = "Search", onClick = onSearch).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(Icons.Rounded.Search, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
-            BarText { Text("Search", style = MaterialTheme.typography.bodyLarge, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Box(Modifier.weight(1f)) {
+            Row(
+                Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Palette.Slate)
+                    .clickable(role = Role.Button, onClickLabel = "Search", onClick = onSearch).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                TextScale { Text("Search", style = MaterialTheme.typography.bodyLarge, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
         }
         Spacer(Modifier.width(6.dp))
         AccountButton(app, onSignIn)
@@ -436,14 +465,15 @@ private fun Featured(item: MetaPreview, onClick: () -> Unit) {
         Modifier
             .padding(horizontal = 20.dp, vertical = 6.dp)
             .fillMaxWidth()
-            .height(210.dp)
+            .heightIn(min = featuredHeight())
             .clip(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
     ) {
-        WidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6090B10)))))
-        Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-            Text("FEATURED", style = MaterialTheme.typography.labelSmall, color = Palette.Amber)
+        WidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink.copy(alpha = 0.9f)))))
+        // (The largest text sizes make the picture higher, not the title shorter.)
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 16.dp)) {
+            Text("FEATURED", style = Overline, color = Palette.Amber)
             Text(item.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val line = listOfNotNull(item.releaseInfo, item.genres.take(2).joinToString(" / ").ifBlank { null }).joinToString("  ·  ")
             if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -499,10 +529,10 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
                     onClick = onOpen,
                 ),
         ) {
-            Artwork(item.poster, item.name, Modifier.fillMaxSize())
+            Artwork(item.poster, item.name, Modifier.fillMaxSize(), showTitle = false)
             // A play badge: the tap continues the title.
             Box(
-                Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color(0x99090B10)),
+                Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Palette.Ink.copy(alpha = 0.6f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(24.dp))
@@ -518,11 +548,16 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
                 if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (onRemove != null) {
-                Box {
-                    IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                // As large as a finger needs: it reaches into the gap to the next one.
+                Box(Modifier.layout { measurable, constraints ->
+                    val button = measurable.measure(Constraints())
+                    val over = 8.dp.roundToPx()
+                    layout(button.width - 2 * over, button.height - over) { button.place(-over, -over) }
+                }) {
+                    IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "More options for ${item.name}", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                     }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Palette.SlateHigh) {
+                    Menu(expanded = menu, onDismiss = { menu = false }) {
                         DropdownMenuItem(
                             text = { Text("Remove from Continue watching") },
                             leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },

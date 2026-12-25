@@ -1,6 +1,14 @@
 package dev.streamdl.app.ui.discover
 
-import dev.streamdl.app.ui.account.AccountButton
+import dev.streamdl.app.ui.common.rememberPulse
+import dev.streamdl.app.ui.common.pulse
+import dev.streamdl.app.ui.common.loading
+import dev.streamdl.app.ui.common.BlankPoster
+import dev.streamdl.app.ui.common.Blank
+import dev.streamdl.app.player.amberChip
+import androidx.compose.runtime.State
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +30,6 @@ import dev.streamdl.app.ui.icons.Extension
 import dev.streamdl.app.ui.icons.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,7 +61,6 @@ import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.Provides
 import dev.streamdl.app.ui.Routes
-import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.PosterTile
 import dev.streamdl.app.ui.common.ScreenHeader
@@ -226,7 +232,7 @@ class DiscoverViewModel : ViewModel() {
 fun DiscoverScreen(
     app: AppViewModel,
     onOpen: (kind: String, id: String) -> Unit,
-    onSearch: () -> Unit, onSignIn: () -> Unit,
+    onSearch: () -> Unit,
     vm: DiscoverViewModel = viewModel { DiscoverViewModel() },
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -258,17 +264,20 @@ fun DiscoverScreen(
         retry = vm::retry,
     )
 
+    val asking = state.loading || (state.items.isEmpty() && state.error != null && reconnecting)
+    val light = rememberPulse(moving = asking || !state.ready)
+    // Another catalog: from its top, also when the last one was scrolled far down.
+    LaunchedEffect(gridState, state.loading) { if (state.loading) gridState.scrollToItem(0) }
+
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Discover") {
             IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, contentDescription = "Search") }
-            AccountButton(app, onSignIn)
         }
         if (pinned && state.ready && state.catalog != null) {
             Filters(state, vm, PaddingValues(horizontal = 20.dp), Modifier.padding(bottom = 8.dp))
         }
         when {
-            !state.ready -> LoadingBox()
-            state.catalog == null && state.error != null && reconnecting -> LoadingBox()
+            !state.ready || (state.catalog == null && state.error != null && reconnecting) -> BlankCatalog(light)
             state.catalog == null && state.error != null -> MessageBox(Icons.Rounded.CloudOff, "Could not load the catalogs", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
             state.catalog == null -> MessageBox(Icons.Rounded.Extension, "No catalogs", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
             else -> LazyVerticalGrid(
@@ -285,16 +294,12 @@ fun DiscoverScreen(
                     }
                 }
                 when {
-                    state.loading -> item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(strokeWidth = 3.dp, modifier = Modifier.size(32.dp)) }
+                    asking -> {
+                        items(BLANKS, key = { "blank:$it" }, contentType = { "blank" }) { i -> Column(Modifier.pulse(light).then(if (i == 0) Modifier.loading() else Modifier)) { BlankPoster() } }
                     }
                     state.items.isEmpty() && state.error != null -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
-                        if (reconnecting) {
-                            Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(strokeWidth = 3.dp, modifier = Modifier.size(32.dp)) }
-                        } else {
-                            // Under the filters: compact, so "Try again" is on screen also on a phone on its side.
-                            MessageBox(Icons.Rounded.CloudOff, "Could not load this catalog", detail = state.error, actionLabel = "Try again", onAction = vm::retry, compact = true)
-                        }
+                        // Under the filters: compact, so "Try again" is on screen also on a phone on its side.
+                        MessageBox(Icons.Rounded.CloudOff, "Could not load this catalog", detail = state.error, actionLabel = "Try again", onAction = vm::retry, compact = true)
                     }
                     state.items.isEmpty() -> item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                         MessageBox(Icons.Rounded.Extension, "Nothing here", compact = true)
@@ -331,11 +336,30 @@ fun DiscoverScreen(
     }
 }
 
+private const val BLANKS = 30
+
+/** The page before its catalogs are known. */
+@Composable
+private fun BlankCatalog(light: State<Float>) {
+    Column(Modifier.fillMaxSize().pulse(light).loading()) {
+        repeat(2) { row ->
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp).height(50.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                (if (row == 0) listOf(72, 72) else listOf(92, 76, 104)).forEach { Blank(Modifier.size(it.dp, 32.dp)) }
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(108.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp), userScrollEnabled = false,
+        ) {
+            items(BLANKS) { Column { BlankPoster() } }
+        }
+    }
+}
+
 /** The type, catalog and genre chips. [rowPadding]: the room at the ends of each row of chips. */
 @Composable
 private fun Filters(state: DiscoverState, vm: DiscoverViewModel, rowPadding: PaddingValues, modifier: Modifier = Modifier) {
-    val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.Amber, selectedLabelColor = Palette.Ink)
-    val quiet = FilterChipDefaults.filterChipColors(selectedContainerColor = Palette.SlateHigh, selectedLabelColor = Palette.Text, containerColor = Color.Transparent)
+    val colors = amberChip()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (state.kinds.size > 1) {
             LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -356,7 +380,7 @@ private fun Filters(state: DiscoverState, vm: DiscoverViewModel, rowPadding: Pad
                         selected = catalog.key() == state.catalog?.key(),
                         onClick = { vm.selectCatalog(catalog) },
                         label = { Text(labels[catalog.key()] ?: catalog.name) },
-                        colors = quiet,
+                        colors = colors,
                     )
                 }
             }
@@ -365,7 +389,7 @@ private fun Filters(state: DiscoverState, vm: DiscoverViewModel, rowPadding: Pad
         if (genres.isNotEmpty()) key("genres:${state.catalog?.key()}") {
             LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(genres, key = { it }) { genre ->
-                    FilterChip(selected = genre == state.genre, onClick = { vm.selectGenre(genre) }, label = { Text(genre) }, colors = quiet)
+                    FilterChip(selected = genre == state.genre, onClick = { vm.selectGenre(genre) }, label = { Text(genre) }, colors = colors)
                 }
             }
         }

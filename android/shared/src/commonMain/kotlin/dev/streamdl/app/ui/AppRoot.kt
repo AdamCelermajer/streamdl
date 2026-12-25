@@ -1,5 +1,19 @@
 package dev.streamdl.app.ui
 
+import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Dp
+import androidx.navigation.NavGraphBuilder
+import dev.streamdl.app.ui.common.BAR_TEXT_MOST
+import dev.streamdl.app.ui.common.TextScale
+import dev.streamdl.app.ui.common.fittingTextScale
 import dev.streamdl.app.ui.account.SignInScreen
 import dev.streamdl.app.ui.account.FirstStart
 import androidx.compose.foundation.background
@@ -29,8 +43,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.text.rememberTextMeasurer
-import dev.streamdl.app.ui.common.windowDp
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -46,7 +58,6 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -59,9 +70,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -187,6 +196,7 @@ fun StreamDlRoot(startRoute: String? = null) {
             // A phone on its side has little height and no width to spare: pushed pages get the
             // whole screen there, as they do in portrait (no bottom bar). Tablets keep the rail.
             val lowWindow = maxHeight < 480.dp
+            val barWidth = maxWidth
             val showRail = wide && (topLevel || !lowWindow)
 
             Row(Modifier.fillMaxSize()) {
@@ -216,8 +226,15 @@ fun StreamDlRoot(startRoute: String? = null) {
                     snackbarHost = { SnackbarHost(snackbar) },
                     bottomBar = belowListenBar(atTheEdge = wide || !topLevel) {
                         if (!wide && topLevel) {
-                            val tabTextScale = barTextScale()
-                            NavigationBar(containerColor = Palette.Night, tonalElevation = 0.dp) {
+                            val tabTextScale = barTextScale(barWidth)
+                            NavigationBar(
+                                // A hairline between the page and the bar.
+                                Modifier.drawWithContent {
+                                    drawContent()
+                                    drawRect(Palette.Line, size = Size(size.width, 1.dp.toPx()))
+                                },
+                                containerColor = Palette.Night, tonalElevation = 0.dp,
+                            ) {
                                 Tab.entries.forEach { tab ->
                                     NavigationBarItem(
                                         selected = route == tab.route,
@@ -250,7 +267,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                             }
                             val signIn = { nav.navigate(Routes.SIGN_IN) { launchSingleTop = true } }
                             NavHost(navController = nav, startDestination = start) {
-                                composable(Tab.Home.route) {
+                                page(Tab.Home.route) {
                                     HomeScreen(
                                         app = app,
                                         onOpen = open(it),
@@ -263,22 +280,22 @@ fun StreamDlRoot(startRoute: String? = null) {
                                         onSignIn = signIn,
                                     )
                                 }
-                                composable(Routes.SIGN_IN) {
+                                page(Routes.SIGN_IN) {
                                     SignInScreen(app, onBack = back(it), onDone = back(it))
                                 }
-                                composable(Tab.Discover.route) {
-                                    DiscoverScreen(app = app, onOpen = open(it), onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } }, onSignIn = signIn)
+                                page(Tab.Discover.route) {
+                                    DiscoverScreen(app = app, onOpen = open(it), onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } })
                                 }
-                                composable(Tab.Library.route) {
+                                page(Tab.Library.route) {
                                     LibraryScreen(
                                         app = app, onOpen = open(it), onSignIn = signIn,
                                         onNewEpisodes = { nav.navigate(Routes.NEW_EPISODES) { launchSingleTop = true } },
                                     )
                                 }
-                                composable(Routes.NEW_EPISODES) {
+                                page(Routes.NEW_EPISODES) {
                                     NewEpisodesScreen(app = app, onOpen = open(it), onBack = back(it))
                                 }
-                                composable(Tab.Downloads.route) { from ->
+                                page(Tab.Downloads.route) { from ->
                                     DownloadsScreen(
                                         app = app,
                                         onOpenShow = { metaId -> if (from.isFront()) nav.navigate(Routes.offlineShow(metaId)) },
@@ -286,13 +303,13 @@ fun StreamDlRoot(startRoute: String? = null) {
                                         onOpenTitle = open(from),
                                     )
                                 }
-                                composable(Tab.Settings.route) {
+                                page(Tab.Settings.route) {
                                     SettingsScreen(app = app, addons = addons, onSignIn = signIn)
                                 }
-                                composable(Routes.SEARCH) {
+                                page(Routes.SEARCH) {
                                     SearchScreen(onOpen = open(it), onBack = back(it))
                                 }
-                                composable(Routes.DETAIL) { backStack ->
+                                page(Routes.DETAIL) { backStack ->
                                     DetailScreen(
                                         app = app,
                                         kind = backStack.arguments?.read { getStringOrNull("kind") }.orEmpty(),
@@ -302,7 +319,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                                         onOtherTitle = { kind, id -> nav.navigate(Routes.detail(kind, id)) },
                                     )
                                 }
-                                composable(Routes.ADDONS) { backStack ->
+                                page(Routes.ADDONS) { backStack ->
                                     BrowseAddonsScreen(
                                         app = app,
                                         addons = addons,
@@ -310,7 +327,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                                         onBack = back(backStack),
                                     )
                                 }
-                                composable(Routes.OFFLINE_SHOW) { backStack ->
+                                page(Routes.OFFLINE_SHOW) { backStack ->
                                     OfflineShowScreen(
                                         app = app,
                                         metaId = backStack.arguments?.read { getStringOrNull("metaId") }.orEmpty(),
@@ -350,39 +367,19 @@ fun StreamDlRoot(startRoute: String? = null) {
     }
 }
 
-/**
- * A tab's name under its icon. Five tabs share a phone's width: with the system's largest
- * text sizes the names would be cut mid-word, so their text grows at most 1.3 times (Material's
- * advice for navigation bars), and only as far as the longest name fits ([barTextScale]).
- */
+/** A tab's name under its icon. Five tabs share a phone's width: [most], and only as large as the longest of them fits. */
 @Composable
-private fun TabLabel(tab: Tab, most: Float = TAB_TEXT_MOST) {
-    TabTextScale(most) { Text(tab.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+private fun TabLabel(tab: Tab, most: Float = BAR_TEXT_MOST) {
+    TextScale(most) { Text(tab.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
 }
 
-private const val TAB_TEXT_MOST = 1.3f
+private val TabNames = Tab.entries.map { it.label }
 
-/** How large the names in the bar at the bottom can be with every one of them whole; the same for all. */
+/** How large the names in the bar at the bottom can be, [bar] being its width. */
 @Composable
-private fun barTextScale(): Float {
-    val density = LocalDensity.current
-    val measurer = rememberTextMeasurer(cacheSize = 0)
-    val style = MaterialTheme.typography.labelMedium
+private fun barTextScale(bar: Dp): Float =
     // Between two tabs the bar keeps 8 dp free; 2 dp more, for what a phone's font rounds up.
-    val room = (windowDp().width - 8 * (Tab.entries.size - 1)) / Tab.entries.size - 2
-    val wanted = density.fontScale.coerceAtMost(TAB_TEXT_MOST)
-    return remember(room, wanted, density, style) {
-        val widest = Tab.entries.maxOf { measurer.measure(it.label, style, maxLines = 1, softWrap = false, density = Density(density.density, wanted)).size.width } / density.density
-        if (widest <= room) wanted else (wanted * room / widest).coerceAtLeast(0.7f)
-    }
-}
-
-/** The tab bar's text (names, download count) grows with the system text size up to [most] times. */
-@Composable
-private fun TabTextScale(most: Float = TAB_TEXT_MOST, content: @Composable () -> Unit) {
-    val density = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(most)), content = content)
-}
+    fittingTextScale(TabNames, MaterialTheme.typography.labelMedium, (bar.value - 8 * (TabNames.size - 1)) / TabNames.size - 2)
 
 @Composable
 private fun TabIcon(tab: Tab, activeDownloads: Int) {
@@ -390,8 +387,8 @@ private fun TabIcon(tab: Tab, activeDownloads: Int) {
         // The count sits off the icon's corner, not on the arrow.
         BadgedBox(
             badge = {
-                Badge(containerColor = Palette.Cyan, contentColor = Palette.Ink, modifier = Modifier.offset(x = 6.dp, y = (-4).dp)) {
-                    TabTextScale { Text(activeDownloads.toString()) }
+                Badge(containerColor = Palette.Amber, contentColor = Palette.Ink, modifier = Modifier.offset(x = 6.dp, y = (-4).dp)) {
+                    TextScale { Text(activeDownloads.toString()) }
                 }
             },
         ) {
@@ -403,6 +400,53 @@ private fun TabIcon(tab: Tab, activeDownloads: Int) {
 }
 
 private fun NavBackStackEntry.isFront(): Boolean = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+/**
+ * A page of the app. Tabs and the search fade; a page that opens on top of another comes in from the
+ * side and goes back there, the one below moves a little with it. Only shifts and fades: nothing is
+ * laid out again while they move. (An iPhone has its own movement for this, which follows the finger.)
+ */
+private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit) = composable(
+    route,
+    enterTransition = {
+        when (move(targetState)) {
+            Move.Fade -> fadeIn(tween(150))
+            Move.Push -> slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(200))
+            Move.System -> null
+        }
+    },
+    exitTransition = {
+        when (move(targetState)) {
+            Move.Fade -> fadeOut(tween(120))
+            Move.Push -> slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 12 } + fadeOut(tween(200))
+            Move.System -> null
+        }
+    },
+    popEnterTransition = {
+        when (move(initialState)) {
+            Move.Fade -> fadeIn(tween(150))
+            Move.Push -> slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 12 } + fadeIn(tween(180))
+            Move.System -> null
+        }
+    },
+    popExitTransition = {
+        when (move(initialState)) {
+            Move.Fade -> fadeOut(tween(120))
+            Move.Push -> slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } + fadeOut(tween(180))
+            Move.System -> null
+        }
+    },
+    content = content,
+)
+
+private enum class Move { Fade, Push, System }
+
+/** By the page [top] that comes or goes over the other. */
+private fun move(top: NavBackStackEntry): Move = when {
+    top.destination.route == Routes.SEARCH || Tab.entries.any { it.route == top.destination.route } -> Move.Fade
+    Platform.current.name == "iOS" -> Move.System
+    else -> Move.Push
+}
 
 private fun NavHostController.goTab(route: String) {
     navigate(route) {
