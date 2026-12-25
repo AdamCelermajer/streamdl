@@ -155,9 +155,15 @@ internal class LibraryFolder(private val app: Context, private val ownDir: File,
 
     override fun open(): String? {
         val activity = AppStartup.resumedActivity ?: return null
-        val folder = if (chosen == PUBLIC) publicDocument() else Uri.parse(chosen)
-        val document = DocumentsContract.buildDocumentUri(PickedFolderFiles.PROVIDER, DocumentsContract.getDocumentId(folder))
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(document, Document.MIME_TYPE_DIR)
+        val view = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val folder = if (chosen == PUBLIC) publicDocument() else Uri.parse(chosen)
+            val document = DocumentsContract.buildDocumentUri(PickedFolderFiles.PROVIDER, DocumentsContract.getDocumentId(folder))
+            Intent(Intent.ACTION_VIEW).setDataAndType(document, Document.MIME_TYPE_DIR)
+        } else {
+            // The file manager of older versions stops when it is given a folder: it takes only the top ones, such as Downloads.
+            if (chosen != PUBLIC) return "Open your file manager and go to ${now.value.name}"
+            Intent(Intent.ACTION_VIEW).setDataAndType(DocumentsContract.buildRootUri(DOWNLOADS_PROVIDER, "downloads"), ROOT_TYPE)
+        }
         return try {
             activity.startActivity(view)
             null
@@ -172,6 +178,8 @@ internal class LibraryFolder(private val app: Context, private val ownDir: File,
 
     private companion object {
         const val NAME = "StreamDL"
+        const val DOWNLOADS_PROVIDER = "com.android.providers.downloads.documents"
+        const val ROOT_TYPE = "vnd.android.document/root"
         const val NO_MEDIA = ".nomedia"
         const val PUBLIC = "public"
         const val OWN = "own"
