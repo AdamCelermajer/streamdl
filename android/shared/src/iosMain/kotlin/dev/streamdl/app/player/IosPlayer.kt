@@ -4,6 +4,7 @@ package dev.streamdl.app.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,7 +42,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,7 @@ import dev.streamdl.app.ui.icons.SkipNext
 import dev.streamdl.app.ui.icons.Subtitles
 import dev.streamdl.app.ui.theme.Palette
 import dev.streamdl.app.ui.theme.StreamDlTheme
+import kotlin.math.abs
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -84,10 +88,13 @@ import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
 import platform.Foundation.preferredLanguages
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UIKit.UIModalPresentationFullScreen
+import platform.UIKit.UIScreen
 import platform.UIKit.UIViewController
 import platform.darwin.DISPATCH_TIME_NOW
 import platform.darwin.dispatch_after
@@ -212,6 +219,33 @@ private class PlayerUi {
     var menuContent by mutableStateOf(PlayerMenuContent())
 
     var lastTouch by mutableStateOf(0L)
+
+    /** What a finger that slides over the video changes right now. */
+    var swipe by mutableStateOf<Swipe?>(null)
+}
+
+/** The brightness of the screen, as chosen in the player: the one from before is back when it closes or the app is left. */
+private class ScreenLight {
+    private var before: Double? = null
+    private var chosen: Double? = null
+
+    var level: Float
+        get() = UIScreen.mainScreen.brightness.toFloat()
+        set(value) {
+            if (before == null) before = UIScreen.mainScreen.brightness
+            chosen = value.toDouble()
+            UIScreen.mainScreen.brightness = value.toDouble()
+        }
+
+    fun setActive(active: Boolean) {
+        if (active) {
+            chosen?.let { level = it.toFloat() }
+        } else {
+            before?.let { UIScreen.mainScreen.brightness = it }
+            // (It can be set to something else meanwhile.)
+            before = null
+        }
+    }
 }
 
 /**
@@ -763,6 +797,7 @@ private class Episodes(request: PlayRequest, private val engines: VideoEngineFac
 internal fun IosPlayerScreen(request: PlayRequest, engines: VideoEngineFactory, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val episodes = remember { Episodes(request, engines, scope, onClose) }
+    val light = remember { ScreenLight() }
     DisposableEffect(Unit) {
         val nextUp = episodes.nextUp
         nextUp.start(request)
@@ -770,18 +805,21 @@ internal fun IosPlayerScreen(request: PlayRequest, engines: VideoEngineFactory, 
         val center = NSNotificationCenter.defaultCenter
         val observers = listOf(UIApplicationDidEnterBackgroundNotification to false, UIApplicationWillEnterForegroundNotification to true).map { (name, active) ->
             center.addObserverForName(name, null, NSOperationQueue.mainQueue) { _ -> nextUp.setActive(active) }
+        } + listOf(UIApplicationWillResignActiveNotification to false, UIApplicationDidBecomeActiveNotification to true).map { (name, active) ->
+            center.addObserverForName(name, null, NSOperationQueue.mainQueue) { _ -> light.setActive(active) }
         }
         onDispose {
             observers.forEach(center::removeObserver)
             nextUp.stop()
+            light.setActive(false)
         }
     }
-    key(episodes.session) { EpisodeScreen(episodes.session, episodes.nextUp, episodes.skipIntro) }
+    key(episodes.session) { EpisodeScreen(episodes.session, episodes.nextUp, episodes.skipIntro, light) }
 }
 
 /** One video (VLC's view) with Compose controls, menus and the error screen. */
 @Composable
-private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro) {
+private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro, light: ScreenLight) {
     val ui = session.ui
     val engine = session.engine
     val request = session.request
@@ -853,9 +891,42 @@ private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro
                 modifier = Modifier.fillMaxSize(),
                 properties = UIKitInteropProperties(interactionMode = null),
             )
-            // Taps on the video show or hide the controls.
+            // Taps on the video show or hide the controls. A finger that slides changes the time or the
+            // brightness (an app cannot set the volume of an iPhone).
             Box(
-                Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) {
+                Modifier.fillMaxSize().pointerInput(session) {
+                    var swipe: PlayerSwipe? = null
+                    var moved = Offset.Zero
+                    fun end() {
+                        swipe = null
+                        ui.swipe = null
+                    }
+                    detectDragGestures(
+                        onDragStart = { at ->
+                            val seeks = session.started && !session.live.live && !session.live.sound
+                            moved = Offset.Zero
+                            swipe = if (session.failed || session.ended) null else PlayerSwipe(
+                                at.x, at.y, size.width.toFloat(), size.height.toFloat(), density,
+                                SwipeStart(session.lastPositionMs, if (seeks) session.lastDurationMs else 0, light.level, volume = null),
+                            )
+                        },
+                        onDragCancel = ::end,
+                        onDragEnd = {
+                            val seek = ui.swipe as? Swipe.Seek
+                            end()
+                            if (seek != null && abs(seek.byMs) >= MIN_SEEK_MS && !session.failed && !session.ended) {
+                                touched()
+                                engine.seekTo(seek.toMs.coerceAtMost(seek.durationMs - 1000))
+                            }
+                        },
+                    ) { change, by ->
+                        change.consume()
+                        moved += by
+                        val now = swipe?.move(moved.x, moved.y)
+                        if (now is Swipe.Brightness) light.level = now.level
+                        ui.swipe = now
+                    }
+                }.clickable(remember { MutableInteractionSource() }, indication = null) {
                     ui.controls = !ui.controls
                     touched()
                 },
@@ -870,6 +941,7 @@ private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro
             }
             if (ui.error == null) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    SwipeHint(ui.swipe, Modifier.align(Alignment.TopCenter).padding(top = 72.dp))
                     if (!ui.waiting && !ui.over) {
                         SkipIntroLayer(skipIntro, ui.controls, onSeekTo = {
                             touched()

@@ -26,7 +26,8 @@
   addons, a button for each shows its streams alone. Tap a row to play it; each row also has its own Download button. Offline, each addon offers Retry.
 - **Player**: AndroidX Media3 (ExoPlayer) with FFmpeg decoders for what the device cannot decode
   (AC-3, E-AC-3, DTS, TrueHD, HEVC 10-bit and the like). Seek bar, 10 s back/forward, double-tap
-  seek, playback speed, audio track, subtitles inside the video, sent along
+  seek, slide a finger left or right to move the time, up or down for the brightness (left half) and
+  the volume (right half; on the iPhone the brightness everywhere), playback speed, audio track, subtitles inside the video, sent along
   with the stream and from subtitle addons (e.g. OpenSubtitles, named by language and addon), subtitle size and background, picture-in-picture,
   headset and Bluetooth buttons, a loading spinner until the first picture, Try again (with a
   fresh link from the addon) / Other streams on errors. Progress is reported back for continue watching.

@@ -83,6 +83,7 @@ import dev.streamdl.app.torrents.releaseTorrent
 import dev.streamdl.app.torrents.StartProgress
 import dev.streamdl.app.torrents.torrentStatusText
 import dev.streamdl.app.torrents.torrentErrorMessage
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -175,6 +176,9 @@ internal class PlayerUiState {
     /** The player's own subtitle or settings menu, if one is open, and what it lists. */
     var menu by mutableStateOf<PlayerMenu?>(null)
     var menuContent by mutableStateOf(PlayerMenuContent())
+
+    /** What a finger that slides over the video changes right now. */
+    var swipe by mutableStateOf<Swipe?>(null)
 
     /** It is live ([LiveKeeper]); [behindLive]: far enough from the broadcast for "Go live". */
     var live by mutableStateOf(false)
@@ -304,6 +308,8 @@ class PlayerActivity : ComponentActivity() {
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
+        // As it was chosen before "Try again", or before the system closed the player for a while.
+        (savedInstanceState?.getFloat(STATE_BRIGHTNESS, -1f) ?: intent?.getFloatExtra(STATE_BRIGHTNESS, -1f))?.takeIf { it >= 0 }?.let { screenAndSound.brightness = it }
 
         val prefs = PlayerPrefs(SharedPrefsStore(this, "player")).also { this.prefs = it }
         ui.subtitleStyle = prefs.subtitleStyle
@@ -536,15 +542,37 @@ class PlayerActivity : ComponentActivity() {
 
     /**
      * One tap shows or hides the controls (as [PlayerView] does by itself), a double tap on the
-     * left or right part seeks 10 s back or forward, in the middle it pauses or resumes.
-     * Touches on the controls themselves never get here.
+     * left or right part seeks 10 s back or forward, in the middle it pauses or resumes. A finger
+     * that slides changes the time, the brightness or the volume ([PlayerSwipe]). Touches on the controls themselves never get here.
      */
     @SuppressLint("ClickableViewAccessibility")
     private fun installTapGestures(view: PlayerView) {
         val detector = GestureDetector(
             this,
             object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: MotionEvent): Boolean = true
+                override fun onDown(e: MotionEvent): Boolean {
+                    swiping = null
+                    swipeOver = false
+                    return true
+                }
+
+                override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                    if (e1 == null || swipeOver) return false
+                    // A second finger: something else is meant.
+                    if (e2.pointerCount > 1 || failed || ended || ui.inPip) {
+                        endSwipe(view, seek = false)
+                        return false
+                    }
+                    val swipe = swiping ?: PlayerSwipe(e1.x, e1.y, view.width.toFloat(), view.height.toFloat(), resources.displayMetrics.density, swipeStart()).also { swiping = it }
+                    val now = swipe.move(e2.x - e1.x, e2.y - e1.y)
+                    when (now) {
+                        is Swipe.Brightness -> screenAndSound.brightness = now.level
+                        is Swipe.Volume -> screenAndSound.setVolume(now.level)
+                        is Swipe.Seek, null -> {}
+                    }
+                    ui.swipe = now
+                    return true
+                }
 
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                     view.performClick()
@@ -567,10 +595,40 @@ class PlayerActivity : ComponentActivity() {
                 }
             },
         )
+        // A finger that rests before it slides still slides.
+        detector.setIsLongpressEnabled(false)
         view.setOnTouchListener { _, event ->
             detector.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_UP -> endSwipe(view, seek = true)
+                MotionEvent.ACTION_CANCEL -> endSwipe(view, seek = false)
+            }
             true
         }
+    }
+
+    private val screenAndSound by lazy { ScreenAndSound(this) }
+    private var swiping: PlayerSwipe? = null
+    private var swipeOver = false   // nothing more comes of this touch
+
+    private fun swipeStart(): SwipeStart {
+        val player = player?.takeIf { loaded && !ui.live && it.isCurrentMediaItemSeekable }
+        return SwipeStart(
+            positionMs = player?.currentPosition ?: 0,
+            durationMs = player?.duration?.takeIf { it != C.TIME_UNSET } ?: 0,
+            brightness = screenAndSound.brightness,
+            volume = screenAndSound.volume,
+        )
+    }
+
+    private fun endSwipe(view: PlayerView, seek: Boolean) {
+        val swipe = ui.swipe as? Swipe.Seek
+        ui.swipe = null
+        swiping = null
+        swipeOver = true
+        if (!seek || swipe == null || abs(swipe.byMs) < MIN_SEEK_MS || !loaded || failed || ended) return
+        // (Through the view's player, as the seek bar does it.)
+        (view.player ?: player)?.seekTo(swipe.toMs)
     }
 
     private fun load(request: PlayRequest) {
@@ -1102,6 +1160,7 @@ class PlayerActivity : ComponentActivity() {
         val paused = loaded && !failed && !ended && !pausedByStop && player?.playWhenReady == false
         outState.putBoolean(STATE_PAUSED, paused || staysPaused)
         outState.putBoolean(STATE_OVER, ended)
+        screenAndSound.chosen?.let { outState.putFloat(STATE_BRIGHTNESS, it) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1152,6 +1211,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         ui.inPip = isInPictureInPictureMode
+        screenAndSound.small(isInPictureInPictureMode)
         nextUp.small = isInPictureInPictureMode
         if (isInPictureInPictureMode) ui.menu = null
         // The small window shows the video only; its play/pause button is the system's.
@@ -1434,7 +1494,10 @@ class PlayerActivity : ComponentActivity() {
             CarriedChoices.keepFor(fresh.metaId, fresh.videoId, choicesNow())
             release() // one player at a time
             giveBackTorrent()
-            startActivity(PlayerIntents.intent(this@PlayerActivity, fresh, startMs).apply { if (paused) putExtra(STATE_PAUSED, true) })
+            startActivity(PlayerIntents.intent(this@PlayerActivity, fresh, startMs).apply {
+                if (paused) putExtra(STATE_PAUSED, true)
+                screenAndSound.chosen?.let { putExtra(STATE_BRIGHTNESS, it) }
+            })
             finish()
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
@@ -1938,6 +2001,7 @@ class PlayerActivity : ComponentActivity() {
 
         /** Saved as well: the user had paused it. */
         private const val STATE_PAUSED = "dev.streamdl.app.player.PAUSED"
+        private const val STATE_BRIGHTNESS = "dev.streamdl.app.player.BRIGHTNESS"
 
         /** Saved as well: the video had been played to its end. */
         private const val STATE_OVER = "dev.streamdl.app.player.OVER"

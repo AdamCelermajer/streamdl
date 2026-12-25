@@ -144,6 +144,8 @@ internal fun PlayerScreen(
                 )
             }
 
+            SwipeHint(state.swipe, Modifier.align(Alignment.TopCenter).padding(top = 72.dp))
+
             if (state.error == null && !state.waiting && !state.inPip) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side)
             if (state.error == null) NextUpLayer(next, nextUp, small = state.inPip, side = side)
 
