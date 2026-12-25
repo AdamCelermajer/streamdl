@@ -246,7 +246,7 @@ internal fun initialOf(email: String): String = email.firstOrNull { it.isLetterO
 /** Who is signed in, what that does, "Sync now" and "Sign out". */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
+fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -266,9 +266,9 @@ private fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
     }
 }
 
-/** "Sync now" and "Sign out" (which asks first), with what came of it. For the sheet and Settings. */
+/** "Sync now" and "Sign out" (which asks first), with what came of it. */
 @Composable
-fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Unit = {}, vm: AccountViewModel = viewModel(key = "account") { AccountViewModel() }) {
+private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Unit = {}, vm: AccountViewModel = viewModel(key = "account") { AccountViewModel() }) {
     val state by vm.state.collectAsStateWithLifecycle()
     // Asked first: it takes the account's addons and library off this device.
     var signingOut by remember { mutableStateOf(false) }

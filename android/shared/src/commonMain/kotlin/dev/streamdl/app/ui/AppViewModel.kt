@@ -270,18 +270,11 @@ class AppViewModel : ViewModel() {
     private fun ensureWork() = Platform.current.ensureDownloadsRunning()
 
     fun pause(id: String) = act { it.pauseDownload(id) }
-    fun resume(id: String) = goOn(id) { it.resumeDownload(id) }
-    fun retry(id: String) = goOn(id) { it.retryDownload(id) }
+    fun resume(id: String) = act(after = ::ensureWork) { it.resumeDownload(id) }
+    fun retry(id: String) = act(after = ::ensureWork) { it.retryDownload(id) }
     fun cancel(id: String) = act { it.cancelDownload(id) }
     fun pauseAll() = act { it.pauseAllDownloads() }
-    fun resumeAll() = goOn { it.resumeAllDownloads() }
-
-    /** Downloads go on ([id]: only this one); a torrent among them may need the notice first. */
-    private fun goOn(id: String? = null, block: suspend (StreamCore) -> Unit) = act(after = {
-        ensureWork()
-        var accepted = false
-        act(after = { if (accepted) ensureWork() }) { accepted = Torrents.gate.afterGoingOn(it.downloads().filter { item -> id == null || item.id == id }) }
-    }, block)
+    fun resumeAll() = act(after = ::ensureWork) { it.resumeAllDownloads() }
 
     // A deleted download's "Download finished" notification goes too: it would open a file
     // that is no longer there.

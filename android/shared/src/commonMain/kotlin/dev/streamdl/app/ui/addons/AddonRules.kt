@@ -3,6 +3,7 @@ package dev.streamdl.app.ui.addons
 import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.bridge.AddonOffer
 import dev.streamdl.app.bridge.AddonOfferState
+import dev.streamdl.app.ui.settings.addonUrlProblem
 
 // What the addon screens decide, without any UI: see AddonRulesTest.
 
@@ -66,6 +67,12 @@ fun findAddons(addons: List<Addon>, query: String, provides: Provides?): List<Ad
     val (named, others) = fits.partition { addon -> words.any { addon.name.contains(it, ignoreCase = true) } }
     return named + others
 }
+
+/** What was typed or pasted into the search is (also) an addon's address: then it can be installed from there. */
+fun isAddonAddress(query: String): Boolean = query.isNotBlank() && addonUrlProblem(query) == null
+
+/** An address, whole or not: no words to look for. It can hold the user's keys, so it is not kept with the screen's state. */
+fun looksLikeAddress(query: String): Boolean = "://" in query || '/' in query
 
 /**
  * The installed addon that an entry of the public list stands for: the one at its address, or a

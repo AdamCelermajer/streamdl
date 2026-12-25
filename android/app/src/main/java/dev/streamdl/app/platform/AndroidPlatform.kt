@@ -111,7 +111,6 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         return RustCore.create { listener -> Bridge.withFolders(config, listener, pickedFiles) }
     }
 
-    /** What Settings say about torrents. */
     private fun torrentPrefs() = TorrentPrefsStore(settings(TorrentPrefsStore.NAME)).load()
 
     /** The folders and settings passed to Rust at start-up. */

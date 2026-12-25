@@ -62,8 +62,8 @@ pub struct BridgeConfig {
 pub struct TorrentOptions {
     /// Torrents are played and downloaded, directly from the people who share them.
     pub enabled: bool,
-    /// The user has seen the notice (others can see the device's internet address) and agreed.
-    /// Until then nothing is fetched.
+    /// For an app that asks before the first torrent (others can see the device's internet
+    /// address): false until the user agreed, and nothing is fetched. This app does not ask.
     pub accepted: bool,
     /// Downloads also run on mobile data. False: they wait for Wi-Fi.
     pub mobile_data: bool,

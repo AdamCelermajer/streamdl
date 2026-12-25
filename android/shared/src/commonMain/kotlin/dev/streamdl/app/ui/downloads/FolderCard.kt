@@ -1,16 +1,12 @@
 package dev.streamdl.app.ui.downloads
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,7 +24,8 @@ import dev.streamdl.app.platform.DownloadFolder
 import dev.streamdl.app.platform.DownloadFolder.Usual
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
-import dev.streamdl.app.ui.settings.ButtonRow
+import dev.streamdl.app.ui.settings.MenuItem
+import dev.streamdl.app.ui.settings.MenuRow
 import dev.streamdl.app.ui.theme.Palette
 
 private fun videos(n: Int) = if (n == 1) "1 video" else "$n videos"
@@ -37,33 +34,13 @@ private fun videos(n: Int) = if (n == 1) "1 video" else "$n videos"
 @Composable
 internal fun FolderSettings(app: AppViewModel, folder: DownloadFolder, stats: StorageStats?) {
     val now by folder.now.collectAsStateWithLifecycle()
-    var choosing by remember { mutableStateOf(false) }
-    Text(now.name, style = MaterialTheme.typography.titleSmall)
-    ButtonRow {
-        Box {
-            OutlinedButton(onClick = { choosing = true }) { Text("Change folder") }
-            DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }, containerColor = Palette.SlateHigh) {
-                Usual.entries.filter { it != now.usual }.forEach { usual ->
-                    DropdownMenuItem(
-                        text = { Text(folder.nameOf(usual)) },
-                        onClick = {
-                            choosing = false
-                            app.changeFolder { it.use(usual) }
-                        },
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text("Choose a folder") },
-                    onClick = {
-                        choosing = false
-                        app.changeFolder { it.pick() }
-                    },
-                )
-            }
-        }
-        if (now.canOpen) OutlinedButton(onClick = { app.changeFolder { it.open() } }) { Text("Open folder") }
-    }
-    if (stats != null && (stats.moving || stats.elsewhere > 0)) MoveRow(app, stats, Modifier)
+    MenuRow(
+        "Folder", now.name,
+        listOfNotNull(if (now.canOpen) MenuItem("Open folder") { app.changeFolder { it.open() } } else null) +
+            Usual.entries.filter { it != now.usual }.map { usual -> MenuItem(folder.nameOf(usual)) { app.changeFolder { it.use(usual) } } } +
+            MenuItem("Choose a folder") { app.changeFolder { it.pick() } },
+    )
+    if (stats != null && (stats.moving || stats.elsewhere > 0)) MoveRow(app, stats, Modifier.padding(start = 16.dp, end = 4.dp))
 }
 
 /** "3 videos in another folder: Move", and while they are moved. */

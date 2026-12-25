@@ -610,7 +610,7 @@ set_torrent_options(options: TorrentOptions)  // from now on; unfinished downloa
 
 record TorrentOptions {
   enabled: bool       // the switch in Settings. false: torrents are neither playable nor downloadable
-  accepted: bool      // the user agreed to the notice. Until then nothing is fetched
+  accepted: bool      // for an app that asks before the first torrent; until then nothing is fetched. This one passes true
   mobile_data: bool   // downloads of torrents may use a metered network
 }
 

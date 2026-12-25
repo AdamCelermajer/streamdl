@@ -3,6 +3,7 @@ package dev.streamdl.app.ui.addons
 import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.bridge.AddonOffer
 import dev.streamdl.app.bridge.AddonOfferState
+import dev.streamdl.app.ui.settings.addonHost
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -105,5 +106,17 @@ class AddonRulesTest {
         assertEquals("stremio:///board", AppLinks.pending.value)
         AppLinks.taken("stremio:///board")
         assertNull(AppLinks.pending.value)
+    }
+
+    @Test
+    fun anAddressInTheSearch() {
+        assertEquals(true, isAddonAddress("https://one.example/KEY/manifest.json"))
+        assertEquals(true, isAddonAddress("one.example"))
+        for (words in listOf("", "  ", "torrent", "two words", "https://", "https://one")) assertEquals(false, isAddonAddress(words), words)
+        // Not kept with the screen's state, also while it is typed.
+        assertEquals(true, looksLikeAddress("https://o") && looksLikeAddress("one.example/KEY"))
+        assertEquals(false, looksLikeAddress("one.example"))
+        assertEquals("one.example", addonHost("https://user:pass@one.example/KEY/manifest.json"))
+        assertEquals("one.example:7000", addonHost("one.example:7000?key=1"))
     }
 }

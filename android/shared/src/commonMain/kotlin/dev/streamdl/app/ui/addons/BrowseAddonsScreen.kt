@@ -3,6 +3,7 @@ package dev.streamdl.app.ui.addons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,17 +57,20 @@ import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.ui.AppViewModel
-import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
-import dev.streamdl.app.ui.common.PullableMessage
+import dev.streamdl.app.ui.common.RowAction
+import dev.streamdl.app.ui.common.RowMenuButton
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.Tag
+import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.common.retryOnReconnect
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.icons.Close
 import dev.streamdl.app.ui.icons.CloudOff
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Search
+import dev.streamdl.app.ui.settings.addonAddress
+import dev.streamdl.app.ui.settings.addonHost
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -105,9 +111,13 @@ class BrowseAddonsViewModel : ViewModel() {
     }
 }
 
+// An address can hold the user's keys: it is never written to the saved-state bundle.
+private val QuerySaver = Saver<String, String>(save = { if (looksLikeAddress(it)) "" else it }, restore = { it })
+
 /**
- * Stremio's public list of addons, to install from: the official ones, then those of the
- * community, with a search and a filter by what they provide. [provides]: the filter it opens with.
+ * The addons: the installed ones, then Stremio's public list to install from (the official ones,
+ * those of the community), with a filter by what they provide. The search also takes an addon's
+ * address. [provides]: the filter it opens with.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,14 +132,20 @@ fun BrowseAddonsScreen(
     val installed by addons.installed.collectAsStateWithLifecycle()
     val busy by addons.busy.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable(stateSaver = QuerySaver) { mutableStateOf("") }
     var filterName by rememberSaveable { mutableStateOf(provides?.name) }
     val filter = Provides.of(filterName)
     val reconnecting = retryOnReconnect(online = online, failed = state.error != null, busy = state.loading || state.refreshing, retry = vm::load)
-    val shown = remember(state.addons, query, filterName) { findAddons(state.addons, query, filter) }
+    // Installed ones are at the top. One installed just now also keeps its place in the list, where the eye is.
+    val before = remember { addons.installed.value.map { it.transportUrl }.toSet() }
+    val address = looksLikeAddress(query)
+    val own = remember(installed, query, filterName) { if (address) emptyList() else findAddons(installed, query, filter) }
+    val shown = remember(state.addons, installed, query, filterName) {
+        if (address) emptyList() else findAddons(state.addons, query, filter).filter { installedAs(it, installed)?.transportUrl !in before }
+    }
     val listState = rememberLazyListState()
     // Another search or filter: from the top.
-    var place by rememberSaveable { mutableStateOf("$query|$filterName") }
+    var place by rememberSaveable(stateSaver = QuerySaver) { mutableStateOf("$query|$filterName") }
     LaunchedEffect(query, filterName) {
         if (place != "$query|$filterName") listState.scrollToItem(0)
         place = "$query|$filterName"
@@ -140,48 +156,88 @@ fun BrowseAddonsScreen(
 
     Column(Modifier.fillMaxSize().imePadding()) {
         ScreenHeader("Addons", onBack = onBack)
-        when {
-            state.addons.isEmpty() && (state.loading || reconnecting) -> LoadingBox()
-            state.addons.isEmpty() -> PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
-                if (!online) PullableMessage(Icons.Rounded.CloudOff, "You are offline", actionLabel = "Try again", onAction = vm::load)
-                else PullableMessage(Icons.Rounded.CloudOff, "Could not load the addons", detail = state.error, actionLabel = "Try again", onAction = vm::load)
-            }
-            else -> {
-                if (pinned) controls()
-                PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        Modifier.fillMaxSize(),
-                        state = listState,
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        if (!pinned) item(key = "controls") { controls() }
-                        // The list from before stays when asking again failed.
-                        state.error?.let { item(key = "error") { Caption("Could not refresh: $it", Palette.Rose) } }
-                        val (official, community) = shown.partition { it.official }
-                        if (shown.isEmpty()) {
-                            item(key = "none") {
-                                MessageBox(
-                                    Icons.Rounded.Search, "No addons found",
-                                    detail = if (query.isBlank()) null else "Not listed? Paste its address in Settings.",
-                                    actionLabel = "Show all", onAction = { query = ""; filterName = null }, compact = true,
-                                )
-                            }
-                        }
-                        if (official.isNotEmpty()) {
-                            item(key = "official") { Heading("Official") }
-                            items(official, key = { it.transportUrl }, contentType = { "addon" }) { AddonCard(it, installed, busy, addons) }
-                        }
-                        if (community.isNotEmpty()) {
-                            item(key = "community") {
-                                Heading("Community")
-                            }
-                            items(community, key = { it.transportUrl }, contentType = { "addon" }) { AddonCard(it, installed, busy, addons) }
-                        }
+        if (pinned) controls()
+        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = listState,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (!pinned) item(key = "controls") { controls() }
+                if (isAddonAddress(query)) item(key = "address") { AddressCard(query, busy, addons) { query = "" } }
+                if (own.isNotEmpty()) {
+                    item(key = "installed") { Heading("Installed") }
+                    items(own, key = { "own:${it.transportUrl}" }, contentType = { "own" }) { InstalledRow(it, busy, addons) }
+                }
+                if (address) return@LazyColumn
+                val (official, community) = shown.partition { it.official }
+                if (official.isNotEmpty()) {
+                    item(key = "official") { Heading("Official") }
+                    items(official, key = { it.transportUrl }, contentType = { "addon" }) { AddonCard(it, installed, busy, addons) }
+                }
+                if (community.isNotEmpty()) {
+                    item(key = "community") { Heading("Community") }
+                    items(community, key = { it.transportUrl }, contentType = { "addon" }) { AddonCard(it, installed, busy, addons) }
+                }
+                when {
+                    state.addons.isEmpty() && (state.loading || reconnecting) -> item(key = "loading") {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    }
+                    state.addons.isEmpty() -> item(key = "failed") {
+                        MessageBox(
+                            Icons.Rounded.CloudOff, if (online) "Could not load the addons" else "You are offline",
+                            detail = if (online) state.error else null, actionLabel = "Try again", onAction = vm::load, compact = true,
+                        )
+                    }
+                    // The list from before stays when asking again failed.
+                    state.error != null -> item(key = "error") { Caption("Could not refresh: ${state.error}", Palette.Rose) }
+                    shown.isEmpty() && own.isEmpty() && !isAddonAddress(query) -> item(key = "none") {
+                        MessageBox(Icons.Rounded.Search, "No addons found", actionLabel = "Show all", onAction = { query = ""; filterName = null }, compact = true)
                     }
                 }
             }
+        }
+    }
+}
+
+/** The address in the search field: install from there. */
+@Composable
+private fun AddressCard(query: String, busy: Set<String>, addons: AddonsViewModel, onInstalled: () -> Unit) {
+    var problem by remember(query) { mutableStateOf<String?>(null) }
+    val working = addonAddress(query) in busy
+    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Palette.Night).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Only the server: what follows can hold keys.
+            Text(addonHost(query), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (working) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            Button(onClick = { addons.installAddress(query) { problem = it; if (it == null) onInstalled() } }, enabled = !working) { Text("Install") }
+        }
+        problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose) }
+    }
+}
+
+/** One of the installed addons. A tap opens its sheet. */
+@Composable
+private fun InstalledRow(addon: Addon, busy: Set<String>, vm: AddonsViewModel, browser: UriHandler = LocalUriHandler.current) {
+    Row(
+        Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Palette.Night)
+            .clickable(onClickLabel = "Show the addon") { vm.show(addon.transportUrl, addon.host, addon) }
+            .heightIn(min = 60.dp).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AddonPicture(addon, 36)
+        Text(addon.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+        val menu = rememberRowMenu(
+            listOfNotNull(
+                if (addon.configureUrl != null) RowAction("Configure") { vm.configure(addon, browser) } else null,
+                if (!addon.`protected`) RowAction("Remove") { vm.askRemove(addon) } else null,
+            ),
+        )
+        when {
+            addon.transportUrl in busy -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(15.dp).size(18.dp))
+            menu.hasActions -> RowMenuButton(menu, addon.name)
         }
     }
 }
@@ -192,10 +248,11 @@ private fun Controls(query: String, onQuery: (String) -> Unit, filter: Provides?
     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         OutlinedTextField(
             value = query, onValueChange = onQuery,
-            placeholder = { Text("Search addons") }, singleLine = true,
+            placeholder = { Text("Search or paste an address", maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = true,
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") } },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            // An address can carry the user's keys: the keyboard must not learn it.
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
             modifier = Modifier.fillMaxWidth().padding(horizontal = side),
         )
         LazyRow(contentPadding = PaddingValues(horizontal = side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

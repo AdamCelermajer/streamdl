@@ -178,7 +178,7 @@ New API is additive. Android regenerates its bindings and does not call it.
 
 - **Library:** VLCKit 4 (`VLCKitSPM`, LGPL-2.1, Swift Package) if it is stable by then, else
   MobileVLCKit 3.x. Both are dynamic frameworks. LGPL is met by dynamic linking and a notice in
-  Settings -> About.
+  Settings, at the end.
 - **Kotlin side, commonMain:**
   - `PlayRequest`, `PlayerRules`, `PlayerMenus` (the subtitle, audio and speed menus in Compose)
     and the progress-report logic (`ProgressReports`: STARTED, PROGRESS every 10 s, PAUSED,

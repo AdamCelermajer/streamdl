@@ -12,6 +12,7 @@ import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.platform.HomeNetwork
+import dev.streamdl.app.ui.settings.addonAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,7 +40,7 @@ data class AddonSheetState(
 
 /**
  * Installing, replacing and removing addons, for every screen: the sheet of a `stremio://` link,
- * the list of addons, Settings. Lives as long as the activity: an install goes on when its sheet
+ * the list of addons. Lives as long as the activity: an install goes on when its sheet
  * is closed. [say] shows a line in the snackbar.
  */
 class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
@@ -187,8 +188,24 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
         say("${offer.addon.name} was installed.")
     }
 
+    /** An address that was typed or pasted. [onDone]: null, or what went wrong. */
+    fun installAddress(typed: String, onDone: (String?) -> Unit) {
+        val url = addonAddress(typed)
+        change(url) {
+            val problem = try {
+                // Opens the sheet instead when there is something to ask.
+                installOrAsk(url)
+                null
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                HomeNetwork.explained(t.userMessage(), url)
+            }
+            onDone(problem)
+        }
+    }
+
     /** "Install" in the public list. */
-    fun installFromList(addon: Addon) = change(addon) {
+    fun installFromList(addon: Addon) = change(addon.transportUrl) {
         try {
             installOrAsk(addon.transportUrl)
         } catch (t: Throwable) {
@@ -202,7 +219,7 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
         _removing.value = addon
     }
 
-    fun remove(addon: Addon) = change(addon) {
+    fun remove(addon: Addon) = change(addon.transportUrl) {
         try {
             CoreProvider.await().removeAddon(addon.transportUrl)
             reload()
@@ -215,14 +232,14 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
         }
     }
 
-    private fun change(addon: Addon, block: suspend () -> Unit) {
-        if (addon.transportUrl in _busy.value) return
-        _busy.update { it + addon.transportUrl }
+    private fun change(url: String, block: suspend () -> Unit) {
+        if (url in _busy.value) return
+        _busy.update { it + url }
         viewModelScope.launch {
             try {
                 block()
             } finally {
-                _busy.update { it - addon.transportUrl }
+                _busy.update { it - url }
             }
         }
     }

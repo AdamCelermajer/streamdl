@@ -8,7 +8,7 @@
   app opens on Downloads when offline.
 - **Smart download**: the arrow on an episode (and the Download button of a movie) picks the
   stream itself: the best quality within your limits, and English subtitles are saved with it.
-  The limits are in Settings -> Smart download: largest episode (2 GB to begin with) and movie
+  The limits are in Settings -> Downloads: largest episode (2 GB to begin with) and movie
   (3 GB), highest resolution, subtitle language. When nothing fits, the stream sheet opens and
   says why. To pick a stream yourself, tap the episode.
   A stream that turns out to be of no use (a clip in place of the video, a dead link, a server that
@@ -34,7 +34,7 @@
 - **Next episode**: a button in the player, and near the end a card with a countdown. It plays the
   download if there is one, else the stream of the same addon and quality (`bingeGroup`); if there
   is neither, the stream sheet opens for that episode. Also from a headset and in
-  picture-in-picture. Settings -> Player turns the automatic start off.
+  picture-in-picture. Settings turns the automatic start off.
 - **Skip intro**: a button during the opening titles, when the video file has a chapter for them
   ("Opening", "OP", "Intro" and the like). Nothing is looked up online: a file without named
   chapters has no button.
@@ -49,9 +49,9 @@
   with the screen locked.
 - **Torrents** (Android): torrent streams of an addon play and download
   without any account. The app gets the video from the people who share it, in the order the
-  player needs it, and stops when the download is finished or the player is closed. Before the
-  first one it says that others can see the device's internet address. Mobile data is used like
-  for any other stream.
+  player needs it, and stops when the download is finished or the player is closed. Everybody who
+  shares the same video can see the device's internet address. Mobile data is used like for any other
+  stream.
 
 ## Where downloads are
 
@@ -104,7 +104,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 
 ## Known limitations
 
-- Subtitles saved with a download are in one language (Settings -> Smart download), at most three
+- Subtitles saved with a download are in one language (Settings -> Downloads), at most three
   files. Downloads made before version 0.2.4 have only the subtitles inside their file when offline.
 - Smart download reads size, resolution and language from the text the addons write about a
   stream. A stream that does not say its size is never picked while a size limit is set.

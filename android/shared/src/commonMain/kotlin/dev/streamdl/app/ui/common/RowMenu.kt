@@ -26,6 +26,7 @@ class RowAction(val label: String, val run: () -> Unit)
 class RowMenu {
     internal var open by mutableStateOf(false)
     internal var actions by mutableStateOf<List<RowAction>>(emptyList())
+    val hasActions: Boolean get() = actions.isNotEmpty()
 }
 
 @Composable
