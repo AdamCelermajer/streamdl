@@ -3164,6 +3164,7 @@ public object FfiConverterTypeStreamItem: FfiConverterRustBuffer<StreamItem> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeSubtitleTrack.read(buf),
         )
     }
 
@@ -3182,7 +3183,8 @@ public object FfiConverterTypeStreamItem: FfiConverterRustBuffer<StreamItem> {
             FfiConverterString.allocationSize(value.`metaId`) +
             FfiConverterString.allocationSize(value.`videoId`) +
             FfiConverterBoolean.allocationSize(value.`playable`) +
-            FfiConverterBoolean.allocationSize(value.`downloadable`)
+            FfiConverterBoolean.allocationSize(value.`downloadable`) +
+            FfiConverterSequenceTypeSubtitleTrack.allocationSize(value.`subtitles`)
     )
 
     override fun write(value: StreamItem, buf: ByteBuffer) {
@@ -3201,6 +3203,7 @@ public object FfiConverterTypeStreamItem: FfiConverterRustBuffer<StreamItem> {
             FfiConverterString.write(value.`videoId`, buf)
             FfiConverterBoolean.write(value.`playable`, buf)
             FfiConverterBoolean.write(value.`downloadable`, buf)
+            FfiConverterSequenceTypeSubtitleTrack.write(value.`subtitles`, buf)
     }
 }
 

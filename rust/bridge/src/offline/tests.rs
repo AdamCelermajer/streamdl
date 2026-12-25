@@ -253,6 +253,7 @@ fn seal_stream_key_and_last_stream() {
         video_id: "tt1:1:3".into(),
         playable: true,
         downloadable: true,
+        subtitles: Vec::new(),
     };
     // The same stream asked for again: a new signed link, new seeder counts, another list id.
     let first = stream("https://cdn.example/a?sig=1", "file.mkv\n12 seeders");
@@ -304,6 +305,7 @@ fn last_stream_is_kept_sealed_across_restarts() {
         video_id: "tt7".into(),
         playable: true,
         downloadable: true,
+        subtitles: Vec::new(),
     };
     let offline = Offline::open(ctx.clone()).unwrap();
     offline.remember_stream(stream.clone());

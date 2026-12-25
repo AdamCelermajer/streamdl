@@ -599,6 +599,9 @@ pub struct StreamItem {
     pub playable: bool,
     /// Download button enabled: as `playable`, but not for a playlist (HLS, DASH): it is no file.
     pub downloadable: bool,
+    /// Subtitle files the addon sent with the stream: made for this very file.
+    #[uniffi(default = [])]
+    pub subtitles: Vec<SubtitleTrack>,
 }
 
 /// The streams of one addon.
@@ -618,8 +621,8 @@ pub struct PlayableStream {
     pub headers: HashMap<String, String>,
 }
 
-/// A subtitle file a subtitle addon offers for a video (`Bridge.subtitles`), or one that was
-/// saved with a download (`Bridge.saved_subtitles`).
+/// A subtitle file a subtitle addon offers for a video (`Bridge.subtitles`), one that came with a
+/// stream (`StreamItem.subtitles`), or one saved with a download (`Bridge.saved_subtitles`).
 #[derive(Clone, PartialEq, uniffi::Record)]
 pub struct SubtitleTrack {
     /// Unique in its list.

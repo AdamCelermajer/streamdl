@@ -723,10 +723,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /**
-     * The subtitle files to open the video with: those saved with a download, and those the
-     * installed subtitle addons (e.g. OpenSubtitles) have for it ([fromAddons]; null: they
-     * cannot be asked). The addons' are an extra the video hardly waits for: not at all when
-     * the user has subtitles off or a saved file in the language they want, else a moment
+     * The subtitle files to open the video with: those saved with a download, those that came with
+     * the stream, and those the installed subtitle addons (e.g. OpenSubtitles) have for it
+     * ([fromAddons]; null: they cannot be asked). The addons' are an extra the video hardly waits for: not at all when
+     * the user has subtitles off or one of the first two in the language they want, else a moment
      * ([STREAM_SUBTITLES_WAIT_MS]). What comes later is [lateSubtitles].
      */
     private suspend fun subtitlesAtStart(request: PlayRequest, fromAddons: Deferred<List<SubtitleTrack>>?): List<MediaItem.SubtitleConfiguration> {
@@ -739,10 +739,11 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         val preferred = preferredSubtitleLanguages()
-        val savedOnly = addonSubtitles(emptyList(), preferred, savedSubtitles)
+        val ofStream = request.stream?.subtitles.orEmpty()
+        val own = addonSubtitles(emptyList(), preferred, savedSubtitles, ofStream)
         val waitMs = when {
             fromAddons == null || fromAddons.isCompleted || prefs?.subtitleLanguage == "" -> 0L
-            savedOnly.any { it.language == preferred.firstOrNull() } -> 0L
+            own.any { it.language == preferred.firstOrNull() } -> 0L
             localFile -> FILE_SUBTITLES_WAIT_MS
             else -> STREAM_SUBTITLES_WAIT_MS
         }
@@ -752,7 +753,7 @@ class PlayerActivity : ComponentActivity() {
             waitMs > 0 -> withTimeoutOrNull(waitMs) { fromAddons.await() }
             else -> null
         }
-        return if (tracks.isNullOrEmpty()) savedOnly else addonSubtitles(tracks, preferred, savedSubtitles)
+        return if (tracks.isNullOrEmpty()) own else addonSubtitles(tracks, preferred, savedSubtitles, ofStream)
     }
 
     /** The video is being opened: whatever subtitle files the addons send now are [lateSubtitles]. */
@@ -760,7 +761,7 @@ class PlayerActivity : ComponentActivity() {
         val tracks = fromAddons.await()
         if (player == null || failed || ended || tracks.isEmpty()) return
         val known = subtitleFiles.map { it.uri }.toSet()
-        lateSubtitles = addonSubtitles(tracks, preferredSubtitleLanguages(), savedSubtitles).filter { it.uri !in known }
+        lateSubtitles = addonSubtitles(tracks, preferredSubtitleLanguages(), savedSubtitles, request.stream?.subtitles.orEmpty()).filter { it.uri !in known }
         // Its subtitle button may have to be turned on (see [createView]), also when nothing moves.
         playerView?.invalidate()
         takeLateSubtitles()

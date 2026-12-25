@@ -1672,6 +1672,11 @@ data class StreamItem (
      * Download button enabled: as `playable`, but not for a playlist (HLS, DASH): it is no file.
      */
     var `downloadable`: kotlin.Boolean
+    , 
+    /**
+     * Subtitle files the addon sent with the stream: made for this very file.
+     */
+    var `subtitles`: List<SubtitleTrack> = listOf() 
     
 ){
     
@@ -1683,8 +1688,8 @@ data class StreamItem (
 }
 
 /**
- * A subtitle file a subtitle addon offers for a video (`Bridge.subtitles`), or one that was
- * saved with a download (`Bridge.saved_subtitles`).
+ * A subtitle file a subtitle addon offers for a video (`Bridge.subtitles`), one that came with a
+ * stream (`StreamItem.subtitles`), or one saved with a download (`Bridge.saved_subtitles`).
  */
 data class SubtitleTrack (
     /**

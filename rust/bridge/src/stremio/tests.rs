@@ -256,6 +256,7 @@ fn an_expired_stream_is_matched_to_the_fresh_one() {
         video_id: "tt1:1:1".to_owned(),
         playable: true,
         downloadable: true,
+        subtitles: Vec::new(),
     };
     let url = |u: &str| StreamSource::Url { url: u.to_owned() };
     let torrent = |hash: &str, idx: i32| StreamSource::Torrent { info_hash: hash.to_owned(), file_idx: Some(idx), trackers: vec![] };

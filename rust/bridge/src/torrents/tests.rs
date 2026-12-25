@@ -141,6 +141,7 @@ fn stream(hash: &str, index: Option<i32>, name: Option<&str>, tracker: &str, vid
         video_id: video_id.into(),
         playable: true,
         downloadable: true,
+        subtitles: Vec::new(),
     }
 }
 

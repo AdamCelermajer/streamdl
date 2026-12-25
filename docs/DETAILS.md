@@ -26,8 +26,8 @@
   addons, a button for each shows its streams alone. Tap a row to play it; each row also has its own Download button. Offline, each addon offers Retry.
 - **Player**: AndroidX Media3 (ExoPlayer) with FFmpeg decoders for what the device cannot decode
   (AC-3, E-AC-3, DTS, TrueHD, HEVC 10-bit and the like). Seek bar, 10 s back/forward, double-tap
-  seek, playback speed, audio track, subtitles inside the video and from subtitle addons (e.g.
-  OpenSubtitles, named by language and addon), subtitle size and background, picture-in-picture,
+  seek, playback speed, audio track, subtitles inside the video, sent along
+  with the stream and from subtitle addons (e.g. OpenSubtitles, named by language and addon), subtitle size and background, picture-in-picture,
   headset and Bluetooth buttons, a loading spinner until the first picture, Try again (with a
   fresh link from the addon) / Other streams on errors. Progress is reported back for continue watching.
 - **Next episode**: a button in the player, and near the end a card with a countdown. It plays the
@@ -105,7 +105,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 - YouTube and other non-HTTP stream types are not played. Streams that are a web page open in
   the browser.
 - Subtitles from subtitle addons: at most two files per language; a file is read as SubRip unless
-  its link ends in `.vtt`, `.ass`/`.ssa` or `.ttml`. They are asked for by the video's id
+  its link names another type (`.vtt`, `.ass`/`.ssa`, `.ttml`). They are asked for by the video's id
   only (no file hash), so a file may be out of sync: pick the other one. ASS/SSA subtitles are
   shown with basic styling only; there is no subtitle delay setting.
 - No casting and no TV layout. Videos do not play in the background, except in the small window.

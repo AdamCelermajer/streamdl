@@ -6,6 +6,7 @@
 use std::fmt;
 
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde_json::Value;
 
 /// Values in one answer. (The largest real one seen, a series that runs daily since 1963, has 110 658.)
 const MAX_VALUES: usize = 400_000;
@@ -22,6 +23,39 @@ pub(super) fn check(json: &[u8]) -> Result<(), serde_json::Error> {
     let mut de = serde_json::Deserializer::from_slice(json);
     Walk { left: &mut left, cost: 1, longest: usize::MAX }.deserialize(&mut de)?;
     de.end()
+}
+
+/// stremio-core drops a subtitle file that has no `id` or no `lang`, or a number there. Many addons
+/// send such files with their streams, and the link is all that is needed: the answer with those
+/// filled in. None: there is nothing to fill in.
+pub(super) fn with_whole_subtitles(json: &[u8]) -> Option<Value> {
+    const NAME: &[u8] = b"\"subtitles\"";
+    if !json.windows(NAME.len()).any(|w| w == NAME) {
+        return None;
+    }
+    let mut answer: Value = serde_json::from_slice(json).ok()?;
+    let mut changed = false;
+    let mut fill = |holder: &mut Value| {
+        for (i, file) in holder.get_mut("subtitles").and_then(Value::as_array_mut).into_iter().flatten().enumerate() {
+            let Some(file) = file.as_object_mut() else { continue };
+            let text = |v: Option<&Value>| match v {
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(Value::Number(n)) => Some(n.to_string()),
+                _ => None,
+            };
+            let id = text(file.get("id")).unwrap_or_else(|| i.to_string());
+            let lang = text(file.get("lang")).or_else(|| text(file.get("label"))).unwrap_or_default();
+            for (name, value) in [("id", id), ("lang", lang)] {
+                if file.get(name).and_then(Value::as_str) != Some(&value) {
+                    file.insert(name.to_owned(), Value::String(value));
+                    changed = true;
+                }
+            }
+        }
+    };
+    fill(&mut answer);
+    answer.get_mut("streams").and_then(Value::as_array_mut).into_iter().flatten().for_each(&mut fill);
+    changed.then_some(answer)
 }
 
 /// One value, with everything in it.
@@ -127,6 +161,20 @@ mod tests {
         for ok in [&catalog("movie", 5, 5000), r#"{"a":[1,-2,3.5,null,true,"x",{"id":7}]}"#, "[]", "null"] {
             check(ok.as_bytes()).unwrap();
         }
+    }
+
+    #[test]
+    fn subtitles_without_an_id_are_kept() {
+        let filled = |json: &str| with_whole_subtitles(json.as_bytes());
+        let whole = r#"{"subtitles":[{"id":"a","lang":"eng","url":"u"}]}"#;
+        assert_eq!(filled(whole), None);
+        assert_eq!(filled(r#"{"resources":["subtitles"],"streams":[{"url":"u","subtitles":null}]}"#), None);
+        assert_eq!(filled(r#"{"streams":[{"url":"u"}]}"#), None);
+        let got = filled(r#"{"streams":[{"url":"v"},{"url":"v","subtitles":[{"url":"a","lang":"eng"},{"id":7,"url":"b","label":"English"},{"id":"x","url":"c"},"?"]}]}"#).unwrap();
+        assert_eq!(got["streams"][1]["subtitles"], serde_json::json!([
+            {"id":"0","lang":"eng","url":"a"}, {"id":"7","lang":"English","label":"English","url":"b"}, {"id":"x","lang":"","url":"c"}, "?"
+        ]));
+        assert_eq!(filled(r#"{"subtitles":[{"lang":"eng","url":"u"}]}"#).unwrap()["subtitles"][0]["id"], "0");
     }
 
     #[test]

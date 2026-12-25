@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use fastdl::torrent::{magnet_link, TorrentRequest};
 use serde::{Deserialize, Serialize};
 
-use crate::types::{stream_key, StreamItem, StreamSource};
+use crate::types::{stream_key, StreamItem, StreamSource, SubtitleTrack};
 
 /// `StreamItem` for the database. No `Debug` (the link may work only for this user).
 #[derive(Serialize, Deserialize)]
@@ -25,9 +25,21 @@ struct Stored {
     kind: String,
     meta_id: String,
     video_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    subtitles: Vec<StoredSubtitle>,
     /// The streams to try when this one is of no use (`others_from_json`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     others: Vec<Stored>,
+}
+
+/// A `SubtitleTrack` that came with the stream (its addon is the stream's).
+#[derive(Serialize, Deserialize)]
+struct StoredSubtitle {
+    id: String,
+    lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    url: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -78,6 +90,11 @@ fn pack(s: &StreamItem) -> Option<Stored> {
         kind: s.kind.clone(),
         meta_id: s.meta_id.clone(),
         video_id: s.video_id.clone(),
+        subtitles: s
+            .subtitles
+            .iter()
+            .map(|t| StoredSubtitle { id: t.id.clone(), lang: t.lang.clone(), label: t.label.clone(), url: t.url.clone() })
+            .collect(),
         others: Vec::new(),
     })
 }
@@ -92,6 +109,11 @@ pub fn others_from_json(json: &str) -> Vec<StreamItem> {
 }
 
 fn unpack(s: Stored) -> StreamItem {
+    let subtitles = s
+        .subtitles
+        .into_iter()
+        .map(|t| SubtitleTrack { id: t.id, lang: t.lang, label: t.label, url: t.url, addon_name: s.addon_name.clone() })
+        .collect();
     StreamItem {
         id: s.id,
         name: s.name,
@@ -111,6 +133,7 @@ fn unpack(s: Stored) -> StreamItem {
         video_id: s.video_id,
         playable: true,
         downloadable: true,
+        subtitles,
     }
 }
 
@@ -227,6 +250,7 @@ mod tests {
             video_id: "tt1:1:3".into(),
             playable: true,
             downloadable: true,
+            subtitles: vec![SubtitleTrack { id: "s-0".into(), lang: "eng".into(), label: Some("SDH".into()), url: "https://cdn.example/a.srt".into(), addon_name: "Addon".into() }],
         }
     }
 

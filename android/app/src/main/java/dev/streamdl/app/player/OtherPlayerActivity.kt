@@ -168,7 +168,7 @@ class OtherPlayerActivity : Activity() {
             val found = AddonSubtitles.request(request.kind, request.videoId)?.let { withTimeoutOrNull(SUBTITLES_WAIT_MS) { it.await() } }.orEmpty()
             val chosen = PlayerPrefs(SharedPrefsStore(context, "player")).subtitleLanguage
             val preferred = (listOfNotNull(chosen?.takeIf { it.isNotEmpty() }) + deviceLanguages(context)).map(Util::normalizeLanguageCode)
-            val files = addonSubtitles(found, preferred, saved)
+            val files = addonSubtitles(found, preferred, saved, request.stream?.subtitles.orEmpty())
             if (files.isEmpty()) return OutsideSubtitles.NONE
             return OutsideSubtitles(
                 files = files.map { it.uri },

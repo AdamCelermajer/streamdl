@@ -347,6 +347,7 @@ record StreamItem {
   addon_url, addon_name: String
   kind, meta_id, video_id: String   // the request it answers (needed to re-request an expired link)
   playable: bool; downloadable: bool   // Url, or Torrent when torrents are on; a playlist (.m3u8, .mpd, ...) is not downloadable
+  subtitles: [SubtitleTrack]           // files the addon sent with the stream: the player lists them first, downloads save them
 }
 record StreamGroup { addon_name, addon_url: String, streams: [StreamItem], error: String? }
 record PlayableStream { url: String, headers: {String: String} }
@@ -481,7 +482,8 @@ downloads() -> [DownloadItem]                         // the queue = everything 
 download_badges(meta_id: String) -> [DownloadBadge]   // for small badges on episode rows
 has_active_downloads() -> bool
 save_subtitles(download_id, language: String) async -> i32   // NotFound, Storage, InvalidInput
-    // fetches the files of that language ("en") from the subtitle addons, at most 3, and keeps them
+    // fetches the files of that language ("en"), those that came with the stream first, then the
+    // subtitle addons', at most 3, and keeps them
     // in the app's private folder until the download is removed; the number of files there are now.
     // 0: none found, or offline; tried once more when the download finishes.
 

@@ -547,7 +547,8 @@ private const val MAX_ADDON_SUBTITLES = 40
 
 /**
  * Subtitle files as extra subtitle tracks of the video: those saved with a download ([saved];
- * their `url` is a path on the device) and those the subtitle addons have for it ([tracks]).
+ * their `url` is a path on the device), those that came with its stream ([ofStream]: made for this
+ * file, so all of them, and first) and those the subtitle addons have for it ([tracks]).
  *
  * Addons return long lists (every language, several files each). So: the languages in
  * [preferred] come first, then the others in the addon's order; a few files per language, the
@@ -561,6 +562,7 @@ internal fun addonSubtitles(
     tracks: List<SubtitleTrack>,
     preferred: List<String>,
     saved: List<SubtitleTrack> = emptyList(),
+    ofStream: List<SubtitleTrack> = emptyList(),
 ): List<MediaItem.SubtitleConfiguration> {
     data class Kept(val language: String, val track: SubtitleTrack, val uri: Uri)
 
@@ -574,15 +576,17 @@ internal fun addonSubtitles(
         kept += Kept(language, track, Uri.fromFile(File(track.url)))
     }
     val seen = HashSet<String>()
-    for (track in tracks) {
+    for ((at, track) in (ofStream + tracks).withIndex()) {
         // Only links: an addon cannot name a file on the device.
         val uri = Uri.parse(track.url)
         val scheme = uri.scheme?.lowercase(Locale.US)
         if ((scheme != "http" && scheme != "https") || !seen.add(track.url)) continue
         val language = languageOf(track)
-        val count = perLanguage[language] ?: 0
-        if (count >= MAX_SUBTITLES_PER_LANGUAGE) continue
-        perLanguage[language] = count + 1
+        if (at >= ofStream.size) {
+            val count = perLanguage[language] ?: 0
+            if (count >= MAX_SUBTITLES_PER_LANGUAGE) continue
+            perLanguage[language] = count + 1
+        }
         kept += Kept(language, track, uri)
     }
     val wanted = preferred.map { Util.normalizeLanguageCode(it) }
@@ -592,7 +596,7 @@ internal fun addonSubtitles(
             .setMimeType(subtitleMimeType(track.url))
             .setLanguage(language)
             .setLabel(
-                listOfNotNull(track.label?.trim()?.takeIf { it.isNotEmpty() && it != track.addonName }, track.addonName.ifBlank { null })
+                listOfNotNull(ownLabel(track), track.addonName.ifBlank { null })
                     .joinToString(" · ")
                     .ifEmpty { "Subtitle addon" },
             )
@@ -601,6 +605,10 @@ internal fun addonSubtitles(
             .build()
     }
 }
+
+/** What tells the file from the others in its language: the addon's label, or more than a name in the language ("English (SDH)"). */
+private fun ownLabel(track: SubtitleTrack): String? =
+    track.label?.trim()?.takeIf { it.isNotEmpty() && it != track.addonName } ?: track.lang.trim().takeIf { ' ' in it }
 
 /**
  * A subtitle addon's language as a code the player knows. OpenSubtitles has codes of its own for
@@ -611,15 +619,25 @@ private fun addonLanguage(lang: String): String = when (val code = lang.trim().l
     "zht" -> "zh-tw"
     "zhe" -> "zh"
     "ze" -> "zh"
-    else -> code
+    // (Media3 knows the codes, but not the names some addons send.)
+    else -> languageOfName(code)?.let { if (it == "pt" && "brazil" in code) "pt-br" else it } ?: code
 }
 
-private fun subtitleMimeType(url: String): String {
-    val path = Uri.parse(url).path.orEmpty().lowercase(Locale.US)
+/** A type named after the "?" ("?url=https%3A%2F%2Fa.example%2F1.vtt", "&format=vtt"). */
+private val VTT_IN_QUERY = Regex("[.=](?:web)?vtt\\b", RegexOption.IGNORE_CASE)
+private val ASS_IN_QUERY = Regex("[.=](?:ass|ssa)\\b", RegexOption.IGNORE_CASE)
+
+internal fun subtitleMimeType(url: String): String {
+    val uri = Uri.parse(url)
+    val path = uri.path.orEmpty().lowercase(Locale.US)
+    val query = uri.encodedQuery.orEmpty()
     return when {
         path.endsWith(".vtt") || path.endsWith(".webvtt") -> MimeTypes.TEXT_VTT
         path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
         path.endsWith(".ttml") || path.endsWith(".dfxp") || path.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+        path.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+        VTT_IN_QUERY.containsMatchIn(query) -> MimeTypes.TEXT_VTT
+        ASS_IN_QUERY.containsMatchIn(query) -> MimeTypes.TEXT_SSA
         else -> MimeTypes.APPLICATION_SUBRIP
     }
 }

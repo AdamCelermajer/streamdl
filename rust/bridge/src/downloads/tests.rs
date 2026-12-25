@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::offline::db::RowState;
-use crate::offline::paths;
+use crate::offline::{paths, subs};
 use crate::offline::tests::{snapshot, test_ctx, test_ctx_full, test_ctx_with, Events};
 
 /// A small, public, legal test file (Big Buck Bunny, 10 s, CC-BY, 991,017 bytes).
@@ -95,6 +95,7 @@ fn stream(source: StreamSource, filename: Option<&str>) -> StreamItem {
         video_id: "tt1:1:3".into(),
         playable: true,
         downloadable: true,
+        subtitles: Vec::new(),
     }
 }
 
@@ -1278,6 +1279,65 @@ fn missing_subtitles_are_asked_for_again_when_the_download_is_finished() {
     wait_for("the download", 60, || d.list().is_empty());
     std::thread::sleep(Duration::from_millis(300));
     assert!(!offline.subs_dir(&id).exists());
+    d.shutdown();
+}
+
+/// The stream's own files come before the addons', and a link with them keeps them in the queue.
+#[test]
+fn the_subtitles_of_a_stream_are_saved_first() {
+    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let video = serve(test_content(2 * 1024 * 1024), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let addon = fresh(None);
+    *addon.subtitles.lock().unwrap() = (1..5).map(|i| subtitle("eng", subs.url(&format!("/live/{i}.srt")))).collect();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), addon.clone()).unwrap();
+    let own = |lang: &str, url: String| SubtitleTrack { addon_name: "Addon".into(), ..subtitle(lang, url) };
+    let mut s = url_stream(&video.url("/live/a.mkv"));
+    s.subtitles = vec![own("pol", subs.url("/live/pl.srt")), own("English", subs.url("/live/own.srt"))];
+    let id = start(&d, s, snapshot("tt63", "movie", "Own Subs", None, None, None)).unwrap();
+    assert_eq!(crate::ctx::runtime().block_on(d.save_subtitles(&id, "en")).unwrap(), 3);
+    let from = |meta: &str| offline.saved_subtitles(meta, meta).into_iter().map(|t| t.addon_name).collect::<Vec<_>>();
+    assert_eq!(from("tt63"), ["Addon", "Subs", "Subs"]);
+    wait_for("the download", 60, || d.list().is_empty());
+    assert_eq!(from("tt63"), ["Addon", "Subs", "Subs"]);
+
+    // They could not be fetched at the start: those of the stream are asked for again at the end.
+    addon.subtitles.lock().unwrap().clear();
+    addon.hold(true);
+    addon.set(Reply::Link(video.url("/live/b.mkv")));
+    let mut s = url_stream(&video.url("/dead/b.mkv"));
+    s.subtitles = vec![own("eng", subs.url("/live/own.srt"))];
+    let id = start(&d, s, snapshot("tt64", "movie", "Late Own Subs", None, None, None)).unwrap();
+    subs::write(&offline.subs_dir(&id), &subs::Index { language: "en".into(), files: Vec::new() }).unwrap();
+    addon.hold(false);
+    wait_for("the subtitles", 60, || from("tt64") == ["Addon"]);
+    d.shutdown();
+}
+
+/// The download goes on with another stream: the subtitles made for the first one do not stay.
+#[test]
+fn the_subtitles_go_with_their_stream() {
+    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let server = serve(test_content(600_000), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    refetch.hold(true);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let with = |path: &str, name: &str| {
+        let mut s = named(&server.url(path), name, None);
+        s.subtitles = vec![SubtitleTrack { label: Some(name.into()), ..subtitle("eng", subs.url("/live/x.srt")) }];
+        s
+    };
+    let labels = || offline.saved_subtitles("tt65", "tt65").into_iter().filter_map(|t| t.label).collect::<Vec<_>>();
+    let id = start_best(&d, vec![with("/dead/a.mkv", "a.mkv"), with("/live/b.mkv", "b.mkv")], snapshot("tt65", "movie", "Two", None, None, None)).unwrap();
+    assert_eq!(crate::ctx::runtime().block_on(d.save_subtitles(&id, "en")).unwrap(), 1);
+    assert_eq!(labels(), ["a.mkv"]);
+    refetch.hold(false);
+    wait_for("the second stream and its subtitles", 60, || d.list().is_empty() && labels() == ["b.mkv"]);
     d.shutdown();
 }
 

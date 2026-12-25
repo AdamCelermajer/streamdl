@@ -19,7 +19,7 @@ use super::stored::{self, clean};
 use super::{Downloads, Refetch};
 use crate::ctx::{runtime, Ctx};
 use crate::offline::db::{Row, RowState};
-use crate::offline::{paths, Offline};
+use crate::offline::{paths, subs, Offline};
 use crate::torrents::{self, Rules, Torrents};
 use crate::types::*;
 
@@ -929,6 +929,9 @@ impl Downloads {
         if let Some(mid) = e.mid.take() {
             self.manager.remove(&[mid], false);
         }
+        if !stored::same_stream(&e.stream, stream) {
+            subs::forget_stream(&self.offline.subs_dir(&e.id));
+        }
         if stored::link_of(&e.stream) != stored::link_of(stream) {
             let _ = std::fs::remove_dir_all(self.staging(&e.id));
             self.discard_torrent(&e.stream);
@@ -968,6 +971,7 @@ impl Downloads {
             self.discard_torrent(&old);
         }
         e.others.push_back(old);
+        subs::forget_stream(&self.offline.subs_dir(&e.id));
         e.refetch_bytes = None;
         e.tried += 1;
         let more = e.tried <= e.others.len();
@@ -1450,7 +1454,7 @@ impl Downloads {
     async fn finalize_task(self: Arc<Self>, job: FinalizeJob) {
         let me = self.clone();
         let (id, meta) = (job.id.clone(), job.meta.clone());
-        let mut torrent = None;
+        let mut finished = None;
         let result = tokio::task::spawn_blocking(move || me.finalize(&job))
             .await
             .unwrap_or_else(|_| Err("Moving the finished file into the library failed".to_string()));
@@ -1459,7 +1463,7 @@ impl Downloads {
             match st.entries.iter().position(|e| e.id == id) {
                 Some(i) => {
                     match &result {
-                        Ok(_) => torrent = Some(st.entries.remove(i).stream),
+                        Ok(_) => finished = Some(st.entries.remove(i).stream),
                         Err(msg) => {
                             let e = &mut st.entries[i];
                             if let Some(mid) = e.mid.take() {
@@ -1490,8 +1494,10 @@ impl Downloads {
             self.offline.remove_subtitles(&id);
             self.offline.cleanup_title(&meta);
         }
-        if let Some(stream) = torrent {
+        let mut subtitles = Vec::new();
+        if let Some(stream) = finished {
             self.discard_torrent(&stream);
+            subtitles = stream.subtitles;
         }
         self.emit();
         if result.is_ok() {
@@ -1499,7 +1505,7 @@ impl Downloads {
             if !cancelled {
                 // Wanted when the download was started, and not there yet (no connection to the
                 // subtitle addons then): once more, now that the video is.
-                self.save_missing_subtitles(&id).await;
+                self.save_missing_subtitles(&id, subtitles).await;
             }
         }
     }

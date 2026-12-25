@@ -1349,19 +1349,7 @@ impl Stremio {
         let mut out = Vec::new();
         for (index, (addon_name, answer)) in names.into_iter().zip(answers).enumerate() {
             let Some(Ok(ResourceResponse::Subtitles { subtitles })) = answer else { continue };
-            for (i, s) in subtitles.iter().enumerate() {
-                // The player opens the link itself: only web links, never a file or another scheme.
-                if !matches!(s.url.scheme(), "http" | "https") {
-                    continue;
-                }
-                out.push(SubtitleTrack {
-                    id: format!("a{index}-{i}"),
-                    lang: s.lang.clone(),
-                    label: s.label.clone().filter(|l| !l.trim().is_empty()),
-                    url: s.url.to_string(),
-                    addon_name: addon_name.clone(),
-                });
-            }
+            out.extend(map::subtitle_tracks(&subtitles, &format!("a{index}"), &addon_name));
         }
         out
     }

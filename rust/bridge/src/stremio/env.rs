@@ -247,6 +247,9 @@ impl Env for AppEnv {
                 return serde_json::from_slice::<OUT>(&bytes)
                     .map_err(|_| EnvError::Fetch(format!("{STATUS_REASON}{}", status.as_u16())));
             }
+            if let Some(answer) = (!from_api).then(|| super::guard::with_whole_subtitles(&bytes)).flatten() {
+                return serde_json::from_value::<OUT>(answer).map_err(|e| EnvError::Serde(json_fault(e)));
+            }
             serde_json::from_slice::<OUT>(&bytes).map_err(|e| EnvError::Serde(json_fault(e)))
         }
         .boxed_env()

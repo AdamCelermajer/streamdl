@@ -308,8 +308,8 @@ private class Session(
 
     /**
      * Adds the subtitle files of the video that [load] has just opened: those saved with a
-     * download at once, the addons' when they are there (VLC takes them while it plays). One in
-     * the language chosen last is shown, unless the user has picked a track meanwhile.
+     * download or sent with the stream at once, the addons' when they are there (VLC takes them
+     * while it plays). One in the language chosen last is shown, unless the user has picked a track meanwhile.
      */
     suspend fun attachSubtitles() {
         val mine = opening
@@ -320,11 +320,19 @@ private class Session(
         val chosen = prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }
         val savedFirst = saved.firstOrNull { chosen != null && languageCode(it.lang) == chosen }
         saved.forEach { track -> NSURL.fileURLWithPath(track.url).absoluteString?.let { engine.addSubtitle(it, track === savedFirst) } }
-        val fromAddons = addonSubtitles()
+        // Those that came with the stream are there already.
+        val own = request.stream?.subtitles.orEmpty()
+        val ofStream = remoteSubtitles(own, perLanguage = MAX_FILES)
+        val ownShown = savedFirst == null && !subtitleChosen && ofStream.any { it.second }
+        ofStream.forEach { (link, select) -> engine.addSubtitle(link, select && ownShown) }
+        val asked = AddonSubtitles.request(request.kind, request.videoId)?.await().orEmpty()
         if (gone()) return
-        val undecided = savedFirst == null && !subtitleChosen
-        fromAddons.forEach { (link, select) -> engine.addSubtitle(link, select && undecided) }
+        val known = own.map { it.url }.toSet()
+        val undecided = savedFirst == null && !ownShown && !subtitleChosen
+        remoteSubtitles(asked.filter { it.url !in known }, perLanguage = 2).forEach { (link, select) -> engine.addSubtitle(link, select && undecided) }
     }
+
+    private val MAX_FILES = 12
 
     /** A line of the subtitle menu was tapped since the video was opened. */
     private var subtitleChosen = false
@@ -341,24 +349,23 @@ private class Session(
     }
 
     /**
-     * The installed subtitle addons' files for this video (OpenSubtitles...), as on Android: an
-     * extra; none with no network, no addon or no answer. At most 2 per language and 12 in all, the preferred languages first; the first file in
-     * the language chosen last is shown at once.
+     * The links of subtitle files that came with the stream or from the subtitle addons, as on
+     * Android: at most [perLanguage] in a language and [MAX_FILES] in all, the preferred languages
+     * first; the first file in the language chosen last is to be shown at once.
      */
-    private suspend fun addonSubtitles(): List<Pair<String, Boolean>> {
-        val tracks = AddonSubtitles.request(request.kind, request.videoId)?.await().orEmpty()
+    private fun remoteSubtitles(tracks: List<SubtitleTrack>, perLanguage: Int): List<Pair<String, Boolean>> {
         val chosen = prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }
         val preferred = listOfNotNull(chosen) + deviceLanguages() + "en"
-        val perLanguage = HashMap<String, Int>()
+        val counts = HashMap<String, Int>()
         val seen = HashSet<String>()
         val kept = tracks.filter { t ->
             val scheme = t.url.substringBefore(':').lowercase()
             if ((scheme != "http" && scheme != "https") || !seen.add(t.url)) return@filter false
             val lang = languageCode(t.lang)
-            val n = perLanguage[lang] ?: 0
-            perLanguage[lang] = n + 1
-            n < 2
-        }.sortedBy { t -> preferred.indexOf(languageCode(t.lang)).let { if (it < 0) Int.MAX_VALUE else it } }.take(12)
+            val n = counts[lang] ?: 0
+            counts[lang] = n + 1
+            n < perLanguage
+        }.sortedBy { t -> preferred.indexOf(languageCode(t.lang)).let { if (it < 0) Int.MAX_VALUE else it } }.take(MAX_FILES)
         var selected = false
         return kept.map { t ->
             val select = !selected && chosen != null && languageCode(t.lang) == chosen
@@ -554,7 +561,7 @@ private class Session(
                 val fresh = withContext(ioDispatcher) { CoreProvider.get().freshStream(stream) }
                 val playable = CoreProvider.get().openStream(fresh)
                 if (closed) return
-                request = request.copy(url = playable.url, headers = playable.headers)
+                request = request.copy(url = playable.url, headers = playable.headers, stream = fresh)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 ui.waiting = false
@@ -698,31 +705,6 @@ private class Session(
 /** The device's languages as 2-letter codes ("en", "pl"). */
 private fun deviceLanguages(): List<String> =
     NSLocale.preferredLanguages.mapNotNull { (it as? String)?.substringBefore('-')?.lowercase() }.distinct()
-
-/** An addon's language ("eng", "pol", "pt-br", "English") as a 2-letter code where it is known. */
-internal fun languageCode(lang: String): String {
-    val l = lang.trim().lowercase()
-    return ISO3[l] ?: NAMES[l] ?: l.substringBefore('-').substringBefore('_')
-}
-
-private fun languageOfName(name: String): String? {
-    val words = name.lowercase().split(' ', '[', ']', '-', '(', ')', ',').filter { it.isNotBlank() }
-    return words.firstNotNullOfOrNull { NAMES[it] ?: ISO3[it] }
-}
-
-private val ISO3 = mapOf(
-    "eng" to "en", "spa" to "es", "fre" to "fr", "fra" to "fr", "ger" to "de", "deu" to "de", "ita" to "it",
-    "por" to "pt", "pob" to "pt", "pol" to "pl", "rus" to "ru", "dut" to "nl", "nld" to "nl", "swe" to "sv",
-    "nor" to "no", "dan" to "da", "fin" to "fi", "tur" to "tr", "ara" to "ar", "heb" to "he", "chi" to "zh",
-    "zho" to "zh", "jpn" to "ja", "kor" to "ko", "gre" to "el", "ell" to "el", "hun" to "hu", "cze" to "cs",
-    "ces" to "cs", "rum" to "ro", "ron" to "ro", "ukr" to "uk", "hin" to "hi", "vie" to "vi", "ind" to "id",
-)
-
-private val NAMES = mapOf(
-    "english" to "en", "spanish" to "es", "french" to "fr", "german" to "de", "italian" to "it",
-    "portuguese" to "pt", "polish" to "pl", "russian" to "ru", "dutch" to "nl", "swedish" to "sv",
-    "turkish" to "tr", "arabic" to "ar", "hebrew" to "he", "chinese" to "zh", "japanese" to "ja", "korean" to "ko",
-)
 
 private fun clock(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)

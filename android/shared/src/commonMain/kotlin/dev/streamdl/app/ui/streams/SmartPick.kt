@@ -23,7 +23,7 @@ data class SmartWish(
     val minutes: Int? = null,
     /** Languages (2-letter codes) the user understands: a dub in another one is the last choice. */
     val languages: Set<String> = setOf("en"),
-    /** Prefer files that say they have subtitles inside. */
+    /** Prefer files that bring subtitles: inside, or sent by the addon. */
     val subtitles: Boolean = true,
     /** `StreamItem.bingeGroup` of what was downloaded of this show before: more of the same is preferred. */
     val worked: String? = null,
@@ -256,7 +256,7 @@ internal fun factsOf(stream: StreamItem, title: String): StreamFacts {
         onlyDolbyVision = dolbyVision && !says("hdr", "hdr10", "hdr10plus", "hdr10p"),
         cached = cachedIn(name) ?: cachedIn(description),
         seeders = SEEDERS.firstNotNullOfOrNull { it.find(description)?.groupValues?.get(1)?.toIntOrNull() },
-        subtitles = SUBTITLES.any { " $it " in all },
+        subtitles = stream.subtitles.isNotEmpty() || SUBTITLES.any { " $it " in all },
         burntInSubtitles = BURNT_IN.any { " $it " in text },
         audio = flagsIn(description) + flagsIn(name) + LANGUAGE_WORDS.filterKeys { " $it " in text }.values,
         severalLanguages = says("multi", "dual", "dual audio", "multi audio", "multi5", "multi6"),

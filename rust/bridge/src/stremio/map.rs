@@ -8,8 +8,9 @@ use stremio_core::types::library::LibraryItem as CoreLibraryItem;
 use stremio_core::types::profile::Auth;
 use stremio_core::types::resource::{
     Link, MetaItem, MetaItemPreview, PosterShape as CorePosterShape, Stream, StreamSource as CoreStreamSource,
-    Video as CoreVideo,
+    Subtitles, Video as CoreVideo,
 };
+use url::Url;
 
 use super::{addons, links};
 use crate::types::*;
@@ -347,7 +348,41 @@ pub fn stream_item(s: &Stream, index: usize, o: &StreamOrigin) -> StreamItem {
         video_id: o.video_id.to_owned(),
         playable: usable,
         downloadable: usable && !playlist,
+        subtitles: if usable { subtitle_tracks(&s.subtitles, "s", o.addon_name) } else { Vec::new() },
     }
+}
+
+/// More than this comes with no video.
+const MAX_SUBTITLES: usize = 200;
+
+/// The subtitle files of an addon's answer. `id_prefix` makes the ids unique in the list they go to.
+pub fn subtitle_tracks(files: &[Subtitles], id_prefix: &str, addon_name: &str) -> Vec<SubtitleTrack> {
+    files
+        .iter()
+        .take(MAX_SUBTITLES)
+        .enumerate()
+        .filter_map(|(i, s)| {
+            Some(SubtitleTrack {
+                id: format!("{id_prefix}-{i}"),
+                lang: s.lang.clone(),
+                label: s.label.clone().filter(|l| !l.trim().is_empty()),
+                url: subtitle_link(&s.url)?,
+                addon_name: addon_name.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The player opens the link itself: only web links, never a file or another scheme. Some addons
+/// send the file through the server of the Stremio desktop app
+/// ("http://127.0.0.1:11470/subtitles.vtt?from=<link>"), which is not there: then the link in it.
+fn subtitle_link(url: &Url) -> Option<String> {
+    let web = |u: &Url| matches!(u.scheme(), "http" | "https");
+    if matches!(url.host_str(), Some("127.0.0.1" | "localhost")) && url.port() == Some(11470) {
+        let (_, from) = url.query_pairs().find(|(name, _)| name == "from")?;
+        return Url::parse(&from).ok().filter(web).map(String::from);
+    }
+    web(url).then(|| url.to_string())
 }
 
 #[cfg(test)]
@@ -373,6 +408,29 @@ mod unit {
         assert_eq!(channel.headers.get("Referer").map(String::as_str), Some("https://a.example/"));
         let episode = item(r#"{"url":"https://a.example/episode.mp3"}"#);
         assert!(episode.playable && episode.downloadable);
+    }
+
+    #[test]
+    fn a_stream_brings_its_subtitles() {
+        let origin = StreamOrigin { addon_url: "", addon_name: "Films", kind: "movie", meta_id: "c", video_id: "c", id_prefix: "0", torrents: false };
+        let item = |json: &str| stream_item(&serde_json::from_str::<Stream>(json).unwrap(), 0, &origin);
+        let files = r#"[{"id":"x","lang":"eng","label":" ","url":"https://a.example/1.srt"},{"id":"x","lang":"English","label":"SDH","url":"http://a.example/2.vtt"},
+            {"id":"f","lang":"eng","url":"file:///etc/passwd"},{"id":"n","lang":"eng","url":"no link"},
+            {"id":"l","lang":"pol","url":"http://127.0.0.1:11470/subtitles.vtt?from=https%3A%2F%2Fa.example%2F3.srt%3Ft%3D1"},
+            {"id":"l","lang":"pol","url":"http://127.0.0.1:11470/subtitles.vtt?from=file%3A%2F%2F%2Fetc%2Fpasswd"}]"#;
+        let film = item(&format!(r#"{{"url":"https://a.example/film.mkv","subtitles":{files}}}"#));
+        let got: Vec<_> = film.subtitles.iter().map(|t| (t.lang.as_str(), t.label.as_deref(), t.url.as_str())).collect();
+        assert_eq!(got, [
+            ("eng", None, "https://a.example/1.srt"),
+            ("English", Some("SDH"), "http://a.example/2.vtt"),
+            ("pol", None, "https://a.example/3.srt?t=1"),
+        ]);
+        assert!(film.subtitles.iter().all(|t| t.addon_name == "Films"));
+        let ids: std::collections::HashSet<_> = film.subtitles.iter().map(|t| &t.id).collect();
+        assert_eq!(ids.len(), 3);
+        // Nothing here plays it.
+        assert!(item(&format!(r#"{{"externalUrl":"https://a.example/","subtitles":{files}}}"#)).subtitles.is_empty());
+        assert!(item(r#"{"url":"https://a.example/film.mkv","subtitles":null}"#).subtitles.is_empty());
     }
 
     #[test]

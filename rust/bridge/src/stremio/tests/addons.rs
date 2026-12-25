@@ -322,6 +322,7 @@ fn an_addon_is_checked_installed_configured_and_replaced() {
         video_id: "tt1".to_owned(),
         playable: true,
         downloadable: true,
+        subtitles: Vec::new(),
     };
     let gone = plain.replace("/manifest", "/key=OLD/manifest");
     assert_eq!(s.addon_of_stream(&stream(&plain, "Test RD")).map(String::from), Some(plain.clone()));
@@ -419,6 +420,12 @@ fn a_dead_link_is_asked_for_again() {
     let new = fresh(&old);
     assert_eq!(link(&new), "https://files.example/a?t=2");
     assert_eq!((new.id.as_str(), new.name.as_deref()), (old.id.as_str(), Some("1080p")));
+    // Its subtitles come along, also without an id.
+    let files = r#"","subtitles":[{"url":"https://files.example/a.srt","lang":"eng"}],"x":""#;
+    site.put(path, answer(&format!("url=https://files.example/a?t=3{files}")));
+    let new = fresh(&old);
+    assert_eq!(link(&new), "https://files.example/a?t=3");
+    assert_eq!(new.subtitles.iter().map(|t| (t.lang.as_str(), t.url.as_str(), t.addon_name.as_str())).collect::<Vec<_>>(), [("eng", "https://files.example/a.srt", "Fresh")]);
     // A torrent now, nothing any more, no such addon: the old link.
     site.put(path, answer("infoHash=0123456789abcdef0123456789abcdef01234567"));
     assert_eq!(fresh(&old), old);

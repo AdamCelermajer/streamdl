@@ -25,6 +25,9 @@ pub struct SavedFile {
     pub lang: String,
     pub label: Option<String>,
     pub addon_name: String,
+    /// It came with the stream, not from a subtitle addon: it fits that file only.
+    #[serde(default)]
+    pub of_stream: bool,
 }
 
 impl Index {
@@ -56,6 +59,16 @@ pub fn write(dir: &Path, index: &Index) -> std::io::Result<()> {
     let tmp = dir.join("index.json.tmp");
     std::fs::write(&tmp, serde_json::to_vec(index).map_err(std::io::Error::other)?)?;
     std::fs::rename(&tmp, dir.join(INDEX))
+}
+
+/// The download goes on with another stream: subtitles made for the old one are asked for again
+/// when it is finished.
+pub fn forget_stream(dir: &Path) {
+    let mut index = read(dir);
+    if index.files.iter().any(|f| f.of_stream) {
+        index.files.clear();
+        let _ = write(dir, &index);
+    }
 }
 
 /// The languages Settings offers, with the ways addons name them (ISO 639-2 codes, words,
@@ -140,7 +153,7 @@ mod unit {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("d1");
         assert_eq!(read(&dir), Index::default());
-        let file = |name: &str| SavedFile { file: name.into(), lang: "eng".into(), label: None, addon_name: "Subs".into() };
+        let file = |name: &str| SavedFile { file: name.into(), lang: "eng".into(), label: None, addon_name: "Subs".into(), of_stream: false };
         let index = Index { language: "en".into(), files: vec![file("0.srt"), file("1.srt")] };
         write(&dir, &index).unwrap();
         std::fs::write(dir.join("1.srt"), b"x").unwrap();
