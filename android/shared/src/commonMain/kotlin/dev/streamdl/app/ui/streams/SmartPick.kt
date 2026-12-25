@@ -66,7 +66,7 @@ fun whyNothingFits(streams: List<StreamItem>, wish: SmartWish, noTorrents: Strin
     }
     val limit = wish.limitBytes
     if (limit != null && usable.none { s -> factsOf(s, wish.title).sizeBytes.let { it != null && it <= limit } }) {
-        return "No stream under ${limit / 1_000_000_000}\u00A0GB. Pick one yourself."
+        return "No stream under ${(limit + GB / 2) / GB}\u00A0GB. Pick one yourself."
     }
     if (usable.any { needsPeople(it) && isAcceptable(it, factsOf(it, wish.title), wish, evenAlone = true) }) {
         return "No stream with seeders fits your settings. Pick one yourself."

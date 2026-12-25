@@ -338,6 +338,7 @@ class PlayerActivity : ComponentActivity() {
                 onBack = { finish() },
                 onRetry = ::retry,
                 onOtherStreams = ::otherStreams,
+                hasOthers = request.stream != null && !localFile,
                 onSubtitleStyle = ::setSubtitleStyle,
                 onSubtitleChoice = ::chooseSubtitle,
                 onAudioChoice = ::chooseAudio,

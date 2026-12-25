@@ -33,7 +33,7 @@ data class SmartPrefs(
         val gb = if (movie) movieGb else episodeGb
         return SmartWish(
             title = video.name, movie = movie,
-            limitBytes = if (gb > 0) gb * 1_000_000_000L else null,
+            limitBytes = if (gb > 0) gb * GB else null,
             maxHeight = maxHeight, minutes = runtimeMinutes(runtime),
             languages = setOf("en", deviceLanguage.lowercase()), subtitles = subtitles.isNotEmpty(),
         )
@@ -127,6 +127,9 @@ internal suspend fun gatherStreams(
     }
     return found
 }
+
+/** As addons count: a file they call "1.9 GB" is under 2. */
+internal const val GB = 1L shl 30
 
 /** How long the other addons may still take once an acceptable stream is there. */
 private const val GRACE_MS = 6_000L

@@ -948,6 +948,7 @@ private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro
             if (ui.waiting && ui.error == null) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Palette.Amber)
                 if (session.live.reconnecting) ReconnectingText()
+                else if (request.stream != null && !session.localFile) OthersAfterAWhile { session.otherStreams() }
             }
             if (ui.controls && ui.error == null && !ui.over) {
                 Controls(request, ui, session, onTouch = ::touched, onSeekTo = session::seekTo, onNext = if (next.next != null) nextUp::next else null)

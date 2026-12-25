@@ -366,7 +366,7 @@ record TorrentStatus {
 
 // Subtitle files from the installed subtitle addons (their `subtitles` resource), in addon order.
 // Never fails: what has not answered within 4 s is left out; no subtitle addon -> [].
-// Asked when the streams sheet opens; the player waits at most 2 s more for the answer and
+// Asked when the streams sheet opens; the player waits less than a second more for the answer and
 // adds the files later if it has to (`player/AddonSubtitles.kt`).
 subtitles(kind, video_id: String) async -> [SubtitleTrack]
 record SubtitleTrack {

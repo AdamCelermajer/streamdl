@@ -55,6 +55,15 @@ class SmartPickTest {
     }
 
     @Test
+    fun theLimitCountsAsAddonsDo() {
+        val two = SmartPrefs(episodeGb = 2).wishFor(MetaSnapshot("tt1", "series", "Some Show", null, null, null, null, "tt1:1:2", 1, 2, null, null, null), null, "en")
+        assertNotNull(pickStream(listOf(examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL.H.264-GRP", "1.9 GB")), two))
+        val larger = listOf(examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL.H.264-GRP", "2.1 GB"))
+        assertNull(pickStream(larger, two))
+        assertEquals("No stream under 2\u00A0GB. Pick one yourself.", whyNothingFits(larger, two))
+    }
+
+    @Test
     fun whatToTryNext() {
         fun link(name: String, height: Int, extra: String = "") = stream("Direct\n${height}p", "Some.Show.S01E02.${height}p.WEB-DL.$extra 💾 3 GB", filename = name)
         val best = link("a", 1080)
@@ -227,7 +236,7 @@ class SmartPickTest {
         val episode = MetaSnapshot("tt1", "series", "Some Show", null, null, null, null, "tt1:1:2", 1, 2, null, null, null)
         assertNull(mine.wishFor(episode, "45 min", "PL").limitBytes)
         val movie = mine.wishFor(episode.copy(season = null, episode = null), null, "PL")
-        assertEquals(10 * gb, movie.limitBytes)
+        assertEquals(10L shl 30, movie.limitBytes)
         assertTrue(movie.movie && !movie.subtitles)
         assertEquals(setOf("en", "pl"), movie.languages)
     }

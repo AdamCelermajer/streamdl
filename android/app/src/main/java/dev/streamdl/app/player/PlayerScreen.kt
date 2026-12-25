@@ -70,7 +70,7 @@ internal fun PlayerScreen(
     onBack: () -> Unit,
     /** "Try again" on the error screen. */
     onRetry: () -> Unit,
-    /** "Other streams" on the error screen. */
+    /** "Other streams" on the error screen, and while a stream ([hasOthers]) takes long to start. */
     onOtherStreams: () -> Unit,
     /** The subtitle menu changed the style. */
     onSubtitleStyle: (SubtitleStyle) -> Unit,
@@ -89,6 +89,8 @@ internal fun PlayerScreen(
     /** "Open in another app", in the settings menu and on the error screen. Null: not offered. */
     otherPlayer: String? = null,
     onOtherPlayer: () -> Unit = {},
+    /** It is a stream: there may be other ones. */
+    hasOthers: Boolean = false,
 ) {
     val next by nextUp.state.collectAsState()
     // The app's own theme (charcoal and amber), also for the menus and the error screen.
@@ -114,6 +116,8 @@ internal fun PlayerScreen(
             if (state.waiting && state.error == null && !state.inPip) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White)
             }
+
+            if (hasOthers && state.waiting && state.error == null && !state.inPip) OthersAfterAWhile(onOtherStreams)
 
             if (state.reconnecting && state.error == null) LiveReconnecting(small = state.inPip, modifier = Modifier.align(Alignment.Center))
 

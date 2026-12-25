@@ -66,6 +66,9 @@ private const val SEEK_TOLERANCE_US = 2_000_000L
 /** How long a server may take to accept the connection, and to send the next bytes. */
 private const val HTTP_TIMEOUT_MS = 30_000
 
+/** A server that is there accepts the connection in a moment. */
+private const val CONNECT_TIMEOUT_MS = 10_000
+
 /** For subtitle files: the video waits for the one that is shown. */
 private const val SUBTITLE_TIMEOUT_MS = 5_000
 
@@ -195,7 +198,7 @@ internal fun buildPlayer(
     androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
 
     val closed = stream != null && HomeNetwork.closed(stream.uri.toString())
-    val http = streamHttp(headers, stream, radio, if (closed) HomeNetwork.CLOSED_WAIT_MS.toInt() else HTTP_TIMEOUT_MS)
+    val http = streamHttp(headers, stream, radio, if (closed) HomeNetwork.CLOSED_WAIT_MS.toInt() else CONNECT_TIMEOUT_MS)
     // DefaultDataSource: http(s) through the factory above, file paths and content: directly.
     val media = DefaultDataSource.Factory(context, http)
     val plain = DefaultDataSource.Factory(context, httpFactory(SUBTITLE_TIMEOUT_MS).setConnectTimeoutMs(SUBTITLE_TIMEOUT_MS))
@@ -306,7 +309,7 @@ internal fun streamErrorMessage(code: Int, started: Boolean): String = when (cod
  * usual one.
  */
 @OptIn(UnstableApi::class)
-private fun streamHttp(headers: List<Pair<String, String>>, stream: OpenedStream?, radio: Boolean, connectTimeoutMs: Int = HTTP_TIMEOUT_MS): DataSource.Factory {
+private fun streamHttp(headers: List<Pair<String, String>>, stream: OpenedStream?, radio: Boolean, connectTimeoutMs: Int = CONNECT_TIMEOUT_MS): DataSource.Factory {
     var userAgent: String? = null
     val properties = LinkedHashMap<String, String>()
     for ((name, value) in headers) {
@@ -359,7 +362,7 @@ private fun httpFactory(readTimeoutMs: Int = HTTP_TIMEOUT_MS): DefaultHttpDataSo
     DefaultHttpDataSource.Factory()
         // CDN links answer with redirects, also from https to http and back.
         .setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(HTTP_TIMEOUT_MS)
+        .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
         .setReadTimeoutMs(readTimeoutMs)
 
 /** Redirects followed for one request (as many as Media3's own HTTP stack follows). */
@@ -370,7 +373,7 @@ private val headersHttpClient: OkHttpClient by lazy {
     OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
-        .connectTimeout(HTTP_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+        .connectTimeout(CONNECT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
         .readTimeout(HTTP_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
         .build()
 }
@@ -451,15 +454,22 @@ internal fun Throwable.isPlaceholderClip(): Boolean {
 /**
  * A placeholder clip stays one however often the link is asked, and a server at home that Android
  * keeps the app from ([closed]) does not answer the next time either: the player does not try again.
+ * A server that does not answer at all when the video is opened is asked once more, not three times.
  */
 @OptIn(UnstableApi::class)
 private class SomeAreFinal(private val closed: Boolean) : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
         val shut = closed && (error as? HttpDataSource.HttpDataSourceException)?.type == HttpDataSource.HttpDataSourceException.TYPE_OPEN
-        return if (shut || error.isPlaceholderClip()) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+        val silent = loadErrorInfo.errorCount > 1 && loadErrorInfo.loadEventInfo.dataSpec.position == 0L && error.isSilence()
+        return if (shut || silent || error.isPlaceholderClip()) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
     }
 }
+
+/** No connection, or no answer: nothing the server said. */
+@OptIn(UnstableApi::class)
+private fun IOException.isSilence(): Boolean = this is HttpDataSource.HttpDataSourceException && type == HttpDataSource.HttpDataSourceException.TYPE_OPEN &&
+    this !is HttpDataSource.InvalidResponseCodeException && this !is HttpDataSource.InvalidContentTypeException
 
 /**
  * The data source of everything the player reads. It stops a placeholder clip that is sent in

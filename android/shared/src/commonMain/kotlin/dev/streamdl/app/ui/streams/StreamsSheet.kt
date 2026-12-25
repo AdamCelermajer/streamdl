@@ -357,6 +357,18 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     )
                 }
             }
+            // Only links to other apps and pages, or only what this app cannot open.
+            if (chosen == null && !state.loading && sections.any { it.streams.isNotEmpty() } && sections.none { s -> s.streams.any { it.playable } }) {
+                item(key = "elsewhere") {
+                    TextButton(
+                        onClick = {
+                            vm.close()
+                            AppLinks.browseAddons(Provides.Streams)
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    ) { Text("Browse addons") }
+                }
+            }
             if (state.loading && sections.isNotEmpty() && sections.none { it.pending }) {
                 item(key = "more") { LoadingLine("Waiting for more addons") }
             }
