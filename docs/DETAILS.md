@@ -127,6 +127,8 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 - Live TV and radio were tested on simulated Android with made-up servers and a few public streams,
   not yet on a phone. There is no switching from channel to channel in the player, and no programme
   guide beyond what an addon puts on a channel's page.
+- A video moved with the phone's Files app, on its "Downloads" page, can be lost to StreamDL on newer
+  Android versions. Move videos from inside the app: Settings -> Downloads.
 - A download cannot be switched to another stream while it is queued: cancel it first.
 - After the app process restarts, the download arrow on a stream row does not remember that this
   stream is already downloading (the episode badge and the Downloads tab do).

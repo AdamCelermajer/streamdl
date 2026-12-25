@@ -7,6 +7,7 @@
 </p>
 
 - **Save it, watch it anywhere.** Pause, resume, restart: nothing is lost, and it plays without a network.
+- **Your files.** On Android, downloads are normal videos in `Download/StreamDL`, or in any folder you choose.
 - **One tap.** The arrow on an episode picks a good version within your size limit, and saves the subtitles too.
 - **Your addons.** Sign in with Stremio to bring them along, or start as a guest.
 - **A real player.** Subtitles, sound tracks, speed, picture-in-picture, skip intro, next episode. Slide a finger for the time, brightness and volume.
