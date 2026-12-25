@@ -452,3 +452,13 @@ internal object uniffiCallbackInterfaceEventListener {
         )
     }
 }
+
+/**
+ * `PickedFolders` is Android's: folders behind the system's folder picker. On the iPhone downloads are
+ * in the app's own folder and the bridge is made without it (`Bridge(config, listener)`, never
+ * `withFolders`), so Rust gets no vtable for it. Using it here takes one trampoline for each method.
+ */
+internal object uniffiCallbackInterfacePickedFolders {
+    @Suppress("UNUSED_PARAMETER")
+    fun register(lib: UniffiLib) = Unit
+}
