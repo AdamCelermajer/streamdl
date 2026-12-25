@@ -5,7 +5,9 @@ tracking of any kind. The people who make it get no data from it.
 
 **What stays on your device:** the list of your addons, your library and progress (without an account),
 downloads, settings. The session of a Stremio account and the addresses of your addons are encrypted
-with a key of the system (Android Keystore, iOS Keychain). On Android none of this is in the phone's backup. Removing the app deletes it, with the downloads.
+with a key of the system (Android Keystore, iOS Keychain). On Android none of this is in the phone's backup. Removing the app deletes it.
+Downloads are deleted with it on iPhone; on Android they stay in the phone's `Download/StreamDL` folder, or the one you
+chose, unless you keep them only in the app. That folder has the names and descriptions of the videos, no links.
 
 **What the app sends, and to whom:**
 
@@ -18,8 +20,7 @@ with a key of the system (Android Keystore, iOS Keychain). On Android none of th
   data, use Stremio's own site.
 - **Servers of videos, pictures and subtitles:** a normal request for the file.
 - **Torrents** (Android), only if you play or download one: everybody who shares or gets the same torrent, and its
-  trackers, can see your internet address, and parts of the video are sent to them while it arrives. The
-  app says so before the first one.
+  trackers, can see your internet address, and parts of the video are sent to them while it arrives.
 
 Everybody the app talks to sees your internet address, as with any app or browser.
 
