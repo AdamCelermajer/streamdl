@@ -192,6 +192,8 @@ struct Item {
     started_seq: u64,
     /// A folder: its plugin replaced it by the links that follow it in the list.
     folder: bool,
+    /// One retry is enough while it has fewer bytes than this (`give_up_early`); 0: never.
+    early_below: u64,
     /// Times in a row the host asked to wait.
     waits: u32,
     /// How many folder links led to this one (0 for a link the user added).
@@ -353,6 +355,7 @@ impl Manager {
             after: After::Nothing,
             started_seq: 0,
             folder: false,
+            early_below: 0,
             waits: 0,
             depth: 0,
             restored: false,
@@ -380,6 +383,14 @@ impl Manager {
         drop(items);
         self.wake.notify_one();
         Some(id)
+    }
+
+    /// Item `id` can be had elsewhere: while it has fewer than `below` bytes, it is tried only
+    /// once more when it fails, so the other place gets its turn soon. 0: as usual.
+    pub fn give_up_early(&self, id: ItemId, below: u64) {
+        if let Some(it) = lock(&self.items).iter_mut().find(|it| it.id == id) {
+            it.early_below = below;
+        }
     }
 
     /// Gives item `id` a new link to the SAME file: a fresh address in place of one that
@@ -901,8 +912,9 @@ impl Manager {
                     if progressed {
                         job.attempts = 0;
                     }
-                    let wait_for_server = busy && host_still_busy;
-                    let retries = self.settings.retries;
+                    let early = it.fp.received.load(Relaxed) < it.early_below;
+                    let wait_for_server = busy && host_still_busy && !early;
+                    let retries = if early { self.settings.retries.min(1) } else { self.settings.retries };
                     let delay = if wait_for_server {
                         // The server is busy with our other downloads: wait for a free slot.
                         // This doesn't count as a failed attempt.
@@ -918,7 +930,8 @@ impl Manager {
                             it.job = Some(job);
                             return;
                         }
-                        retry_after.unwrap_or_else(|| backoff(job.attempts)).min(Duration::from_secs(600))
+                        let wait = retry_after.unwrap_or_else(|| backoff(job.attempts)).min(Duration::from_secs(600));
+                        if early { wait.min(backoff(1)) } else { wait }
                     };
                     let tries = if wait_for_server {
                         "waiting for the server".to_string()

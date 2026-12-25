@@ -646,6 +646,8 @@ impl Downloads {
         match self.manager.add(&e.id, &link, &dir, &headers) {
             Some(mid) => {
                 e.mid = Some(mid);
+                // (While another stream can take its place: `next_stream`.)
+                self.manager.give_up_early(mid, if e.tried < e.others.len() { PLACEHOLDER_MAX_BYTES } else { 0 });
                 self.activate(e, mid);
             }
             None => e.phase = Phase::Failed("The download could not be queued; try again".into()),
@@ -1499,7 +1501,10 @@ impl Downloads {
     /// `question`: `Asking::task` of the question this is; the answer is dropped when the entry
     /// has moved on meanwhile (cancelled, restarted with another stream).
     async fn refetch_task(self: Arc<Self>, id: String, old: StreamItem, question: u64) {
-        let answer = match tokio::time::timeout(Duration::from_secs(60), self.refetch.refetch(&old)).await {
+        // (An addon that does not answer holds up the other streams of the list no longer than this.)
+        let others = self.lock().entries.iter().any(|e| e.id == id && e.tried < e.others.len());
+        let limit = Duration::from_secs(if others { 10 } else { 60 });
+        let answer = match tokio::time::timeout(limit, self.refetch.refetch(&old)).await {
             Ok(Ok(s)) if stored::link_of(&s).is_some() => Answer::Fresh(s),
             Ok(Err(CoreError::Network { .. })) | Err(_) => Answer::Unreachable,
             Ok(_) => Answer::Gone,
@@ -1580,9 +1585,10 @@ impl Downloads {
                         // The app thinks it is online, yet the addon does not answer (the
                         // network may be gone without Android having said so): failed for
                         // now, asked again when the network comes back.
+                        // (Another stream may be on a server that does.)
                         Some(msg) => {
-                            e.net_failed = true;
-                            e.phase = Phase::Failed(msg);
+                            self.next_or_fail(e, msg);
+                            e.net_failed = matches!(e.phase, Phase::Failed(_));
                         }
                         // The user's retry: the old link is tried once more. Its failure does
                         // not ask the addon a second time (it was just asked and is not

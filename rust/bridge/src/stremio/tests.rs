@@ -282,6 +282,16 @@ fn an_expired_stream_is_matched_to_the_fresh_one() {
     assert_eq!(matching_stream(&old, fresh.clone()).unwrap().id, "1");
     let old = item("x", url("https://cdn/old"), "4k", None, None);
     assert!(matching_stream(&old, fresh).is_none());
+
+    // A torrent of the same name is not the same file on a server, nor the other way round.
+    let (link, magnet) = (item("x", url("https://cdn/old"), "1080p", Some("g"), Some("a.mkv")), item("0", torrent("aa", 3), "1080p", Some("g"), Some("a.mkv")));
+    assert!(matching_stream(&link, vec![magnet.clone()]).is_none());
+    assert!(matching_stream(&magnet, vec![link]).is_none());
+}
+
+#[test]
+fn every_addon_has_its_turn() {
+    assert_eq!(turns(["dead", "dead", "dead", "a", "dead", "b", "a"].into_iter()), [1, 2, 3, 1, 4, 1, 2]);
 }
 
 // ---- network: public addons, no account ---------------------------------------------------

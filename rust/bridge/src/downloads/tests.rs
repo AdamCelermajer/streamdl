@@ -646,6 +646,32 @@ fn the_next_stream_takes_the_place_of_a_useless_one() {
     d.shutdown();
 }
 
+/// A server that refuses every connection, or says that it is busy, does not hold up the next
+/// stream for minutes. A stream the user picked is tried as long as before.
+#[test]
+fn a_server_that_is_down_does_not_hold_up_the_next_stream() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let d = Downloads::with_refetch(ctx.clone(), Offline::open(ctx.clone()).unwrap(), fresh(None)).unwrap();
+    let video = serve(test_content(600_000), 0);
+    let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let meta = |n| snapshot("tt1", "series", "Show", Some(2008), Some((1, n)), Some("Pilot"));
+    let streams = vec![named(&format!("http://{nobody}/a.mkv"), "a.mkv", None), named(&video.url("/live/b.mkv"), "b.mkv", None)];
+    let begun = Instant::now();
+    let id = start_best(&d, streams, meta(1)).unwrap();
+    wait_for("the second stream", 130, || {
+        assert_ne!(state_of(&d, &id), Some(DownloadState::Failed), "{:?}", d.list()[0].error);
+        d.list().is_empty()
+    });
+    println!("the second stream was there after {:.1} s", begun.elapsed().as_secs_f32());
+    assert!(begun.elapsed() < Duration::from_secs(10));
+
+    let id = start(&d, named(&format!("http://{nobody}/c.mkv"), "c.mkv", None), meta(2)).unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    assert_ne!(state_of(&d, &id).unwrap(), DownloadState::Failed);
+    d.shutdown();
+}
+
 /// Every stream is of no use: each is tried once, the download fails, and a retry begins with
 /// the best one again. The list survives a restart.
 #[test]

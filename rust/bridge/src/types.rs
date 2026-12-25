@@ -622,6 +622,17 @@ pub struct StreamGroup {
     pub streams: Vec<StreamItem>,
     /// The addon failed (shown in place of its streams).
     pub error: Option<String>,
+    /// `Bridge.stream_key` of each stream, in the same order.
+    #[uniffi(default = [])]
+    pub keys: Vec<String>,
+}
+
+/// What the library knows about one title (`Bridge.title_state`).
+#[derive(Clone, PartialEq, uniffi::Record)]
+pub struct TitleState {
+    pub in_library: bool,
+    /// Its entry in the library or in "continue watching", if it has one.
+    pub item: Option<LibraryItem>,
 }
 
 /// What the player opens.

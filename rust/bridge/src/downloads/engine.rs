@@ -25,6 +25,9 @@ pub(crate) trait Engine: Send + Sync {
     /// A new item for `link`, downloaded into `out_dir`. `download_id` is the queue entry's id.
     fn add(&self, download_id: &str, link: &str, out_dir: &Path, headers: &[(String, String)]) -> Option<ItemId>;
     fn replace_link_with(&self, id: ItemId, link: &str, headers: &[(String, String)], paused: bool) -> bool;
+    /// Another stream can take its place while it has fewer than `below` bytes: it need not be
+    /// tried for long.
+    fn give_up_early(&self, _id: ItemId, _below: u64) {}
     fn pause(&self, ids: &[ItemId]);
     fn resume(&self, ids: &[ItemId]);
     fn remove(&self, ids: &[ItemId], delete_partial: bool);
@@ -42,6 +45,9 @@ impl Engine for Manager {
     }
     fn replace_link_with(&self, id: ItemId, link: &str, headers: &[(String, String)], paused: bool) -> bool {
         Manager::replace_link_with(self, id, link, headers, paused)
+    }
+    fn give_up_early(&self, id: ItemId, below: u64) {
+        Manager::give_up_early(self, id, below)
     }
     fn pause(&self, ids: &[ItemId]) {
         Manager::pause(self, ids)
@@ -98,6 +104,11 @@ impl Engine for Router {
         id < crate::torrents::FIRST_ID
             && parse_magnet(link).is_none()
             && self.links.replace_link_with(id, link, headers, paused)
+    }
+    fn give_up_early(&self, id: ItemId, below: u64) {
+        if id < crate::torrents::FIRST_ID {
+            self.links.give_up_early(id, below);
+        }
     }
     fn pause(&self, ids: &[ItemId]) {
         let (links, torrents) = Self::split(ids);

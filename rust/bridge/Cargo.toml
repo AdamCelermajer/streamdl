@@ -17,8 +17,9 @@ async-trait = "0.1"
 
 # HTTP: same reqwest as fastdl (one `reqwest::Client` type in the whole app). TLS features come
 # from fastdl's per-target setup; build clients from `fastdl::net::client_builder()`.
-# Do NOT enable `http2` (fastdl needs one TCP connection per segment).
-reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "gzip", "form", "query"] }
+# `http2` is for the addons only (many small answers of one server at once); fastdl, which needs
+# one TCP connection per segment, builds its clients with `http1_only`.
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "gzip", "form", "http2", "query"] }
 http = "1.2"
 url = { version = "2.4", features = ["serde"] }
 percent-encoding = "2"

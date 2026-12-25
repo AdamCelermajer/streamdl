@@ -9,6 +9,7 @@ use super::*;
 /// along: if the episode in progress is one of them, the series goes on with the next episode.
 fn mark(item: &mut CoreLibraryItem, meta: &MetaItem, video_ids: &[String], watched: bool, now: chrono::DateTime<chrono::Utc>) -> bool {
     // In the order of the list: stremio-core takes the date of the last one.
+    let video_ids: std::collections::HashSet<&String> = video_ids.iter().collect();
     let videos: Vec<&CoreVideo> = map::sorted_videos(meta).into_iter().filter(|v| video_ids.contains(&v.id)).collect();
     if videos.is_empty() {
         return false;

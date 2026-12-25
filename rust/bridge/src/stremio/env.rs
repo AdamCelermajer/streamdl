@@ -113,12 +113,19 @@ fn seal_plain_files(ctx: &Ctx, memory: &Memory, dir: &Path) {
         let name = entry.file_name().to_string_lossy().to_lowercase();
         if name.ends_with(".tmp") {
             let _ = std::fs::remove_file(&path);
-        } else if name.ends_with(".json") {
+        } else if name.ends_with(".json") && !starts_sealed(&path) {
             if let Err(e) = read_value(ctx, memory, &path) {
                 log::warn!("stremio storage: a stored file cannot be read: {}", e.kind());
             }
         }
     }
+}
+
+/// Whether the file is encrypted already, by its first bytes (the library can be megabytes).
+fn starts_sealed(path: &Path) -> bool {
+    use std::io::Read;
+    let mut start = [0u8; 16];
+    std::fs::File::open(path).and_then(|mut f| f.read(&mut start)).is_ok_and(|n| is_sealed(&start[..n]))
 }
 
 /// The stored JSON of one key. None: nothing stored, or it does not open with this key (another

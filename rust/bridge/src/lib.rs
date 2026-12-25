@@ -420,6 +420,11 @@ impl Bridge {
         self.stremio.library()
     }
 
+    /// The same for one title: is it in the library, and how far was it watched. No network.
+    pub fn title_state(&self, meta_id: String) -> TitleState {
+        self.stremio.title_state(&meta_id)
+    }
+
     /// Titles in progress and titles with new episodes, most recent first. No network.
     pub fn continue_watching(&self) -> Vec<LibraryItem> {
         self.stremio.continue_watching()

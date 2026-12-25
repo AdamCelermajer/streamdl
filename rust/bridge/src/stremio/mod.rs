@@ -417,6 +417,19 @@ impl RowsOutcome {
     }
 }
 
+/// Which catalog of its addon each one is: asked in this order, every addon has its first ones
+/// asked before one with many catalogs that does not answer takes all the places.
+fn turns<'a>(addons: impl Iterator<Item = &'a str>) -> Vec<usize> {
+    let mut asked: HashMap<&str, usize> = HashMap::new();
+    addons
+        .map(|addon| {
+            let n = asked.entry(addon).or_default();
+            *n += 1;
+            *n
+        })
+        .collect()
+}
+
 /// Asks every job (at most `ROW_CONCURRENCY` at once, each with `CATALOG_TIMEOUT`) and hands
 /// each row with items to `on_row` as soon as its addon answers, with the job's index (its
 /// place in `jobs`: the order to show the rows in, whatever order they arrive in). A slow addon
@@ -427,7 +440,10 @@ async fn rows_as_they_come(
     mut on_row: impl FnMut(usize, CatalogRow),
 ) -> RowsOutcome {
     let mut outcome = RowsOutcome { asked: jobs.len(), rows: 0, failed: Vec::new(), cancelled: false };
-    let mut pending = futures::stream::iter(jobs.into_iter().enumerate().map(|(index, job)| async move {
+    let mut order: Vec<(usize, RowJob)> = jobs.into_iter().enumerate().collect();
+    let turns = turns(order.iter().map(|(_, job)| job.addon_url.as_str()));
+    order.sort_by_key(|(index, _)| turns[*index]);
+    let mut pending = futures::stream::iter(order.into_iter().map(|(index, job)| async move {
         let result = resource(&job.addon_url, &job.path, CATALOG_TIMEOUT).await;
         (index, job, result)
     }))
@@ -538,33 +554,33 @@ async fn load_model() -> CoreCtx {
             }
         }
     }
-    let profile = get::<Profile>(PROFILE_STORAGE_KEY).await.unwrap_or_default();
+    // All at once, each on a thread of its own: the big ones (library, streams) take the longest.
+    let (profile, recent, other, streams, content_settings, stream_presets, server_urls, notifications, search_history, dismissed_events) = tokio::join!(
+        tokio::spawn(get::<Profile>(PROFILE_STORAGE_KEY)),
+        tokio::spawn(get::<LibraryBucket>(LIBRARY_RECENT_STORAGE_KEY)),
+        tokio::spawn(get::<LibraryBucket>(LIBRARY_STORAGE_KEY)),
+        tokio::spawn(get::<StreamsBucket>(STREAMS_STORAGE_KEY)),
+        tokio::spawn(get::<ContentSettingsBucket>(CONTENT_SETTINGS_STORAGE_KEY)),
+        tokio::spawn(get::<StreamPresetsBucket>(STREAM_PRESETS_STORAGE_KEY)),
+        tokio::spawn(get::<ServerUrlsBucket>(STREAMING_SERVER_URLS_STORAGE_KEY)),
+        tokio::spawn(get::<NotificationsBucket>(NOTIFICATIONS_STORAGE_KEY)),
+        tokio::spawn(get::<SearchHistoryBucket>(SEARCH_HISTORY_STORAGE_KEY)),
+        tokio::spawn(get::<DismissedEventsBucket>(DISMISSED_EVENTS_STORAGE_KEY)),
+    );
+    let profile = profile.ok().flatten().unwrap_or_default();
     let uid = profile.uid();
     let mut library = LibraryBucket::new(uid.clone(), vec![]);
-    if let Some(recent) = get::<LibraryBucket>(LIBRARY_RECENT_STORAGE_KEY).await {
-        library.merge_bucket(recent);
+    for bucket in [recent, other].into_iter().filter_map(|b| b.ok().flatten()) {
+        library.merge_bucket(bucket);
     }
-    if let Some(other) = get::<LibraryBucket>(LIBRARY_STORAGE_KEY).await {
-        library.merge_bucket(other);
-    }
-    let streams = get::<StreamsBucket>(STREAMS_STORAGE_KEY).await.unwrap_or_else(|| StreamsBucket::new(uid.clone()));
-    let content_settings = get::<ContentSettingsBucket>(CONTENT_SETTINGS_STORAGE_KEY)
-        .await
-        .filter(|bucket| bucket.uid == uid)
-        .unwrap_or_else(|| ContentSettingsBucket::new(uid.clone()));
-    let stream_presets =
-        get::<StreamPresetsBucket>(STREAM_PRESETS_STORAGE_KEY).await.unwrap_or_else(|| StreamPresetsBucket::new(uid.clone()));
-    let server_urls = get::<ServerUrlsBucket>(STREAMING_SERVER_URLS_STORAGE_KEY)
-        .await
-        .unwrap_or_else(|| ServerUrlsBucket::new::<AppEnv>(uid.clone()));
-    let notifications = get::<NotificationsBucket>(NOTIFICATIONS_STORAGE_KEY)
-        .await
-        .unwrap_or_else(|| NotificationsBucket::new::<AppEnv>(uid.clone(), vec![]));
-    let search_history =
-        get::<SearchHistoryBucket>(SEARCH_HISTORY_STORAGE_KEY).await.unwrap_or_else(|| SearchHistoryBucket::new(uid.clone()));
-    let dismissed_events = get::<DismissedEventsBucket>(DISMISSED_EVENTS_STORAGE_KEY)
-        .await
-        .unwrap_or_else(|| DismissedEventsBucket::new(uid.clone()));
+    let streams = streams.ok().flatten().unwrap_or_else(|| StreamsBucket::new(uid.clone()));
+    let content_settings =
+        content_settings.ok().flatten().filter(|bucket| bucket.uid == uid).unwrap_or_else(|| ContentSettingsBucket::new(uid.clone()));
+    let stream_presets = stream_presets.ok().flatten().unwrap_or_else(|| StreamPresetsBucket::new(uid.clone()));
+    let server_urls = server_urls.ok().flatten().unwrap_or_else(|| ServerUrlsBucket::new::<AppEnv>(uid.clone()));
+    let notifications = notifications.ok().flatten().unwrap_or_else(|| NotificationsBucket::new::<AppEnv>(uid.clone(), vec![]));
+    let search_history = search_history.ok().flatten().unwrap_or_else(|| SearchHistoryBucket::new(uid.clone()));
+    let dismissed_events = dismissed_events.ok().flatten().unwrap_or_else(|| DismissedEventsBucket::new(uid.clone()));
     CoreCtx::new(
         profile,
         library,
@@ -578,10 +594,14 @@ async fn load_model() -> CoreCtx {
     )
 }
 
-/// Picks the stream of `fresh` that is the same source as `old` (see `refetch_stream`).
+/// Picks the stream of `fresh` that is the same source as `old` (see `refetch_stream`): of the
+/// same kind, too. A torrent of the same name is no fresh link of a file on a server.
 fn matching_stream(old: &StreamItem, fresh: Vec<StreamItem>) -> Option<StreamItem> {
-    let usable: Vec<StreamItem> =
-        fresh.into_iter().filter(|s| matches!(s.source, StreamSource::Url { .. } | StreamSource::Torrent { .. })).collect();
+    let kind = std::mem::discriminant(&old.source);
+    let usable: Vec<StreamItem> = fresh
+        .into_iter()
+        .filter(|s| matches!(s.source, StreamSource::Url { .. } | StreamSource::Torrent { .. }) && std::mem::discriminant(&s.source) == kind)
+        .collect();
     let same_text = |s: &StreamItem| s.name == old.name && s.description == old.description;
     if old.binge_group.is_some() || old.filename.is_some() {
         let same: Vec<&StreamItem> =
@@ -600,7 +620,9 @@ fn matching_stream(old: &StreamItem, fresh: Vec<StreamItem>) -> Option<StreamIte
             return Some(found.clone());
         }
     }
-    usable.into_iter().find(|s| same_text(s))
+    // (Streams with no text at all are not the same one for that.)
+    let named = old.name.is_some() || old.description.is_some();
+    usable.into_iter().find(|s| named && same_text(s))
 }
 
 impl Stremio {
@@ -1252,7 +1274,8 @@ impl Stremio {
                             Ok(_) => (Vec::new(), None),
                             Err(reason) => (Vec::new(), Some(reason)),
                         };
-                        let group = StreamGroup { addon_name, addon_url, streams, error };
+                        let keys = streams.iter().map(stream_key).collect();
+                        let group = StreamGroup { addon_name, addon_url, streams, error, keys };
                         this.ctx.emit(CoreEvent::StreamsLoaded { request_id, group });
                     }
                 }
@@ -1279,7 +1302,8 @@ impl Stremio {
         let origin =
             map::StreamOrigin { addon_url: &addon_url, addon_name: &addon_name, kind, meta_id, video_id, id_prefix: "own", torrents: self.ctx.torrents_usable() };
         let streams: Vec<StreamItem> = streams.iter().enumerate().map(|(i, s)| map::stream_item(s, i, &origin)).collect();
-        (!streams.is_empty()).then_some(StreamGroup { addon_name, addon_url, streams, error: None })
+        let keys = streams.iter().map(stream_key).collect();
+        (!streams.is_empty()).then_some(StreamGroup { addon_name, addon_url, streams, error: None, keys })
     }
 
     /// Stops a request: no more StreamsLoaded for it. Unknown or finished ids are ignored.
@@ -1365,6 +1389,15 @@ impl Stremio {
             key(b).cmp(&key(a)).then_with(|| a.id.cmp(&b.id))
         });
         items.into_iter().map(|i| calendar::library_item(&model, i)).collect()
+    }
+
+    /// What the library says of one title, as `library` and `continue_watching` would.
+    pub fn title_state(&self, meta_id: &str) -> TitleState {
+        let model = self.core.model();
+        let Some(item) = model.library.items.get(meta_id) else { return TitleState { in_library: false, item: None } };
+        let in_library = !item.removed && !item.temp;
+        let known = in_library || item.is_in_continue_watching() || calendar::new_episodes(&model, item) > 0;
+        TitleState { in_library, item: known.then(|| calendar::library_item(&model, item)) }
     }
 
     /// Titles in progress, and as in Stremio those with new episodes, most recent first (no
