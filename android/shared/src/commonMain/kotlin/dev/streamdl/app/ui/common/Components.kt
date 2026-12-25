@@ -87,6 +87,8 @@ fun Artwork(
     contentScale: ContentScale = ContentScale.Crop,
     imagePadding: Dp = 0.dp,
     tile: Brush = PlaceholderBrush,
+    /** Without a title: something quiet to look at when there is no picture. For large ones. */
+    mark: Boolean = false,
     onFailed: () -> Unit = {},
 ) {
     val model = imageModel(source)
@@ -110,6 +112,7 @@ fun Artwork(
                 modifier = Modifier.padding(8.dp),
             )
         }
+        if (mark && (model == null || failed)) NoPicture(Modifier.fillMaxSize())
         if (model != null) {
             AsyncImage(
                 model = model,
@@ -134,11 +137,11 @@ fun Artwork(
 fun EpisodeArtwork(picture: String?, instead: String?, title: String, modifier: Modifier = Modifier, number: String? = null, showTitle: Boolean = true) {
     var missing by remember(picture) { mutableStateOf(imageModel(picture) == null) }
     if (!missing || imageModel(instead) == null) {
-        Artwork(picture, title, modifier, showTitle, onFailed = { missing = true })
+        Artwork(picture, title, modifier, showTitle, mark = !showTitle, onFailed = { missing = true })
         return
     }
     Box(modifier, contentAlignment = Alignment.Center) {
-        Artwork(instead, title, Modifier.fillMaxSize(), showTitle = showTitle && number == null)
+        Artwork(instead, title, Modifier.fillMaxSize(), showTitle = showTitle && number == null, mark = !showTitle && number == null)
         if (number != null) {
             Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = 0.55f)))
             Text(number, style = MaterialTheme.typography.titleLarge, color = Color.White)

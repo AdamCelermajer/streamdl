@@ -54,7 +54,7 @@ fun TitlePicture(kind: String, source: String?, name: String, shape: PosterShape
 @Composable
 fun WidePicture(kind: String, background: String?, poster: String?, name: String, modifier: Modifier = Modifier, logo: Boolean = Kinds.hasLogo(kind)) {
     if (!background.isNullOrBlank() || !logo) {
-        Artwork(background?.takeIf { it.isNotBlank() } ?: poster, name, modifier, showTitle = false)
+        Artwork(background?.takeIf { it.isNotBlank() } ?: poster, name, modifier, showTitle = false, mark = true)
     } else {
         Box(modifier.background(LogoTile)) {
             Artwork(
