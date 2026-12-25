@@ -9,7 +9,7 @@
 - **Save it, watch it anywhere.** Pause, resume, restart: nothing is lost, and it plays without a network.
 - **One tap.** The arrow on an episode picks a good version within your size limit, and saves the subtitles too.
 - **Your addons.** Sign in with Stremio to bring them along, or start as a guest.
-- **A real player.** Subtitles, sound tracks, speed, picture-in-picture, skip intro, next episode.
+- **A real player.** Subtitles, sound tracks, speed, picture-in-picture, skip intro, next episode. Slide a finger for the time, brightness and volume.
 - **Also** torrents (Android), live TV, radio and podcasts.
 
 <img src="docs/images/screens.webp" alt="Three screens of the app: a film, the home page and the downloads">
