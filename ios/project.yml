@@ -13,8 +13,8 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.7.2"
-    CURRENT_PROJECT_VERSION: "12"
+    MARKETING_VERSION: "0.7.3"
+    CURRENT_PROJECT_VERSION: "13"
     SWIFT_VERSION: "5.0"
     # Unsigned: SideStore signs the .ipa with the user's own Apple ID at install time.
     CODE_SIGNING_ALLOWED: "NO"
