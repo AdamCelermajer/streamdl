@@ -1026,6 +1026,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_sync(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_title_state(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_torrent_status(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_transfer_failed(
@@ -1231,6 +1233,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_sync(`ptr`: Long,
     ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_title_state(`ptr`: Long,`metaId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_torrent_status(`ptr`: Long,`stream`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_transfer_failed(`ptr`: Long,`downloadId`: RustBuffer.ByValue,`httpStatus`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1605,6 +1609,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_sync() and 0xFFFF) != 58842) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_title_state() and 0xFFFF) != 54361) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_torrent_status() and 0xFFFF) != 62013) {
@@ -3594,6 +3601,23 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * The same for one title: is it in the library, and how far was it watched. No network.
+     */override fun `titleState`(`metaId`: kotlin.String): TitleState {
+            return FfiConverterTypeTitleState.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_title_state(
+        it,
+        
+        FfiConverterString.lower(`metaId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * How fetching this torrent goes, to show while `resolve_stream` runs or the player waits
      * for data. None: not a torrent the app fetches now. Cheap: ask about once a second.
      */override fun `torrentStatus`(`stream`: StreamItem): TorrentStatus? {
@@ -5300,6 +5324,7 @@ public object FfiConverterTypeStreamGroup: FfiConverterRustBuffer<StreamGroup> {
             FfiConverterString.read(buf),
             FfiConverterSequenceTypeStreamItem.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -5307,7 +5332,8 @@ public object FfiConverterTypeStreamGroup: FfiConverterRustBuffer<StreamGroup> {
             FfiConverterString.allocationSize(value.`addonName`) +
             FfiConverterString.allocationSize(value.`addonUrl`) +
             FfiConverterSequenceTypeStreamItem.allocationSize(value.`streams`) +
-            FfiConverterOptionalString.allocationSize(value.`error`)
+            FfiConverterOptionalString.allocationSize(value.`error`) +
+            FfiConverterSequenceString.allocationSize(value.`keys`)
     )
 
     override fun write(value: StreamGroup, buf: ByteBuffer) {
@@ -5315,6 +5341,7 @@ public object FfiConverterTypeStreamGroup: FfiConverterRustBuffer<StreamGroup> {
             FfiConverterString.write(value.`addonUrl`, buf)
             FfiConverterSequenceTypeStreamItem.write(value.`streams`, buf)
             FfiConverterOptionalString.write(value.`error`, buf)
+            FfiConverterSequenceString.write(value.`keys`, buf)
     }
 }
 
@@ -5410,6 +5437,28 @@ public object FfiConverterTypeSubtitleTrack: FfiConverterRustBuffer<SubtitleTrac
             FfiConverterOptionalString.write(value.`label`, buf)
             FfiConverterString.write(value.`url`, buf)
             FfiConverterString.write(value.`addonName`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTitleState: FfiConverterRustBuffer<TitleState> {
+    override fun read(buf: ByteBuffer): TitleState {
+        return TitleState(
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeLibraryItem.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TitleState) = (
+            FfiConverterBoolean.allocationSize(value.`inLibrary`) +
+            FfiConverterOptionalTypeLibraryItem.allocationSize(value.`item`)
+    )
+
+    override fun write(value: TitleState, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`inLibrary`, buf)
+            FfiConverterOptionalTypeLibraryItem.write(value.`item`, buf)
     }
 }
 
@@ -6468,6 +6517,35 @@ public object FfiConverterOptionalTypeDiscoverQuery: FfiConverterRustBuffer<Disc
         } else {
             buf.put(1)
             FfiConverterTypeDiscoverQuery.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeLibraryItem: FfiConverterRustBuffer<LibraryItem?> {
+    override fun read(buf: ByteBuffer): LibraryItem? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeLibraryItem.read(buf)
+    }
+
+    override fun allocationSize(value: LibraryItem?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeLibraryItem.allocationSize(value)
+        }
+    }
+
+    override fun write(value: LibraryItem?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeLibraryItem.write(value, buf)
         }
     }
 }

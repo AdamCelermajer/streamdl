@@ -352,7 +352,7 @@ record StreamItem {
   playable: bool; downloadable: bool   // Url, or Torrent when torrents are on; a playlist (.m3u8, .mpd, ...) is not downloadable
   subtitles: [SubtitleTrack]           // files the addon sent with the stream: the player lists them first, downloads save them
 }
-record StreamGroup { addon_name, addon_url: String, streams: [StreamItem], error: String? }
+record StreamGroup { addon_name, addon_url: String, streams: [StreamItem], error: String?, keys: [String] }   // keys: stream_key of each of streams, in their order
 record PlayableStream { url: String, headers: {String: String} }
 record TorrentStatus {
   found: bool             // the list of files is there
@@ -420,6 +420,7 @@ there is no storage key), cleared at logout.
 ```
 library() -> [LibraryItem]
 continue_watching() -> [LibraryItem]
+title_state(meta_id: String) -> TitleState { in_library: bool, item: LibraryItem? }   // one title, without building the lists; item also when it is only in continue_watching()
 add_to_library(kind, meta_id: String) async
 remove_from_library(meta_id: String) async
 dismiss_continue_watching(meta_id: String) async  // Stremio's "Dismiss": position back to 0 (synced), marks stay

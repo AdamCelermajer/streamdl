@@ -108,10 +108,12 @@ class StreamsViewModel : ViewModel() {
                 _state.update { it.copy(sections = startSections(event.addonNames, event.addonUrls)) }
             }
             is CoreEvent.StreamsLoaded -> if (event.requestId == currentId) {
-                val group = event.group.copy(streams = event.group.streams.distinctBy { it.id })
-                // Once per stream, off the main thread (an addon can answer with hundreds).
-                val keys = withContext(Dispatchers.Default) {
-                    group.streams.associate { it.id to runCatching { core.streamKey(it) }.getOrDefault("") }
+                val all = event.group.streams
+                val group = event.group.copy(streams = all.distinctBy { it.id })
+                val keys = if (event.group.keys.size == all.size) {
+                    all.indices.associate { all[it].id to event.group.keys[it] }
+                } else {
+                    withContext(Dispatchers.Default) { group.streams.associate { it.id to runCatching { core.streamKey(it) }.getOrDefault("") } }
                 }
                 if (event.requestId != currentId) return
                 _state.update { it.copy(sections = it.sections.answered(group), keys = it.keys + keys) }

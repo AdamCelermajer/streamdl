@@ -119,13 +119,13 @@ class SearchViewModel : ViewModel() {
     private fun onEvent(event: CoreEvent) {
         when (event) {
             is CoreEvent.SearchRowLoaded -> if (event.requestId == currentId) {
-                arrived[event.index] = event.row
-                val rows = searchRows(arrived)
+                arrived[event.index] = withoutDoubles(event.row)
+                val rows = inOrder(arrived)
                 _state.update { it.copy(rows = rows, resultQuery = currentQuery, searched = true, error = null) }
             }
             is CoreEvent.SearchFinished -> if (event.requestId == currentId) {
                 currentId = 0
-                val rows = searchRows(arrived)
+                val rows = inOrder(arrived)
                 if (event.error == null) cache.put(currentQuery, rows)
                 _state.update {
                     it.copy(
@@ -154,8 +154,19 @@ class SearchViewModel : ViewModel() {
             _state.update { it.copy(loading = false, searched = true, rows = rows, resultQuery = text, error = null) }
             return
         }
+        ask(text, DEBOUNCE_MS)
+    }
+
+    /** The search key: there is nothing more to wait for. */
+    fun searchNow() {
+        if (debounce?.isActive != true || currentId != 0L) return
+        debounce?.cancel()
+        ask(currentQuery, 0)
+    }
+
+    private fun ask(text: String, waitMs: Long) {
         debounce = viewModelScope.launch {
-            delay(DEBOUNCE_MS) // wait for the user to stop typing
+            delay(waitMs) // for the user to stop typing
             try {
                 val core = ready.await()
                 val id = newRequestId()
@@ -233,6 +244,7 @@ fun SearchScreen(
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
+                    vm.searchNow()
                     recentVm.remember(state.query)
                     focusManager.clearFocus()
                 }),

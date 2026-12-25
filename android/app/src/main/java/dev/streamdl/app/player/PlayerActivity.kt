@@ -2017,8 +2017,8 @@ class PlayerActivity : ComponentActivity() {
          * the core, `SUBTITLES_TIMEOUT` in stremio/mod.rs, and are most often asked well before
          * the player opens). A stream takes a moment to open anyway; a downloaded file does not.
          */
-        private const val STREAM_SUBTITLES_WAIT_MS = 2_000L
-        private const val FILE_SUBTITLES_WAIT_MS = 800L
+        private const val STREAM_SUBTITLES_WAIT_MS = 700L
+        private const val FILE_SUBTITLES_WAIT_MS = 250L
 
         /** The speeds of the settings menu (the controller's own list). */
         private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)

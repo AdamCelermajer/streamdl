@@ -211,22 +211,29 @@ class HomeViewModel : ViewModel() {
         loadContinueWatching()
         try {
             val core = CoreProvider.await()
-            // Offline the screen says so and leads to the downloads: nothing else works there.
-            if (board.isEmpty && Platform.current.isOnline()) {
-                val saved = try {
-                    withTimeoutOrNull(SAVED_WAIT_MS) { core.savedHome() }
-                } catch (t: Throwable) {
-                    if (t is CancellationException) throw t
-                    null
-                }
-                board.seed(saved.orEmpty())
-                if (!board.isEmpty) showBoard(final = false)
-            }
-            val filling = board.isEmpty
+            var filling = board.isEmpty
             // Other addons than at the last load: its rows' places say nothing any more.
             val version = addonsVersion
             val samePlaces = version == boardVersion
             board.begin(samePlaces)
+            // The addons are asked at the same time. Offline the screen says so and leads to the
+            // downloads: nothing else works there.
+            val saved = if (board.isEmpty && Platform.current.isOnline()) {
+                viewModelScope.launch {
+                    val rows = try {
+                        withTimeoutOrNull(SAVED_WAIT_MS) { core.savedHome() }
+                    } catch (t: Throwable) {
+                        if (t is CancellationException) throw t
+                        null
+                    }
+                    if (rows.isNullOrEmpty()) return@launch
+                    board.seed(rows)
+                    filling = false
+                    showBoard(final = false)
+                }
+            } else {
+                null
+            }
             val id = newRequestId()
             val finished = withTimeoutOrNull(LOAD_LIMIT_MS) {
                 core.events
@@ -239,6 +246,7 @@ class HomeViewModel : ViewModel() {
                         event is CoreEvent.HomeFinished && event.requestId == id
                     }
             } as? CoreEvent.HomeFinished
+            saved?.join()
             val error = if (finished == null) "The addons did not answer." else finished.error
             // Nothing could be loaded: the rows of before stay, unless they are another account's.
             if (error == null || !samePlaces) {

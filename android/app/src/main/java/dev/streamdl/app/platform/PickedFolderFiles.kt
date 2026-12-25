@@ -48,10 +48,8 @@ internal class PickedFolderFiles(private val context: Context) : PickedFolders {
     }
 
     override fun read(file: String, max: Int): ByteArray? {
-        val at = Uri.parse(file)
-        if (sizeOf(at) == null) return null
         return tried("read") {
-            resolver.openInputStream(at)?.use { from ->
+            resolver.openInputStream(Uri.parse(file))?.use { from ->
                 val out = ByteArrayOutputStream()
                 val buffer = ByteArray(64 * 1024)
                 while (true) {

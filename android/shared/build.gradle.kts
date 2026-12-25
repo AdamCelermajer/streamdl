@@ -9,6 +9,10 @@ plugins {
     id("org.jetbrains.compose")
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
+}
+
 val composeVersion = "1.13.0"
 val coilVersion = "3.7.0"
 

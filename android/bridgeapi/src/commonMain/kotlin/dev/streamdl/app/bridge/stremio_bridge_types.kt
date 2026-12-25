@@ -595,6 +595,11 @@ public interface BridgeInterface {
     suspend fun `sync`()
     
     /**
+     * The same for one title: is it in the library, and how far was it watched. No network.
+     */
+    fun `titleState`(`metaId`: kotlin.String): TitleState
+    
+    /**
      * How fetching this torrent goes, to show while `resolve_stream` runs or the player waits
      * for data. None: not a torrent the app fetches now. Cheap: ask about once a second.
      */
@@ -1828,6 +1833,11 @@ data class StreamGroup (
      * The addon failed (shown in place of its streams).
      */
     var `error`: kotlin.String?
+    , 
+    /**
+     * `Bridge.stream_key` of each stream, in the same order.
+     */
+    var `keys`: List<kotlin.String> = listOf() 
     
 ){
     
@@ -1944,6 +1954,26 @@ data class SubtitleTrack (
     var `url`: kotlin.String
     , 
     var `addonName`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * What the library knows about one title (`Bridge.title_state`).
+ */
+data class TitleState (
+    var `inLibrary`: kotlin.Boolean
+    , 
+    /**
+     * Its entry in the library or in "continue watching", if it has one.
+     */
+    var `item`: LibraryItem?
     
 ){
     

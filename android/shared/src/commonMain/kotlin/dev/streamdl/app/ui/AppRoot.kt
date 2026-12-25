@@ -54,7 +54,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Density
@@ -74,6 +76,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.savedstate.read
 import coil3.compose.setSingletonImageLoaderFactory
+import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayerLauncher
@@ -149,11 +152,10 @@ fun StreamDlRoot(startRoute: String? = null) {
             }
         }
         val route = entry?.destination?.route
-        val downloads by app.downloads.collectAsStateWithLifecycle()
         val coreError by app.coreError.collectAsStateWithLifecycle()
-        val activeCount = remember(downloads) {
-            downloads.count { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED || it.state == DownloadState.PREPARING }
-        }
+        // (Not the list itself: it changes twice a second, and with it all of the app.)
+        val activeCount by remember(app) { app.downloads.map(::activeDownloads).distinctUntilChanged() }
+            .collectAsStateWithLifecycle(activeDownloads(app.downloads.value))
         val snackbar = remember { SnackbarHostState() }
         LaunchedEffect(Unit) {
             app.messages.collect { snackbar.showSnackbar(it) }
@@ -409,3 +411,6 @@ private fun NavHostController.goTab(route: String) {
         restoreState = true
     }
 }
+
+private fun activeDownloads(items: List<DownloadItem>): Int =
+    items.count { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED || it.state == DownloadState.PREPARING }

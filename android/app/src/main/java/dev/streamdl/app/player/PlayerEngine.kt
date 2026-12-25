@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -59,6 +60,8 @@ private const val TAG = "StreamDL"
 
 /** The step of the controller's rewind / fast-forward buttons and of a double tap on a side. */
 internal const val SEEK_STEP_MS = 10_000L
+
+private const val SEEK_TOLERANCE_US = 2_000_000L
 
 /** How long a server may take to accept the connection, and to send the next bytes. */
 private const val HTTP_TIMEOUT_MS = 30_000
@@ -227,6 +230,8 @@ internal fun buildPlayer(
             /* handleAudioFocus = */ true,
         )
         .setHandleAudioBecomingNoisy(true)
+        // A jump may end at a key frame close by: the picture is there without decoding all the way to the exact place.
+        .setSeekParameters(SeekParameters(SEEK_TOLERANCE_US, SEEK_TOLERANCE_US))
         .setSeekBackIncrementMs(SEEK_STEP_MS)
         .setSeekForwardIncrementMs(SEEK_STEP_MS)
         .build()
@@ -309,8 +314,8 @@ private fun streamHttp(headers: List<Pair<String, String>>, stream: OpenedStream
     }
     return when {
         stream != null && isTorrentAddress(stream.uri.toString()) -> httpFactory(TORRENT_TIMEOUT_MS)
-        properties.isEmpty() && !radio -> httpFactory().setUserAgent(userAgent).setConnectTimeoutMs(connectTimeoutMs)
-        else -> headersHttpFactory(properties, userAgent, stream?.uri, connectTimeoutMs)
+        properties.isEmpty() && !radio -> DirectFactory(httpFactory().setUserAgent(userAgent).setConnectTimeoutMs(connectTimeoutMs))
+        else -> DirectFactory(headersHttpFactory(properties, userAgent, stream?.uri, connectTimeoutMs))
     }
 }
 
@@ -376,7 +381,7 @@ private val headersHttpClient: OkHttpClient by lazy {
  * [stream]: the link of the stream, whose server is the one that gets the headers.
  */
 @OptIn(UnstableApi::class)
-private fun headersHttpFactory(headers: Map<String, String>, userAgent: String?, stream: Uri?, connectTimeoutMs: Int): DataSource.Factory =
+private fun headersHttpFactory(headers: Map<String, String>, userAgent: String?, stream: Uri?, connectTimeoutMs: Int): HttpDataSource.Factory =
     OkHttpDataSource.Factory(
         headersHttpClient.newBuilder().connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS).addInterceptor(AddonHeaders(headers, stream?.toString()?.toHttpUrlOrNull())).build(),
     )

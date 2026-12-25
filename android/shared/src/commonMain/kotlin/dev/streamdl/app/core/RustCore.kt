@@ -1,11 +1,20 @@
 package dev.streamdl.app.core
 
+import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.bridge.BridgeInterface
+import dev.streamdl.app.bridge.CalendarEpisode
+import dev.streamdl.app.bridge.CatalogPage
 import dev.streamdl.app.bridge.CoreEvent
+import dev.streamdl.app.bridge.DiscoverQuery
 import dev.streamdl.app.bridge.EventListener
+import dev.streamdl.app.bridge.HomeRow
+import dev.streamdl.app.bridge.MetaDetail
+import dev.streamdl.app.bridge.SubtitleTrack
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.withContext
 
 /**
  * The real core: every call goes to Rust through UniFFI (Android: libstremio_bridge.so over
@@ -18,6 +27,18 @@ class RustCore private constructor(
 ) : StreamCore, BridgeInterface by bridge {
 
     override val isFake: Boolean = false
+
+    // The large answers. The generated code reads them where the call was made, which is most often
+    // the main thread: a series with a thousand episodes would hold up the screen.
+    override suspend fun meta(kind: String, id: String): MetaDetail = away { bridge.meta(kind, id) }
+    override suspend fun discover(query: DiscoverQuery): CatalogPage = away { bridge.discover(query) }
+    override suspend fun savedHome(): List<HomeRow> = away { bridge.savedHome() }
+    override suspend fun calendar(refresh: Boolean): List<CalendarEpisode> = away { bridge.calendar(refresh) }
+    override suspend fun savedCalendar(): List<CalendarEpisode> = away { bridge.savedCalendar() }
+    override suspend fun addonCollection(refresh: Boolean): List<Addon> = away { bridge.addonCollection(refresh) }
+    override suspend fun subtitles(kind: String, videoId: String): List<SubtitleTrack> = away { bridge.subtitles(kind, videoId) }
+
+    private suspend fun <T> away(call: suspend () -> T): T = withContext(Dispatchers.Default) { call() }
 
     companion object {
         /**

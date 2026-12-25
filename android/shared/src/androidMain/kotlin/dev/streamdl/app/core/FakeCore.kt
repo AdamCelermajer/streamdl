@@ -35,6 +35,7 @@ import dev.streamdl.app.bridge.StreamGroup
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.bridge.SubtitleTrack
+import dev.streamdl.app.bridge.TitleState
 import dev.streamdl.app.bridge.TorrentOptions
 import dev.streamdl.app.bridge.TorrentStatus
 import dev.streamdl.app.bridge.Transfer
@@ -530,6 +531,11 @@ class FakeCore : StreamCore {
     override fun library(): List<LibraryItem> {
         val ids = synchronized(lock) { libraryIds.toList() }
         return allPreviews().filter { it.id in ids }.map(::libraryItem)
+    }
+
+    override fun titleState(metaId: String): TitleState {
+        val item = library().firstOrNull { it.id == metaId }
+        return TitleState(inLibrary = item != null, item = item ?: continueWatching().firstOrNull { it.id == metaId })
     }
 
     override fun continueWatching(): List<LibraryItem> =

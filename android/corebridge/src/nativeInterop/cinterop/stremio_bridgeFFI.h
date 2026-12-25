@@ -709,6 +709,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_subtitles(uint64_t ptr, RustBuff
 uint64_t uniffi_stremio_bridge_fn_method_bridge_sync(uint64_t ptr
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_TITLE_STATE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_TITLE_STATE
+RustBuffer uniffi_stremio_bridge_fn_method_bridge_title_state(uint64_t ptr, RustBuffer meta_id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_TORRENT_STATUS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_TORRENT_STATUS
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_torrent_status(uint64_t ptr, RustBuffer stream, RustCallStatus *_Nonnull out_status
@@ -1499,6 +1504,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_subtitles(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SYNC
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SYNC
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_sync(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_TITLE_STATE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_TITLE_STATE
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_title_state(void
     
 );
 #endif

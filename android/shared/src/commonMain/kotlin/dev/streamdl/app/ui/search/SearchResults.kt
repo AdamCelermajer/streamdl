@@ -10,9 +10,18 @@ import dev.streamdl.app.ui.common.withAddonOnSharedTitles
  * put in its place and the others do not move. Items and rows that came twice are dropped;
  * rows that share a title get their addon's name.
  */
-fun searchRows(arrived: Map<Int, CatalogRow>): List<CatalogRow> =
-    arrived.entries.sortedBy { it.key }
-        .map { (_, row) -> row.copy(items = row.items.distinctBy { it.id }) }
+fun searchRows(arrived: Map<Int, CatalogRow>): List<CatalogRow> = inOrder(arrived.mapValues { (_, row) -> withoutDoubles(row) })
+
+/** What [searchRows] does to one row: once, when it arrives. */
+internal fun withoutDoubles(row: CatalogRow): CatalogRow {
+    val items = row.items.distinctBy { it.id }
+    return if (items.size == row.items.size) row else row.copy(items = items)
+}
+
+/** The rest of [searchRows]. A row that was there before is the same object again: the screen has nothing to do for it. */
+internal fun inOrder(rows: Map<Int, CatalogRow>): List<CatalogRow> =
+    rows.entries.sortedBy { it.key }
+        .map { it.value }
         .filter { it.items.isNotEmpty() }
         .distinctBy { it.id }
         .withAddonOnSharedTitles()

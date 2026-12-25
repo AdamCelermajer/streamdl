@@ -6,6 +6,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
+}
+
 // -PskipRust        : do not run cargo at all. The app is built without libstremio_bridge.so and
 //                     uses the in-memory FakeCore (BuildConfig.FAKE_CORE = true). For UI work.
 // -PrustAbis=x86_64 : build the app only for these ABIs (default: arm64-v8a,x86_64; a release

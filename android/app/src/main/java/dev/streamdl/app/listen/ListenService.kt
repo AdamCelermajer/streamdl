@@ -102,7 +102,7 @@ class ListenService : MediaSessionService() {
             session.player = next.forSession
             session.setMediaButtonPreferences(BUTTONS)
         } else {
-            val open = Listen.openIntent(this)?.let { PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
+            val open = Listen.openIntent(this)?.let { PendingIntent.getActivity(this, OPEN_REQUEST, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
             val made = MediaSession.Builder(this, next.forSession)
                 .setId(SESSION_ID)
                 .setCallback(callback)
@@ -452,6 +452,7 @@ class ListenService : MediaSessionService() {
         /** Started by [Listen], with something to play. */
         const val ACTION_PLAY = "dev.streamdl.app.PLAY_SOUND"
 
+        private const val OPEN_REQUEST = 10
         private const val TAG = "StreamDL"
         private const val CHANNEL_ID = "listening"
         private const val SESSION_ID = "listening"

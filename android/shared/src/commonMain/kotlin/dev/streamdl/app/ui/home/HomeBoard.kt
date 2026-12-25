@@ -3,7 +3,8 @@ package dev.streamdl.app.ui.home
 import dev.streamdl.app.bridge.CatalogRow
 import dev.streamdl.app.bridge.HomeRow
 import dev.streamdl.app.bridge.MetaPreview
-import dev.streamdl.app.ui.search.searchRows
+import dev.streamdl.app.ui.search.inOrder
+import dev.streamdl.app.ui.search.withoutDoubles
 
 /**
  * The rows of Home by their place (`HomeRow.index`, `HomeRowLoaded.index`) while a load runs:
@@ -14,15 +15,18 @@ class HomeBoard {
     private val shown = HashMap<Int, CatalogRow>()
     private val loaded = HashSet<Int>()
     private var samePlaces = true
+    private var over = false
 
     val isEmpty: Boolean get() = shown.isEmpty()
 
-    /** The rows in their order, clean-up as for a search ([searchRows]). */
-    val rows: List<CatalogRow> get() = searchRows(shown)
+    /** The rows in their order, cleaned up as those of a search. */
+    val rows: List<CatalogRow> get() = inOrder(shown)
 
-    /** The rows saved at the last load, for an empty board. */
+    /** The rows saved at the last load, where nothing newer is there yet; too late when the load is over. */
     fun seed(saved: List<HomeRow>) {
-        if (shown.isEmpty()) saved.forEach { shown[it.index] = it.row }
+        if (over && !isEmpty) return
+        val ids = shown.values.mapTo(HashSet()) { it.id }
+        saved.forEach { if (it.index !in shown && it.row.id !in ids) shown[it.index] = withoutDoubles(it.row) }
     }
 
     /**
@@ -32,13 +36,14 @@ class HomeBoard {
      */
     fun begin(samePlaces: Boolean) {
         loaded.clear()
+        over = false
         this.samePlaces = samePlaces
     }
 
     fun put(index: Int, row: CatalogRow) {
         // The same catalog at its old place.
         shown.entries.removeAll { it.key !in loaded && it.value.id == row.id }
-        shown[index] = row
+        shown[index] = withoutDoubles(row)
         loaded += index
     }
 
@@ -47,6 +52,7 @@ class HomeBoard {
      * asked ([failed]). The others are empty now, or their catalog is gone.
      */
     fun finish(failed: Collection<Int>) {
+        over = true
         val kept = if (samePlaces) failed.toSet() else emptySet()
         shown.keys.removeAll { it !in loaded && it !in kept }
     }

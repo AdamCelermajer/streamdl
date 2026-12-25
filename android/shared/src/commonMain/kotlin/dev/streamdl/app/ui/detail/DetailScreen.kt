@@ -114,6 +114,7 @@ import dev.streamdl.app.live.channelVideoId
 import dev.streamdl.app.live.isChannelPage
 import dev.streamdl.app.live.onNow
 import dev.streamdl.app.ui.common.episodeCode
+import dev.streamdl.app.ui.common.rememberDownloads
 import dev.streamdl.app.ui.common.openOutside
 import dev.streamdl.app.ui.common.placeOf
 import dev.streamdl.app.ui.offlineKey
@@ -281,7 +282,7 @@ class DetailViewModel : ViewModel() {
             try {
                 val marksBefore = marks.snapshot()
                 val core = CoreProvider.await()
-                placeAtLoad = stopOf(withContext(ioDispatcher) { itemOf(core, id) })
+                placeAtLoad = stopOf(withContext(ioDispatcher) { core.titleState(id) }.item)
                 val meta = core.meta(kind, id)
                 // The details are the authority again: on the episodes (`Video.watched`) and on a
                 // movie (`MetaDetail.watched`, from its library item, also a hidden one). That
@@ -358,7 +359,7 @@ class DetailViewModel : ViewModel() {
             val metaId = _state.value.meta?.id ?: return@launch
             try {
                 val core = CoreProvider.await()
-                val (inLibrary, item) = withContext(ioDispatcher) { core.library().any { it.id == metaId } to itemOf(core, metaId) }
+                val (inLibrary, item) = withContext(ioDispatcher) { core.titleState(metaId) }
                 _state.update { s ->
                     val meta = s.meta?.takeIf { it.id == metaId } ?: return@update s
                     val inProgress = item?.videoId?.takeIf { item.positionMs > 0 }
@@ -389,9 +390,6 @@ class DetailViewModel : ViewModel() {
             }
         }
     }
-
-    private fun itemOf(core: StreamCore, metaId: String): LibraryItem? =
-        core.library().firstOrNull { it.id == metaId } ?: core.continueWatching().firstOrNull { it.id == metaId }
 
     private fun stopOf(item: LibraryItem?): Pair<String?, Boolean> = item?.videoId to ((item?.positionMs ?: 0) > 0)
 
@@ -445,14 +443,14 @@ class DetailViewModel : ViewModel() {
         val meta = _state.value.meta ?: return
         val videoId = video?.id ?: meta.defaultVideoId ?: meta.id
         val before = marks.put(videoId, watched)
-        showMark(meta.id, videoId, watched, movie = video == null)
+        showMarks(meta.id, mapOf(videoId to watched), movie = video == null)
         viewModelScope.launch {
             try {
                 CoreProvider.await().markWatched(meta.id, videoId, watched)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 if (before == null) marks.remove(videoId) else marks[videoId] = before
-                showMark(meta.id, videoId, before ?: !watched, movie = video == null)
+                showMarks(meta.id, mapOf(videoId to (before ?: !watched)), movie = video == null)
                 onError(t.userMessage())
             }
         }
@@ -463,30 +461,30 @@ class DetailViewModel : ViewModel() {
         val meta = _state.value.meta ?: return
         videos.singleOrNull()?.let { return setWatched(it, watched, onError) }
         val before = videos.associate { it.id to marks.put(it.id, watched) }
-        videos.forEach { showMark(meta.id, it.id, watched, movie = false) }
+        showMarks(meta.id, videos.associate { it.id to watched }, movie = false)
         viewModelScope.launch {
             try {
                 CoreProvider.await().markVideosWatched(meta.id, videos.map { it.id }, watched)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                before.forEach { (id, mark) ->
-                    if (mark == null) marks.remove(id) else marks[id] = mark
-                    showMark(meta.id, id, mark ?: !watched, movie = false)
-                }
+                before.forEach { (id, mark) -> if (mark == null) marks.remove(id) else marks[id] = mark }
+                showMarks(meta.id, before.mapValues { it.value ?: !watched }, movie = false)
                 onError(t.userMessage())
             }
         }
     }
 
-    private fun showMark(metaId: String, videoId: String, watched: Boolean, movie: Boolean) {
+    /** [watched]: video id -> watched. A movie has one. */
+    private fun showMarks(metaId: String, watched: Map<String, Boolean>, movie: Boolean) {
         _state.update { s ->
             val meta = s.meta?.takeIf { it.id == metaId } ?: return@update s
-            var updated = meta.copy(videos = meta.videos.map { if (it.id == videoId && it.watched != watched) it.copy(watched = watched) else it })
+            var updated = meta.copy(videos = meta.videos.map { v -> watched[v.id]?.takeIf { it != v.watched }?.let { v.copy(watched = it) } ?: v })
+            val movieWatched = watched.values.firstOrNull().takeIf { movie }
             // A movie marked watched has nothing left to resume (the core clears its position).
-            if (movie && watched) updated = updated.copy(resumeVideoId = null, resumePositionMs = 0)
+            if (movieWatched == true) updated = updated.copy(resumeVideoId = null, resumePositionMs = 0)
             // The page opens with it the next time, too.
             if (!s.fromDevice) TitleCache.loaded(kind, id, updated)
-            s.copy(meta = updated, episodes = episodesOf(updated, s.seasons, s.season), movieWatched = if (movie) watched else s.movieWatched)
+            s.copy(meta = updated, episodes = episodesOf(updated, s.seasons, s.season), movieWatched = movieWatched ?: s.movieWatched)
         }
     }
 }
@@ -545,7 +543,6 @@ fun DetailScreen(
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val streamsState by streams.state.collectAsStateWithLifecycle()
-    val downloads by app.downloads.collectAsStateWithLifecycle()
     val offlineFiles by app.offlineFiles.collectAsStateWithLifecycle()
     val picking by app.picking.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
@@ -582,6 +579,8 @@ fun DetailScreen(
     // Until the details are there, the page shows what the tapped poster said ([ready] is false).
     val ready = state.meta != null
     val meta = state.meta ?: state.hint.takeIf { state.loading }
+    // (Of the downloads only this title's: the list changes twice a second while one runs.)
+    val downloads by rememberDownloads(app, meta?.id) { it.metaId == meta?.id }
 
     // The player was closed with "Other streams" on its error screen: the sheet opens for that
     // video, if this is its title's page. Else (a radio's, or the small window's, while this title
@@ -632,7 +631,7 @@ fun DetailScreen(
             MessageBox(Icons.Rounded.CloudOff, "Could not open this title", detail = state.error, actionLabel = "Try again", onAction = { vm.load() })
         }
         else -> {
-            val queueByVideo = remember(downloads, meta.id) { downloads.filter { it.metaId == meta.id }.associateBy { it.videoId } }
+            val queueByVideo = remember(downloads, meta.id) { downloads.associateBy { it.videoId } }
             val isSeries = state.isSeries
             // What the big button plays: the movie, or the episode in progress (else the first one).
             val primaryEpisode = state.primaryEpisode

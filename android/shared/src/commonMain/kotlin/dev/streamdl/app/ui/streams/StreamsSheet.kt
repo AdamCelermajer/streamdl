@@ -72,6 +72,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import dev.streamdl.app.player.releasedAt
 import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.common.episodeCode
+import dev.streamdl.app.ui.common.rememberDownloads
 import dev.streamdl.app.ui.episodes.DeviceOffset
 import dev.streamdl.app.ui.episodes.releaseDay
 import kotlin.time.Clock
@@ -110,7 +111,11 @@ private class ScrollAnchor(val key: Any, val index: Int, val offset: Int)
 fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val target = state.target ?: return
-    val downloads by app.downloads.collectAsStateWithLifecycle()
+    // (Of the downloads only those shown here: the list changes twice a second while one runs.)
+    val shownKeys = remember(state.keys) { state.keys.values.toHashSet() }
+    val downloads by rememberDownloads(app, shownKeys, target.snapshot) { item ->
+        (item.metaId == target.snapshot.metaId && item.videoId == target.snapshot.videoId) || item.streamKey in shownKeys
+    }
     val seenKeys by app.streamKeys.collectAsStateWithLifecycle()
     val offlineFiles by app.offlineFiles.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current

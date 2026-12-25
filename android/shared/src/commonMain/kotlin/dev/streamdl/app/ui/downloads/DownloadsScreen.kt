@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -46,8 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.DownloadItem
@@ -337,16 +337,24 @@ private const val SEP = "\u00A0\u00A0·\u00A0\u00A0"
 @Composable
 private fun StatusLine(parts: List<String>) {
     val style = MaterialTheme.typography.labelSmall
-    val measurer = rememberTextMeasurer()
-    BoxWithConstraints {
-        val joined = parts.joinToString(SEP)
-        val fits = parts.size == 1 ||
-            measurer.measure(joined, style, maxLines = 1, softWrap = false).size.width <= constraints.maxWidth
-        Column {
-            if (fits) {
-                Text(joined, style = style, color = Palette.TextFaint)
-            } else {
-                parts.forEach { Text(it, style = style, color = Palette.TextFaint) }
+    Layout({
+        parts.forEachIndexed { i, part ->
+            if (i > 0) Text(SEP, style = style, color = Palette.TextFaint, maxLines = 1)
+            Text(part, style = style, color = Palette.TextFaint)
+        }
+    }) { texts, constraints ->
+        val width = texts.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val placed = texts.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        if (parts.size == 1 || width <= constraints.maxWidth) {
+            layout(placed.sumOf { it.width }, placed.maxOf { it.height }) {
+                var x = 0
+                placed.forEach { it.placeRelative(x, 0); x += it.width }
+            }
+        } else {
+            val lines = placed.filterIndexed { i, _ -> i % 2 == 0 }
+            layout(lines.maxOf { it.width }, lines.sumOf { it.height }) {
+                var y = 0
+                lines.forEach { it.placeRelative(0, y); y += it.height }
             }
         }
     }

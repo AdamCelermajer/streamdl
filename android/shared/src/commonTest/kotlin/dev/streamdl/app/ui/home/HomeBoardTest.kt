@@ -7,6 +7,7 @@ import dev.streamdl.app.bridge.PosterShape
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** [HomeBoard] (what Home shows while its rows are loaded anew) and [featuredOf]. */
@@ -72,6 +73,21 @@ class HomeBoardTest {
         assertEquals(listOf("a", "b"), board.ids())
         board.finish(emptyList())
         assertEquals(listOf("b"), board.ids())
+    }
+
+    @Test
+    fun savedRowsThatComeLateFillTheGapsOnly() {
+        val board = HomeBoard()
+        board.begin(samePlaces = true)
+        board.put(1, row("b", "new"))
+        board.put(3, row("d", "new", "new"))
+        val before = board.rows
+        board.seed(listOf(HomeRow(0, row("a", "old")), HomeRow(1, row("b", "old")), HomeRow(2, row("d", "old"))))
+        assertEquals(listOf("a", "b", "d"), board.ids())
+        // A row that did not change is the same object: the screen skips it.
+        assertSame(before[0], board.rows[1])
+        assertSame(before[1], board.rows[2])
+        assertEquals(1, before[1].items.size)
     }
 
     @Test

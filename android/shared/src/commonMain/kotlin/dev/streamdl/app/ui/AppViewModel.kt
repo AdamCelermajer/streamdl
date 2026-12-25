@@ -34,6 +34,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import dev.streamdl.app.core.ioDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -121,6 +123,8 @@ class AppViewModel : ViewModel() {
 
     /** The account was pulled once since the app started (or a pull is running). */
     private var synced = false
+    /** The offline library changed: read at once, and when it changes many times in a row (videos on the move) not each time. */
+    private val libraryChanges = Channel<Unit>(Channel.CONFLATED)
     private var storageJob: Job? = null
     @Volatile
     private var storageAt = 0L
@@ -137,6 +141,12 @@ class AppViewModel : ViewModel() {
                 return@launch
             }
             _isFake.value = core.isFake
+            launch {
+                for (change in libraryChanges) {
+                    reloadOffline(core)
+                    delay(LIBRARY_EVERY_MS)
+                }
+            }
             core.events
                 .onSubscription {
                     reloadAll(core)
@@ -148,7 +158,7 @@ class AppViewModel : ViewModel() {
                             setDownloads(event.items)
                             if (event.items.any { it.state == DownloadState.DOWNLOADING }) reloadStorageSoon(core)
                         }
-                        is CoreEvent.OfflineLibraryChanged -> reloadOffline(core)
+                        is CoreEvent.OfflineLibraryChanged -> libraryChanges.trySend(Unit)
                         is CoreEvent.AccountChanged -> _user.value = event.user
                         else -> Unit
                     }
@@ -408,7 +418,7 @@ class AppViewModel : ViewModel() {
     val picking: StateFlow<Set<String>> = _picking
 
     /** A few episodes tapped one after the other: the addons are not all asked at once for each. */
-    private val pickingSlots = Semaphore(2)
+    private val pickingSlots = Semaphore(4)
 
     /**
      * The download button of an episode or a movie: asks the addons, picks the best stream that
@@ -432,7 +442,10 @@ class AppViewModel : ViewModel() {
                 val worked = withContext(ioDispatcher) { core.downloadedGroup(video.metaId) }
                 val wish = _smartPrefs.value.wishFor(video, runtime).copy(worked = worked)
                 val (streams, picked) = pickingSlots.withPermit {
-                    val streams = gatherStreams(core, video) { isAcceptable(it, wish) }
+                    val streams = gatherStreams(
+                        // The release the others of this series are from: nothing better comes.
+                        core, video, enough = { found -> worked != null && found.any { it.bingeGroup == worked && isAcceptable(it, wish) } },
+                    ) { isAcceptable(it, wish) }
                     streams to withContext(Dispatchers.Default) { pickStreams(streams, wish) }
                 }
                 val stream = picked.firstOrNull()
@@ -457,6 +470,7 @@ class AppViewModel : ViewModel() {
 
     private companion object {
         const val STORAGE_EVERY_MS = 5_000L
+        const val LIBRARY_EVERY_MS = 400L
 
         /** In the settings "app": the welcome page was answered. */
         const val WELCOMED = "welcomed"
