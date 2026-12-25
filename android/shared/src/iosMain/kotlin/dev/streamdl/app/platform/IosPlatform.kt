@@ -113,11 +113,19 @@ class IosPlatform private constructor(
 
     override val canShare: Boolean = true
 
+    override fun share(text: String) = openShareSheet(text)
+
+    override fun shareVideo(request: PlayRequest): String? {
+        if (!NSFileManager.defaultManager.fileExistsAtPath(request.url)) return "This file is no longer there"
+        openShareSheet(NSURL.fileURLWithPath(request.url))
+        return null
+    }
+
     @Suppress("DEPRECATION")
-    override fun share(text: String) {
+    private fun openShareSheet(item: Any) {
         var top = UIApplication.sharedApplication.keyWindow?.rootViewController ?: return
         while (true) top = top.presentedViewController ?: break
-        val sheet = UIActivityViewController(activityItems = listOf(text), applicationActivities = null)
+        val sheet = UIActivityViewController(activityItems = listOf(item), applicationActivities = null)
         // An iPad shows it as a bubble, which needs a place to point at.
         sheet.popoverPresentationController?.sourceView = top.view
         top.presentViewController(sheet, animated = true, completion = null)

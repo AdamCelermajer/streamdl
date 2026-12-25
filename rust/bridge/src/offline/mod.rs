@@ -10,6 +10,7 @@
 //! download queue, which `crate::downloads` reads and writes through `Offline::db()`).
 
 pub mod db;
+pub(crate) mod info;
 pub mod paths;
 pub(crate) mod subs;
 

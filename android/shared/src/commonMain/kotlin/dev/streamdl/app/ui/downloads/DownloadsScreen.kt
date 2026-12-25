@@ -67,7 +67,8 @@ import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.RoundProgress
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.RowMenu
-import dev.streamdl.app.ui.common.RowMenuPopup
+import dev.streamdl.app.ui.common.RowAction
+import dev.streamdl.app.ui.common.RowMenuButton
 import dev.streamdl.app.ui.common.SectionLabel
 import dev.streamdl.app.ui.common.clickableWithMenu
 import dev.streamdl.app.ui.common.rememberRowMenu
@@ -186,8 +187,7 @@ fun DownloadsScreen(
                         editing = editing,
                         progress = if (movie.durationMs > 0 && !movie.watched) movie.positionMs.toFloat() / movie.durationMs else null,
                         onClick = { PlayerLauncher.play(movie.playRequest()) },
-                        menu = rememberRowMenu(OtherPlayer.labelForFile()),
-                        onMenu = { app.openElsewhere(movie.playRequest()) },
+                        menu = rememberRowMenu(fileActions(app) { movie.playRequest() }),
                         onDelete = {
                             pending = PendingDelete("Delete ${movie.name}?", formatBytes(movie.sizeBytes)) {
                                 app.deleteOffline(listOf(movie.downloadId))
@@ -363,14 +363,13 @@ internal fun downloadLines(item: DownloadItem): List<List<String>> {
 private fun TitleRow(
     poster: String?, name: String, line: String, editing: Boolean, progress: Float?,
     onClick: () -> Unit, onDelete: () -> Unit, chevron: Boolean,
-    /** Long press: "Open in another app". */
-    menu: RowMenu = rememberRowMenu(null), onMenu: () -> Unit = {},
+    menu: RowMenu? = null,
 ) {
+    val actions = menu ?: rememberRowMenu(emptyList())
     Row(
-        Modifier.fillMaxWidth().clickableWithMenu(menu, onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickableWithMenu(actions, onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RowMenuPopup(menu, onMenu)
         Box(Modifier.width(60.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall)) {
             Artwork(poster, name, Modifier.fillMaxSize(), showTitle = false)
             if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
@@ -382,10 +381,16 @@ private fun TitleRow(
         when {
             editing -> IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete $name", tint = Palette.Rose) }
             chevron -> Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.padding(end = 12.dp))
-            else -> Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.padding(end = 12.dp))
+            else -> RowMenuButton(actions, name)
         }
     }
 }
+
+/** What can be done with a downloaded file. */
+private fun fileActions(app: AppViewModel, request: () -> PlayRequest): List<RowAction> = listOfNotNull(
+    OtherPlayer.labelForFile()?.let { RowAction(it) { app.openElsewhere(request()) } },
+    RowAction("Share") { app.shareVideo(request()) },
+)
 
 /** The downloaded episodes of one show, by season. Works offline. A tap on the show itself opens its page, with every episode. */
 @Composable
@@ -442,7 +447,7 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
                         showPicture = show.posterPath,
                         editing = editing,
                         onClick = { PlayerLauncher.play(episode.playRequest(show)) },
-                        onMenu = { app.openElsewhere(episode.playRequest(show)) },
+                        menu = rememberRowMenu(fileActions(app) { episode.playRequest(show) }),
                         onDelete = {
                             pending = PendingDelete("Delete this episode?", "${episodeCode(episode.season, episode.episode)} - ${episode.title}, ${formatBytes(episode.sizeBytes)}") {
                                 app.deleteOffline(listOf(episode.downloadId))
@@ -485,14 +490,11 @@ private fun ShowSummary(show: OfflineShow, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun OfflineEpisodeRow(episode: OfflineEpisode, showPicture: String?, editing: Boolean, onClick: () -> Unit, onMenu: () -> Unit, onDelete: () -> Unit) {
-    // Long press: "Open in another app".
-    val menu = rememberRowMenu(OtherPlayer.labelForFile())
+private fun OfflineEpisodeRow(episode: OfflineEpisode, showPicture: String?, editing: Boolean, onClick: () -> Unit, menu: RowMenu, onDelete: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickableWithMenu(menu, onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RowMenuPopup(menu, onMenu)
         Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.extraSmall)) {
             EpisodeArtwork(episode.thumbnailPath, showPicture, episode.episode.toString(), Modifier.fillMaxSize(), number = episode.episode.toString())
             if (episode.watched) {
@@ -508,7 +510,7 @@ private fun OfflineEpisodeRow(episode: OfflineEpisode, showPicture: String?, edi
         if (editing) {
             IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete episode ${episode.episode}, ${episode.title}", tint = Palette.Rose) }
         } else {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.padding(end = 12.dp))
+            RowMenuButton(menu, "episode ${episode.episode}, ${episode.title}")
         }
     }
 }

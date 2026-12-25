@@ -9,6 +9,6 @@ object Offered {
     /** Torrents can be kept to Wi-Fi, and are asked about on mobile data. Off: they are treated like every other stream. */
     const val wifiOnlyTorrents = false
 
-    /** "Open in another app": VLC does not say that a video was watched to its end. */
+    /** "Open in another app" for streams (downloaded files have it): VLC does not say that a video was watched to its end. */
     const val otherPlayers = false
 }

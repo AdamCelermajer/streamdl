@@ -87,6 +87,7 @@ import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.Provides
 import dev.streamdl.app.ui.common.RowMenu
+import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.RowMenuPopup
 import dev.streamdl.app.ui.common.clickableWithMenu
 import dev.streamdl.app.ui.common.formatBytes
@@ -333,8 +334,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                             }
                         },
                         onCancelPlay = vm::cancelPlay,
-                        menu = rememberRowMenu(OtherPlayer.labelFor(stream)),
-                        onMenu = { vm.openElsewhere(stream) },
+                        menu = rememberRowMenu(listOfNotNull(OtherPlayer.labelFor(stream)?.let { RowAction(it) { vm.openElsewhere(stream) } })),
                         onDownload = {
                             when (arrow) {
                                 is ArrowState.Idle -> {
@@ -521,7 +521,6 @@ private fun StreamRow(
     onDownload: () -> Unit,
     /** Long press: "Open in another app". */
     menu: RowMenu,
-    onMenu: () -> Unit,
     /** Another stream of this video is downloaded or queued: the arrow is dimmed and does nothing. */
     blocked: Boolean = false,
     /** The stream this video was last played with (what Resume starts). */
@@ -548,7 +547,7 @@ private fun StreamRow(
             .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RowMenuPopup(menu, onMenu)
+        RowMenuPopup(menu)
         Column(Modifier.weight(1f)) {
             if (lastPlayed) Tag("Last played", Palette.Amber, Modifier.padding(bottom = 4.dp))
             if (!title.isNullOrBlank()) {

@@ -1,6 +1,7 @@
 package dev.streamdl.app.platform
 
 import android.app.Application
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -58,6 +59,19 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         AppStartup.resumedActivity?.startActivity(Intent.createChooser(send, null))
     }
 
+    override fun shareVideo(request: PlayRequest): String? {
+        val activity = AppStartup.resumedActivity ?: return null
+        val video = try {
+            addressForOthers(activity, request.url)
+        } catch (e: IllegalArgumentException) {
+            return "This file cannot be shared"
+        }
+        val send = Intent(Intent.ACTION_SEND).setType(videoType(request.url)).putExtra(Intent.EXTRA_STREAM, video)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(null, video)
+        activity.startActivity(Intent.createChooser(send, null))
+        return null
+    }
 
     override val openDownloadsRequest: StateFlow<Boolean> get() = DownloadWork.openDownloadsRequest
     override fun downloadsShown() = DownloadWork.downloadsShown()

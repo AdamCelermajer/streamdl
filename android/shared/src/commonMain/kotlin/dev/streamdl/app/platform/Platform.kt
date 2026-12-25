@@ -71,6 +71,12 @@ interface AppPlatform {
     /** Opens the system's sheet to send [text] to somebody. */
     fun share(text: String) = Unit
 
+    /**
+     * Opens the system's sheet to send a downloaded video ([PlayRequest.url] is its file).
+     * Returns what went wrong, in words, or null.
+     */
+    fun shareVideo(request: PlayRequest): String? = null
+
     /** True when a download notification asked to open the Downloads tab. */
     val openDownloadsRequest: StateFlow<Boolean>
 

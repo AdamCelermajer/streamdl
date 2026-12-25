@@ -10,7 +10,7 @@ import android.os.Bundle
 import android.os.Parcelable
 import android.util.Log
 import androidx.annotation.OptIn
-import androidx.core.content.FileProvider
+import dev.streamdl.app.platform.addressForOthers
 import androidx.core.content.IntentCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -39,9 +39,7 @@ internal class OutsideSubtitles(val files: List<Uri>, val names: List<String>, v
 
 /** What other apps are asked to open. [request]'s link can be signed, its headers can be keys: never log the intent. */
 internal fun otherPlayerIntent(context: Context, request: PlayRequest, startMs: Long, subtitles: OutsideSubtitles): Intent {
-    // For a downloaded file (and its saved subtitles) an address of its own, which only the app
-    // that is started may read, and only this file.
-    fun shared(uri: Uri): Uri = if (uri.scheme == "file") FileProvider.getUriForFile(context, "${context.packageName}.files", File(uri.path.orEmpty())) else uri
+    fun shared(uri: Uri): Uri = if (uri.scheme == "file") addressForOthers(context, uri.path.orEmpty()) else uri
     val video = shared(if (request.url.startsWith("/")) Uri.fromFile(File(request.url)) else Uri.parse(request.url))
     val files = subtitles.files.map(::shared)
     return Intent(Intent.ACTION_VIEW).apply {

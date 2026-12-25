@@ -26,7 +26,7 @@ object OtherPlayer {
         label?.takeIf { canGoOutside(stream, fetchedHere = Torrents.gate.fetches(stream)) }
 
     /** The same for a downloaded file. */
-    fun labelForFile(): String? = label?.takeIf { Platform.current.otherPlayerTakesFiles }
+    fun labelForFile(): String? = Platform.current.otherPlayerLabel?.takeIf { Platform.current.otherPlayerTakesFiles }
 
     /** The same for what the player plays now. */
     fun labelFor(request: PlayRequest): String? = when {

@@ -295,6 +295,11 @@ class AppViewModel : ViewModel() {
         }
     }
 
+    /** A download's menu, "Share". */
+    fun shareVideo(request: PlayRequest) {
+        Platform.current.shareVideo(request)?.let(::say)
+    }
+
     fun deleteTitle(metaId: String) {
         val library = _offline.value
         val ids = library?.let { lib ->
