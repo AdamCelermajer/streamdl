@@ -1,11 +1,12 @@
 package dev.streamdl.app.ui.detail
 
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
+import dev.streamdl.app.ui.common.Menu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -66,6 +67,14 @@ internal fun Names(
     Text(text, style = style, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
+/** A button on the picture at the top: a circle of 40 dp in what a finger needs. */
+@Composable
+internal fun OverPicture(icon: ImageVector, spoken: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(40.dp).background(Palette.Ink.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) { Icon(icon, contentDescription = spoken) }
+    }
+}
+
 /** At the top right of the page, like Back at the left. Nothing when there is no page to open or send. */
 @Composable
 internal fun TitleMenu(meta: MetaDetail, modifier: Modifier = Modifier) {
@@ -75,13 +84,8 @@ internal fun TitleMenu(meta: MetaDetail, modifier: Modifier = Modifier) {
     val uriHandler = LocalUriHandler.current
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        Box(
-            Modifier.size(40.dp).clip(CircleShape).background(Color(0x80090B10)).clickable(role = Role.Button) { open = true },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.MoreVert, contentDescription = "More")
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.SlateHigh) {
+        OverPicture(Icons.Rounded.MoreVert, "More") { open = true }
+        Menu(expanded = open, onDismiss = { open = false }) {
             if (imdb != null) {
                 DropdownMenuItem(text = { Text("Open on IMDb") }, onClick = {
                     open = false

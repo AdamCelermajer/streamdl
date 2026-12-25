@@ -1,13 +1,25 @@
 package dev.streamdl.app.ui.detail
 
+import kotlin.time.Instant
+import dev.streamdl.app.ui.episodes.releaseDay
+import dev.streamdl.app.ui.episodes.DeviceOffset
+import dev.streamdl.app.ui.common.rememberPulse
+import dev.streamdl.app.ui.common.pulse
+import dev.streamdl.app.ui.common.loading
+import dev.streamdl.app.ui.common.BlankLine
+import dev.streamdl.app.ui.common.Blank
+import dev.streamdl.app.player.releasedAt
+import dev.streamdl.app.player.amberChip
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.widthIn
 import kotlin.concurrent.Volatile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,7 +39,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Movie
 import dev.streamdl.app.ui.icons.ArrowBack
@@ -38,19 +49,15 @@ import dev.streamdl.app.ui.icons.CheckCircle
 import dev.streamdl.app.ui.icons.CheckCircleOutline
 import dev.streamdl.app.ui.icons.CloudOff
 import dev.streamdl.app.ui.icons.Download
-import dev.streamdl.app.ui.icons.DownloadDone
 import dev.streamdl.app.ui.icons.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,11 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -99,10 +102,8 @@ import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.OfflineFile
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.common.EpisodeArtwork
-import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.ScreenHeader
-import dev.streamdl.app.ui.common.Tag
 import dev.streamdl.app.ui.common.ThinProgress
 import dev.streamdl.app.ui.common.RoundProgress
 import dev.streamdl.app.ui.common.formatEta
@@ -521,7 +522,6 @@ private fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayReques
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(
     app: AppViewModel,
@@ -622,10 +622,7 @@ fun DetailScreen(
     }
 
     when {
-        meta == null && state.loading -> Column(Modifier.fillMaxSize()) {
-            ScreenHeader("", onBack = onBack)
-            LoadingBox()
-        }
+        meta == null && state.loading -> BlankPage(kind, onBack)
         meta == null -> Column(Modifier.fillMaxSize()) {
             ScreenHeader("", onBack = onBack)
             MessageBox(Icons.Rounded.CloudOff, "Could not open this title", detail = state.error, actionLabel = "Try again", onAction = { vm.load() })
@@ -668,6 +665,10 @@ fun DetailScreen(
             // A channel that has its programme in the list of videos.
             val onNow = remember(meta, state.channel) { if (state.channel) meta.onNow(Clock.System.now()) else null }
             val list = rememberLazyListState()
+            val light = rememberPulse(moving = !ready)
+            // One moment for all rows: what is out does not change while the page is looked at.
+            val now = remember(meta.id) { Clock.System.now() }
+            val notOut = remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
                 item(key = "hero", contentType = "hero") {
                     Hero(meta, onBack, state.channel)
@@ -691,20 +692,18 @@ fun DetailScreen(
                     }
                 }
                 item(key = "actions", contentType = "actions") {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // As high as the buttons that take its place.
-                    if (!ready) Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
-                    } else FlowRow(
-                        Modifier.fillMaxWidth(), maxItemsInEachRow = if (bigButtonsFit()) 2 else 1,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+                    if (!ready) BlankActions(if (kind == "series") 2 else 4, Modifier.pulse(light).loading())
+                    else Column(Modifier.fillMaxWidth()) {
                         if (canPlay) {
-                            Button(onClick = playPrimary, modifier = Modifier.weight(1f), contentPadding = BIG_BUTTON_PADDING) {
+                            Button(
+                                onClick = playPrimary, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).widthIn(max = ActionsWidth).fillMaxWidth().heightIn(min = BigButtonHeight),
+                            ) {
                                 if (starting) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, color = LocalContentColor.current, modifier = Modifier.size(18.dp))
+                                    CircularProgressIndicator(strokeWidth = 2.dp, color = LocalContentColor.current, modifier = Modifier.size(20.dp))
                                 } else {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(24.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
                                 val label = if (!isSeries) {
@@ -719,74 +718,57 @@ fun DetailScreen(
                                     val verb = if (primaryEpisode != null && primaryEpisode.id == meta.resumeVideoId) "Resume" else "Play"
                                     listOfNotNull(verb, episodeCode(primaryEpisode?.season, primaryEpisode?.episode)).joinToString(" ")
                                 }
-                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        if (!fromDevice) {
-                            OutlinedButton(onClick = { vm.toggleLibrary(app::say) }, enabled = !state.libraryBusy, modifier = Modifier.weight(1f), contentPadding = BIG_BUTTON_PADDING) {
-                                Icon(if (state.inLibrary) Icons.Rounded.Check else Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (state.inLibrary) "In library" else "Library", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (canPlay && resumeLeft > 0 && !state.channel) {
+                            // Where Resume picks up: how far, and how much is left.
+                            Row(
+                                Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp).widthIn(max = ActionsWidth).fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                RoundProgress(resumeMs.toFloat() / state.resumeDurationMs, Modifier.weight(1f), color = Palette.Amber, height = 4.dp)
+                                Text(formatEta(resumeLeft / 1000), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1)
                             }
                         }
-                    }
-                    if (canPlay && resumeLeft > 0 && !state.channel) {
-                        // Where Resume picks up: how far, and how much is left.
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            RoundProgress(resumeMs.toFloat() / state.resumeDurationMs, Modifier.weight(1f), color = Palette.Amber, height = 4.dp)
-                            Text(formatEta(resumeLeft / 1000), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1)
-                        }
-                    }
-                    }
-                }
-                val showState = !isSeries && (primaryOffline != null || primaryQueued != null)
-                val trailer = meta.trailerUrl?.takeIf { ready && !fromDevice && !state.channel }
-                if ((canPlay && !state.channel && (direct || showState || !isSeries) && !(fromDevice && !showState)) || trailer != null) {
-                    item(key = "more", contentType = "more") {
-                        FlowRow(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            // A movie has no episode row to carry its download state.
-                            if (showState) DownloadTag(primaryQueued, primaryOffline, Modifier.padding(horizontal = 8.dp))
-                            if (!isSeries && !showState && !fromDevice && primaryId != null) {
-                                val finding = offlineKey(meta.id, primaryId) in picking
-                                TextButton(onClick = { download(null) }, enabled = !finding) {
-                                    if (finding) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                    else Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (finding) "Finding a stream" else "Download")
-                                }
-                            }
-                            if (direct && !fromDevice) {
-                                TextButton(onClick = { streams.open(targetOf(meta, primaryEpisode)) }) {
-                                    Icon(Icons.AutoMirrored.Rounded.List, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Other streams")
-                                }
-                            }
-                            if (!isSeries && !fromDevice) {
-                                // Played again part of the way (Resume): in progress, not watched.
-                                // "Mark watched" settles it (and ends the Resume).
-                                val watched = state.movieWatched && meta.resumePositionMs <= 0
-                                TextButton(onClick = { vm.setWatched(null, !watched, app::say) }) {
-                                    Icon(
-                                        if (watched) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline, contentDescription = null,
-                                        tint = if (watched) Palette.Amber else LocalContentColor.current, modifier = Modifier.size(18.dp),
+                        if (!fromDevice) TitleActions(
+                            buildList {
+                                add(
+                                    TitleAction(
+                                        "Library", if (state.inLibrary) Icons.Rounded.Check else Icons.Rounded.Add, if (state.inLibrary) Palette.Amber else Palette.TextDim,
+                                        state = if (state.inLibrary) "In your library" else "Not in your library", does = if (state.inLibrary) "Remove from the library" else "Add to the library",
+                                        enabled = !state.libraryBusy,
+                                    ) { vm.toggleLibrary(app::say) },
+                                )
+                                if (state.channel) return@buildList
+                                // A film has no episode row to carry its download and its mark.
+                                if (!isSeries) {
+                                    if (canPlay && primaryId != null) add(
+                                        downloadAction(
+                                            arrowState(primaryQueued.takeIf { primaryOffline == null }, done = primaryOffline != null, starting = offlineKey(meta.id, primaryId) in picking),
+                                            onDownload = { download(null) },
+                                            onRetry = { primaryQueued?.let { app.retry(it.id) } },
+                                            onResume = { primaryQueued?.let { app.resume(it.id) } },
+                                            onShow = onOpenDownloads,
+                                        ),
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (watched) "Watched" else "Mark watched", color = if (watched) Palette.Amber else Color.Unspecified)
+                                    // Played again part of the way (Resume): in progress, not watched.
+                                    // The mark settles it (and ends the Resume).
+                                    val watched = state.movieWatched && meta.resumePositionMs <= 0
+                                    add(
+                                        TitleAction(
+                                            "Watched", if (watched) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline, if (watched) Palette.Amber else Palette.TextDim,
+                                            state = if (watched) "Watched" else "Not watched", does = if (watched) "Mark as not watched" else "Mark as watched",
+                                        ) { vm.setWatched(null, !watched, app::say) },
+                                    )
                                 }
-                            }
-                            if (trailer != null) {
-                                TextButton(onClick = { if (!uriHandler.openOutside(trailer)) app.say("No app can open the trailer") }) {
-                                    Icon(Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Trailer", Modifier.semantics { contentDescription = "Trailer. Opens ${placeOf(trailer)}" })
+                                meta.trailerUrl?.let { trailer ->
+                                    add(TitleAction("Trailer", Icons.Rounded.Movie, spoken = "Trailer. Opens ${placeOf(trailer)}") { if (!uriHandler.openOutside(trailer)) app.say("No app can open the trailer") })
                                 }
-                            }
-                        }
+                                // The last: whether it is there turns out a moment later.
+                                if (canPlay && direct) add(TitleAction("Streams", Icons.AutoMirrored.Rounded.List, spoken = "Other streams") { streams.open(targetOf(meta, primaryEpisode)) })
+                            },
+                        )
                     }
                 }
                 if (onNow != null) {
@@ -798,8 +780,9 @@ fun DetailScreen(
                     }
                 }
                 item(key = "about", contentType = "about") {
-                    About(meta)
+                    if (ready || !meta.description.isNullOrBlank()) About(meta) else BlankAbout(Modifier.pulse(light))
                 }
+                if (!ready && kind == "series") item(key = "blank", contentType = "blank") { BlankEpisodes(Modifier.pulse(light)) }
                 if (state.seasons.size > 1 || (state.seasons.size == 1 && state.episodes.isNotEmpty())) {
                     item(key = "seasons", contentType = "seasons") {
                         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
@@ -808,9 +791,7 @@ fun DetailScreen(
                                     selected = season == state.season,
                                     onClick = { vm.selectSeason(season) },
                                     label = { Text(if (season == 0) "Specials" else "Season $season") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = Palette.Amber, selectedLabelColor = Palette.Ink,
-                                    ),
+                                    colors = amberChip(),
                                 )
                             }
                         }
@@ -820,6 +801,8 @@ fun DetailScreen(
                     val file = offlineFiles[offlineKey(meta.id, video.id)]
                     EpisodeRow(
                         video = video,
+                        now = now,
+                        notOut = video.id in notOut,
                         showPicture = meta.background ?: meta.poster,
                         queued = queueByVideo[video.id],
                         offline = file,
@@ -857,41 +840,68 @@ fun DetailScreen(
     })
 }
 
-/** Less than usual at the sides: "Resume S01E02" stays whole also on a phone 360 dp wide. */
-private val BIG_BUTTON_PADDING = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-
-/** "Resume S01E02" and the icon have room in half of the page; else the buttons stand one below the other. (Measured: a font does not grow evenly.) */
+/** The page of a title of which nothing is known yet. */
 @Composable
-private fun bigButtonsFit(): Boolean {
-    val text = rememberTextMeasurer().measure("Resume S01E02", MaterialTheme.typography.labelLarge, maxLines = 1).size.width
-    return (windowDp().width - 50) / 2 - 50 >= with(LocalDensity.current) { text.toDp().value }
+private fun BlankPage(kind: String, onBack: () -> Unit) {
+    val light = rememberPulse()
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        Column(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).pulse(light).loading()) {
+            Box(Modifier.fillMaxWidth().height(heroHeight()).background(Brush.verticalGradient(listOf(Palette.Slate, Palette.Ink))), contentAlignment = Alignment.BottomStart) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    BlankLine(MaterialTheme.typography.headlineMedium, 220.dp)
+                    BlankLine(MaterialTheme.typography.bodyMedium, 130.dp)
+                }
+            }
+            BlankActions(if (kind == "series") 2 else 4)
+            BlankAbout()
+            if (kind == "series") BlankEpisodes()
+        }
+        IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding().padding(4.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+    }
 }
 
 @Composable
+private fun BlankAbout(modifier: Modifier = Modifier) = Column(modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+    val lines = (windowDp().width - 40).dp
+    BlankLine(MaterialTheme.typography.bodySmall, 150.dp, Modifier.padding(bottom = 8.dp))
+    for (part in listOf(0.96f, 1f, 0.9f, 0.5f)) BlankLine(MaterialTheme.typography.bodyMedium, lines * part)
+}
+
+@Composable
+private fun BlankEpisodes(modifier: Modifier = Modifier) = Column(modifier.padding(top = 8.dp)) {
+    Row(Modifier.padding(horizontal = 20.dp).height(48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { repeat(2) { Blank(Modifier.size(88.dp, 32.dp)) } }
+    repeat(4) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp).height(EpisodeButtons), Arrangement.spacedBy(12.dp)) {
+            Blank(Modifier.width(128.dp).aspectRatio(16f / 9f))
+            Column {
+                BlankLine(MaterialTheme.typography.titleSmall, 130.dp)
+                BlankLine(MaterialTheme.typography.labelSmall, 60.dp)
+                BlankLine(MaterialTheme.typography.bodySmall, 150.dp)
+            }
+        }
+    }
+}
+
+/** At most 280 dp, and less than half of a low window (a phone on its side), so the description and the buttons are not pushed off the screen. */
+@Composable
+private fun heroHeight(): Dp = (windowDp().height * 0.45f).dp.coerceIn(170.dp, 280.dp)
+
+@Composable
 private fun Hero(meta: MetaDetail, onBack: () -> Unit, channel: Boolean) {
-    // At most 280 dp, and less than half of a low window (a phone on its side), so the
-    // description and the buttons are not pushed off the screen.
-    val window = windowDp()
-    val low = window.height < 480
-    val height = (window.height * 0.45f).dp.coerceIn(170.dp, 280.dp)
-    Box(Modifier.fillMaxWidth().height(height)) {
+    val low = windowDp().height < 480
+    Box(Modifier.fillMaxWidth().height(heroHeight())) {
         WidePicture(meta.kind, meta.background, meta.poster ?: meta.logo, meta.name, Modifier.fillMaxSize(), logo = channel || Kinds.hasLogo(meta.kind))
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0f to Color(0x66090B10), 0.35f to Color.Transparent, 1f to Palette.Ink),
+                Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.4f), 0.35f to Color.Transparent, 1f to Palette.Ink),
             ),
         )
         // The status bar's white clock and icons stay readable over a bright backdrop.
         Box(
             Modifier.fillMaxWidth().height(96.dp).background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent))),
         )
-        Box(
-            Modifier.statusBarsPadding().padding(8.dp).size(40.dp).clip(CircleShape).background(Color(0x80090B10)).clickable(onClick = onBack),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-        }
-        TitleMenu(meta, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp))
+        OverPicture(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.statusBarsPadding().padding(4.dp), onBack)
+        TitleMenu(meta, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(4.dp))
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(meta.name, style = MaterialTheme.typography.headlineMedium, maxLines = if (low) 2 else 3, overflow = TextOverflow.Ellipsis)
             val facts = if (channel) "" else listOfNotNull(
@@ -909,7 +919,7 @@ private fun About(meta: MetaDetail) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (meta.genres.isNotEmpty()) {
-            Names(meta.genres.take(4), meta.linksOf("genres"), MaterialTheme.typography.labelSmall, Palette.Amber, separator = "  /  ", linkColor = Palette.Amber)
+            Names(meta.genres.take(4), meta.linksOf("genres"), MaterialTheme.typography.bodySmall, Palette.TextFaint, separator = "  ·  ")
         }
         val description = meta.description
         if (!description.isNullOrBlank()) {
@@ -933,29 +943,19 @@ private fun About(meta: MetaDetail) {
     }
 }
 
-/** The download state of one video as a small tag: a finished file, else its place in the queue. */
-@Composable
-private fun DownloadTag(queued: DownloadItem?, offline: OfflineFile?, modifier: Modifier = Modifier) {
-    when {
-        offline != null -> Tag("Downloaded", Palette.Mint, modifier, icon = Icons.Rounded.DownloadDone)
-        queued != null -> when (queued.state) {
-            DownloadState.DOWNLOADING -> Tag("Downloading ${(queued.progress * 100).toInt()}%", Palette.Cyan, modifier)
-            DownloadState.PAUSED -> Tag("Paused ${(queued.progress * 100).toInt()}%", Palette.TextDim, modifier)
-            DownloadState.FAILED -> Tag("Download failed", Palette.Rose, modifier)
-            DownloadState.COMPLETED -> Tag("Downloaded", Palette.Mint, modifier, icon = Icons.Rounded.DownloadDone)
-            else -> Tag("Queued", Palette.Cyan, modifier)
-        }
-    }
-}
+/** The arrow and the check of an episode, one above the other. */
+private val EpisodeButtons = 100.dp
 
 /**
  * An episode: tap opens the streams. At the end the arrow downloads it (the app picks the
- * stream) and shows how far that is, and the check marks the episode watched or not. The tag
- * under the text says the download's state in words; it is not a button.
+ * stream) and shows how far that is, and the check marks the episode watched or not. One that is
+ * [notOut] has nothing to download or to mark yet.
  */
 @Composable
 private fun EpisodeRow(
     video: Video,
+    now: Instant,
+    notOut: Boolean,
     /** For an episode without a picture of its own. */
     showPicture: String?,
     queued: DownloadItem?,
@@ -966,7 +966,7 @@ private fun EpisodeRow(
     onDownload: (() -> Unit)?,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
@@ -977,26 +977,26 @@ private fun EpisodeRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 listOfNotNull(video.episode?.let { "$it." }, video.title).joinToString(" "),
-                style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall, color = if (notOut) Palette.TextDim else Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            val released = video.released?.take(10)
-            if (!released.isNullOrBlank()) Text(released, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+            val day = remember(video.released, now) { releasedAt(video.released)?.let { (if (it > now) "Out " else "") + releaseDay(it, now, DeviceOffset) } } ?: if (notOut) "Not out yet" else null
+            if (day != null) Text(day, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
             val overview = video.overview
             if (!overview.isNullOrBlank()) {
                 Text(overview, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            DownloadTag(queued, offline)
+            if (offline == null && queued?.state == DownloadState.FAILED) Text("Download failed", style = MaterialTheme.typography.labelSmall, color = Palette.Rose)
         }
         // One above the other: beside each other they would leave the text no room on a phone.
-        if (onDownload != null || watchedCheck != null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (onDownload != null) {
+        Column(Modifier.width(48.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (onDownload != null && (!notOut || queued != null || offline != null)) {
                 DownloadArrow(
                     arrowState(queued, done = offline != null, starting = picking),
                     spoken = listOfNotNull(episodeCode(video.season, video.episode), video.title).joinToString(" "),
                     enabled = true, onClick = onDownload, icon = Icons.Rounded.Download, outlined = false,
                 )
             }
-            watchedCheck?.invoke()
+            if (!notOut || video.watched) watchedCheck?.invoke()
         }
     }
 }
