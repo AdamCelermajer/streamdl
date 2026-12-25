@@ -783,8 +783,13 @@ class FakeCore : StreamCore {
 
     override fun storageStats(): StorageStats = synchronized(lock) {
         val used = finished.values.sumOf { it.item.totalBytes ?: 0 } + queue.values.sumOf { it.item.downloadedBytes }
-        StorageStats(downloadsBytes = used, freeBytes = 64_000_000_000 - used, totalBytes = 128_000_000_000, downloadsDir = "/fake/Downloads")
+        StorageStats(downloadsBytes = used, freeBytes = 64_000_000_000 - used, totalBytes = 128_000_000_000, downloadsDir = "/fake/Downloads", elsewhere = 0, moving = false)
     }
+
+    override suspend fun setLibraryDir(dir: String) {}
+    override suspend fun refreshLibrary() {}
+    override suspend fun moveLibrary(): Int = 0
+    override fun stopMovingLibrary() {}
 
     // ------------------------------------------------------------------------------------
     // Settings

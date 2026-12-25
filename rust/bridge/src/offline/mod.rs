@@ -79,7 +79,24 @@ impl Offline {
             stop_moving: AtomicBool::new(false),
         });
         me.reroot_moved_files();
-        me.refresh_now();
+        // A card can be slow: until it was looked at, its videos count as being there.
+        let picked = me.db().completed()?.into_iter().filter_map(|r| r.file_path).filter(|p| place::is_picked(p)).collect();
+        *me.present() = picked;
+        // Copies the app did not finish before it ended. (Listed now: later there are new ones.)
+        let copies: Vec<PathBuf> = std::fs::read_dir(me.copies_dir()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        #[cfg(test)]
+        {
+            copies.iter().for_each(|c| me.clear_copy(c));
+            me.refresh_now();
+        }
+        #[cfg(not(test))]
+        {
+            let me = me.clone();
+            crate::ctx::runtime().spawn_blocking(move || {
+                copies.iter().for_each(|c| me.clear_copy(c));
+                me.refresh()
+            });
+        }
         Ok(me)
     }
 
@@ -567,7 +584,15 @@ impl Offline {
         let size = f.size.min(i64::MAX as u64) as i64;
         match row {
             Some(row) if row.state != db::RowState::Completed => return Ok(false), // it is being downloaded again
-            Some(row) if row.file_path.as_deref().is_some_and(|p| self.is_there(p)) => return Ok(false),
+            Some(row) if row.file_path.as_deref().is_some_and(|p| self.is_there(p)) => {
+                // The library folder can be one that is known already, picked by the user now: the
+                // same file has another address there.
+                let same = |(old, rel): (Place, String)| !old.same_as(place) && rel == f.file && row.size_bytes == size;
+                if !self.library_place().is_some_and(|l| l.same_as(place)) || !row.file_path.as_deref().and_then(|p| self.place_of(p)).is_some_and(same) {
+                    return Ok(false);
+                }
+                self.db().set_file(&row.id, address, size)?
+            }
             Some(row) => self.db().set_file(&row.id, address, size)?,
             None => self.db().insert_completed(&crate::downloads::new_id(&f.meta), &f.meta, address, size, f.completed_at)?,
         }
@@ -620,7 +645,20 @@ impl Offline {
         ext: &str,
         record: impl FnOnce(&str, u64) -> Result<bool, String>,
     ) -> Result<String, String> {
-        let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let copy = self.copy_note();
+        let result = self.put_and_record(from, meta, ext, record, &copy);
+        self.clear_copy(&copy);
+        result
+    }
+
+    fn put_and_record(
+        &self,
+        from: &Path,
+        meta: &MetaSnapshot,
+        ext: &str,
+        record: impl FnOnce(&str, u64) -> Result<bool, String>,
+        copy: &Path,
+    ) -> Result<String, String> {
         let from_text = from.to_string_lossy().into_owned();
         let size = std::fs::metadata(from).map_err(|e| format!("The downloaded file is missing: {e}"))?.len();
         let rel = paths::rel_target(meta, ext);
@@ -630,15 +668,19 @@ impl Offline {
         let mut failed = String::new();
         let mut put = None;
         for place in places {
-            match place.put(&from_text, size, &rel, self.folders.as_ref()) {
+            match place.put(&from_text, size, &rel, self.folders.as_ref(), &|made| self.write_copy(copy, made)) {
                 Ok(done) => {
                     put = Some((place, done));
                     break;
                 }
                 Err(e) => failed = e,
             }
+            // (The next place has a copy of its own to write down.)
+            self.clear_copy(copy);
         }
         let Some((place, put)) = put else { return Err(failed) };
+        // (Not while it is copied: that can take minutes.)
+        let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
         if place::is_picked(&put.address) {
             self.present().insert(put.address.clone());
         }
@@ -650,6 +692,7 @@ impl Offline {
         };
         match record(&put.address, put.size) {
             Ok(true) => {
+                let _ = std::fs::remove_file(copy); // it is a video of the library now
                 if !put.moved {
                     let _ = std::fs::remove_file(from);
                 }
@@ -680,6 +723,43 @@ impl Offline {
         }
     }
 
+    /// A copy that is being made is written down (the addresses it has, as JSON) until its video
+    /// is recorded: a large file nobody knows of would be left if the app ended in between.
+    fn copy_note(&self) -> PathBuf {
+        static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        self.copies_dir().join(format!("{}-{}.json", std::process::id(), NUMBER.fetch_add(1, SeqCst)))
+    }
+
+    fn copies_dir(&self) -> PathBuf {
+        self.ctx.data_dir.join("copies")
+    }
+
+    fn write_copy(&self, note: &Path, made: Vec<String>) {
+        let _ = std::fs::create_dir_all(self.copies_dir());
+        let written = serde_json::to_vec(&made).map_err(std::io::Error::from).and_then(|b| std::fs::write(note, b));
+        if let Err(e) = written {
+            log::warn!("offline library: {}", e.kind());
+        }
+    }
+
+    /// The copy is over: what was made and is no video of the library goes. Where that cannot be
+    /// done now (the card is out) it is tried again at the next start.
+    fn clear_copy(&self, note: &Path) {
+        let Ok(bytes) = std::fs::read(note) else { return };
+        let made: Vec<String> = serde_json::from_slice(&bytes).unwrap_or_default();
+        let Ok(rows) = self.db().completed() else { return };
+        let gone = |address: &String| {
+            if rows.iter().any(|r| r.file_path.as_ref() == Some(address)) {
+                return true;
+            }
+            let Some((place, rel)) = self.place_of(address) else { return true };
+            place.space().1 > 0 && place.remove(&rel)
+        };
+        if made.iter().filter(|a| !gone(a)).count() == 0 {
+            let _ = std::fs::remove_file(note);
+        }
+    }
+
     pub fn is_moving(&self) -> bool {
         self.moving.load(SeqCst)
     }
@@ -697,18 +777,21 @@ impl Offline {
         }
         self.stop_moving.store(false, SeqCst);
         self.ctx.emit(CoreEvent::OfflineLibraryChanged);
-        let result = self.move_each();
+        let copy = self.copy_note();
+        let result = self.move_each(&copy);
+        self.clear_copy(&copy);
         self.moving.store(false, SeqCst);
         self.ctx.emit(CoreEvent::OfflineLibraryChanged);
         result
     }
 
-    fn move_each(&self) -> CoreResult<i32> {
+    fn move_each(&self, copy: &Path) -> CoreResult<i32> {
         let library = self.library_place().ok_or_else(|| CoreError::storage("The download folder cannot be used"))?;
         let mut moved = 0;
         // (A statement of its own: the loop must not hold the database.)
         let ids: Vec<String> = self.db().completed()?.into_iter().map(|r| r.id).collect();
         for id in ids {
+            self.clear_copy(copy);
             if self.stop_moving.load(SeqCst) {
                 break;
             }
@@ -717,7 +800,7 @@ impl Offline {
             let Some(from) = row.file_path.clone().filter(|p| self.is_there(p)) else { continue };
             let Some((old, old_rel)) = self.place_of(&from).filter(|(p, _)| !p.same_as(&library)) else { continue };
             let ext = paths::extension_of(place::split(&old_rel).1).unwrap_or_default();
-            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref()).map_err(CoreError::storage)?;
+            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref(), &|made| self.write_copy(copy, made)).map_err(CoreError::storage)?;
             let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
             // Deleted while it was copied: the copy goes too.
             let still = self.db().get(&id)?.is_some_and(|r| r.file_path.as_deref() == Some(from.as_str()));
@@ -727,6 +810,7 @@ impl Offline {
                 }
                 continue;
             }
+            let _ = std::fs::remove_file(copy); // it is a video of the library now
             if place::is_picked(&put.address) {
                 self.present().insert(put.address.clone());
             }

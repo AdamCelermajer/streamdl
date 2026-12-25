@@ -17,6 +17,7 @@ import dev.streamdl.app.bridge.User
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.platform.DownloadFolder
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
@@ -217,7 +218,10 @@ class AppViewModel : ViewModel() {
                     }
                     library.movies.forEach { put(offlineKey(it.metaId, it.videoId), OfflineFile(it.downloadId, it.filePath)) }
                 }
+                val moved = _storage.value?.moving == true
                 _storage.value = core.storageStats()
+                // It goes on when the app is left, as a download does.
+                if (!moved && _storage.value?.moving == true) ensureWork()
                 storageAt = monotonicMillis()
             }
         } catch (t: Throwable) {
@@ -294,6 +298,38 @@ class AppViewModel : ViewModel() {
             }
         }
     }
+
+    /** Videos can be moved and deleted outside the app: asked when the list comes into view. */
+    fun refreshLibrary() {
+        viewModelScope.launch {
+            try {
+                CoreProvider.await().refreshLibrary()
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+            }
+        }
+    }
+
+    /** Settings, "Folder": [change] says what went wrong, or null. */
+    fun changeFolder(change: suspend (DownloadFolder) -> String?) {
+        val folder = Platform.current.downloadFolder ?: return
+        viewModelScope.launch {
+            try {
+                change(folder)?.let(::say)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                say(t.userMessage())
+            }
+        }
+    }
+
+    /** The downloads that are in other folders go to the one that is used now. */
+    fun moveLibrary() = act { core ->
+        val moved = core.moveLibrary()
+        if (moved > 0) say(if (moved == 1) "1 video moved" else "$moved videos moved")
+    }
+
+    fun stopMoving() = act { it.stopMovingLibrary() }
 
     /** A download's menu, "Share". */
     fun shareVideo(request: PlayRequest) {

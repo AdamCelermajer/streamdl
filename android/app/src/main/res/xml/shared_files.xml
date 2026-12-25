@@ -2,6 +2,8 @@
 <!-- "Open in another app": the downloads. No app may read them but the one the user opens a file
      in, and that one only this file (OtherPlayerActivity). -->
 <paths>
+    <external-path name="public" path="Download/StreamDL/" />
     <external-files-path name="downloads" path="Downloads/" />
     <files-path name="downloads-internal" path="Downloads/" />
+    <files-path name="subtitles" path="subs/" />
 </paths>

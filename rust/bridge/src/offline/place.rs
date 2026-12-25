@@ -240,7 +240,8 @@ impl Place {
 
     /// Brings the file at `from` (an address or a plain path, `size` bytes) here as `rel`, or with
     /// a free name next to it. Whatever fails, nothing is left here and `from` is untouched.
-    pub fn put(&self, from: &str, size: u64, rel: &str, folders: Option<&Arc<dyn PickedFolders>>) -> Result<Put, String> {
+    /// `copies`: called with what is about to be made, if the file has to be copied.
+    pub fn put(&self, from: &str, size: u64, rel: &str, folders: Option<&Arc<dyn PickedFolders>>, copies: &dyn Fn(Vec<String>)) -> Result<Put, String> {
         let (dir, _) = split(rel);
         if !self.ensure(dir) {
             return Err("The download folder cannot be used".into());
@@ -262,6 +263,7 @@ impl Place {
             Place::Plain(_) => {
                 // Under a name of its own until it is whole.
                 let part = self.address(&join(dir, &format!(".{name}.part")));
+                copies(vec![part.clone(), to.clone()]);
                 let done = if is_picked(from) {
                     folders.is_some_and(|f| f.copy_out(from.to_owned(), part.clone()))
                 } else {
@@ -273,7 +275,11 @@ impl Place {
                 }
                 whole.then_some((rel.clone(), to))
             }
-            Place::Picked { folders, .. } => folders.copy_in(from.to_owned(), self.address(dir), name.to_owned()).and_then(|address| {
+            Place::Picked { folders, .. } => {
+                copies(vec![to]);
+                folders.copy_in(from.to_owned(), self.address(dir), name.to_owned())
+            }
+            .and_then(|address| {
                 let rel = self.rel_of(&address);
                 let whole = rel.as_deref().is_some_and(|rel| {
                     let (dir, name) = split(rel);
@@ -372,7 +378,8 @@ pub(crate) mod fake {
             self.path(&address).is_some_and(|p| if p.is_dir() { std::fs::remove_dir_all(p).is_ok() } else { std::fs::remove_file(p).is_ok() })
         }
         fn space(&self, _: String) -> PickedSpace {
-            PickedSpace { free: self.free.load(std::sync::atomic::Ordering::SeqCst), total: 1 << 41 }
+            let total = if self.gone.load(std::sync::atomic::Ordering::SeqCst) { 0 } else { 1 << 41 };
+            PickedSpace { free: self.free.load(std::sync::atomic::Ordering::SeqCst).min(total), total }
         }
     }
 }
@@ -418,12 +425,12 @@ mod tests {
         for (i, (place, folders, dir)) in both(tmp.path()).into_iter().enumerate() {
             let from = tmp.path().join(format!("from{i}.mkv"));
             std::fs::write(&from, b"first").unwrap();
-            let one = place.put(&from.to_string_lossy(), 5, "Movies/A (2000)/A.mkv", Some(&folders)).unwrap();
+            let one = place.put(&from.to_string_lossy(), 5, "Movies/A (2000)/A.mkv", Some(&folders), &|_| ()).unwrap();
             assert_eq!(one.rel, "Movies/A (2000)/A.mkv");
             assert_eq!(one.moved, i == 0);
             assert_eq!(from.exists(), i == 1);
             std::fs::write(&from, b"second").unwrap();
-            let two = place.put(&from.to_string_lossy(), 6, "Movies/A (2000)/a.mkv", Some(&folders)).unwrap();
+            let two = place.put(&from.to_string_lossy(), 6, "Movies/A (2000)/a.mkv", Some(&folders), &|_| ()).unwrap();
             assert_eq!(two.rel, "Movies/A (2000)/a (2).mkv");
             assert_eq!(std::fs::read(dir.join("Movies/A (2000)/A.mkv")).unwrap(), b"first");
             assert_eq!(std::fs::read(dir.join("Movies/A (2000)/a (2).mkv")).unwrap(), b"second");
@@ -451,14 +458,14 @@ mod tests {
         let from = tmp.path().join("v.mkv");
         std::fs::write(&from, b"video").unwrap();
         fake.free.store(1000, std::sync::atomic::Ordering::SeqCst);
-        let err = place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders)).err().unwrap();
+        let err = place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), &|_| ()).err().unwrap();
         assert!(err.contains("not enough space"), "{err}");
         fake.gone.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders)).is_err());
+        assert!(place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), &|_| ()).is_err());
         // Says it has another size than was copied: not whole.
         fake.gone.store(false, std::sync::atomic::Ordering::SeqCst);
         fake.free.store(0, std::sync::atomic::Ordering::SeqCst);
-        assert!(place.put(&from.to_string_lossy(), 6, "Movies/A/A.mkv", Some(&folders)).is_err());
+        assert!(place.put(&from.to_string_lossy(), 6, "Movies/A/A.mkv", Some(&folders), &|_| ()).is_err());
         assert!(from.exists() && !place.has_file("Movies/A/A.mkv"));
     }
 }

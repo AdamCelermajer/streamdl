@@ -93,12 +93,13 @@ images are URLs.
 fn bridge_version() -> String
 fn init_logging(verbose: bool)                         // Rust logs -> logcat tag "streamdl"
 Bridge::new(config: BridgeConfig, listener: EventListener) -> Bridge   throws CoreError::Storage
+Bridge.with_folders(config, listener, folders: PickedFolders) -> Bridge   // the same, for an app whose user can pick a folder (3.11)
 Bridge.hello(name: String) async -> String             // self-test; also emits CoreEvent::Hello
 
 record BridgeConfig {
   data_dir: String        // Context.filesDir: Stremio storage, SQLite
   cache_dir: String       // Context.cacheDir
-  downloads_dir: String   // <getExternalFilesDir(null)>/Downloads
+  downloads_dir: String   // <getExternalFilesDir(null)>/Downloads: unfinished downloads, always
   app_version: String
   device_name: String
   online: bool            // Connectivity.isOnline when the bridge is created; set_online updates it
@@ -106,6 +107,8 @@ record BridgeConfig {
   external_transfers: bool    // iOS (3.13); default false
   torrents: TorrentOptions?   // Android: as chosen in Settings (3.12); null (default): no torrents
   metered: bool               // the network is a metered one (mobile data) when the bridge is created; default false
+  library_dir: String?        // where finished downloads go: a plain path or a picked folder (content://...); null (default): downloads_dir
+  library_roots: [String]     // the folders it was before; default []
 }
 callback interface EventListener { fn on_event(event: CoreEvent) }
 ```
@@ -480,7 +483,7 @@ pause_download(id) / resume_download(id) / retry_download(id) / cancel_download(
 pause_all_downloads() / resume_all_downloads()        // resume all also retries the failed ones
 downloads() -> [DownloadItem]                         // the queue = everything not finished
 download_badges(meta_id: String) -> [DownloadBadge]   // for small badges on episode rows
-has_active_downloads() -> bool
+has_active_downloads() -> bool                        // also true while videos are moved (3.11)
 save_subtitles(download_id, language: String) async -> i32   // NotFound, Storage, InvalidInput
     // fetches the files of that language ("en"), those that came with the stream first, then the
     // subtitle addons', at most 3, and keeps them
@@ -541,6 +544,10 @@ offline_library() -> OfflineLibrary
 delete_offline(download_ids: [String])        // Storage
 delete_offline_title(meta_id: String)         // whole show or movie; Storage
 storage_stats() -> StorageStats
+set_library_dir(dir: String) async            // finished downloads go there from now on; pass it as library_dir at the next start
+refresh_library() async                       // looks at the folders again (also done at start); OfflineLibraryChanged if something is different
+move_library() async -> i32                   // moves what is in other folders to the library folder; how many; Storage
+stop_moving_library()                         // it ends after the video it is at
 saved_subtitles(meta_id, video_id: String) -> [SubtitleTrack]   // saved with the download (3.10); no network
 
 record OfflineLibrary { shows: [OfflineShow], movies: [OfflineMovie] }     // both sorted by name
@@ -559,21 +566,32 @@ record OfflineMovie {
   poster_path, description: String?; file_path: String; size_bytes: i64
   position_ms, duration_ms: i64; watched: bool; completed_at: i64
 }
-record StorageStats { downloads_bytes, free_bytes, total_bytes: i64, downloads_dir: String }
+record StorageStats { downloads_bytes, free_bytes, total_bytes: i64, downloads_dir: String, elsewhere: i32, moving: bool }
     // downloads_bytes: the app's downloads, finished and partial (.staging included)
     // free_bytes: what the app can still write on that volume
     // total_bytes: the volume's real size (statvfs f_blocks * f_frsize); 0 = unknown
+    // downloads_dir: the library folder; free and total are those of its volume
+    // elsewhere: finished downloads in another folder; moving: they are being moved now
 ```
 
-Files on disk (under `BridgeConfig.downloads_dir`, the app's external files dir: no storage
-permission):
+Files on disk, in the library folder (`library_dir`; on Android `Download/StreamDL` unless the user
+chose another one):
 
 ```
-Downloads/Shows/<Show (Year)>/poster.jpg
-Downloads/Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>
-Downloads/Movies/<Movie (Year)>/poster.jpg
-Downloads/Movies/<Movie (Year)>/<Movie (Year)>.<ext>
+Shows/<Show (Year)>/poster.jpg, .streamdl.json
+Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>
+Movies/<Movie (Year)>/poster.jpg, .streamdl.json
+Movies/<Movie (Year)>/<Movie (Year)>.<ext>
 ```
+
+`.streamdl.json` (`offline/info.rs`) says what the videos of its folder are, so that a new
+installation, or this one after they were moved or renamed, finds them again. It holds names,
+descriptions and sizes, never a link. Anybody can write there: it is read as untrusted input.
+
+`PickedFolders` (implemented by Kotlin) reads and writes in folders the user picked with the system's
+picker; `file_path` is then a `content://` address, which the player opens like a path. A finished
+download that the library folder cannot take goes to `downloads_dir`. A copy that is being made is
+written down in `<data_dir>/copies` and removed at the next start if the app ended before it was done.
 
 Storage bar: StreamDL = `downloads_bytes`, Free = `free_bytes`, Other =
 `max(0, total_bytes - free_bytes - downloads_bytes)`; with `total_bytes == 0` show the two
@@ -779,8 +797,8 @@ pub fn parse_magnet(link: &str) -> Option<TorrentRequest>;
   `Stremio::refetch_stream` once, remove the old Manager item and add the fresh URL; if that
   fails too, the download is `Failed`.
 - File names: fastdl names the file itself, so the downloads module lets it download into a
-  staging folder `<downloads_dir>/.staging/<download id>/` and renames the finished file into
-  the layout of 3.11 (same volume: instant).
+  staging folder `<downloads_dir>/.staging/<download id>/` and moves the finished file into
+  the layout of 3.11 (`Offline::put_finished`: renamed, or copied where that is not possible).
 
 ### 5.4 The built-in torrent engine (`rust/bridge/src/torrents`)
 

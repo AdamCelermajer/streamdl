@@ -55,15 +55,29 @@
 
 ## Where downloads are
 
-Files are stored in the app's own external folder (no storage permission needed):
+On Android, finished downloads are in the phone's `Download` folder, where file managers and other
+players find them. They stay out of the gallery. (Android 11 and later: a player that lists folders by itself,
+like VLC, needs its "All files" access for that.)
 
 ```
-Android/data/io.github.adamcelermajer.streamdl/files/Downloads/
+Download/StreamDL/
   Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>
   Movies/<Movie (Year)>/<Movie (Year)>.<ext>
 ```
 
-Uninstalling the app deletes this folder.
+- **Another folder**: Settings → Downloads takes any folder of the phone or an SD card, or "Only in
+  the app" (`Android/data/<app>/files/Downloads`, which other apps cannot see). Videos that are
+  already there are moved if you say so; otherwise they stay where they are and still play.
+- **Files that change outside the app**: videos that were moved or renamed inside the folder are
+  found again, deleted ones leave the list.
+- **Uninstalling** leaves the folder; only what is "Only in the app" is deleted. After a new
+  installation, "Add" on the Downloads page and the same folder bring the videos back. For that, each
+  title's folder has a small hidden file (`.streamdl.json`) with the names and descriptions. There
+  are no links in it.
+- **Permission**: none on Android 11 and later; Android 8 to 10 ask once.
+- **Other apps**: the menu of a finished video has "Open in another app" and "Share".
+
+On iPhone they are in the app's folder in the Files app, and deleting the app deletes them.
 
 ## How it is built
 

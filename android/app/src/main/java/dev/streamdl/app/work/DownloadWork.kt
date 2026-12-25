@@ -172,7 +172,9 @@ object DownloadWork {
         val done = CountDownLatch(1)
         Thread({
             try {
-                CoreProvider.get().pauseAllDownloads()
+                val core = CoreProvider.get()
+                core.stopMovingLibrary()
+                core.pauseAllDownloads()
             } catch (t: Throwable) {
                 Log.w(TAG, "downloads: could not pause (${t.javaClass.simpleName})")
             } finally {
@@ -194,6 +196,8 @@ object DownloadWork {
         Thread({
             try {
                 val core = CoreProvider.get()
+                // (The videos left are offered on the Downloads page.)
+                core.stopMovingLibrary()
                 val ids = core.downloads().filter(DownloadNotifications::isActive).map { it.id }
                 if (ids.isNotEmpty()) {
                     // Noted first, and on disk before the pause: the process can be killed right after.

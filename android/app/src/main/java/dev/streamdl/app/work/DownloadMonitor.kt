@@ -100,6 +100,7 @@ internal class DownloadMonitor(
             }
             var idleTicks = 0
             var shown: List<DownloadItem>? = null
+            var shownMoving = false
             var tick = 0
             while (isActive) {
                 // Events can be dropped (no replay): re-read the queue every few seconds.
@@ -113,10 +114,13 @@ internal class DownloadMonitor(
                 val items = latest ?: fresh.orEmpty()
                 tick++
                 track(core, items)
-                if (items != shown && (active || items.any { it.state == DownloadState.PAUSED })) {
+                // Active without a download: finished videos go to another folder.
+                val moving = active && items.none(DownloadNotifications::isActive)
+                if ((items != shown || moving != shownMoving) && (active || items.any { it.state == DownloadState.PAUSED })) {
                     // Also when everything has just been paused: the notification says so at once.
                     shown = items
-                    onUpdate(Update(DownloadNotifications.build(app, items), transferred, estimate(items)))
+                    shownMoving = moving
+                    onUpdate(Update(DownloadNotifications.build(app, items, moving = moving), transferred, estimate(items)))
                 }
                 lookWhetherItWaits(tick = true)
                 if (active) {

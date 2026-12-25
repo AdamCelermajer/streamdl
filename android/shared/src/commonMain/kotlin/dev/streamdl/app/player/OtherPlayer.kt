@@ -9,6 +9,7 @@ import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.isDownloadedFile
 import dev.streamdl.app.torrents.Torrents
 import dev.streamdl.app.torrents.isTorrentAddress
 import kotlinx.coroutines.CancellationException
@@ -31,7 +32,7 @@ object OtherPlayer {
     /** The same for what the player plays now. */
     fun labelFor(request: PlayRequest): String? = when {
         request.unresolved || isTorrentAddress(request.url) -> null
-        request.url.startsWith("/") -> labelForFile()
+        isDownloadedFile(request.url) -> labelForFile()
         else -> label
     }
 

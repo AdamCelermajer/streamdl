@@ -76,6 +76,8 @@ internal object DownloadNotifications {
         /** Nothing is active, something is paused: Resume in place of Pause / Cancel. */
         val paused: Boolean,
         val cancelLabel: String,
+        /** Finished videos go to another folder: Stop in place of Pause / Cancel. */
+        val moving: Boolean = false,
     )
 
     private fun name(item: DownloadItem): String = if (item.subtitle.isBlank()) item.title else "${item.title} · ${item.subtitle}"
@@ -135,11 +137,13 @@ internal object DownloadNotifications {
     /**
      * Builds the notification for the current queue (`items` = `DownloadsChanged.items`).
      * [ongoing]: it belongs to a running job or service and cannot be swiped away while
-     * something is active.
+     * something is active. [moving]: nothing downloads, finished videos go to another folder.
      */
-    fun build(context: Context, items: List<DownloadItem>, ongoing: Boolean = true): Notification =
+    fun build(context: Context, items: List<DownloadItem>, ongoing: Boolean = true, moving: Boolean = false): Notification {
+        val look = if (moving) Look("Moving videos", "", null, bar = true, paused = false, cancelLabel = "", moving = true) else lookOf(items)
         // Nothing to show yet (the job or the service has just started and must show something).
-        build(context, lookOf(items) ?: Look("Downloads", "Preparing", null, bar = true, paused = false, cancelLabel = "Cancel"), ongoing)
+        return build(context, look ?: Look("Downloads", "Preparing", null, bar = true, paused = false, cancelLabel = "Cancel"), ongoing)
+    }
 
     private fun build(context: Context, look: Look, ongoing: Boolean): Notification {
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -157,6 +161,8 @@ internal object DownloadNotifications {
         openDownloads(context)?.let(builder::setContentIntent)
         if (look.paused) {
             builder.addAction(0, "Resume", resume(context))
+        } else if (look.moving) {
+            builder.addAction(0, "Stop", action(context, DownloadActionReceiver.ACTION_STOP_MOVING, 4))
         } else {
             builder.addAction(0, "Pause", action(context, DownloadActionReceiver.ACTION_PAUSE, 1))
             builder.addAction(0, look.cancelLabel, action(context, DownloadActionReceiver.ACTION_CANCEL, 2))

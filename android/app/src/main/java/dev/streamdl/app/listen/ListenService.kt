@@ -39,6 +39,8 @@ import dev.streamdl.app.live.LiveSigns
 import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.live.Song
 import dev.streamdl.app.live.songOf
+import dev.streamdl.app.platform.fileAddress
+import dev.streamdl.app.platform.isDownloadedFile
 import dev.streamdl.app.player.LiveKeeper
 import dev.streamdl.app.player.OpenedStream
 import dev.streamdl.app.player.PlayRequest
@@ -55,7 +57,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * Plays sound (radio, music, podcasts) while the app shows something else or nothing: a media
@@ -175,8 +176,8 @@ class ListenService : MediaSessionService() {
 
     /** One thing that is listened to, with its own player. */
     private inner class Sound(private val request: PlayRequest) : Player.Listener, LiveKeeper.Owner {
-        private val file = request.url.startsWith("/")
-        private val address: Uri = if (file) Uri.fromFile(File(request.url)) else Uri.parse(request.url)
+        private val file = isDownloadedFile(request.url)
+        private val address: Uri = if (file) fileAddress(request.url) else Uri.parse(request.url)
         private val headers = if (file) emptyList() else sanitizeHeaders(request.headers)
         private val stream = if (file) null else OpenedStream(address, request.stream?.sizeBytes)
         private val jobs = ArrayList<Job>()

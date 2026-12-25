@@ -16,6 +16,10 @@
     <!-- Radio and other sound that goes on with the screen off. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
+    <!-- Android 8 to 10 only: finished downloads go to Download/StreamDL. Newer versions need no
+         permission for that. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
     <!-- "Open in another app": to know whether there is an app for videos. With the scheme of a
          link and of a downloaded file: without one, Android shows only apps that take any scheme,
          and VLC, for one, names those it takes. -->
@@ -37,6 +41,7 @@
     <application
         android:name=".StreamDlApp"
         android:allowBackup="false"
+        android:requestLegacyExternalStorage="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"

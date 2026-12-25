@@ -250,6 +250,62 @@ typedef void (*UniffiCallbackInterfaceEventListenerMethod0)(uint64_t, RustBuffer
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD0
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod0)(uint64_t, RustBuffer, RustBuffer* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD1
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD1
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod1)(uint64_t, RustBuffer, int32_t, RustBuffer* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD2
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD2
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod2)(uint64_t, RustBuffer, RustBuffer, RustBuffer, int8_t* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD3
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD3
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod3)(uint64_t, RustBuffer, RustBuffer, int8_t* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD4
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD4
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod4)(uint64_t, RustBuffer, RustBuffer, RustBuffer, RustBuffer* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD5
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD5
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod5)(uint64_t, RustBuffer, RustBuffer, int8_t* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD6
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD6
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod6)(uint64_t, RustBuffer, int8_t* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD7
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD7
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod7)(uint64_t, RustBuffer, RustBuffer* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_EVENT_LISTENER
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_EVENT_LISTENER
 typedef struct UniffiVTableCallbackInterfaceEventListener {
@@ -257,6 +313,22 @@ typedef struct UniffiVTableCallbackInterfaceEventListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceEventListenerMethod0 _Nonnull onEvent;
 } UniffiVTableCallbackInterfaceEventListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PICKED_FOLDERS
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PICKED_FOLDERS
+typedef struct UniffiVTableCallbackInterfacePickedFolders {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfacePickedFoldersMethod0 _Nonnull list;
+    UniffiCallbackInterfacePickedFoldersMethod1 _Nonnull read;
+    UniffiCallbackInterfacePickedFoldersMethod2 _Nonnull write;
+    UniffiCallbackInterfacePickedFoldersMethod3 _Nonnull makeFolder;
+    UniffiCallbackInterfacePickedFoldersMethod4 _Nonnull copyIn;
+    UniffiCallbackInterfacePickedFoldersMethod5 _Nonnull copyOut;
+    UniffiCallbackInterfacePickedFoldersMethod6 _Nonnull remove;
+    UniffiCallbackInterfacePickedFoldersMethod7 _Nonnull space;
+} UniffiVTableCallbackInterfacePickedFolders;
 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_CLONE_BRIDGE
@@ -272,6 +344,11 @@ void uniffi_stremio_bridge_fn_free_bridge(uint64_t handle, RustCallStatus *_Nonn
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_CONSTRUCTOR_BRIDGE_NEW
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_CONSTRUCTOR_BRIDGE_NEW
 uint64_t uniffi_stremio_bridge_fn_constructor_bridge_new(RustBuffer config, uint64_t listener, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_CONSTRUCTOR_BRIDGE_WITH_FOLDERS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_CONSTRUCTOR_BRIDGE_WITH_FOLDERS
+uint64_t uniffi_stremio_bridge_fn_constructor_bridge_with_folders(RustBuffer config, uint64_t listener, uint64_t folders, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_ACTIVE_TRANSFERS
@@ -429,6 +506,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_mark_watched(uint64_t ptr, RustB
 uint64_t uniffi_stremio_bridge_fn_method_bridge_meta(uint64_t ptr, RustBuffer kind, RustBuffer id
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_MOVE_LIBRARY
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_MOVE_LIBRARY
+uint64_t uniffi_stremio_bridge_fn_method_bridge_move_library(uint64_t ptr
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_OFFLINE_LIBRARY
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_OFFLINE_LIBRARY
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_offline_library(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -452,6 +534,11 @@ void uniffi_stremio_bridge_fn_method_bridge_pause_download(uint64_t ptr, RustBuf
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RECENT_SEARCHES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RECENT_SEARCHES
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_recent_searches(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REFRESH_LIBRARY
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REFRESH_LIBRARY
+uint64_t uniffi_stremio_bridge_fn_method_bridge_refresh_library(uint64_t ptr
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RELEASE_STREAM
@@ -554,6 +641,11 @@ RustBuffer uniffi_stremio_bridge_fn_method_bridge_saved_subtitles(uint64_t ptr, 
 void uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(uint64_t ptr, RustBuffer meta_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_LIBRARY_DIR
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_LIBRARY_DIR
+uint64_t uniffi_stremio_bridge_fn_method_bridge_set_library_dir(uint64_t ptr, RustBuffer dir
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_METERED
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_METERED
 void uniffi_stremio_bridge_fn_method_bridge_set_metered(uint64_t ptr, int8_t metered, RustCallStatus *_Nonnull out_status
@@ -582,6 +674,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_start_browser_login(uint64_t ptr
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_START_DOWNLOAD
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_START_DOWNLOAD
 uint64_t uniffi_stremio_bridge_fn_method_bridge_start_download(uint64_t ptr, RustBuffer stream, RustBuffer meta
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_STOP_MOVING_LIBRARY
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_STOP_MOVING_LIBRARY
+void uniffi_stremio_bridge_fn_method_bridge_stop_moving_library(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_STORAGE_STATS
@@ -627,6 +724,61 @@ void uniffi_stremio_bridge_fn_method_bridge_transfer_progress(uint64_t ptr, Rust
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_USER
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_USER
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_user(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_CLONE_PICKEDFOLDERS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_CLONE_PICKEDFOLDERS
+uint64_t uniffi_stremio_bridge_fn_clone_pickedfolders(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_FREE_PICKEDFOLDERS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_FREE_PICKEDFOLDERS
+void uniffi_stremio_bridge_fn_free_pickedfolders(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_INIT_CALLBACK_VTABLE_PICKEDFOLDERS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_INIT_CALLBACK_VTABLE_PICKEDFOLDERS
+void uniffi_stremio_bridge_fn_init_callback_vtable_pickedfolders(const UniffiVTableCallbackInterfacePickedFolders* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_LIST
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_LIST
+RustBuffer uniffi_stremio_bridge_fn_method_pickedfolders_list(uint64_t ptr, RustBuffer folder, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_READ
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_READ
+RustBuffer uniffi_stremio_bridge_fn_method_pickedfolders_read(uint64_t ptr, RustBuffer file, int32_t max, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_WRITE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_WRITE
+int8_t uniffi_stremio_bridge_fn_method_pickedfolders_write(uint64_t ptr, RustBuffer folder, RustBuffer name, RustBuffer bytes, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_MAKE_FOLDER
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_MAKE_FOLDER
+int8_t uniffi_stremio_bridge_fn_method_pickedfolders_make_folder(uint64_t ptr, RustBuffer folder, RustBuffer name, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_COPY_IN
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_COPY_IN
+RustBuffer uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(uint64_t ptr, RustBuffer from, RustBuffer folder, RustBuffer name, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_COPY_OUT
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_COPY_OUT
+int8_t uniffi_stremio_bridge_fn_method_pickedfolders_copy_out(uint64_t ptr, RustBuffer file, RustBuffer to, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_REMOVE
+int8_t uniffi_stremio_bridge_fn_method_pickedfolders_remove(uint64_t ptr, RustBuffer address, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_SPACE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_SPACE
+RustBuffer uniffi_stremio_bridge_fn_method_pickedfolders_space(uint64_t ptr, RustBuffer folder, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_INIT_CALLBACK_VTABLE_EVENTLISTENER
@@ -1103,6 +1255,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_meta(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_MOVE_LIBRARY
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_MOVE_LIBRARY
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_move_library(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_OFFLINE_LIBRARY
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_OFFLINE_LIBRARY
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_offline_library(void
@@ -1130,6 +1288,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_pause_download(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RECENT_SEARCHES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RECENT_SEARCHES
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_recent_searches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REFRESH_LIBRARY
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REFRESH_LIBRARY
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_refresh_library(void
     
 );
 #endif
@@ -1253,6 +1417,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_LIBRARY_DIR
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_LIBRARY_DIR
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_library_dir(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_METERED
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_METERED
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_metered(void
@@ -1286,6 +1456,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_start_browser_login(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_START_DOWNLOAD
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_START_DOWNLOAD
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_start_download(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_STOP_MOVING_LIBRARY
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_STOP_MOVING_LIBRARY
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_stop_moving_library(void
     
 );
 #endif
@@ -1343,9 +1519,63 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_user(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_LIST
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_LIST
+uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_list(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_READ
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_READ
+uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_read(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_WRITE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_WRITE
+uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_write(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_MAKE_FOLDER
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_MAKE_FOLDER
+uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_COPY_IN
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_COPY_IN
+uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_COPY_OUT
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_COPY_OUT
+uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_REMOVE
+uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_remove(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_SPACE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_SPACE
+uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_space(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_CONSTRUCTOR_BRIDGE_NEW
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_CONSTRUCTOR_BRIDGE_NEW
 uint16_t uniffi_stremio_bridge_checksum_constructor_bridge_new(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_CONSTRUCTOR_BRIDGE_WITH_FOLDERS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_CONSTRUCTOR_BRIDGE_WITH_FOLDERS
+uint16_t uniffi_stremio_bridge_checksum_constructor_bridge_with_folders(void
     
 );
 #endif

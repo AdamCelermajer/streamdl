@@ -69,6 +69,8 @@ import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.Tag
 import dev.streamdl.app.ui.common.formatBytes
 import dev.streamdl.app.ui.streams.SmartPrefs
+import dev.streamdl.app.ui.downloads.FolderSettings
+import dev.streamdl.app.ui.downloads.MoveQuestion
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.CancellationException
 import dev.streamdl.app.core.ioDispatcher
@@ -265,6 +267,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     if (stats != null) {
                         Text("${formatBytes(stats.downloadsBytes)} used  ·  ${formatBytes(stats.freeBytes)} free", style = MaterialTheme.typography.titleSmall)
                     }
+                    Platform.current.downloadFolder?.let { FolderSettings(app, it, stats) }
                 }
             }
             item(key = "about") {
@@ -299,6 +302,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
         }
     }
 
+    Platform.current.downloadFolder?.let { MoveQuestion(app, it, storage) }
     val addon = removing
     if (addon != null) {
         AlertDialog(

@@ -11,6 +11,7 @@ import android.os.Parcelable
 import android.util.Log
 import androidx.annotation.OptIn
 import dev.streamdl.app.platform.addressForOthers
+import dev.streamdl.app.platform.isDownloadedFile
 import androidx.core.content.IntentCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -40,7 +41,7 @@ internal class OutsideSubtitles(val files: List<Uri>, val names: List<String>, v
 /** What other apps are asked to open. [request]'s link can be signed, its headers can be keys: never log the intent. */
 internal fun otherPlayerIntent(context: Context, request: PlayRequest, startMs: Long, subtitles: OutsideSubtitles): Intent {
     fun shared(uri: Uri): Uri = if (uri.scheme == "file") addressForOthers(context, uri.path.orEmpty()) else uri
-    val video = shared(if (request.url.startsWith("/")) Uri.fromFile(File(request.url)) else Uri.parse(request.url))
+    val video = if (isDownloadedFile(request.url)) addressForOthers(context, request.url) else Uri.parse(request.url)
     val files = subtitles.files.map(::shared)
     return Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(video, "video/*")
@@ -160,7 +161,7 @@ class OtherPlayerActivity : Activity() {
         /** The same files, in the same order, as the app's own player gets. */
         @OptIn(UnstableApi::class)
         private suspend fun subtitlesFor(context: Context, request: PlayRequest): OutsideSubtitles {
-            val saved: List<SubtitleTrack> = if (!request.url.startsWith("/")) emptyList() else withContext(Dispatchers.IO) {
+            val saved: List<SubtitleTrack> = if (!isDownloadedFile(request.url)) emptyList() else withContext(Dispatchers.IO) {
                 runCatching { CoreProvider.get().savedSubtitles(request.metaId, request.videoId) }.getOrDefault(emptyList())
             }
             val found = AddonSubtitles.request(request.kind, request.videoId)?.let { withTimeoutOrNull(SUBTITLES_WAIT_MS) { it.await() } }.orEmpty()

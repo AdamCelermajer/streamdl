@@ -224,3 +224,65 @@ fn moving_stops_where_it_cannot_go_on() {
 fn before_files_exist(a: &App) -> bool {
     a.videos().iter().all(|v| Path::new(&v.1).is_file())
 }
+
+#[test]
+fn the_same_folder_picked_by_the_user_is_not_another_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let public = tmp.path().join("StreamDL");
+    let card = FakeFolders::new(&public);
+    let a = app(tmp.path(), "a", public.to_str(), &[], Some(&card));
+    a.finish("d1", &film(), b"film");
+    a.finish("d2", &episode(1), b"one");
+    a.offline.set_library(ROOT.into());
+    assert!(a.videos().iter().all(|v| v.1.starts_with(ROOT)) && a.ids().len() == 2);
+    assert_eq!((a.offline.storage_stats().elsewhere, a.offline.move_all().unwrap()), (0, 0));
+    a.offline.delete_title("tt1".into()).unwrap();
+    assert!(!public.join("Movies/Film (2008)").exists());
+    // And back.
+    a.offline.set_library(public.to_string_lossy().into_owned());
+    assert_eq!((a.ids().len(), a.offline.storage_stats().elsewhere), (1, 0));
+}
+
+#[test]
+fn a_copy_that_was_cut_off_does_not_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let card = FakeFolders::new(&tmp.path().join("card"));
+    let public = tmp.path().join("StreamDL");
+    let start = || app(tmp.path(), "a", public.to_str(), &[ROOT], Some(&card));
+    let a = start();
+    let file = a.finish("d1", &film(), b"film");
+    let left = |a: &App| std::fs::read_dir(a.offline.copies_dir()).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(left(&a), 0); // it was moved, not copied
+
+    // The app ends while it copies to the public folder and to the card.
+    let part = public.join("Movies/Film (2008)/.Film (2008) (2).mkv.part");
+    std::fs::write(&part, b"fi").unwrap();
+    a.offline.write_copy(&a.offline.copy_note(), vec![part.to_string_lossy().into_owned(), file.clone()]);
+    std::fs::create_dir_all(card.dir.join("Movies")).unwrap();
+    let half = card.dir.join("Movies/Half.mkv");
+    std::fs::write(&half, b"ha").unwrap();
+    a.offline.write_copy(&a.offline.copy_note(), vec![format!("{ROOT}%2FMovies%2FHalf.mkv")]);
+    card.gone.store(true, SeqCst);
+    drop(a);
+    let a = start();
+    assert!(!part.exists() && Path::new(&file).exists() && half.exists());
+    assert_eq!((a.ids(), left(&a)), (vec!["tt1".to_string()], 1));
+    // The card is back.
+    card.gone.store(false, SeqCst);
+    drop(a);
+    let a = start();
+    assert!(!half.exists());
+    assert_eq!((a.ids(), left(&a)), (vec!["tt1".to_string()], 0));
+}
+
+#[test]
+fn a_copy_that_is_done_leaves_no_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let card = FakeFolders::new(&tmp.path().join("card"));
+    let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
+    a.finish("d1", &film(), b"film");
+    a.finish("d2", &episode(1), b"one");
+    assert!(a.offline.copies_dir().exists());
+    assert_eq!(std::fs::read_dir(a.offline.copies_dir()).unwrap().count(), 0);
+    assert_eq!(a.ids().len(), 2);
+}

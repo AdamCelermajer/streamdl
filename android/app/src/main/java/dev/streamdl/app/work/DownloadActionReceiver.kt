@@ -23,6 +23,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     // Cancel = what the notification shows: everything queued, preparing or running.
                     // Paused and failed items stay in the queue.
                     ACTION_CANCEL -> core.downloads().filter(DownloadNotifications::isActive).forEach { core.cancelDownload(it.id) }
+                    ACTION_STOP_MOVING -> core.stopMovingLibrary()
                     // Resume = the button of the "Paused" notification: everything that is paused.
                     ACTION_RESUME -> {
                         core.resumeAllDownloads()
@@ -47,6 +48,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_PAUSE = "dev.streamdl.app.action.DOWNLOADS_PAUSE"
         const val ACTION_CANCEL = "dev.streamdl.app.action.DOWNLOADS_CANCEL"
+        const val ACTION_STOP_MOVING = "dev.streamdl.app.action.MOVING_STOP"
         const val ACTION_RESUME = "dev.streamdl.app.action.DOWNLOADS_RESUME"
     }
 }

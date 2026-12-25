@@ -69,6 +69,9 @@ import dev.streamdl.app.bridge.TorrentStatus
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.SharedPrefsStore
+import dev.streamdl.app.platform.fileAddress
+import dev.streamdl.app.platform.isDownloadedFile
+import dev.streamdl.app.platform.isFileThere
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.data.AppStartup
 import dev.streamdl.app.data.Connectivity
@@ -313,7 +316,7 @@ class PlayerActivity : ComponentActivity() {
 
         val prefs = PlayerPrefs(SharedPrefsStore(this, "player")).also { this.prefs = it }
         ui.subtitleStyle = prefs.subtitleStyle
-        localFile = request.url.startsWith("/")
+        localFile = isDownloadedFile(request.url)
         torrent = isTorrentAddress(request.url) || (request.unresolved && request.stream?.let(Torrents.gate::fetches) == true)
         ui.otherPlayer = OtherPlayer.labelFor(request)
         choices = CarriedChoices.of(request.metaId, request.videoId)
@@ -632,7 +635,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun load(request: PlayRequest) {
-        if (localFile && !File(request.url).exists()) {
+        if (localFile && !isFileThere(this, request.url)) {
             showError("This file is no longer on the device.", canRetry = false)
             return
         }
@@ -772,7 +775,7 @@ class PlayerActivity : ComponentActivity() {
         subtitleFiles = subtitles
         subtitles.forEach { subtitleLinks += it.uri.toString() }
         return MediaItem.Builder()
-            .setUri(if (localFile) Uri.fromFile(File(request.url)) else reopening?.uri ?: Uri.parse(request.url))
+            .setUri(if (localFile) fileAddress(request.url) else reopening?.uri ?: Uri.parse(request.url))
             .setMimeType(reopening?.mimeType)
             // For the media session (a headset's display, the system's media controls): names only.
             .setMediaMetadata(MediaMetadata.Builder().setTitle(request.title).setSubtitle(request.subtitle).build())
@@ -1044,7 +1047,7 @@ class PlayerActivity : ComponentActivity() {
         ui.behindLive = false
         ui.reconnecting = false
         showLiveControls()
-        localFile = next.url.startsWith("/")
+        localFile = isDownloadedFile(next.url)
         torrent = isTorrentAddress(next.url)
         ui.otherPlayer = OtherPlayer.labelFor(next)
         givenBack = false

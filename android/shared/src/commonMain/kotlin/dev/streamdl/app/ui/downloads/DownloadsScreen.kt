@@ -59,6 +59,8 @@ import dev.streamdl.app.bridge.StorageStats
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerLauncher
+import androidx.lifecycle.compose.LifecycleStartEffect
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.common.EpisodeArtwork
@@ -117,9 +119,16 @@ fun DownloadsScreen(
     val movies = library?.movies.orEmpty()
     val hasOffline = shows.isNotEmpty() || movies.isNotEmpty()
     LaunchedEffect(hasOffline) { if (!hasOffline) editing = false }
+    LifecycleStartEffect(app) {
+        app.refreshLibrary()
+        onStopOrDispose { }
+    }
+    val folder = Platform.current.downloadFolder
+    val folderNow = folder?.now?.collectAsStateWithLifecycle()?.value
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Downloads") {
+            if (hasOffline && !editing && folderNow?.canOpen == true) TextButton(onClick = { app.changeFolder { it.open() } }) { Text("Open folder") }
             if (hasOffline) TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
         }
         if (library == null) {
@@ -130,6 +139,15 @@ fun DownloadsScreen(
             val stats = storage
             if (stats != null) {
                 item(key = "storage", contentType = "storage") { StorageBar(stats, online) }
+                if (stats.moving) item(key = "moving", contentType = "moving") { MoveRow(app, stats, Modifier.padding(start = 20.dp, end = 8.dp)) }
+            }
+            if (folderNow?.hasOlder == true) {
+                item(key = "older", contentType = "moving") {
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Downloads from before in ${folderNow.name}", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { app.changeFolder { it.pick(older = true) } }) { Text("Add") }
+                    }
+                }
             }
             if (downloads.isNotEmpty()) {
                 item(key = "downloading", contentType = "label") {
@@ -209,6 +227,7 @@ fun DownloadsScreen(
         }
     }
     ConfirmDelete(pending) { pending = null }
+    folder?.let { MoveQuestion(app, it, storage) }
 }
 
 private fun OfflineMovie.playRequest() = PlayRequest(

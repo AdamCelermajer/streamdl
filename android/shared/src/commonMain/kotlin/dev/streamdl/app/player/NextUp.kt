@@ -4,6 +4,7 @@ import dev.streamdl.app.bridge.CoreException
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.Video
+import dev.streamdl.app.platform.isDownloadedFile
 import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.ui.common.episodeCode
 import kotlinx.coroutines.CancellationException
@@ -380,7 +381,7 @@ class NextUp(
         else -> true
     }
 
-    private fun isFile(request: PlayRequest?) = request?.url?.startsWith("/") == true
+    private fun isFile(request: PlayRequest?) = request != null && isDownloadedFile(request.url)
 
     private fun loadEpisodes() {
         val request = request ?: return

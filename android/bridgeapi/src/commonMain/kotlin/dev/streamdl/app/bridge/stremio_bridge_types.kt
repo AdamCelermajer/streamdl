@@ -306,7 +306,7 @@ public interface BridgeInterface {
     suspend fun `freshStream`(`stream`: StreamItem): StreamItem
     
     /**
-     * True while a download is queued, preparing or running: keep the background job /
+     * True while a download is queued, preparing or running, or `move_library` runs: keep the background job /
      * foreground service alive.
      */
     fun `hasActiveDownloads`(): kotlin.Boolean
@@ -361,6 +361,13 @@ public interface BridgeInterface {
      */
     suspend fun `meta`(`kind`: kotlin.String, `id`: kotlin.String): MetaDetail
     
+    /**
+     * Moves the finished downloads that are in other folders (`StorageStats.elsewhere`) to the
+     * library folder. Returns how many when it is done or stopped; the first that cannot be
+     * moved ends it with `Storage`. `OfflineLibraryChanged` after each one.
+     */
+    suspend fun `moveLibrary`(): kotlin.Int
+    
     fun `offlineLibrary`(): OfflineLibrary
     
     /**
@@ -376,6 +383,12 @@ public interface BridgeInterface {
      * What was searched for lately (at most 20), the newest first. No network.
      */
     fun `recentSearches`(): List<kotlin.String>
+    
+    /**
+     * Looks at the folders again: the user can move, rename and delete videos outside the app.
+     * `OfflineLibraryChanged` when something is different. (It is done at start, too.)
+     */
+    suspend fun `refreshLibrary`()
     
     /**
      * The player is done with `url` (from `resolve_stream`). `finished`: the video was watched
@@ -505,6 +518,13 @@ public interface BridgeInterface {
     fun `seenNewEpisodes`(`metaId`: kotlin.String)
     
     /**
+     * Finished downloads go to `dir` from now on (as `BridgeConfig.library_dir`, which the app
+     * passes at the next start). Downloads of the app that are in it join the library; those in
+     * the old folder stay there and play. Reads folders: call it off the main thread.
+     */
+    suspend fun `setLibraryDir`(`dir`: kotlin.String)
+    
+    /**
      * Whether the network is a metered one (mobile data). Torrents that the app fetches itself
      * are downloaded only on other networks, unless `TorrentOptions.mobile_data`; and little is
      * sent to others on a metered one. Watching is not stopped: the app asks before.
@@ -544,6 +564,11 @@ public interface BridgeInterface {
      * Errors: `Unsupported` (a torrent and no way to fetch it, external stream), `Storage`.
      */
     suspend fun `startDownload`(`stream`: StreamItem, `meta`: MetaSnapshot): kotlin.String
+    
+    /**
+     * `move_library` ends after the video it is at.
+     */
+    fun `stopMovingLibrary`()
     
     fun `storageStats`(): StorageStats
     
@@ -596,6 +621,146 @@ public interface BridgeInterface {
      * The logged-in user, None when logged out. No network.
      */
     fun `user`(): User?
+    
+    companion object
+}
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Implemented by Kotlin (Android's Storage Access Framework). Every address is a document's
+ * (`content://<provider>/tree/<id>/document/<id>`), whose id is a path below the picked folder.
+ * Called from worker threads, may block. Never throws: what does not work is false or none.
+ */
+public interface PickedFolders {
+    
+    fun `list`(`folder`: kotlin.String): List<PickedFile>
+    
+    /**
+     * None: not there, not readable, or longer than `max`.
+     */
+    fun `read`(`file`: kotlin.String, `max`: kotlin.Int): kotlin.ByteArray?
+    
+    /**
+     * Makes or replaces a small file.
+     */
+    fun `write`(`folder`: kotlin.String, `name`: kotlin.String, `bytes`: kotlin.ByteArray): kotlin.Boolean
+    
+    /**
+     * True when the folder is there afterwards.
+     */
+    fun `makeFolder`(`folder`: kotlin.String, `name`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * Copies a file (a plain path or an address) to a new one. Its address, which can end in
+     * another name; none: it failed, and nothing is left of it.
+     */
+    fun `copyIn`(`from`: kotlin.String, `folder`: kotlin.String, `name`: kotlin.String): kotlin.String?
+    
+    /**
+     * Copies a file to a plain path.
+     */
+    fun `copyOut`(`file`: kotlin.String, `to`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * Removes a file, or a folder with all that is in it.
+     */
+    fun `remove`(`address`: kotlin.String): kotlin.Boolean
+    
+    fun `space`(`folder`: kotlin.String): PickedSpace
     
     companion object
 }
@@ -713,7 +878,8 @@ data class BridgeConfig (
     var `cacheDir`: kotlin.String
     , 
     /**
-     * Root of the downloads tree: `<Context.getExternalFilesDir(null)>/Downloads`.
+     * The app's own downloads folder: `<Context.getExternalFilesDir(null)>/Downloads`.
+     * Unfinished downloads are here, and finished ones when `library_dir` cannot take them.
      */
     var `downloadsDir`: kotlin.String
     , 
@@ -759,6 +925,17 @@ data class BridgeConfig (
      * updates it later.
      */
     var `metered`: kotlin.Boolean = false 
+    , 
+    /**
+     * Where finished downloads go: a plain path, or a folder the user picked (`content://...`,
+     * see `PickedFolders`). None: `downloads_dir`.
+     */
+    var `libraryDir`: kotlin.String? = null 
+    , 
+    /**
+     * The folders it was before: finished downloads that are still there are in the library too.
+     */
+    var `libraryRoots`: List<kotlin.String> = listOf() 
     
 ){
     
@@ -1502,6 +1679,42 @@ data class OfflineShow (
 }
 
 /**
+ * One file or folder in a picked folder.
+ */
+data class PickedFile (
+    var `name`: kotlin.String
+    , 
+    var `isDir`: kotlin.Boolean
+    , 
+    var `size`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * Bytes on the volume of a picked folder; 0: not known.
+ */
+data class PickedSpace (
+    var `free`: kotlin.Long
+    , 
+    var `total`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
  * What the player opens.
  */
 data class PlayableStream (
@@ -1571,9 +1784,19 @@ data class StorageStats (
     var `totalBytes`: kotlin.Long
     , 
     /**
-     * The downloads root, for the Settings screen.
+     * Where finished downloads go (`BridgeConfig.library_dir`, `Bridge.set_library_dir`).
      */
     var `downloadsDir`: kotlin.String
+    , 
+    /**
+     * Finished downloads that are in another folder than that one (`Bridge.move_library`).
+     */
+    var `elsewhere`: kotlin.Int
+    , 
+    /**
+     * They are being moved there now.
+     */
+    var `moving`: kotlin.Boolean
     
 ){
     

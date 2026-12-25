@@ -26,6 +26,7 @@ import dev.streamdl.app.work.DownloadNotifications
 import dev.streamdl.app.work.DownloadWork
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** The Android side of the shared UI ([AppPlatform]): the app's existing platform code. */
@@ -38,7 +39,10 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override fun observeOnline(): Flow<Boolean> = Connectivity.observe(app)
     override fun isMetered(): Boolean = Connectivity.isMetered(app)
     override val hasTorrentEngine: Boolean = true
-    override fun ensureDownloadsRunning() = DownloadWork.ensureRunning(app)
+    override fun ensureDownloadsRunning() {
+        AppStartup.appScope.launch { library.askOnce() }
+        DownloadWork.ensureRunning(app)
+    }
     override fun cancelFinishedNotifications(downloadIds: List<String>) = DownloadNotifications.cancelFinished(app, downloadIds)
 
     // An activity when one is in front (the player starts in its task), else the application.
@@ -78,6 +82,14 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
 
     override val imageCacheDir: String get() = app.cacheDir.absolutePath
     override val downloadsLocationText: String? = null
+
+    private val pickedFiles = PickedFolderFiles(app)
+
+    /** App-specific external storage: no permission needed, removed with the app. */
+    private val ownDownloads: File by lazy { File(app.getExternalFilesDir(null) ?: app.filesDir, "Downloads") }
+    private val library by lazy { LibraryFolder(app, ownDownloads, pickedFiles) }
+    override val downloadFolder: DownloadFolder get() = library
+
     override fun picture(name: String): ByteArray? = runCatching { app.assets.open("pictures/$name.webp").use { it.readBytes() } }.getOrNull()
     override val licenceNotice: String =
         "GNU GPL, version 3. Uses librqbit by Igor Katson, modified (Apache License 2.0), " +
@@ -96,7 +108,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         if (BuildConfig.FAKE_CORE) return FakeCore().also { it.setTorrentOptions(torrentPrefs().options()) }
         initLogging(BuildConfig.DEBUG)
         val config = config()
-        return RustCore.create { listener -> Bridge(config, listener) }
+        return RustCore.create { listener -> Bridge.withFolders(config, listener, pickedFiles) }
     }
 
     /** What Settings say about torrents. */
@@ -104,18 +116,18 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
 
     /** The folders and settings passed to Rust at start-up. */
     private fun config(): BridgeConfig {
-        // App-specific external storage: no permission needed, removed with the app.
-        val external = app.getExternalFilesDir(null) ?: app.filesDir
         return BridgeConfig(
             dataDir = app.filesDir.absolutePath,
             cacheDir = app.cacheDir.absolutePath,
-            downloadsDir = File(external, "Downloads").absolutePath,
+            downloadsDir = ownDownloads.absolutePath,
             appVersion = BuildConfig.VERSION_NAME,
             deviceName = listOfNotNull(Build.MANUFACTURER, Build.MODEL).joinToString(" ").ifBlank { "Android" },
             online = runCatching { Connectivity.isOnline(app) }.getOrDefault(true),
             storageKey = runCatching { SecureStore.storageKey(app) }.getOrNull(),
             torrents = torrentPrefs().options(),
             metered = runCatching { Connectivity.isMetered(app) }.getOrDefault(true),
+            libraryDir = library.dir(),
+            libraryRoots = library.roots(),
         )
     }
 }

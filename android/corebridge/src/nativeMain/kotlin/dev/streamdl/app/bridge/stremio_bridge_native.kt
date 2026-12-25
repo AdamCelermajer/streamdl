@@ -51,11 +51,13 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_mark_videos_watched(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_mark_videos_watched().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_mark_watched(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_mark_watched().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_meta(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_meta().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_move_library(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_move_library().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_offline_library(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_offline_library().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_parse_link(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_parse_link().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_pause_all_downloads(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_pause_all_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_pause_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_pause_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_recent_searches(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_recent_searches().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_refresh_library(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_refresh_library().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_release_stream(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_release_stream().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_remember_search(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_remember_search().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_remember_stream(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_remember_stream().toInt()
@@ -76,12 +78,14 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_saved_home(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_saved_home().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_saved_subtitles(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_saved_subtitles().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_set_library_dir(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_library_dir().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_metered(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_metered().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_online(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_online().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_start_best_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_best_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_start_browser_login(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_browser_login().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_start_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_download().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_stop_moving_library(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_stop_moving_library().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_storage_stats(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_storage_stats().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_stream_key(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_stream_key().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_subtitles(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_subtitles().toInt()
@@ -91,7 +95,16 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_transfer_finished(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_transfer_finished().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_transfer_progress(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_transfer_progress().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_user(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_user().toInt()
+    fun uniffi_stremio_bridge_checksum_method_pickedfolders_list(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_list().toInt()
+    fun uniffi_stremio_bridge_checksum_method_pickedfolders_read(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_read().toInt()
+    fun uniffi_stremio_bridge_checksum_method_pickedfolders_write(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_write().toInt()
+    fun uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder().toInt()
+    fun uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in().toInt()
+    fun uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out().toInt()
+    fun uniffi_stremio_bridge_checksum_method_pickedfolders_remove(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_remove().toInt()
+    fun uniffi_stremio_bridge_checksum_method_pickedfolders_space(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_space().toInt()
     fun uniffi_stremio_bridge_checksum_constructor_bridge_new(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_constructor_bridge_new().toInt()
+    fun uniffi_stremio_bridge_checksum_constructor_bridge_with_folders(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_constructor_bridge_with_folders().toInt()
     fun uniffi_stremio_bridge_checksum_method_eventlistener_on_event(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_eventlistener_on_event().toInt()
     fun ffi_stremio_bridge_uniffi_contract_version(): Int = dev.streamdl.corebridge.ffi.ffi_stremio_bridge_uniffi_contract_version().toInt()
 }
@@ -101,6 +114,7 @@ internal object UniffiLib {
 
     init {
         IntegrityCheckingUniffiLib.ensureInitialized()
+        uniffiCallbackInterfacePickedFolders.register(this)
         uniffiCallbackInterfaceEventListener.register(this)
     }
 
@@ -108,6 +122,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_clone_bridge(p0: Long, p1: UniffiStatus): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_clone_bridge(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_free_bridge(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_free_bridge(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_constructor_bridge_new(p0: RustBufferByValue, p1: Long, p2: UniffiStatus): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_constructor_bridge_new(p0, p1.toULong(), p2).toLong()
+    fun uniffi_stremio_bridge_fn_constructor_bridge_with_folders(p0: RustBufferByValue, p1: Long, p2: Long, p3: UniffiStatus): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_constructor_bridge_with_folders(p0, p1.toULong(), p2.toULong(), p3).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_active_transfers(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_active_transfers(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_add_to_library(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_add_to_library(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_addon_collection(p0: Long, p1: Byte): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_addon_collection(p0.toULong(), p1).toLong()
@@ -139,11 +154,13 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_mark_videos_watched(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: Byte): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_mark_videos_watched(p0.toULong(), p1, p2, p3).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_mark_watched(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: Byte): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_mark_watched(p0.toULong(), p1, p2, p3).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_meta(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_meta(p0.toULong(), p1, p2).toLong()
+    fun uniffi_stremio_bridge_fn_method_bridge_move_library(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_move_library(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_offline_library(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_offline_library(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_parse_link(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_parse_link(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_pause_all_downloads(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_pause_all_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_pause_download(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_pause_download(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_recent_searches(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_recent_searches(p0.toULong(), p1)
+    fun uniffi_stremio_bridge_fn_method_bridge_refresh_library(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_refresh_library(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_release_stream(p0: Long, p1: RustBufferByValue, p2: Byte, p3: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_release_stream(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_bridge_remember_search(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_remember_search(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_remember_stream(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_remember_stream(p0.toULong(), p1, p2)
@@ -164,12 +181,14 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_saved_home(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_saved_home(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_saved_subtitles(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_saved_subtitles(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_set_metered(p0: Long, p1: Byte, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_metered(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_online(p0: Long, p1: Byte, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_online(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_start_download(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_download(p0.toULong(), p1, p2).toLong()
+    fun uniffi_stremio_bridge_fn_method_bridge_stop_moving_library(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_stop_moving_library(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_storage_stats(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_storage_stats(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_stream_key(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_stream_key(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_subtitles(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_subtitles(p0.toULong(), p1, p2).toLong()
@@ -179,6 +198,16 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_transfer_finished(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_transfer_finished(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_bridge_transfer_progress(p0: Long, p1: RustBufferByValue, p2: Long, p3: RustBufferByValue, p4: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_transfer_progress(p0.toULong(), p1, p2, p3, p4)
     fun uniffi_stremio_bridge_fn_method_bridge_user(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_user(p0.toULong(), p1)
+    fun uniffi_stremio_bridge_fn_clone_pickedfolders(p0: Long, p1: UniffiStatus): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_clone_pickedfolders(p0.toULong(), p1).toLong()
+    fun uniffi_stremio_bridge_fn_free_pickedfolders(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_free_pickedfolders(p0.toULong(), p1)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_list(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_list(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_read(p0: Long, p1: RustBufferByValue, p2: Int, p3: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_read(p0.toULong(), p1, p2, p3)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_write(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: RustBufferByValue, p4: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_write(p0.toULong(), p1, p2, p3, p4)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_make_folder(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_make_folder(p0.toULong(), p1, p2, p3)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: RustBufferByValue, p4: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(p0.toULong(), p1, p2, p3, p4)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_copy_out(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_copy_out(p0.toULong(), p1, p2, p3)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_remove(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_remove(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_space(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_space(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_func_bridge_version(p0: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_func_bridge_version(p0)
     fun uniffi_stremio_bridge_fn_func_init_logging(p0: Byte, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_func_init_logging(p0, p1)
     fun ffi_stremio_bridge_rustbuffer_alloc(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.ffi_stremio_bridge_rustbuffer_alloc(p0.toULong(), p1)
@@ -320,7 +349,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_fresh_stream() and 0xFFFF) != 39537) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads() and 0xFFFF) != 801) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads() and 0xFFFF) != 44279) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_hello() and 0xFFFF) != 22129) {
@@ -350,6 +379,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_meta() and 0xFFFF) != 58391) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_move_library() and 0xFFFF) != 25269) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_offline_library() and 0xFFFF) != 30969) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -363,6 +395,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_recent_searches() and 0xFFFF) != 22075) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_refresh_library() and 0xFFFF) != 49225) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_release_stream() and 0xFFFF) != 34490) {
@@ -425,6 +460,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes() and 0xFFFF) != 16819) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_library_dir() and 0xFFFF) != 9902) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_metered() and 0xFFFF) != 6876) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -441,6 +479,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_start_download() and 0xFFFF) != 35911) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_stop_moving_library() and 0xFFFF) != 55880) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_storage_stats() and 0xFFFF) != 20637) {
@@ -470,7 +511,34 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_user() and 0xFFFF) != 8256) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_list() and 0xFFFF) != 36746) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_read() and 0xFFFF) != 4124) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_write() and 0xFFFF) != 64599) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder() and 0xFFFF) != 40775) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in() and 0xFFFF) != 2501) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out() and 0xFFFF) != 52598) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_remove() and 0xFFFF) != 41062) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_space() and 0xFFFF) != 26298) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_constructor_bridge_new() and 0xFFFF) != 26924) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_constructor_bridge_with_folders() and 0xFFFF) != 19792) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_eventlistener_on_event() and 0xFFFF) != 33502) {
@@ -1023,7 +1091,7 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
-     * True while a download is queued, preparing or running: keep the background job /
+     * True while a download is queued, preparing or running, or `move_library` runs: keep the background job /
      * foreground service alive.
      */override fun `hasActiveDownloads`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -1253,6 +1321,31 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     )
     }
 
+    
+    /**
+     * Moves the finished downloads that are in other folders (`StorageStats.elsewhere`) to the
+     * library folder. Returns how many when it is done or stopped; the first that cannot be
+     * moved ends it with `Storage`. `OfflineLibraryChanged` after each one.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `moveLibrary`() : kotlin.Int {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_move_library(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_i32(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_i32(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_i32(future) },
+        // lift function
+        { FfiConverterInt.lift(it) },
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
+
     override fun `offlineLibrary`(): OfflineLibrary {
             return FfiConverterTypeOfflineLibrary.lift(
     callWithHandle {
@@ -1323,6 +1416,31 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     )
     }
     
+
+    
+    /**
+     * Looks at the folders again: the user can move, rename and delete videos outside the app.
+     * `OfflineLibraryChanged` when something is different. (It is done at start, too.)
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `refreshLibrary`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_refresh_library(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**
@@ -1748,6 +1866,33 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * Finished downloads go to `dir` from now on (as `BridgeConfig.library_dir`, which the app
+     * passes at the next start). Downloads of the app that are in it join the library; those in
+     * the old folder stay there and play. Reads folders: call it off the main thread.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setLibraryDir`(`dir`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_set_library_dir(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`dir`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
+
+    
+    /**
      * Whether the network is a metered one (mobile data). Torrents that the app fetches itself
      * are downloaded only on other networks, unless `TorrentOptions.mobile_data`; and little is
      * sent to others on a metered one. Watching is not stopped: the app asks before.
@@ -1877,6 +2022,21 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         CoreExceptionErrorHandler,
     )
     }
+
+    
+    /**
+     * `move_library` ends after the video it is at.
+     */override fun `stopMovingLibrary`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_stop_moving_library(
+        it,
+        _status)
+}
+    }
+    
+    
 
     override fun `storageStats`(): StorageStats {
             return FfiConverterTypeStorageStats.lift(
@@ -2060,11 +2220,28 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
 
     
-    
+    companion object {
+        
     /**
-     * @suppress
+     * The same, for an app whose user can pick a folder for the finished downloads
+     * (`BridgeConfig.library_dir`, `set_library_dir`). `folders` reads and writes there.
      */
-    companion object
+    fun `withFolders`(`config`: BridgeConfig, `listener`: EventListener, `folders`: PickedFolders): Bridge {
+            return FfiConverterTypeBridge.lift(
+    uniffiRustCallWithError(CoreExceptionErrorHandler) { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_constructor_bridge_with_folders(
+    
+        
+        FfiConverterTypeBridgeConfig.lower(`config`),
+        FfiConverterTypeEventListener.lower(`listener`),
+        FfiConverterTypePickedFolders.lower(`folders`),_status)
+}
+    )
+    }
+    
+
+        
+    }
     
 }
 
@@ -2087,6 +2264,304 @@ public object FfiConverterTypeBridge: FfiConverter<Bridge, Long> {
     override fun allocationSize(value: Bridge) = 8UL
 
     override fun write(value: Bridge, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+/**
+ * Implemented by Kotlin (Android's Storage Access Framework). Every address is a document's
+ * (`content://<provider>/tree/<id>/document/<id>`), whose id is a path below the picked folder.
+ * Called from worker threads, may block. Never throws: what does not work is false or none.
+ */
+open class PickedFoldersImpl: Disposable, AutoCloseable, PickedFolders
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this::class.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this::class.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_stremio_bridge_fn_free_pickedfolders(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_stremio_bridge_fn_clone_pickedfolders(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+            }
+        }
+    }
+
+    override fun `list`(`folder`: kotlin.String): List<PickedFile> {
+            return FfiConverterSequenceTypePickedFile.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_list(
+        it,
+        
+        FfiConverterString.lower(`folder`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * None: not there, not readable, or longer than `max`.
+     */override fun `read`(`file`: kotlin.String, `max`: kotlin.Int): kotlin.ByteArray? {
+            return FfiConverterOptionalByteArray.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_read(
+        it,
+        
+        FfiConverterString.lower(`file`),
+        FfiConverterInt.lower(`max`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Makes or replaces a small file.
+     */override fun `write`(`folder`: kotlin.String, `name`: kotlin.String, `bytes`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_write(
+        it,
+        
+        FfiConverterString.lower(`folder`),
+        FfiConverterString.lower(`name`),
+        FfiConverterByteArray.lower(`bytes`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * True when the folder is there afterwards.
+     */override fun `makeFolder`(`folder`: kotlin.String, `name`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_make_folder(
+        it,
+        
+        FfiConverterString.lower(`folder`),
+        FfiConverterString.lower(`name`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Copies a file (a plain path or an address) to a new one. Its address, which can end in
+     * another name; none: it failed, and nothing is left of it.
+     */override fun `copyIn`(`from`: kotlin.String, `folder`: kotlin.String, `name`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(
+        it,
+        
+        FfiConverterString.lower(`from`),
+        FfiConverterString.lower(`folder`),
+        FfiConverterString.lower(`name`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Copies a file to a plain path.
+     */override fun `copyOut`(`file`: kotlin.String, `to`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_copy_out(
+        it,
+        
+        FfiConverterString.lower(`file`),
+        FfiConverterString.lower(`to`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Removes a file, or a folder with all that is in it.
+     */override fun `remove`(`address`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_remove(
+        it,
+        
+        FfiConverterString.lower(`address`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `space`(`folder`: kotlin.String): PickedSpace {
+            return FfiConverterTypePickedSpace.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_space(
+        it,
+        
+        FfiConverterString.lower(`folder`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePickedFolders: FfiConverter<PickedFolders, Long> {
+    internal val handleMap = UniffiHandleMap<PickedFolders>()
+
+    override fun lower(value: PickedFolders): Long {
+        if (value is PickedFoldersImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): PickedFolders {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return PickedFoldersImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): PickedFolders {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: PickedFolders) = 8UL
+
+    override fun write(value: PickedFolders, buf: ByteBuffer) {
         buf.putLong(lower(value))
     }
 }
@@ -2190,6 +2665,8 @@ public object FfiConverterTypeBridgeConfig: FfiConverterRustBuffer<BridgeConfig>
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeTorrentOptions.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -2203,7 +2680,9 @@ public object FfiConverterTypeBridgeConfig: FfiConverterRustBuffer<BridgeConfig>
             FfiConverterOptionalByteArray.allocationSize(value.`storageKey`) +
             FfiConverterBoolean.allocationSize(value.`externalTransfers`) +
             FfiConverterOptionalTypeTorrentOptions.allocationSize(value.`torrents`) +
-            FfiConverterBoolean.allocationSize(value.`metered`)
+            FfiConverterBoolean.allocationSize(value.`metered`) +
+            FfiConverterOptionalString.allocationSize(value.`libraryDir`) +
+            FfiConverterSequenceString.allocationSize(value.`libraryRoots`)
     )
 
     override fun write(value: BridgeConfig, buf: ByteBuffer) {
@@ -2217,6 +2696,8 @@ public object FfiConverterTypeBridgeConfig: FfiConverterRustBuffer<BridgeConfig>
             FfiConverterBoolean.write(value.`externalTransfers`, buf)
             FfiConverterOptionalTypeTorrentOptions.write(value.`torrents`, buf)
             FfiConverterBoolean.write(value.`metered`, buf)
+            FfiConverterOptionalString.write(value.`libraryDir`, buf)
+            FfiConverterSequenceString.write(value.`libraryRoots`, buf)
     }
 }
 
@@ -3022,6 +3503,53 @@ public object FfiConverterTypeOfflineShow: FfiConverterRustBuffer<OfflineShow> {
 /**
  * @suppress
  */
+public object FfiConverterTypePickedFile: FfiConverterRustBuffer<PickedFile> {
+    override fun read(buf: ByteBuffer): PickedFile {
+        return PickedFile(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PickedFile) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterBoolean.allocationSize(value.`isDir`) +
+            FfiConverterLong.allocationSize(value.`size`)
+    )
+
+    override fun write(value: PickedFile, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterBoolean.write(value.`isDir`, buf)
+            FfiConverterLong.write(value.`size`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePickedSpace: FfiConverterRustBuffer<PickedSpace> {
+    override fun read(buf: ByteBuffer): PickedSpace {
+        return PickedSpace(
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PickedSpace) = (
+            FfiConverterLong.allocationSize(value.`free`) +
+            FfiConverterLong.allocationSize(value.`total`)
+    )
+
+    override fun write(value: PickedSpace, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`free`, buf)
+            FfiConverterLong.write(value.`total`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterTypePlayableStream: FfiConverterRustBuffer<PlayableStream> {
     override fun read(buf: ByteBuffer): PlayableStream {
         return PlayableStream(
@@ -3097,6 +3625,8 @@ public object FfiConverterTypeStorageStats: FfiConverterRustBuffer<StorageStats>
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -3104,7 +3634,9 @@ public object FfiConverterTypeStorageStats: FfiConverterRustBuffer<StorageStats>
             FfiConverterLong.allocationSize(value.`downloadsBytes`) +
             FfiConverterLong.allocationSize(value.`freeBytes`) +
             FfiConverterLong.allocationSize(value.`totalBytes`) +
-            FfiConverterString.allocationSize(value.`downloadsDir`)
+            FfiConverterString.allocationSize(value.`downloadsDir`) +
+            FfiConverterInt.allocationSize(value.`elsewhere`) +
+            FfiConverterBoolean.allocationSize(value.`moving`)
     )
 
     override fun write(value: StorageStats, buf: ByteBuffer) {
@@ -3112,6 +3644,8 @@ public object FfiConverterTypeStorageStats: FfiConverterRustBuffer<StorageStats>
             FfiConverterLong.write(value.`freeBytes`, buf)
             FfiConverterLong.write(value.`totalBytes`, buf)
             FfiConverterString.write(value.`downloadsDir`, buf)
+            FfiConverterInt.write(value.`elsewhere`, buf)
+            FfiConverterBoolean.write(value.`moving`, buf)
     }
 }
 
@@ -4744,6 +5278,31 @@ public object FfiConverterSequenceTypeOfflineShow: FfiConverterRustBuffer<List<O
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeOfflineShow.write(it, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePickedFile: FfiConverterRustBuffer<List<PickedFile>> {
+    override fun read(buf: ByteBuffer): List<PickedFile> {
+        val len = buf.getInt()
+        return List<PickedFile>(len) {
+            FfiConverterTypePickedFile.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PickedFile>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePickedFile.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PickedFile>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePickedFile.write(it, buf)
         }
     }
 }

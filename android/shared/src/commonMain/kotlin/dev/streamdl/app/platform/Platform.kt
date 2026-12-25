@@ -92,6 +92,9 @@ interface AppPlatform {
     /** Where finished downloads are, for Settings ("Files app > On My iPhone > StreamDL"). Null: not shown. */
     val downloadsLocationText: String?
 
+    /** The user can choose where finished downloads go. Null: not on this platform. */
+    val downloadFolder: DownloadFolder? get() = null
+
     /** Licence notes of the libraries this platform ships, for Settings -> About. Null: none shown. */
     val licenceNotice: String? get() = null
 
