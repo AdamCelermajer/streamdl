@@ -4,6 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -11,6 +16,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.ui.icons.Icons
@@ -18,6 +28,8 @@ import dev.streamdl.app.ui.icons.LiveTv
 import dev.streamdl.app.ui.icons.Movie
 import dev.streamdl.app.ui.icons.MusicNote
 import dev.streamdl.app.ui.icons.Radio
+import dev.streamdl.app.ui.theme.Palette
+import kotlinx.coroutines.delay
 
 // Pictures of channels and stations: logos, most of them wide and with nothing behind them.
 // A film poster fills its cell; a logo is shown whole.
@@ -48,14 +60,54 @@ fun TitlePicture(
     }
 }
 
+/** Longer than a picture takes to fade in. */
+private const val COVERED_MS = 400L
+
+/** [source] as a few soft patches of its colours: decoded tiny and drawn large, which costs next to nothing. */
+@Composable
+private fun SoftPicture(source: String, modifier: Modifier = Modifier) {
+    val context = LocalPlatformContext.current
+    val request = remember(source) {
+        ImageRequest.Builder(context).data(imageModel(source)).size(16, 24).precision(Precision.EXACT).crossfade(false)
+            // Under a name of its own: it must not take the place of the full poster in memory.
+            .memoryCacheKey("soft|$source").build()
+    }
+    AsyncImage(request, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.7f, modifier = modifier)
+}
+
 /**
  * The wide picture on top of a page: the backdrop, else the poster cut to fill it. A logo
  * ([logo]: also for a station its addon calls a movie) stands whole in the free part, above
  * the name that is written over the lower end.
  */
 @Composable
-fun WidePicture(kind: String, background: String?, poster: String?, name: String, modifier: Modifier = Modifier, logo: Boolean = Kinds.hasLogo(kind)) {
-    if (!background.isNullOrBlank() || !logo) {
+fun WidePicture(
+    kind: String, background: String?, poster: String?, name: String, modifier: Modifier = Modifier, logo: Boolean = Kinds.hasLogo(kind),
+    /** Until the picture is there, the poster shines through softly. For a poster that was on the screen just now. */
+    soft: Boolean = false,
+    /** A backdrop may still come: the poster does not take its place yet. */
+    waiting: Boolean = false,
+    onFailed: () -> Unit = {},
+) {
+    if (soft && !logo && !poster.isNullOrBlank()) {
+        val picture = background?.takeIf { it.isNotBlank() } ?: poster.takeIf { !waiting }
+        var shown by remember(picture) { mutableStateOf(false) }
+        var covered by remember(picture) { mutableStateOf(false) }
+        // (The soft one goes when the picture over it has faded in, not before.)
+        if (shown) LaunchedEffect(picture) {
+            delay(COVERED_MS)
+            covered = true
+        }
+        Box(modifier.background(Palette.Slate)) {
+            // (The first one stays: the addon may name another poster than the row did.)
+            val under = remember { poster }
+            if (!covered) SoftPicture(under, Modifier.matchParentSize())
+            if (picture != null) Artwork(
+                picture, name, Modifier.matchParentSize(), showTitle = false, tile = SolidColor(Color.Transparent),
+                onShown = { shown = true }, onFailed = onFailed,
+            )
+        }
+    } else if (!background.isNullOrBlank() || !logo) {
         Artwork(background?.takeIf { it.isNotBlank() } ?: poster, name, modifier, showTitle = false, mark = true)
     } else {
         Box(modifier.background(LogoTile)) {

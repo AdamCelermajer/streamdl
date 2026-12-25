@@ -22,6 +22,7 @@ mod links;
 mod map;
 mod marks;
 mod metas;
+mod saved_titles;
 mod searches;
 
 pub(crate) use addons::{is_local, is_local_ip};
@@ -677,6 +678,8 @@ impl Stremio {
                                 log::warn!("stremio storage: the saved home rows were not removed: {}", e.message());
                             }
                             calendar::forget().await;
+                            let ctx = ctx.clone();
+                            let _ = tokio::task::spawn_blocking(move || saved_titles::forget(&ctx)).await;
                         }
                         let user = core.model().profile.auth.as_ref().map(map::user);
                         ctx.emit(CoreEvent::AccountChanged { user });
@@ -1206,11 +1209,28 @@ impl Stremio {
     pub async fn meta(&self, kind: String, id: String) -> CoreResult<MetaDetail> {
         // Always ask again (new episodes); the cache is the fallback when the addon is down.
         let meta = match fetch_meta(&self.askable(), &kind, &id).await {
-            Ok((meta, addon)) => self.metas.keep(&id, meta, addon),
+            Ok((meta, addon)) => {
+                let (ctx, uid, asked, saved, from) = (self.ctx.clone(), self.uid(), id.clone(), meta.clone(), addon.clone());
+                runtime().spawn_blocking(move || saved_titles::save(&ctx, uid, kind, asked, from, saved));
+                self.metas.keep(&id, meta, addon)
+            }
             Err(e) => self.metas.any(&id).ok_or(e)?.meta,
         };
         let item = self.library_item(&meta.preview.id);
         Ok(map::meta_detail(&meta, item.as_ref()))
+    }
+
+    /// The details as they were when the title was opened last, with the library's state of now.
+    /// None: not known any more, or their addon is gone.
+    pub async fn saved_meta(&self, kind: String, id: String) -> Option<MetaDetail> {
+        let (ctx, uid, asked) = (self.ctx.clone(), self.uid(), id.clone());
+        let saved = runtime().spawn_blocking(move || saved_titles::read(&ctx, uid, &kind, &asked)).await.ok()??;
+        if !self.installed().iter().any(|a| a.transport_url == saved.addon) {
+            return None;
+        }
+        let meta = self.metas.keep_saved(&id, saved.meta, saved.addon);
+        let item = self.library_item(&meta.preview.id);
+        Some(map::meta_detail(&meta, item.as_ref()))
     }
 
     // ---- streams ----

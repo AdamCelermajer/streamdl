@@ -288,6 +288,7 @@ while `has_more`.
 
 ```
 meta(kind: String, id: String) async -> MetaDetail          // NotFound, Network
+saved_meta(kind: String, id: String) async -> MetaDetail?   // as it was when it was opened last (the last 100, sealed); no network
 
 record MetaDetail {
   id, kind, name: String

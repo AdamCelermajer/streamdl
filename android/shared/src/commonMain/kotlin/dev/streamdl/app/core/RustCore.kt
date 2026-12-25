@@ -33,6 +33,7 @@ class RustCore private constructor(
     override suspend fun meta(kind: String, id: String): MetaDetail = away { bridge.meta(kind, id) }
     override suspend fun discover(query: DiscoverQuery): CatalogPage = away { bridge.discover(query) }
     override suspend fun savedHome(): List<HomeRow> = away { bridge.savedHome() }
+    override suspend fun savedMeta(kind: String, id: String): MetaDetail? = away { bridge.savedMeta(kind, id) }
     override suspend fun calendar(refresh: Boolean): List<CalendarEpisode> = away { bridge.calendar(refresh) }
     override suspend fun savedCalendar(): List<CalendarEpisode> = away { bridge.savedCalendar() }
     override suspend fun addonCollection(refresh: Boolean): List<Addon> = away { bridge.addonCollection(refresh) }

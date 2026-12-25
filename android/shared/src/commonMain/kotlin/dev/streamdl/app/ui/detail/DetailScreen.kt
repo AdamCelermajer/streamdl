@@ -148,6 +148,8 @@ data class DetailState(
      * year, at best the description). Nothing of it can be played.
      */
     val hint: MetaDetail? = null,
+    /** The first one known stays: a newer one, or another addon's, would flash in its place. */
+    val backdrop: String? = null,
     val error: String? = null,
     /** Seasons in display order; empty for movies and for series without season numbers. */
     val seasons: List<Int> = emptyList(),
@@ -262,8 +264,9 @@ class DetailViewModel : ViewModel() {
         // Offline the page is the saved copy of a download ([savedDetail]), which says so.
         val known = if (Platform.current.isOnline()) TitleCache.details(kind, id) else null
         if (known == null) {
-            _state.update { it.copy(hint = TitleCache.hint(kind, id)) }
+            _state.update { TitleCache.hint(kind, id).let { hint -> it.copy(hint = hint, backdrop = hint?.background) } }
             load(quiet = false)
+            if (Platform.current.isOnline()) showSaved()
         } else {
             // Opened a while ago: shown as it was then, and brought up to date behind it.
             seasonIsGuess = true
@@ -274,6 +277,25 @@ class DetailViewModel : ViewModel() {
             load(quiet = true)
         }
     }
+
+    /** Opened on another day: shown as it was then, unless its addon is quicker. */
+    private fun showSaved() {
+        viewModelScope.launch {
+            val saved = try {
+                CoreProvider.await().savedMeta(kind, id)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                null
+            }
+            if (saved == null || _state.value.meta != null) return@launch
+            seasonIsGuess = true
+            show(saved, fromDevice = false)
+            refreshLocal()
+        }
+    }
+
+    /** [DetailState.backdrop] cannot be loaded. */
+    fun backdropFailed() = _state.update { it.copy(backdrop = it.meta?.background) }
 
     fun load(quiet: Boolean = false) {
         loadJob?.cancel()
@@ -332,7 +354,7 @@ class DetailViewModel : ViewModel() {
                 loading = false, meta = meta, error = null, seasons = seasons, season = season,
                 episodes = episodesOf(meta, seasons, season, channel), inLibrary = meta.inLibrary, channel = channel,
                 movieWatched = movieId != null && (marks[movieId] ?: meta.watched),
-                fromDevice = fromDevice,
+                fromDevice = fromDevice, backdrop = old.backdrop ?: meta.background,
             )
         }
         checkDirect()
@@ -671,7 +693,7 @@ fun DetailScreen(
             val notOut = remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
                 item(key = "hero", contentType = "hero") {
-                    Hero(meta, onBack, state.channel)
+                    Hero(meta, state.backdrop, waiting = !ready, onBack, state.channel, vm::backdropFailed)
                 }
                 if (fromDevice) {
                     item(key = "saved", contentType = "saved") {
@@ -887,10 +909,13 @@ private fun BlankEpisodes(modifier: Modifier = Modifier) = Column(modifier.paddi
 private fun heroHeight(): Dp = (windowDp().height * 0.45f).dp.coerceIn(170.dp, 280.dp)
 
 @Composable
-private fun Hero(meta: MetaDetail, onBack: () -> Unit, channel: Boolean) {
+private fun Hero(meta: MetaDetail, backdrop: String?, waiting: Boolean, onBack: () -> Unit, channel: Boolean, onBackdropFailed: () -> Unit) {
     val low = windowDp().height < 480
     Box(Modifier.fillMaxWidth().height(heroHeight())) {
-        WidePicture(meta.kind, meta.background, meta.poster ?: meta.logo, meta.name, Modifier.fillMaxSize(), logo = channel || Kinds.hasLogo(meta.kind))
+        WidePicture(
+            meta.kind, backdrop, meta.poster ?: meta.logo, meta.name, Modifier.fillMaxSize(), logo = channel || Kinds.hasLogo(meta.kind),
+            soft = true, waiting = waiting, onFailed = onBackdropFailed,
+        )
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.4f), 0.35f to Color.Transparent, 1f to Palette.Ink),

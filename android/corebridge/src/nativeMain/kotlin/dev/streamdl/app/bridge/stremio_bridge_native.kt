@@ -76,6 +76,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_save_subtitles(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_save_subtitles().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_saved_calendar(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_saved_calendar().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_saved_home(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_saved_home().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_saved_meta(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_saved_meta().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_saved_subtitles(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_saved_subtitles().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_library_dir(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_library_dir().toInt()
@@ -181,6 +182,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_save_subtitles(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_save_subtitles(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_saved_calendar(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_saved_calendar(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_saved_home(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_saved_home(p0.toULong()).toLong()
+    fun uniffi_stremio_bridge_fn_method_bridge_saved_meta(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_saved_meta(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_saved_subtitles(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_saved_subtitles(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0.toULong(), p1).toLong()
@@ -456,6 +458,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_saved_home() and 0xFFFF) != 65503) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_saved_meta() and 0xFFFF) != 38196) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_saved_subtitles() and 0xFFFF) != 38675) {
@@ -1833,6 +1838,32 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeHomeRow.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The details of a title as they were when it was opened last, with the watch state of now:
+     * something to show while `meta` runs. No network. None: not opened lately.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `savedMeta`(`kind`: kotlin.String, `id`: kotlin.String) : MetaDetail? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_saved_meta(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`kind`),
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeMetaDetail.lift(it) },
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
     )
@@ -4887,6 +4918,35 @@ public object FfiConverterOptionalTypeLibraryItem: FfiConverterRustBuffer<Librar
         } else {
             buf.put(1)
             FfiConverterTypeLibraryItem.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeMetaDetail: FfiConverterRustBuffer<MetaDetail?> {
+    override fun read(buf: ByteBuffer): MetaDetail? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeMetaDetail.read(buf)
+    }
+
+    override fun allocationSize(value: MetaDetail?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeMetaDetail.allocationSize(value)
+        }
+    }
+
+    override fun write(value: MetaDetail?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeMetaDetail.write(value, buf)
         }
     }
 }

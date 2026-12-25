@@ -322,6 +322,13 @@ impl Bridge {
         on_runtime(async move { s.meta(kind, id).await }).await
     }
 
+    /// The details of a title as they were when it was opened last, with the watch state of now:
+    /// something to show while `meta` runs. No network. None: not opened lately.
+    pub async fn saved_meta(&self, kind: String, id: String) -> Option<MetaDetail> {
+        let s = self.stremio.clone();
+        on_runtime(async move { Ok(s.saved_meta(kind, id).await) }).await.ok().flatten()
+    }
+
     // ---------------------------------------------------------------------------------------
     // Streams (event-based, per addon)
     // ---------------------------------------------------------------------------------------

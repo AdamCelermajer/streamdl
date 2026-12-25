@@ -506,6 +506,12 @@ public interface BridgeInterface {
     suspend fun `savedHome`(): List<HomeRow>
     
     /**
+     * The details of a title as they were when it was opened last, with the watch state of now:
+     * something to show while `meta` runs. No network. None: not opened lately.
+     */
+    suspend fun `savedMeta`(`kind`: kotlin.String, `id`: kotlin.String): MetaDetail?
+    
+    /**
      * The subtitle files saved with this video's download (`save_subtitles`): `url` is an
      * absolute path. No network. Empty: none.
      */

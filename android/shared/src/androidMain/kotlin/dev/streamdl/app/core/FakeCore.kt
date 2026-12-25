@@ -338,6 +338,7 @@ class FakeCore : StreamCore {
 
     /** As at a first start: nothing is saved. */
     override suspend fun savedHome(): List<HomeRow> = emptyList()
+    override suspend fun savedMeta(kind: String, id: String): MetaDetail? = null
 
     override fun discoverCatalogs(): List<DiscoverCatalog> = listOf(
         DiscoverCatalog(catalogUrl, "Sample Catalog", "top", "movie", "Popular", listOf("Animation", "Short"), false),

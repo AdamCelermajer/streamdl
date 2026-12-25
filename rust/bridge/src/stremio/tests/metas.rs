@@ -81,12 +81,31 @@ fn another_titles_page_does_not_change_which_episodes_are_watched() {
     let page = runtime().block_on(s.meta("series".to_owned(), "zz_real".to_owned())).expect("its own page");
     assert_eq!(page.videos.iter().map(|v| (v.id.as_str(), v.watched)).collect::<Vec<_>>(), [(real[0], false), (real[1], true), (real[2], true)]);
 
+    // The next start: the page opens with what was saved of it, marks included.
+    let saved = |id: &str| runtime().block_on(s.saved_meta("series".to_owned(), id.to_owned()));
+    let kept = (0..100).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        let uid = s.uid();
+        saved_titles::read(&s.ctx, uid, "series", "zz_real")
+    });
+    let kept = kept.expect("the saved details");
+    assert_eq!((kept.addon.as_str(), kept.meta.videos.len()), (talks.as_str(), 3));
+    assert_eq!(&kept.meta, &*s.metas.asked("zz_real").unwrap());
+    s.metas.clear();
+    let first = saved("zz_real").expect("the saved page");
+    assert_eq!((&first.videos, &first.name), (&page.videos, &page.name));
+    assert!(s.metas.asked("zz_real").is_none(), "saved details are no answer");
+    assert!(saved("zz_never").is_none());
+    runtime().block_on(s.meta("series".to_owned(), "zz_real".to_owned())).unwrap();
+
     // The addons are down: the page is still there.
     site.pages_remove("/talks/meta/series/zz_real.json");
     assert_eq!(runtime().block_on(s.meta("series".to_owned(), "zz_real".to_owned())).unwrap().videos.len(), 3);
     for url in [silent, talks] {
         runtime().block_on(s.remove_addon(url)).expect("remove");
     }
+    assert!(saved("zz_real").is_none(), "its addon is gone");
+    saved_titles::forget(&s.ctx);
 }
 
 /// An addon's answer is read up to a size, and what is wrong with one is said without its text.

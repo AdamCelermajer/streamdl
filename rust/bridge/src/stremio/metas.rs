@@ -46,6 +46,11 @@ impl Metas {
         meta
     }
 
+    /// The details of an earlier run: they stand in until the addon is asked, and take no answer's place.
+    pub fn keep_saved(&self, id: &str, meta: MetaItem, addon: Url) -> Arc<MetaItem> {
+        self.lock().entry(id.to_owned()).or_insert_with(|| Kept { meta: Arc::new(meta), addon, asked: false }).meta.clone()
+    }
+
     /// The answer for this title, when it was asked for.
     pub fn asked(&self, id: &str) -> Option<Arc<MetaItem>> {
         self.lock().get(id).filter(|kept| kept.asked).map(|kept| kept.meta.clone())

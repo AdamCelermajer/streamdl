@@ -91,6 +91,7 @@ fun Artwork(
     tile: Brush = PlaceholderBrush,
     /** Without a title: something quiet to look at when there is no picture. For large ones. */
     mark: Boolean = false,
+    onShown: () -> Unit = {},
     onFailed: () -> Unit = {},
 ) {
     val model = imageModel(source)
@@ -121,7 +122,10 @@ fun Artwork(
                 contentDescription = title,
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize().padding(imagePadding),
-                onSuccess = { loaded = true },
+                onSuccess = {
+                    loaded = true
+                    onShown()
+                },
                 onError = {
                     failed = true
                     onFailed()

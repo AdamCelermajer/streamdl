@@ -2,6 +2,10 @@
 
 package dev.streamdl.app.platform
 
+import coil3.ImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.network.DeDupeConcurrentRequestStrategy
+import coil3.network.ktor3.KtorNetworkFetcherFactory
 import dev.streamdl.app.bridge.BridgeConfig
 import dev.streamdl.app.bridge.BridgeInterface
 import dev.streamdl.app.bridge.EventListener
@@ -71,6 +75,12 @@ class IosPlatform private constructor(
     private val newBridge: (BridgeConfig, EventListener) -> BridgeInterface,
     private val engines: VideoEngineFactory,
 ) : AppPlatform {
+    /** The backdrop stands in for every episode without a picture: asked for once, not once each. */
+    @OptIn(ExperimentalCoilApi::class)
+    override fun setUpPictures(loader: ImageLoader.Builder) {
+        loader.components { add(KtorNetworkFetcherFactory(concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() })) }
+    }
+
     override val appVersion: String =
         NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: "0.0.0"
     @OptIn(kotlin.experimental.ExperimentalNativeApi::class)

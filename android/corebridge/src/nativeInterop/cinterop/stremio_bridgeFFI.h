@@ -639,6 +639,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_saved_calendar(uint64_t ptr
 uint64_t uniffi_stremio_bridge_fn_method_bridge_saved_home(uint64_t ptr
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SAVED_META
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SAVED_META
+uint64_t uniffi_stremio_bridge_fn_method_bridge_saved_meta(uint64_t ptr, RustBuffer kind, RustBuffer id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SAVED_SUBTITLES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SAVED_SUBTITLES
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_saved_subtitles(uint64_t ptr, RustBuffer meta_id, RustBuffer video_id, RustCallStatus *_Nonnull out_status
@@ -1420,6 +1425,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_saved_calendar(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SAVED_HOME
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SAVED_HOME
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_saved_home(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SAVED_META
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SAVED_META
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_saved_meta(void
     
 );
 #endif

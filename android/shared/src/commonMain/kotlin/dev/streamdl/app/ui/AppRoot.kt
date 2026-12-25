@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -423,7 +424,8 @@ private fun away(edge: Int): Int = if (edge == RIGHT_EDGE) -1 else 1
 
 /**
  * A page of the app. Tabs and the search fade; a page that opens on top of another comes in from the
- * side and goes back there, the one below moves a little with it. Only shifts and fades: nothing is
+ * side and goes back there, the one below moves a little with it. Only the upper one fades: with both
+ * half there, the screen would go dark for a moment. Only shifts and fades: nothing is
  * laid out again while they move. (An iPhone has its own movement for this, which follows the finger.)
  */
 private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit) = composable(
@@ -437,15 +439,15 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     },
     exitTransition = {
         when (move(targetState)) {
-            Move.Fade -> fadeOut(tween(120))
-            Move.Push -> slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 12 } + fadeOut(tween(200))
+            Move.Fade -> fadeOut(tween(1, delayMillis = 150))
+            Move.Push -> slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 12 }
             Move.System -> null
         }
     },
     popEnterTransition = {
         when (move(initialState)) {
-            Move.Fade -> fadeIn(tween(150))
-            Move.Push -> slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 12 } + fadeIn(tween(180))
+            Move.Fade -> EnterTransition.None
+            Move.Push -> slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 12 }
             Move.System -> null
         }
     },
