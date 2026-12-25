@@ -45,7 +45,8 @@ pub struct Item {
 
 /// A folder that can be looked through. `rel`: names joined with `/`; "" is the folder itself.
 pub trait Files {
-    fn list(&self, rel: &str) -> Vec<Item>;
+    /// None: it could not be read, which is not the same as an empty one.
+    fn list(&self, rel: &str) -> Option<Vec<Item>>;
     /// None: not there, not readable, or longer than `max`.
     fn read(&self, rel: &str, max: usize) -> Option<Vec<u8>>;
 }
@@ -60,17 +61,15 @@ impl PlainFiles<'_> {
 }
 
 impl Files for PlainFiles<'_> {
-    fn list(&self, rel: &str) -> Vec<Item> {
-        let Ok(rd) = std::fs::read_dir(self.at(rel)) else { return Vec::new() };
-        rd.flatten()
-            .filter_map(|e| {
-                let kind = e.file_type().ok()?;
-                // (No links: they could lead out of the folder, or in a circle.)
-                (kind.is_dir() || kind.is_file()).then_some(())?;
-                let size = if kind.is_file() { e.metadata().ok()?.len() } else { 0 };
-                Some(Item { name: e.file_name().into_string().ok()?, is_dir: kind.is_dir(), size })
-            })
-            .collect()
+    fn list(&self, rel: &str) -> Option<Vec<Item>> {
+        let item = |e: std::fs::DirEntry| {
+            let kind = e.file_type().ok()?;
+            // (No links: they could lead out of the folder, or in a circle.)
+            (kind.is_dir() || kind.is_file()).then_some(())?;
+            let size = if kind.is_file() { e.metadata().ok()?.len() } else { 0 };
+            Some(Item { name: e.file_name().into_string().ok()?, is_dir: kind.is_dir(), size })
+        };
+        Some(std::fs::read_dir(self.at(rel)).ok()?.flatten().filter_map(item).collect())
     }
 
     fn read(&self, rel: &str, max: usize) -> Option<Vec<u8>> {
@@ -116,6 +115,8 @@ struct Video {
 
 impl Video {
     fn of(file: &str, size: u64, completed_at: i64, m: &MetaSnapshot) -> Video {
+        // (Longer ones would not be read again: `usable`.)
+        let short = |t: &Option<String>| t.as_ref().map(|t| t[..t.floor_char_boundary(MAX_TEXT)].to_owned());
         Video {
             file: file.into(),
             size,
@@ -125,11 +126,11 @@ impl Video {
             video_id: m.video_id.clone(),
             name: m.name.clone(),
             year: m.year,
-            description: m.description.clone(),
+            description: short(&m.description),
             season: m.season,
             episode: m.episode,
-            episode_title: m.episode_title.clone(),
-            episode_overview: m.episode_overview.clone(),
+            episode_title: short(&m.episode_title),
+            episode_overview: short(&m.episode_overview),
         }
     }
 
@@ -163,13 +164,17 @@ fn parse(bytes: &[u8]) -> Option<Info> {
     serde_json::from_slice::<Info>(bytes).ok().filter(|i| i.version == VERSION)
 }
 
-/// `bytes` (what the title's folder has now, if anything) with this video in it.
+/// `bytes` (what the title's folder has now, if anything) with this video in it. None: that is
+/// nothing the app can read, or it would be too long to be read again.
 pub fn with_video(bytes: Option<&[u8]>, file: &str, size: u64, completed_at: i64, meta: &MetaSnapshot) -> Option<Vec<u8>> {
-    let mut info = bytes.and_then(parse).unwrap_or_default();
+    let mut info = match bytes {
+        Some(bytes) => parse(bytes)?,
+        None => Info::default(),
+    };
     info.version = VERSION;
     info.videos.retain(|v| v.file != file && (v.meta_id != meta.meta_id || v.video_id != meta.video_id));
     info.videos.push(Video::of(file, size, completed_at, meta));
-    serde_json::to_vec_pretty(&info).ok()
+    serde_json::to_vec_pretty(&info).ok().filter(|b| b.len() <= MAX_BYTES)
 }
 
 /// Whether the app can read it: another file of that name is left alone.
@@ -208,7 +213,7 @@ pub fn scan(files: &dyn Files) -> Vec<Found> {
         if looked > MAX_FOLDERS {
             break;
         }
-        let items = files.list(&dir);
+        let items = files.list(&dir).unwrap_or_default();
         let infos: Vec<Video> = items
             .iter()
             .filter(|i| !i.is_dir && is_info(&i.name))
@@ -220,7 +225,7 @@ pub fn scan(files: &dyn Files) -> Vec<Found> {
             // The title's own videos: here and in its season folders.
             let mut videos: Vec<(String, u64)> = here(&items, "");
             for season in &below {
-                videos.extend(here(&files.list(&join(&dir, &season.name)), &season.name));
+                videos.extend(here(&files.list(&join(&dir, &season.name)).unwrap_or_default(), &season.name));
             }
             for (video, file) in matched(infos, videos) {
                 if seen.insert((video.meta_id.clone(), video.video_id.clone())) {
@@ -235,12 +240,16 @@ pub fn scan(files: &dyn Files) -> Vec<Found> {
     found
 }
 
+fn ending(name: &str) -> Option<String> {
+    super::place::split(name).1.rsplit_once('.').map(|(_, e)| e.to_lowercase())
+}
+
 fn here(items: &[Item], dir: &str) -> Vec<(String, u64)> {
     items.iter().filter(|i| !i.is_dir && i.size > 0 && !i.name.starts_with('.')).map(|i| (join(dir, &i.name), i.size)).collect()
 }
 
 /// Which file is which video: the one with its name, else (renamed) the only other one of exactly
-/// its size.
+/// its size and kind.
 fn matched(videos: Vec<Video>, files: Vec<(String, u64)>) -> Vec<(Video, String)> {
     let videos: Vec<Video> = videos.into_iter().filter(Video::usable).collect();
     let mut taken: HashSet<String> = HashSet::new();
@@ -256,7 +265,7 @@ fn matched(videos: Vec<Video>, files: Vec<(String, u64)>) -> Vec<(Video, String)
     }
     let sizes: Vec<u64> = renamed.iter().map(|v| v.size).collect();
     for v in renamed {
-        let mut same = files.iter().filter(|(name, size)| *size == v.size && !taken.contains(name));
+        let mut same = files.iter().filter(|(name, size)| *size == v.size && ending(name) == ending(&v.file) && !taken.contains(name));
         if let (Some((name, _)), None, 1) = (same.next(), same.next(), sizes.iter().filter(|s| **s == v.size).count()) {
             out.push((v, name.clone()));
         }

@@ -775,18 +775,22 @@ internal interface UniffiCallbackInterfacePickedFoldersMethod3 : com.sun.jna.Cal
 }
 
 internal interface UniffiCallbackInterfacePickedFoldersMethod4 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`from`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`folder`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 
 internal interface UniffiCallbackInterfacePickedFoldersMethod5 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`file`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`from`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
 
 internal interface UniffiCallbackInterfacePickedFoldersMethod6 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`address`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`file`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
 
 internal interface UniffiCallbackInterfacePickedFoldersMethod7 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`address`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+
+internal interface UniffiCallbackInterfacePickedFoldersMethod8 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`folder`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 
@@ -810,7 +814,7 @@ internal open class UniffiVTableCallbackInterfaceEventListener(
 
 }
 
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "list", "read", "write", "makeFolder", "copyIn", "copyOut", "remove", "space")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "list", "read", "write", "makeFolder", "create", "copyIn", "copyOut", "remove", "space")
 internal open class UniffiVTableCallbackInterfacePickedFolders(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
@@ -818,10 +822,11 @@ internal open class UniffiVTableCallbackInterfacePickedFolders(
     @JvmField internal var `read`: UniffiCallbackInterfacePickedFoldersMethod1? = null,
     @JvmField internal var `write`: UniffiCallbackInterfacePickedFoldersMethod2? = null,
     @JvmField internal var `makeFolder`: UniffiCallbackInterfacePickedFoldersMethod3? = null,
-    @JvmField internal var `copyIn`: UniffiCallbackInterfacePickedFoldersMethod4? = null,
-    @JvmField internal var `copyOut`: UniffiCallbackInterfacePickedFoldersMethod5? = null,
-    @JvmField internal var `remove`: UniffiCallbackInterfacePickedFoldersMethod6? = null,
-    @JvmField internal var `space`: UniffiCallbackInterfacePickedFoldersMethod7? = null,
+    @JvmField internal var `create`: UniffiCallbackInterfacePickedFoldersMethod4? = null,
+    @JvmField internal var `copyIn`: UniffiCallbackInterfacePickedFoldersMethod5? = null,
+    @JvmField internal var `copyOut`: UniffiCallbackInterfacePickedFoldersMethod6? = null,
+    @JvmField internal var `remove`: UniffiCallbackInterfacePickedFoldersMethod7? = null,
+    @JvmField internal var `space`: UniffiCallbackInterfacePickedFoldersMethod8? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -830,11 +835,12 @@ internal open class UniffiVTableCallbackInterfacePickedFolders(
         `read`: UniffiCallbackInterfacePickedFoldersMethod1? = null,
         `write`: UniffiCallbackInterfacePickedFoldersMethod2? = null,
         `makeFolder`: UniffiCallbackInterfacePickedFoldersMethod3? = null,
-        `copyIn`: UniffiCallbackInterfacePickedFoldersMethod4? = null,
-        `copyOut`: UniffiCallbackInterfacePickedFoldersMethod5? = null,
-        `remove`: UniffiCallbackInterfacePickedFoldersMethod6? = null,
-        `space`: UniffiCallbackInterfacePickedFoldersMethod7? = null,
-    ): UniffiVTableCallbackInterfacePickedFolders(`uniffiFree`,`uniffiClone`,`list`,`read`,`write`,`makeFolder`,`copyIn`,`copyOut`,`remove`,`space`,), Structure.ByValue
+        `create`: UniffiCallbackInterfacePickedFoldersMethod4? = null,
+        `copyIn`: UniffiCallbackInterfacePickedFoldersMethod5? = null,
+        `copyOut`: UniffiCallbackInterfacePickedFoldersMethod6? = null,
+        `remove`: UniffiCallbackInterfacePickedFoldersMethod7? = null,
+        `space`: UniffiCallbackInterfacePickedFoldersMethod8? = null,
+    ): UniffiVTableCallbackInterfacePickedFolders(`uniffiFree`,`uniffiClone`,`list`,`read`,`write`,`makeFolder`,`create`,`copyIn`,`copyOut`,`remove`,`space`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfacePickedFolders) {
         `uniffiFree` = other.`uniffiFree`
@@ -843,6 +849,7 @@ internal open class UniffiVTableCallbackInterfacePickedFolders(
         `read` = other.`read`
         `write` = other.`write`
         `makeFolder` = other.`makeFolder`
+        `create` = other.`create`
         `copyIn` = other.`copyIn`
         `copyOut` = other.`copyOut`
         `remove` = other.`remove`
@@ -1036,6 +1043,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_stremio_bridge_checksum_method_pickedfolders_write(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_pickedfolders_create(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in(
     ): Int
@@ -1246,8 +1255,10 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_stremio_bridge_fn_method_pickedfolders_make_folder(`ptr`: Long,`folder`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
-    external fun uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(`ptr`: Long,`from`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_stremio_bridge_fn_method_pickedfolders_create(`ptr`: Long,`folder`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(`ptr`: Long,`from`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_stremio_bridge_fn_method_pickedfolders_copy_out(`ptr`: Long,`file`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_stremio_bridge_fn_method_pickedfolders_remove(`ptr`: Long,`address`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1611,7 +1622,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_user() and 0xFFFF) != 8256) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_list() and 0xFFFF) != 36746) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_list() and 0xFFFF) != 22644) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_read() and 0xFFFF) != 4124) {
@@ -1623,16 +1634,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder() and 0xFFFF) != 40775) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in() and 0xFFFF) != 2501) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_create() and 0xFFFF) != 33860) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out() and 0xFFFF) != 52598) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in() and 0xFFFF) != 61923) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_remove() and 0xFFFF) != 41062) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out() and 0xFFFF) != 60318) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_space() and 0xFFFF) != 26298) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_remove() and 0xFFFF) != 14860) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_space() and 0xFFFF) != 58301) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_constructor_bridge_new() and 0xFFFF) != 26924) {
@@ -3833,8 +3847,11 @@ open class PickedFoldersImpl: Disposable, AutoCloseable, PickedFolders
         }
     }
 
-    override fun `list`(`folder`: kotlin.String): List<PickedFile> {
-            return FfiConverterSequenceTypePickedFile.lift(
+    
+    /**
+     * None: it could not be read, which is not the same as an empty one.
+     */override fun `list`(`folder`: kotlin.String): List<PickedFile>? {
+            return FfiConverterOptionalSequenceTypePickedFile.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_list(
@@ -3904,18 +3921,34 @@ open class PickedFoldersImpl: Disposable, AutoCloseable, PickedFolders
 
     
     /**
-     * Copies a file (a plain path or an address) to a new one. Its address, which can end in
-     * another name; none: it failed, and nothing is left of it.
-     */override fun `copyIn`(`from`: kotlin.String, `folder`: kotlin.String, `name`: kotlin.String): kotlin.String? {
+     * Makes a new, empty file. Its address, which can end in another name; none: it failed.
+     */override fun `create`(`folder`: kotlin.String, `name`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_create(
+        it,
+        
+        FfiConverterString.lower(`folder`),
+        FfiConverterString.lower(`name`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Copies a file (a plain path or an address) into the one at `to`, which is there.
+     */override fun `copyIn`(`from`: kotlin.String, `to`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(
         it,
         
         FfiConverterString.lower(`from`),
-        FfiConverterString.lower(`folder`),
-        FfiConverterString.lower(`name`),_status)
+        FfiConverterString.lower(`to`),_status)
 }
     }
     )
@@ -3995,7 +4028,7 @@ internal object uniffiCallbackInterfacePickedFolders {
                     FfiConverterString.lift(`folder`),
                 )
             }
-            val writeReturn = { value: List<PickedFile> -> uniffiOutReturn.setValue(FfiConverterSequenceTypePickedFile.lower(value)) }
+            val writeReturn = { value: List<PickedFile>? -> uniffiOutReturn.setValue(FfiConverterOptionalSequenceTypePickedFile.lower(value)) }
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
@@ -4039,12 +4072,11 @@ internal object uniffiCallbackInterfacePickedFolders {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `copyIn`: UniffiCallbackInterfacePickedFoldersMethod4 {
-        override fun callback(`uniffiHandle`: Long,`from`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+    internal object `create`: UniffiCallbackInterfacePickedFoldersMethod4 {
+        override fun callback(`uniffiHandle`: Long,`folder`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypePickedFolders.handleMap.get(uniffiHandle)
             val makeCall = { ->
-                uniffiObj.`copyIn`(
-                    FfiConverterString.lift(`from`),
+                uniffiObj.`create`(
                     FfiConverterString.lift(`folder`),
                     FfiConverterString.lift(`name`),
                 )
@@ -4053,7 +4085,20 @@ internal object uniffiCallbackInterfacePickedFolders {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `copyOut`: UniffiCallbackInterfacePickedFoldersMethod5 {
+    internal object `copyIn`: UniffiCallbackInterfacePickedFoldersMethod5 {
+        override fun callback(`uniffiHandle`: Long,`from`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePickedFolders.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`copyIn`(
+                    FfiConverterString.lift(`from`),
+                    FfiConverterString.lift(`to`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `copyOut`: UniffiCallbackInterfacePickedFoldersMethod6 {
         override fun callback(`uniffiHandle`: Long,`file`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypePickedFolders.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4066,7 +4111,7 @@ internal object uniffiCallbackInterfacePickedFolders {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `remove`: UniffiCallbackInterfacePickedFoldersMethod6 {
+    internal object `remove`: UniffiCallbackInterfacePickedFoldersMethod7 {
         override fun callback(`uniffiHandle`: Long,`address`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypePickedFolders.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4078,7 +4123,7 @@ internal object uniffiCallbackInterfacePickedFolders {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `space`: UniffiCallbackInterfacePickedFoldersMethod7 {
+    internal object `space`: UniffiCallbackInterfacePickedFoldersMethod8 {
         override fun callback(`uniffiHandle`: Long,`folder`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypePickedFolders.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4110,6 +4155,7 @@ internal object uniffiCallbackInterfacePickedFolders {
         `read`,
         `write`,
         `makeFolder`,
+        `create`,
         `copyIn`,
         `copyOut`,
         `remove`,
@@ -6538,6 +6584,35 @@ public object FfiConverterOptionalTypeUser: FfiConverterRustBuffer<User?> {
         } else {
             buf.put(1)
             FfiConverterTypeUser.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalSequenceTypePickedFile: FfiConverterRustBuffer<List<PickedFile>?> {
+    override fun read(buf: ByteBuffer): List<PickedFile>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceTypePickedFile.read(buf)
+    }
+
+    override fun allocationSize(value: List<PickedFile>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceTypePickedFile.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<PickedFile>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceTypePickedFile.write(value, buf)
         }
     }
 }

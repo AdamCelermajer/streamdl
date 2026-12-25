@@ -131,13 +131,13 @@ internal class LibraryFolder(private val app: Context, private val ownDir: File,
             if (!files.makeFolder(picked, NAME)) return null
             under(picked, NAME)
         }
-        val hasMark = files.list(root).any { it.name == NO_MEDIA }
+        val hasMark = files.list(root).orEmpty().any { it.name == NO_MEDIA }
         return root.takeIf { hasMark || files.write(root, NO_MEDIA, ByteArray(0)) }
     }
 
-    private fun isOurs(folder: String): Boolean = files.list(folder).filter { it.isDir && (it.name == "Movies" || it.name == "Shows") }.any { top ->
+    private fun isOurs(folder: String): Boolean = files.list(folder).orEmpty().filter { it.isDir && (it.name == "Movies" || it.name == "Shows") }.any { top ->
         val inTop = under(folder, top.name)
-        files.list(inTop).filter { it.isDir }.take(50).any { title -> files.list(under(inTop, title.name)).any { it.name.startsWith(".streamdl") } }
+        files.list(inTop).orEmpty().filter { it.isDir }.take(50).any { title -> files.list(under(inTop, title.name)).orEmpty().any { it.name.startsWith(".streamdl") } }
     }
 
     /** (A card's own top folder is "1234-5678:", with no slash after it.) */

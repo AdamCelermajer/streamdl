@@ -34,7 +34,7 @@ internal class PickedFolderFiles(private val context: Context) : PickedFolders {
         null
     }
 
-    override fun list(folder: String): List<PickedFile> = tried("list") {
+    override fun list(folder: String): List<PickedFile>? = tried("list") {
         val at = Uri.parse(folder)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(at, DocumentsContract.getDocumentId(at))
         resolver.query(children, arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE), null, null, null)?.use { c ->
@@ -45,7 +45,7 @@ internal class PickedFolderFiles(private val context: Context) : PickedFolders {
                 }
             }
         }
-    }.orEmpty()
+    }
 
     override fun read(file: String, max: Int): ByteArray? {
         val at = Uri.parse(file)
@@ -67,7 +67,7 @@ internal class PickedFolderFiles(private val context: Context) : PickedFolders {
 
     override fun write(folder: String, name: String, bytes: ByteArray): Boolean = tried("write") {
         val at = child(folder, name)
-        val to = if (sizeOf(at) != null) at else create(folder, name) ?: return@tried false
+        val to = if (sizeOf(at) != null) at else newFile(folder, name) ?: return@tried false
         resolver.openOutputStream(to, "wt")?.use { it.write(bytes) } != null
     } ?: false
 
@@ -77,23 +77,18 @@ internal class PickedFolderFiles(private val context: Context) : PickedFolders {
             DocumentsContract.createDocument(resolver, Uri.parse(folder), Document.MIME_TYPE_DIR, name) != null
     } ?: false
 
-    override fun copyIn(from: String, folder: String, name: String): String? {
-        var made: Uri? = null
-        val whole = tried("copy") {
-            val to = create(folder, name) ?: return@tried false
-            made = to
-            val out = resolver.openFileDescriptor(to, "w") ?: return@tried false
-            out.use {
-                FileOutputStream(it.fileDescriptor).use { file ->
-                    (open(from) ?: return@tried false).use { video -> copy(video, file) }
-                    file.fd.sync()
-                }
+    override fun create(folder: String, name: String): String? = tried("make a file") { newFile(folder, name)?.toString() }
+
+    override fun copyIn(from: String, to: String): Boolean = tried("copy") {
+        val out = resolver.openFileDescriptor(Uri.parse(to), "w") ?: return@tried false
+        out.use {
+            FileOutputStream(it.fileDescriptor).use { file ->
+                (open(from) ?: return@tried false).use { video -> copy(video, file) }
+                file.fd.sync()
             }
-            true
-        } ?: false
-        if (!whole) made?.let { remove(it.toString()) }
-        return if (whole) made?.toString() else null
-    }
+        }
+        true
+    } ?: false
 
     override fun copyOut(file: String, to: String): Boolean = tried("copy") {
         (open(file) ?: return@tried false).use { video ->
@@ -119,7 +114,7 @@ internal class PickedFolderFiles(private val context: Context) : PickedFolders {
     }
 
     // (No kind of file is named: the system would add an ending of its own to some.)
-    private fun create(folder: String, name: String): Uri? = DocumentsContract.createDocument(resolver, Uri.parse(folder), "application/octet-stream", name)
+    private fun newFile(folder: String, name: String): Uri? = DocumentsContract.createDocument(resolver, Uri.parse(folder), "application/octet-stream", name)
 
     private fun child(folder: String, name: String): Uri {
         val at = Uri.parse(folder)

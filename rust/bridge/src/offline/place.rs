@@ -5,9 +5,10 @@
 //! `address`: what is stored for a video and played: a plain path, or `content://...`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
 use super::info::{Files, Item, PlainFiles};
@@ -39,16 +40,18 @@ pub struct PickedSpace {
 /// Called from worker threads, may block. Never throws: what does not work is false or none.
 #[uniffi::export(with_foreign)]
 pub trait PickedFolders: Send + Sync {
-    fn list(&self, folder: String) -> Vec<PickedFile>;
+    /// None: it could not be read, which is not the same as an empty one.
+    fn list(&self, folder: String) -> Option<Vec<PickedFile>>;
     /// None: not there, not readable, or longer than `max`.
     fn read(&self, file: String, max: i32) -> Option<Vec<u8>>;
     /// Makes or replaces a small file.
     fn write(&self, folder: String, name: String, bytes: Vec<u8>) -> bool;
     /// True when the folder is there afterwards.
     fn make_folder(&self, folder: String, name: String) -> bool;
-    /// Copies a file (a plain path or an address) to a new one. Its address, which can end in
-    /// another name; none: it failed, and nothing is left of it.
-    fn copy_in(&self, from: String, folder: String, name: String) -> Option<String>;
+    /// Makes a new, empty file. Its address, which can end in another name; none: it failed.
+    fn create(&self, folder: String, name: String) -> Option<String>;
+    /// Copies a file (a plain path or an address) into the one at `to`, which is there.
+    fn copy_in(&self, from: String, to: String) -> bool;
     /// Copies a file to a plain path.
     fn copy_out(&self, file: String, to: String) -> bool;
     /// Removes a file, or a folder with all that is in it.
@@ -136,12 +139,26 @@ impl Place {
         (!rel.is_empty() && rel.split('/').all(|p| !p.is_empty() && p != "." && p != "..")).then_some(rel)
     }
 
-    pub fn has_file(&self, rel: &str) -> bool {
+    /// None: that cannot be told now (the card is out, the system does not answer).
+    pub fn has_file(&self, rel: &str) -> Option<bool> {
+        self.has(rel, false)
+    }
+
+    fn has(&self, rel: &str, folder: bool) -> Option<bool> {
         match self {
-            Place::Plain(_) => Path::new(&self.address(rel)).is_file(),
+            Place::Plain(_) => match std::fs::metadata(self.address(rel)) {
+                Ok(m) => Some(m.is_dir() == folder),
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Some(false),
+                Err(_) => None,
+            },
             Place::Picked { .. } => {
                 let (dir, name) = split(rel);
-                self.list(dir).iter().any(|i| !i.is_dir && i.name == name)
+                match self.list(dir) {
+                    Some(items) => Some(items.iter().any(|i| i.is_dir == folder && i.name == name)),
+                    // Not readable because it is gone itself?
+                    None if !dir.is_empty() && self.has(dir, true) == Some(false) => Some(false),
+                    None => None,
+                }
             }
         }
     }
@@ -189,7 +206,7 @@ impl Place {
                 Ok(()) => true,
                 Err(e) => e.kind() == std::io::ErrorKind::NotFound,
             },
-            Place::Picked { folders, .. } => folders.remove(self.address(rel)) || !self.has_file(rel),
+            Place::Picked { folders, .. } => folders.remove(self.address(rel)) || self.has_file(rel) == Some(false),
         }
     }
 
@@ -202,7 +219,8 @@ impl Place {
             Place::Picked { folders, .. } => {
                 // The system removes a folder with what is in it: only one that is there and empty.
                 let (above, name) = split(dir);
-                if self.list(above).iter().any(|i| i.is_dir && i.name == name) && self.list(dir).is_empty() {
+                let there = self.list(above).is_some_and(|l| l.iter().any(|i| i.is_dir && i.name == name));
+                if there && self.list(dir).is_some_and(|l| l.is_empty()) {
                     folders.remove(self.address(dir));
                 }
             }
@@ -224,35 +242,46 @@ impl Place {
         }
     }
 
-    /// `rel`, or "<name> (2).mkv" when there is something of that name.
-    fn free_name(&self, rel: &str) -> String {
+    /// `rel`, or "<name> (2).mkv" when there is something of that name. It is the caller's until
+    /// `Reserved` is dropped: two videos that arrive at once never get the same one.
+    fn free_name(&self, rel: &str) -> Option<(String, Reserved)> {
         let (dir, name) = split(rel);
+        let mut reserved = RESERVED.lock().unwrap_or_else(|e| e.into_inner());
         // (Shared storage does not tell big letters from small ones.)
-        let taken: std::collections::HashSet<String> = self.list(dir).into_iter().map(|i| i.name.to_lowercase()).collect();
+        let taken: std::collections::HashSet<String> = self.list(dir)?.into_iter().map(|i| i.name.to_lowercase()).collect();
+        let key = |name: &str| self.address(&join(dir, name)).to_lowercase();
         // A file of another app, or of this one before it was installed anew, is not in the list.
-        let there = |name: &str| taken.contains(&name.to_lowercase()) || (matches!(self, Place::Plain(_)) && Path::new(&self.address(&join(dir, name))).exists());
-        if !there(name) {
-            return rel.to_owned();
-        }
+        let there = |name: &str| {
+            taken.contains(&name.to_lowercase())
+                || reserved.contains(&key(name))
+                || (matches!(self, Place::Plain(_)) && std::fs::symlink_metadata(self.address(&join(dir, name))).is_ok())
+        };
         let (stem, ext) = name.rsplit_once('.').map(|(s, e)| (s, format!(".{e}"))).unwrap_or((name, String::new()));
-        (2..1000).map(|i| format!("{stem} ({i}){ext}")).find(|n| !there(n)).map(|n| join(dir, &n)).unwrap_or_else(|| rel.to_owned())
+        let free = std::iter::once(name.to_owned()).chain((2..1000).map(|i| format!("{stem} ({i}){ext}"))).find(|n| !there(n))?;
+        let key = key(&free);
+        reserved.insert(key.clone());
+        Some((join(dir, &free), Reserved(key)))
     }
 
     /// Brings the file at `from` (an address or a plain path, `size` bytes) here as `rel`, or with
     /// a free name next to it. Whatever fails, nothing is left here and `from` is untouched.
-    /// `copies`: called with what is about to be made, if the file has to be copied.
-    pub fn put(&self, from: &str, size: u64, rel: &str, folders: Option<&Arc<dyn PickedFolders>>, copies: &dyn Fn(Vec<String>)) -> Result<Put, String> {
+    /// `note`: called with what is about to be made or renamed, before it is.
+    pub fn put(&self, from: &str, size: u64, rel: &str, folders: Option<&Arc<dyn PickedFolders>>, note: &dyn Fn(Note)) -> Result<Put, String> {
+        const UNUSABLE: &str = "The download folder cannot be used";
         let (dir, _) = split(rel);
         if !self.ensure(dir) {
-            return Err("The download folder cannot be used".into());
+            return Err(UNUSABLE.into());
         }
-        let rel = self.free_name(rel);
+        let (rel, _name) = self.free_name(rel).ok_or(UNUSABLE)?;
         let (dir, name) = split(&rel);
         let to = self.address(&rel);
         if let Place::Plain(_) = self {
-            // A second look: the file can be locked for a moment (a scanner).
-            if !is_picked(from) && (std::fs::rename(from, &to).is_ok() || { std::thread::sleep(Duration::from_millis(200)); std::fs::rename(from, &to).is_ok() }) {
-                return Ok(Put { address: to, rel, size, moved: true });
+            if !is_picked(from) {
+                note(Note { renamed: Some((from.to_owned(), to.clone())), ..Note::default() });
+                // A second look: the file can be locked for a moment (a scanner).
+                if std::fs::rename(from, &to).is_ok() || { std::thread::sleep(Duration::from_millis(200)); std::fs::rename(from, &to).is_ok() } {
+                    return Ok(Put { address: to, rel, size, moved: true });
+                }
             }
         }
         let (free, _) = self.space();
@@ -263,7 +292,7 @@ impl Place {
             Place::Plain(_) => {
                 // Under a name of its own until it is whole.
                 let part = self.address(&join(dir, &format!(".{name}.part")));
-                copies(vec![part.clone(), to.clone()]);
+                note(Note { made: vec![part.clone(), to.clone()], ..Note::default() });
                 let done = if is_picked(from) {
                     folders.is_some_and(|f| f.copy_out(from.to_owned(), part.clone()))
                 } else {
@@ -275,15 +304,14 @@ impl Place {
                 }
                 whole.then_some((rel.clone(), to))
             }
-            Place::Picked { folders, .. } => {
-                copies(vec![to]);
-                folders.copy_in(from.to_owned(), self.address(dir), name.to_owned())
-            }
-            .and_then(|address| {
+            // (Only what was made here is ever written down, and removed: it can have another name.)
+            Place::Picked { folders, .. } => folders.create(self.address(dir), name.to_owned()).and_then(|address| {
+                note(Note { made: vec![address.clone()], ..Note::default() });
                 let rel = self.rel_of(&address);
                 let whole = rel.as_deref().is_some_and(|rel| {
                     let (dir, name) = split(rel);
-                    self.list(dir).iter().any(|i| i.name == name && i.size == size)
+                    folders.copy_in(from.to_owned(), address.clone())
+                        && self.list(dir).is_some_and(|l| l.iter().any(|i| i.name == name && i.size == size))
                 });
                 if !whole {
                     folders.remove(address.clone());
@@ -296,16 +324,36 @@ impl Place {
     }
 }
 
+/// The names that are being written to now.
+static RESERVED: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+
+struct Reserved(String);
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        RESERVED.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// What `put` does to files, for the next start if the app ends before the video is recorded.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    /// Copies: they go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub made: Vec<String>,
+    /// From, to: it goes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed: Option<(String, String)>,
+}
+
 impl Files for Place {
-    fn list(&self, rel: &str) -> Vec<Item> {
+    fn list(&self, rel: &str) -> Option<Vec<Item>> {
         match self {
             Place::Plain(root) => PlainFiles(root).list(rel),
-            Place::Picked { folders, .. } => folders
-                .list(self.address(rel))
-                .into_iter()
-                .filter(|f| !f.name.is_empty() && !f.name.contains('/'))
-                .map(|f| Item { name: f.name, is_dir: f.is_dir, size: f.size.max(0) as u64 })
-                .collect(),
+            Place::Picked { folders, .. } => {
+                let there = folders.list(self.address(rel))?.into_iter().filter(|f| !f.name.is_empty() && !f.name.contains('/'));
+                Some(there.map(|f| Item { name: f.name, is_dir: f.is_dir, size: f.size.max(0) as u64 }).collect())
+            }
         }
     }
 
@@ -329,12 +377,18 @@ pub(crate) mod fake {
         /// The card is out, or the permission is gone.
         pub gone: std::sync::atomic::AtomicBool,
         pub free: std::sync::atomic::AtomicI64,
+        /// Folders (the end of their path) that cannot be listed, files that cannot be read.
+        pub broken: Mutex<Vec<String>>,
     }
 
     impl FakeFolders {
         pub fn new(dir: &Path) -> Arc<FakeFolders> {
             std::fs::create_dir_all(dir).unwrap();
-            Arc::new(FakeFolders { dir: dir.to_owned(), gone: false.into(), free: (1i64 << 40).into() })
+            Arc::new(FakeFolders { dir: dir.to_owned(), gone: false.into(), free: (1i64 << 40).into(), broken: Mutex::default() })
+        }
+
+        fn is_broken(&self, path: &Path) -> bool {
+            self.broken.lock().unwrap().iter().any(|b| path.ends_with(b))
         }
 
         fn path(&self, address: &str) -> Option<PathBuf> {
@@ -348,17 +402,17 @@ pub(crate) mod fake {
     }
 
     impl PickedFolders for FakeFolders {
-        fn list(&self, folder: String) -> Vec<PickedFile> {
-            let Some(rd) = self.path(&folder).and_then(|p| std::fs::read_dir(p).ok()) else { return vec![] };
-            rd.flatten()
+        fn list(&self, folder: String) -> Option<Vec<PickedFile>> {
+            let rd = std::fs::read_dir(self.path(&folder).filter(|p| !self.is_broken(p))?).ok()?;
+            Some(rd.flatten()
                 .map(|e| {
                     let m = e.metadata().unwrap();
                     PickedFile { name: e.file_name().into_string().unwrap(), is_dir: m.is_dir(), size: if m.is_dir() { 0 } else { m.len() as i64 } }
                 })
-                .collect()
+                .collect())
         }
         fn read(&self, file: String, max: i32) -> Option<Vec<u8>> {
-            std::fs::read(self.path(&file)?).ok().filter(|b| b.len() <= max as usize)
+            std::fs::read(self.path(&file).filter(|p| !self.is_broken(p))?).ok().filter(|b| b.len() <= max as usize)
         }
         fn write(&self, folder: String, name: String, bytes: Vec<u8>) -> bool {
             self.path(&folder).is_some_and(|p| std::fs::write(p.join(name), bytes).is_ok())
@@ -366,10 +420,16 @@ pub(crate) mod fake {
         fn make_folder(&self, folder: String, name: String) -> bool {
             self.path(&folder).is_some_and(|p| p.join(&name).is_dir() || std::fs::create_dir(p.join(&name)).is_ok())
         }
-        fn copy_in(&self, from: String, folder: String, name: String) -> Option<String> {
-            let from = if is_picked(&from) { self.path(&from)? } else { PathBuf::from(from) };
-            std::fs::copy(from, self.path(&folder)?.join(&name)).ok()?;
+        fn create(&self, folder: String, name: String) -> Option<String> {
+            // (As the system does it: never one that is there.)
+            let dir = self.path(&folder)?;
+            let name = if dir.join(&name).exists() { format!("{name} (1)") } else { name };
+            std::fs::File::create_new(dir.join(&name)).ok()?;
             Some(format!("{folder}%2F{}", utf8_percent_encode(&name, DOCUMENT)))
+        }
+        fn copy_in(&self, from: String, to: String) -> bool {
+            let from = if is_picked(&from) { self.path(&from) } else { Some(PathBuf::from(from)) };
+            from.zip(self.path(&to)).is_some_and(|(from, to)| std::fs::copy(from, to).is_ok())
         }
         fn copy_out(&self, file: String, to: String) -> bool {
             self.path(&file).is_some_and(|p| std::fs::copy(p, to).is_ok())
@@ -434,10 +494,10 @@ mod tests {
             assert_eq!(two.rel, "Movies/A (2000)/a (2).mkv");
             assert_eq!(std::fs::read(dir.join("Movies/A (2000)/A.mkv")).unwrap(), b"first");
             assert_eq!(std::fs::read(dir.join("Movies/A (2000)/a (2).mkv")).unwrap(), b"second");
-            assert!(place.has_file(&two.rel));
+            assert!(place.has_file(&two.rel) == Some(true));
 
             place.remove_if_empty("Movies/A (2000)");
-            assert!(place.has_file(&one.rel), "a folder with something in it stays");
+            assert!(place.has_file(&one.rel) == Some(true), "a folder with something in it stays");
             assert!(place.remove(&one.rel) && place.remove(&two.rel) && place.remove("Movies/never.mkv"));
             place.remove_if_empty("Movies/A (2000)");
             assert!(!dir.join("Movies/A (2000)").exists() && dir.join("Movies").exists());
@@ -445,7 +505,7 @@ mod tests {
             assert!(place.write("Movies/B/.x.json", b"1") && place.write("Movies/B/.x.json", b"2"));
             assert_eq!(place.read("Movies/B/.x.json", 10).as_deref(), Some(&b"2"[..]));
             assert_eq!(place.read("Movies/B/.x.json", 0), None);
-            assert_eq!(place.list("Movies/B").len(), 1);
+            assert_eq!(place.list("Movies/B").unwrap().len(), 1);
         }
     }
 
@@ -466,6 +526,6 @@ mod tests {
         fake.gone.store(false, std::sync::atomic::Ordering::SeqCst);
         fake.free.store(0, std::sync::atomic::Ordering::SeqCst);
         assert!(place.put(&from.to_string_lossy(), 6, "Movies/A/A.mkv", Some(&folders), &|_| ()).is_err());
-        assert!(from.exists() && !place.has_file("Movies/A/A.mkv"));
+        assert!(from.exists() && place.has_file("Movies/A/A.mkv") == Some(false));
     }
 }

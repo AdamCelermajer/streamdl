@@ -257,11 +257,11 @@ fn a_copy_that_was_cut_off_does_not_stay() {
     // The app ends while it copies to the public folder and to the card.
     let part = public.join("Movies/Film (2008)/.Film (2008) (2).mkv.part");
     std::fs::write(&part, b"fi").unwrap();
-    a.offline.write_copy(&a.offline.copy_note(), vec![part.to_string_lossy().into_owned(), file.clone()]);
+    a.offline.write_note(&a.offline.new_note(), Note { made: vec![part.to_string_lossy().into_owned(), file.clone()], ..Note::default() });
     std::fs::create_dir_all(card.dir.join("Movies")).unwrap();
     let half = card.dir.join("Movies/Half.mkv");
     std::fs::write(&half, b"ha").unwrap();
-    a.offline.write_copy(&a.offline.copy_note(), vec![format!("{ROOT}%2FMovies%2FHalf.mkv")]);
+    a.offline.write_note(&a.offline.new_note(), Note { made: vec![format!("{ROOT}%2FMovies%2FHalf.mkv")], ..Note::default() });
     card.gone.store(true, SeqCst);
     drop(a);
     let a = start();
@@ -285,4 +285,130 @@ fn a_copy_that_is_done_leaves_no_note() {
     assert!(a.offline.copies_dir().exists());
     assert_eq!(std::fs::read_dir(a.offline.copies_dir()).unwrap().count(), 0);
     assert_eq!(a.ids().len(), 2);
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let card = FakeFolders::new(&tmp.path().join("card"));
+    let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
+    a.finish("d1", &episode(1), b"one");
+    let mut other = episode(1);
+    (other.season, other.video_id) = (Some(2), "tt2:2:1".into());
+    a.finish("d2", &other, b"two!");
+    let show = card.dir.join("Shows/Show (2019)");
+    std::fs::write(show.join("Season 01/own.mkv"), b"mine").unwrap();
+    let broken = |names: &[&str]| *card.broken.lock().unwrap() = names.iter().map(|n| n.to_string()).collect();
+    broken(&["Season 01"]);
+    a.offline.delete(vec!["d2".into()]).unwrap();
+    assert!(show.join("Season 01/S01E01 - Part.mkv").exists() && show.join("Season 01/own.mkv").exists() && !show.join("Season 02").exists());
+    // Nor is a video in it gone that could not be deleted.
+    card.gone.store(true, SeqCst);
+    assert!(a.offline.delete(vec!["d1".into()]).is_err());
+    card.gone.store(false, SeqCst);
+    broken(&[]);
+    a.offline.refresh();
+    assert_eq!(a.ids(), ["tt2:1:1"]);
+    // A folder that is really gone is no reason to keep it in the list.
+    std::fs::remove_dir_all(&show).unwrap();
+    a.offline.delete(vec!["d1".into()]).unwrap();
+    a.offline.refresh();
+    assert_eq!(a.ids(), [""; 0]);
+}
+
+#[test]
+fn an_info_file_that_cannot_be_read_costs_no_video() {
+    let tmp = tempfile::tempdir().unwrap();
+    let card = FakeFolders::new(&tmp.path().join("card"));
+    let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
+    a.finish("d1", &episode(1), b"one");
+    a.finish("d2", &episode(2), b"two!");
+    // For a moment: what it says is not replaced.
+    card.broken.lock().unwrap().push(".streamdl.json".into());
+    a.finish("d3", &episode(3), b"three");
+    a.offline.refresh();
+    assert_eq!(a.ids(), ["tt2:1:1", "tt2:1:2", "tt2:1:3"]);
+    card.broken.lock().unwrap().clear();
+    let b = app(tmp.path(), "b", Some(ROOT), &[], Some(&card));
+    assert_eq!(b.ids(), ["tt2:1:1", "tt2:1:2", "tt2:1:3"]);
+    // For good (cut off while it was written): written down anew beside it.
+    for info in [".streamdl.json", ".streamdl-2.json"] {
+        std::fs::write(card.dir.join("Shows/Show (2019)").join(info), b"{\"version\": 1, \"vid").unwrap();
+    }
+    a.offline.refresh();
+    assert_eq!(a.ids().len(), 3);
+    let c = app(tmp.path(), "c", Some(ROOT), &[], Some(&card));
+    assert_eq!(c.ids(), ["tt2:1:1", "tt2:1:2", "tt2:1:3"]);
+}
+
+#[test]
+fn two_titles_of_one_name_that_finish_at_once_keep_their_files() {
+    for picked in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let card = FakeFolders::new(&tmp.path().join("card"));
+        let public = tmp.path().join("StreamDL");
+        let a = app(tmp.path(), "a", Some(if picked { ROOT } else { public.to_str().unwrap() }), &[], Some(&card));
+        std::thread::scope(|s| {
+            for n in 0..8 {
+                let a = &a;
+                s.spawn(move || a.finish(&format!("d{n}"), &snapshot(&format!("tt{n}"), "movie", "Film", Some(2008), None, None), format!("film {n}").as_bytes()));
+            }
+        });
+        let videos = a.videos();
+        let files: HashSet<_> = videos.iter().map(|v| &v.1).collect();
+        assert_eq!((videos.len(), files.len()), (8, 8));
+        for n in 0..8 {
+            let (place, rel) = a.offline.place_of(&videos[n].1).unwrap();
+            assert_eq!(place.read(&rel, 100).unwrap(), format!("film {n}").as_bytes());
+        }
+    }
+}
+
+#[test]
+fn a_file_that_was_renamed_and_not_recorded_goes_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let public = tmp.path().join("StreamDL");
+    let a = app(tmp.path(), "a", None, &[], None);
+    let own = a.finish("d1", &film(), b"film");
+    // The app ends right after the rename.
+    let to = public.join("Movies/Film (2008)/Film (2008).mkv");
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    a.offline.write_note(&a.offline.new_note(), Note { renamed: Some((own.clone(), to.to_string_lossy().into_owned())), ..Note::default() });
+    std::fs::rename(&own, &to).unwrap();
+    drop(a);
+    let a = app(tmp.path(), "a", public.to_str(), &[], None);
+    assert_eq!(a.videos(), [("tt1".to_string(), own)]);
+    assert_eq!(a.offline.move_all().unwrap(), 1);
+    assert!(to.exists() && a.ids() == ["tt1"]);
+
+    // It could not be recorded: the only file stays, where the download has it.
+    let staged = a.offline.ctx.downloads_dir.join(".staging/d2/x.mkv");
+    std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    std::fs::write(&staged, b"one").unwrap();
+    assert!(a.offline.put_finished(&staged, &episode(1), "mkv", |_, _| Err("disk full".into())).is_err());
+    assert_eq!(std::fs::read(&staged).unwrap(), b"one");
+    assert_eq!(std::fs::read_dir(a.offline.copies_dir()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_video_deleted_outside_the_app_is_told_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let public = tmp.path().join("StreamDL");
+    let a = app(tmp.path(), "a", public.to_str(), &[], None);
+    let file = a.finish("d1", &film(), b"film");
+    a.finish("d2", &episode(1), b"one");
+    assert_eq!(a.ids().len(), 2);
+    let before = a.changes();
+    std::fs::remove_file(&file).unwrap();
+    // Another file of exactly its size that is no video of that kind is not it.
+    std::fs::write(Path::new(&file).with_file_name("list.txt"), b"mine").unwrap();
+    std::fs::write(Path::new(&file).with_file_name("poster.jpg"), b"my own picture").unwrap();
+    a.offline.refresh();
+    assert_eq!((a.changes(), a.ids()), (before + 1, vec!["tt2:1:1".to_string()]));
+    a.offline.refresh();
+    assert_eq!(a.changes(), before + 1);
+    a.offline.delete_title("tt1".into()).unwrap();
+    for own in ["list.txt", "poster.jpg"] {
+        assert!(Path::new(&file).with_file_name(own).exists(), "{own}");
+    }
 }

@@ -590,8 +590,10 @@ descriptions and sizes, never a link. Anybody can write there: it is read as unt
 
 `PickedFolders` (implemented by Kotlin) reads and writes in folders the user picked with the system's
 picker; `file_path` is then a `content://` address, which the player opens like a path. A finished
-download that the library folder cannot take goes to `downloads_dir`. A copy that is being made is
-written down in `<data_dir>/copies` and removed at the next start if the app ended before it was done.
+download that the library folder cannot take goes to `downloads_dir`. A copy that is being made, or a
+rename, is written down in `<data_dir>/copies`: if the app ended before the video was recorded, the
+copy is removed at the next start and the renamed file put back. A folder that cannot be read (`list`:
+none) is not an empty one: nothing in it is removed.
 
 Storage bar: StreamDL = `downloads_bytes`, Free = `free_bytes`, Other =
 `max(0, total_bytes - free_bytes - downloads_bytes)`; with `total_bytes == 0` show the two

@@ -280,7 +280,7 @@ typedef void (*UniffiCallbackInterfacePickedFoldersMethod3)(uint64_t, RustBuffer
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD4
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD4
-typedef void (*UniffiCallbackInterfacePickedFoldersMethod4)(uint64_t, RustBuffer, RustBuffer, RustBuffer, RustBuffer* _Nonnull, 
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod4)(uint64_t, RustBuffer, RustBuffer, RustBuffer* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -294,14 +294,21 @@ typedef void (*UniffiCallbackInterfacePickedFoldersMethod5)(uint64_t, RustBuffer
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD6
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD6
-typedef void (*UniffiCallbackInterfacePickedFoldersMethod6)(uint64_t, RustBuffer, int8_t* _Nonnull, 
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod6)(uint64_t, RustBuffer, RustBuffer, int8_t* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD7
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD7
-typedef void (*UniffiCallbackInterfacePickedFoldersMethod7)(uint64_t, RustBuffer, RustBuffer* _Nonnull, 
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod7)(uint64_t, RustBuffer, int8_t* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD8
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PICKED_FOLDERS_METHOD8
+typedef void (*UniffiCallbackInterfacePickedFoldersMethod8)(uint64_t, RustBuffer, RustBuffer* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -324,10 +331,11 @@ typedef struct UniffiVTableCallbackInterfacePickedFolders {
     UniffiCallbackInterfacePickedFoldersMethod1 _Nonnull read;
     UniffiCallbackInterfacePickedFoldersMethod2 _Nonnull write;
     UniffiCallbackInterfacePickedFoldersMethod3 _Nonnull makeFolder;
-    UniffiCallbackInterfacePickedFoldersMethod4 _Nonnull copyIn;
-    UniffiCallbackInterfacePickedFoldersMethod5 _Nonnull copyOut;
-    UniffiCallbackInterfacePickedFoldersMethod6 _Nonnull remove;
-    UniffiCallbackInterfacePickedFoldersMethod7 _Nonnull space;
+    UniffiCallbackInterfacePickedFoldersMethod4 _Nonnull create;
+    UniffiCallbackInterfacePickedFoldersMethod5 _Nonnull copyIn;
+    UniffiCallbackInterfacePickedFoldersMethod6 _Nonnull copyOut;
+    UniffiCallbackInterfacePickedFoldersMethod7 _Nonnull remove;
+    UniffiCallbackInterfacePickedFoldersMethod8 _Nonnull space;
 } UniffiVTableCallbackInterfacePickedFolders;
 
 #endif
@@ -761,9 +769,14 @@ int8_t uniffi_stremio_bridge_fn_method_pickedfolders_write(uint64_t ptr, RustBuf
 int8_t uniffi_stremio_bridge_fn_method_pickedfolders_make_folder(uint64_t ptr, RustBuffer folder, RustBuffer name, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_CREATE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_CREATE
+RustBuffer uniffi_stremio_bridge_fn_method_pickedfolders_create(uint64_t ptr, RustBuffer folder, RustBuffer name, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_COPY_IN
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_COPY_IN
-RustBuffer uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(uint64_t ptr, RustBuffer from, RustBuffer folder, RustBuffer name, RustCallStatus *_Nonnull out_status
+int8_t uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(uint64_t ptr, RustBuffer from, RustBuffer to, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_PICKEDFOLDERS_COPY_OUT
@@ -1540,6 +1553,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_write(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_MAKE_FOLDER
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_MAKE_FOLDER
 uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_CREATE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_PICKEDFOLDERS_CREATE
+uint16_t uniffi_stremio_bridge_checksum_method_pickedfolders_create(void
     
 );
 #endif

@@ -727,7 +727,10 @@ public interface BridgeInterface {
  */
 public interface PickedFolders {
     
-    fun `list`(`folder`: kotlin.String): List<PickedFile>
+    /**
+     * None: it could not be read, which is not the same as an empty one.
+     */
+    fun `list`(`folder`: kotlin.String): List<PickedFile>?
     
     /**
      * None: not there, not readable, or longer than `max`.
@@ -745,10 +748,14 @@ public interface PickedFolders {
     fun `makeFolder`(`folder`: kotlin.String, `name`: kotlin.String): kotlin.Boolean
     
     /**
-     * Copies a file (a plain path or an address) to a new one. Its address, which can end in
-     * another name; none: it failed, and nothing is left of it.
+     * Makes a new, empty file. Its address, which can end in another name; none: it failed.
      */
-    fun `copyIn`(`from`: kotlin.String, `folder`: kotlin.String, `name`: kotlin.String): kotlin.String?
+    fun `create`(`folder`: kotlin.String, `name`: kotlin.String): kotlin.String?
+    
+    /**
+     * Copies a file (a plain path or an address) into the one at `to`, which is there.
+     */
+    fun `copyIn`(`from`: kotlin.String, `to`: kotlin.String): kotlin.Boolean
     
     /**
      * Copies a file to a plain path.
@@ -1957,8 +1964,8 @@ data class TorrentOptions (
     var `enabled`: kotlin.Boolean
     , 
     /**
-     * The user has seen the notice (others can see the device's internet address) and agreed.
-     * Until then nothing is fetched.
+     * For an app that asks before the first torrent (others can see the device's internet
+     * address): false until the user agreed, and nothing is fetched. This app does not ask.
      */
     var `accepted`: kotlin.Boolean
     , 

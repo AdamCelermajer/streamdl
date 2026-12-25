@@ -99,6 +99,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_pickedfolders_read(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_read().toInt()
     fun uniffi_stremio_bridge_checksum_method_pickedfolders_write(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_write().toInt()
     fun uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder().toInt()
+    fun uniffi_stremio_bridge_checksum_method_pickedfolders_create(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_create().toInt()
     fun uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in().toInt()
     fun uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out().toInt()
     fun uniffi_stremio_bridge_checksum_method_pickedfolders_remove(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_remove().toInt()
@@ -204,7 +205,8 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_pickedfolders_read(p0: Long, p1: RustBufferByValue, p2: Int, p3: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_read(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_pickedfolders_write(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: RustBufferByValue, p4: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_write(p0.toULong(), p1, p2, p3, p4)
     fun uniffi_stremio_bridge_fn_method_pickedfolders_make_folder(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_make_folder(p0.toULong(), p1, p2, p3)
-    fun uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: RustBufferByValue, p4: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(p0.toULong(), p1, p2, p3, p4)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_create(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_create(p0.toULong(), p1, p2, p3)
+    fun uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_pickedfolders_copy_out(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_copy_out(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_pickedfolders_remove(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_remove(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_pickedfolders_space(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_space(p0.toULong(), p1, p2)
@@ -511,7 +513,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_user() and 0xFFFF) != 8256) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_list() and 0xFFFF) != 36746) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_list() and 0xFFFF) != 22644) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_read() and 0xFFFF) != 4124) {
@@ -523,16 +525,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_make_folder() and 0xFFFF) != 40775) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in() and 0xFFFF) != 2501) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_create() and 0xFFFF) != 33860) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out() and 0xFFFF) != 52598) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_in() and 0xFFFF) != 61923) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_remove() and 0xFFFF) != 41062) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_copy_out() and 0xFFFF) != 60318) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_space() and 0xFFFF) != 26298) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_remove() and 0xFFFF) != 14860) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_space() and 0xFFFF) != 58301) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_constructor_bridge_new() and 0xFFFF) != 26924) {
@@ -2376,8 +2381,11 @@ open class PickedFoldersImpl: Disposable, AutoCloseable, PickedFolders
         }
     }
 
-    override fun `list`(`folder`: kotlin.String): List<PickedFile> {
-            return FfiConverterSequenceTypePickedFile.lift(
+    
+    /**
+     * None: it could not be read, which is not the same as an empty one.
+     */override fun `list`(`folder`: kotlin.String): List<PickedFile>? {
+            return FfiConverterOptionalSequenceTypePickedFile.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_list(
@@ -2447,18 +2455,34 @@ open class PickedFoldersImpl: Disposable, AutoCloseable, PickedFolders
 
     
     /**
-     * Copies a file (a plain path or an address) to a new one. Its address, which can end in
-     * another name; none: it failed, and nothing is left of it.
-     */override fun `copyIn`(`from`: kotlin.String, `folder`: kotlin.String, `name`: kotlin.String): kotlin.String? {
+     * Makes a new, empty file. Its address, which can end in another name; none: it failed.
+     */override fun `create`(`folder`: kotlin.String, `name`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_create(
+        it,
+        
+        FfiConverterString.lower(`folder`),
+        FfiConverterString.lower(`name`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Copies a file (a plain path or an address) into the one at `to`, which is there.
+     */override fun `copyIn`(`from`: kotlin.String, `to`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_stremio_bridge_fn_method_pickedfolders_copy_in(
         it,
         
         FfiConverterString.lower(`from`),
-        FfiConverterString.lower(`folder`),
-        FfiConverterString.lower(`name`),_status)
+        FfiConverterString.lower(`to`),_status)
 }
     }
     )
@@ -4903,6 +4927,35 @@ public object FfiConverterOptionalTypeUser: FfiConverterRustBuffer<User?> {
         } else {
             buf.put(1)
             FfiConverterTypeUser.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalSequenceTypePickedFile: FfiConverterRustBuffer<List<PickedFile>?> {
+    override fun read(buf: ByteBuffer): List<PickedFile>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceTypePickedFile.read(buf)
+    }
+
+    override fun allocationSize(value: List<PickedFile>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceTypePickedFile.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<PickedFile>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceTypePickedFile.write(value, buf)
         }
     }
 }
