@@ -158,6 +158,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
     val chosen = state.addon?.takeIf { key -> choices.any { it.key == key && it.enabled } }
     var anchor by remember(target) { mutableStateOf<ScrollAnchor?>(null) }
     var front by remember { mutableStateOf(true) }
+    var wasFull by remember(target) { mutableStateOf(false) }
     LifecycleResumeEffect(target) {
         front = true
         onPauseOrDispose {
@@ -191,8 +192,9 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
         contentColor = Palette.Text,
     ) {
         // With a row of addons the sheet keeps its full height, also for one with few streams: the
-        // buttons must not move away under the finger. (The buttons of an episode that is not out go when all have answered.)
-        LazyColumn(if (choices.isEmpty() && !target.notOut) Modifier.fillMaxWidth() else Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
+        // buttons must not move away under the finger, nor the streams when only one addon has any in the end. (The buttons of an episode that is not out go when all have answered.)
+        if (choices.isNotEmpty() && !target.notOut) wasFull = true
+        LazyColumn(if (choices.isEmpty() && !target.notOut && !wasFull) Modifier.fillMaxWidth() else Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
             item(key = "header") {
                 // The page of a film or a channel has just shown its picture and what it is about.
                 if (snapshot.episode != null && !target.channel) EpisodeHeader(target) else Column(Modifier.padding(horizontal = 20.dp)) {

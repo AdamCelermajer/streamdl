@@ -2,10 +2,26 @@ package dev.streamdl.app.ui.common
 
 import coil3.ImageLoader
 import coil3.PlatformContext
+import coil3.decode.DataSource
 import coil3.disk.DiskCache
+import coil3.intercept.Interceptor
+import coil3.memory.MemoryCache
+import coil3.request.ImageResult
+import coil3.request.SuccessResult
 import coil3.request.crossfade
 import dev.streamdl.app.platform.Platform
 import okio.Path.Companion.toPath
+
+/**
+ * Only a picture that had to be fetched fades in. One that is on the device is there in a moment, and
+ * fading it in from an empty place at every visit looks like blinking. (Coil fades all but those it has in memory.)
+ */
+private object NoFadeFromDisk : Interceptor {
+    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        val result = chain.proceed()
+        return if (result is SuccessResult && result.dataSource == DataSource.DISK) result.copy(dataSource = DataSource.MEMORY_CACHE) else result
+    }
+}
 
 /**
  * The app's one loader of pictures, with its cache on disk. It must be named before the first
@@ -16,11 +32,16 @@ import okio.Path.Companion.toPath
 fun pictureLoader(context: PlatformContext): ImageLoader =
     ImageLoader.Builder(context)
         .crossfade(true)
+        // A quarter of what the app may use: Home's posters are still there after a few titles were looked at.
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
         .diskCache {
             DiskCache.Builder()
                 .directory(Platform.current.imageCacheDir.toPath().resolve("posters"))
                 .maxSizeBytes(256L * 1024 * 1024)
                 .build()
         }
-        .apply(Platform.current::setUpPictures)
+        .components {
+            add(NoFadeFromDisk)
+            Platform.current.setUpPictures(this)
+        }
         .build()

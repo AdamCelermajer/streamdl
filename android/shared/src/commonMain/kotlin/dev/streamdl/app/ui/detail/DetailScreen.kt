@@ -281,15 +281,18 @@ class DetailViewModel : ViewModel() {
     /** Opened on another day: shown as it was then, unless its addon is quicker. */
     private fun showSaved() {
         viewModelScope.launch {
+            var place: LibraryItem? = null
             val saved = try {
-                CoreProvider.await().savedMeta(kind, id)
+                val core = CoreProvider.await()
+                place = withContext(ioDispatcher) { core.titleState(id) }.item
+                core.savedMeta(kind, id)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 null
             }
             if (saved == null || _state.value.meta != null) return@launch
             seasonIsGuess = true
-            show(saved, fromDevice = false)
+            show(saved, fromDevice = false, place = place)
             refreshLocal()
         }
     }
@@ -305,7 +308,8 @@ class DetailViewModel : ViewModel() {
             try {
                 val marksBefore = marks.snapshot()
                 val core = CoreProvider.await()
-                placeAtLoad = stopOf(withContext(ioDispatcher) { core.titleState(id) }.item)
+                val place = withContext(ioDispatcher) { core.titleState(id) }.item
+                placeAtLoad = stopOf(place)
                 val meta = core.meta(kind, id)
                 // The details are the authority again: on the episodes (`Video.watched`) and on a
                 // movie (`MetaDetail.watched`, from its library item, also a hidden one). That
@@ -315,7 +319,7 @@ class DetailViewModel : ViewModel() {
                 TitleCache.loaded(kind, id, meta)
                 val newSeason = seasonIsGuess
                 seasonIsGuess = false
-                show(meta, fromDevice = false, newSeason)
+                show(meta, fromDevice = false, newSeason, place)
                 refreshLocal()
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -341,8 +345,8 @@ class DetailViewModel : ViewModel() {
         problem
     }
 
-    /** [newSeason]: the season to show is chosen anew; otherwise the one shown stays. */
-    private suspend fun show(meta: MetaDetail, fromDevice: Boolean, newSeason: Boolean = false) {
+    /** [newSeason]: the season to show is chosen anew; otherwise the one shown stays. [place]: where the library says it was stopped, for the bar under Resume. */
+    private suspend fun show(meta: MetaDetail, fromDevice: Boolean, newSeason: Boolean = false, place: LibraryItem? = null) {
         val movieId = (meta.defaultVideoId ?: meta.id).takeIf { meta.videos.size <= 1 }
         val channel = isChannel(meta)
         _state.update { old ->
@@ -355,6 +359,7 @@ class DetailViewModel : ViewModel() {
                 episodes = episodesOf(meta, seasons, season, channel), inLibrary = meta.inLibrary, channel = channel,
                 movieWatched = movieId != null && (marks[movieId] ?: meta.watched),
                 fromDevice = fromDevice, backdrop = old.backdrop ?: meta.background,
+                resumeDurationMs = place?.takeIf { it.positionMs > 0 }?.durationMs ?: old.resumeDurationMs,
             )
         }
         checkDirect()

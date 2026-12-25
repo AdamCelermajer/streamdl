@@ -2,7 +2,7 @@
 
 package dev.streamdl.app.platform
 
-import coil3.ImageLoader
+import coil3.ComponentRegistry
 import coil3.annotation.ExperimentalCoilApi
 import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.ktor3.KtorNetworkFetcherFactory
@@ -77,8 +77,8 @@ class IosPlatform private constructor(
 ) : AppPlatform {
     /** The backdrop stands in for every episode without a picture: asked for once, not once each. */
     @OptIn(ExperimentalCoilApi::class)
-    override fun setUpPictures(loader: ImageLoader.Builder) {
-        loader.components { add(KtorNetworkFetcherFactory(concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() })) }
+    override fun setUpPictures(parts: ComponentRegistry.Builder) {
+        parts.add(KtorNetworkFetcherFactory(concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() }))
     }
 
     override val appVersion: String =

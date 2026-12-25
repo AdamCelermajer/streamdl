@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import dev.streamdl.app.ui.icons.Icons
@@ -28,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -252,9 +252,11 @@ fun SearchScreen(
             )
         }
         when {
-            state.rows.isNotEmpty() -> key(state.resultQuery) {
-                // A new query starts at the top; rows of the same query come in place.
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            state.rows.isNotEmpty() -> {
+                // A new query starts at the top; rows of the same query come in place. What both have stays as it is.
+                val list = rememberLazyListState()
+                LaunchedEffect(state.resultQuery) { list.scrollToItem(0) }
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
                         SectionLabel(row.title)
                         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -85,7 +85,7 @@ const UNLOCK_TIMEOUT: Duration = Duration::from_secs(12);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(35);
 /// Once an addon gave a title's details, the ones before it in addon order get this much longer
 /// to give theirs (the first addon's details are the ones to show, if they come).
-const META_GRACE: Duration = Duration::from_secs(2);
+const META_GRACE: Duration = Duration::from_secs(1);
 /// The home rows as they were loaded last (`saved_home`).
 const HOME_STORAGE_KEY: &str = "home_rows";
 /// A saved row whose addon keeps failing stays on the home screen this long.

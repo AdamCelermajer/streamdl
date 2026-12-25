@@ -5,7 +5,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import coil3.ImageLoader
+import coil3.ComponentRegistry
 import dev.streamdl.app.BuildConfig
 import dev.streamdl.app.bridge.Bridge
 import dev.streamdl.app.bridge.BridgeConfig
@@ -95,8 +95,8 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         "GNU GPL, version 3. Uses librqbit by Igor Katson, modified (Apache License 2.0), " +
             "stremio-core (MIT), AndroidX (Apache License 2.0), and FFmpeg through nextlib (GPL version 3)."
 
-    override fun setUpPictures(loader: ImageLoader.Builder) {
-        loader.components { add(pictureFetcher()) }
+    override fun setUpPictures(parts: ComponentRegistry.Builder) {
+        parts.add(pictureFetcher())
     }
 
     override fun settings(name: String): KeyValueStore = SharedPrefsStore(app, name)

@@ -1,6 +1,6 @@
 package dev.streamdl.app.platform
 
-import coil3.ImageLoader
+import coil3.ComponentRegistry
 import dev.streamdl.app.live.Listening
 import dev.streamdl.app.player.PlayRequest
 import kotlinx.coroutines.flow.Flow
@@ -99,7 +99,7 @@ interface AppPlatform {
     val licenceNotice: String? get() = null
 
     /** Adds to the app's image loader what this platform needs (Android: no download of a huge picture). */
-    fun setUpPictures(loader: ImageLoader.Builder) = Unit
+    fun setUpPictures(parts: ComponentRegistry.Builder) = Unit
 
     /** The device's distance from UTC at a moment (seconds since 1970), in seconds: for "Today" and "Tomorrow". */
     fun utcOffsetSeconds(epochSeconds: Long): Int = 0
