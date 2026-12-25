@@ -13,6 +13,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -45,6 +46,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -60,6 +62,9 @@ internal const val SEEK_STEP_MS = 10_000L
 
 /** How long a server may take to accept the connection, and to send the next bytes. */
 private const val HTTP_TIMEOUT_MS = 30_000
+
+/** For subtitle files: the video waits for the one that is shown. */
+private const val SUBTITLE_TIMEOUT_MS = 5_000
 
 /**
  * The same for a torrent the app fetches itself (an address on this device): the core answers
@@ -190,10 +195,11 @@ internal fun buildPlayer(
     val http = streamHttp(headers, stream, radio, if (closed) HomeNetwork.CLOSED_WAIT_MS.toInt() else HTTP_TIMEOUT_MS)
     // DefaultDataSource: http(s) through the factory above, file paths and content: directly.
     val media = DefaultDataSource.Factory(context, http)
-    val plain = DefaultDataSource.Factory(context, httpFactory())
+    val plain = DefaultDataSource.Factory(context, httpFactory(SUBTITLE_TIMEOUT_MS).setConnectTimeoutMs(SUBTITLE_TIMEOUT_MS))
+    val silent = ConcurrentHashMap.newKeySet<String>()
     val mediaSources = DefaultMediaSourceFactory(
         DataSource.Factory {
-            SubtitleAwareDataSource(media.createDataSource(), plain.createDataSource(), subtitleLinks, stream)
+            SubtitleAwareDataSource(media.createDataSource(), plain.createDataSource(), subtitleLinks, silent, stream)
         },
     ).setLoadErrorHandlingPolicy(SomeAreFinal(closed))
 
@@ -457,13 +463,15 @@ private class SomeAreFinal(private val closed: Boolean) : DefaultLoadErrorHandli
  * - through [plain], so the stream's request headers (which can hold its credentials) never go
  *   to a subtitle server;
  * - a subtitle file that cannot be fetched reads as an empty file. Without this a dead subtitle
- *   link would end the playback of a video that is fine.
+ *   link would end the playback of a video that is fine. One whose server does not answer in time
+ *   is not asked again ([silent]): the video would wait for it after every jump.
  */
 @OptIn(UnstableApi::class)
 private class SubtitleAwareDataSource(
     private val media: DataSource,
     private val plain: DataSource,
     private val subtitleLinks: Set<String>,
+    private val silent: MutableSet<String>,
     private val stream: OpenedStream?,
 ) : DataSource {
     private var open: DataSource? = null
@@ -488,10 +496,12 @@ private class SubtitleAwareDataSource(
             }
             return length
         }
+        if (dataSpec.uri.toString() in silent) return 0L
         return try {
             open = plain
             plain.open(dataSpec)
         } catch (e: IOException) {
+            if ((e as? DataSourceException)?.reason == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) silent += dataSpec.uri.toString()
             runCatching { plain.close() }
             open = null
             0L
