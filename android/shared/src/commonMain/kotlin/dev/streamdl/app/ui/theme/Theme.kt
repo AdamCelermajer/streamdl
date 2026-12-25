@@ -28,7 +28,6 @@ object Palette {
     val Outline = Color(0xFF6B6054)
     val Amber = Color(0xFFFFB54A)
     val AmberDeep = Color(0xFF2C1E08)
-    val Cyan = Amber
 
     /** Done: downloaded, installed. */
     val Mint = Color(0xFF6FD4A4)

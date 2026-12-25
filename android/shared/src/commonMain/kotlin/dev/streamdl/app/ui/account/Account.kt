@@ -1,5 +1,7 @@
 package dev.streamdl.app.ui.account
 
+import androidx.compose.material3.OutlinedButton
+import dev.streamdl.app.ui.common.TextScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -208,23 +209,16 @@ fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Row(
-                Modifier.padding(horizontal = 4.dp).clip(CircleShape).background(Palette.AmberDeep)
-                    .border(1.dp, Palette.Amber.copy(alpha = 0.45f), CircleShape).padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                Modifier.padding(horizontal = 4.dp).clip(CircleShape).background(Palette.Slate)
+                    .border(1.dp, Palette.Outline, CircleShape).padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(Icons.Rounded.Person, contentDescription = null, tint = Palette.Amber, modifier = Modifier.size(18.dp))
-                BarText { Text("Sign in", style = MaterialTheme.typography.labelLarge, color = Palette.Amber, maxLines = 1, softWrap = false) }
+                TextScale { Text("Sign in", style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1, softWrap = false) }
             }
         }
     }
-}
-
-/** Text of the bar at the top grows with the system's text size up to 1.3 times, as the tab bar's does: three things share a phone's width. */
-@Composable
-fun BarText(content: @Composable () -> Unit) {
-    val density = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f)), content = content)
 }
 
 /** The account's picture, or the first letter of its address. Says nothing by itself. */
@@ -250,7 +244,7 @@ fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Slate,
+        containerColor = Palette.Night,
     ) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
@@ -273,7 +267,7 @@ private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Uni
     // Asked first: it takes the account's addons and library off this device.
     var signingOut by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = { vm.sync() }, enabled = !state.busy) {
+        OutlinedButton(onClick = { vm.sync() }, enabled = !state.busy, modifier = Modifier.weight(1f)) {
             if (state.busy) {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
@@ -305,7 +299,7 @@ private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Uni
                     }
                 }) { Text("Sign out", color = Palette.Rose) }
             },
-            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Stay signed in") } },
+            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Stay signed in", color = Palette.TextDim) } },
             containerColor = Palette.Slate,
         )
     }

@@ -100,7 +100,7 @@ private fun RemoveAddonDialog(app: AppViewModel, addons: AddonsViewModel) {
                 addons.remove(addon)
             }) { Text("Remove", color = Palette.Rose) }
         },
-        dismissButton = { TextButton(onClick = { addons.askRemove(null) }) { Text("Keep") } },
+        dismissButton = { TextButton(onClick = { addons.askRemove(null) }) { Text("Keep", color = Palette.TextDim) } },
         containerColor = Palette.Slate,
     )
 }

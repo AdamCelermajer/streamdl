@@ -1,5 +1,7 @@
 package dev.streamdl.app.ui.account
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -119,12 +121,14 @@ fun FirstStart(app: AppViewModel) {
     Box(Modifier.fillMaxSize().takesClearedFocus()) { SignInScreen(app, onBack = {}, onDone = app::welcomed, onGuest = app::welcomed) }
 }
 
-/** Where the cat and the light are in the picture, from its top. */
+/** Where the cat and the light are in the picture, from its top. In a low place a little higher: the light keeps its upper edge. */
 private const val FOCUS = 0.47f
+private const val FOCUS_LOW = 0.42f
 
 /** The picture, cut around the cat however low the place for it is. Its top is dark, which the status bar needs. */
 private val AroundTheCat = Alignment { size, space, _ ->
-    val top = (size.height * FOCUS - space.height / 2f).roundToInt().coerceIn(0, (size.height - space.height).coerceAtLeast(0))
+    val focus = if (space.height < size.height * 0.4f) FOCUS_LOW else FOCUS
+    val top = (size.height * focus - space.height / 2f).roundToInt().coerceIn(0, (size.height - space.height).coerceAtLeast(0))
     IntOffset((space.width - size.width) / 2, -top)
 }
 
@@ -161,7 +165,7 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words:
             val height = maxHeight
             if (beside) {
                 Row(Modifier.fillMaxSize()) {
-                    Cat(waiting, Brush.horizontalGradient(0.9f to Color.Transparent, 1f to Palette.Ink), Modifier.weight(1f).fillMaxHeight())
+                    Cat(waiting, Brush.horizontalGradient(0.78f to Color.Transparent, 1f to Palette.Ink), Modifier.weight(1f).fillMaxHeight())
                     Column(
                         Modifier.weight(1f).fillMaxHeight().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
@@ -172,7 +176,7 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words:
                 Layout(
                     content = {
                         Box {
-                            Cat(waiting, Brush.verticalGradient(0.72f to Color.Transparent, 1f to Palette.Ink), Modifier.fillMaxSize())
+                            Cat(waiting, Brush.verticalGradient(0.62f to Color.Transparent, 1f to Palette.Ink), Modifier.fillMaxSize())
                             // For the clock and the arrow, where the cut leaves no dark above the light.
                             Box(Modifier.fillMaxWidth().height(96.dp).background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.7f), 1f to Color.Transparent)))
                         }
@@ -348,12 +352,12 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
     }
     Words("Sign in to Stremio") {
         Field(
-            "Email", email, { onEmail(it); vm.clearError() }, enabled = !state.busy, type = ContentType.EmailAddress + ContentType.Username,
+            "Email", email, { onEmail(it); vm.clearError() }, wrong = state.error != null, enabled = !state.busy, type = ContentType.EmailAddress + ContentType.Username,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
         )
         Spacer(Modifier.height(10.dp))
         Field(
-            "Password", password, { onPassword(it); vm.clearError() }, enabled = !state.busy, type = ContentType.Password,
+            "Password", password, { onPassword(it); vm.clearError() }, wrong = state.error != null, enabled = !state.busy, type = ContentType.Password,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             actions = KeyboardActions(onDone = { submit() }),
             look = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -375,10 +379,10 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
     }
 }
 
-/** A field without a frame until it is the one being typed in. */
+/** A field without a frame until it is the one being typed in, or until what was typed is [wrong]. */
 @Composable
 private fun Field(
-    label: String, value: String, onValue: (String) -> Unit, enabled: Boolean, type: ContentType, keyboard: KeyboardOptions,
+    label: String, value: String, onValue: (String) -> Unit, wrong: Boolean, enabled: Boolean, type: ContentType, keyboard: KeyboardOptions,
     actions: KeyboardActions = KeyboardActions.Default, look: VisualTransformation = VisualTransformation.None, trailing: (@Composable () -> Unit)? = null,
 ) {
     val touch = remember { MutableInteractionSource() }
@@ -391,24 +395,35 @@ private fun Field(
             focusedContainerColor = Palette.Slate, unfocusedContainerColor = Palette.Slate, disabledContainerColor = Palette.Slate,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
         ),
-        modifier = Modifier.fillMaxWidth().border(1.5.dp, if (focused) Palette.Amber else Color.Transparent, shape).semantics { contentType = type },
+        modifier = Modifier.fillMaxWidth().border(1.5.dp, if (focused) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).semantics { contentType = type },
     )
 }
 
 /** Stremio's page is open in the browser: what to do there. The light above says that the app is waiting. */
+@Suppress("DEPRECATION") // LocalClipboard takes no plain text on every platform.
 @Composable
 private fun InBrowser(page: BrowserPage, error: String?, vm: AccountViewModel) {
     val browser = LocalUriHandler.current
-    Words("Finish in your browser", "Tap Accept if Stremio asks, then come back.") {
-        Fault(error)
-        OtherButton("Open the page again", { vm.openAgain { url -> runCatching { browser.openUri(url) }.isSuccess } })
-        Spacer(Modifier.height(4.dp))
-        TextButton(onClick = vm::stopBrowser) { Text("Cancel") }
-        // Only when it does not work here.
-        if (error != null) {
-            Spacer(Modifier.height(4.dp))
-            Text("On another device:", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, textAlign = TextAlign.Center)
+    val clipboard = LocalClipboardManager.current
+    val again = { vm.openAgain { url -> runCatching { browser.openUri(url) }.isSuccess } }
+    Words("Finish in your browser") {
+        if (error == null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(strokeWidth = 2.dp, color = Palette.Amber, modifier = Modifier.size(16.dp))
+                Text("Waiting for Stremio", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
+            }
+            Spacer(Modifier.height(22.dp))
+            OtherButton("Open the page again", again)
+        } else {
+            // It does not open here: the address can be opened in another way, or on another device.
+            Fault(error)
             SelectionContainer { Text(page.short, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center) }
+            Spacer(Modifier.height(14.dp))
+            MainButton("Copy link", { clipboard.setText(AnnotatedString(page.url)) })
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = again) { Text("Open the page again") }
         }
+        Spacer(Modifier.height(4.dp))
+        TextButton(onClick = vm::stopBrowser) { Text("Cancel", color = Palette.TextDim) }
     }
 }

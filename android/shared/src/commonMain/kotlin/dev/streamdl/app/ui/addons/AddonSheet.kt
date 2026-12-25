@@ -93,22 +93,22 @@ fun AddonSheet(app: AppViewModel, vm: AddonsViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun About(addon: Addon, installed: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.Top) {
         AddonPicture(addon, 64)
         Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(addon.name, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            // The whole host, however long: it says whose addon this is.
-            Text(addon.host, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
+            // Its end says whose addon this is: that is never cut off.
+            if (addon.host.length > 60) Text(addon.host, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+            else Text(addon.host, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
         }
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    addon.summary()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim) }
+    if (installed || addon.official || addon.adult || addon.notEncrypted) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (installed) Tag("Installed", Palette.Mint)
         if (addon.official) Tag("Official", Palette.Mint)
         if (addon.adult) Tag("For adults", Palette.Rose)
         // (The host says so: Rust's `host_label`.)
         if (addon.notEncrypted) Tag("Not encrypted", Palette.Rose)
-        addon.provides().forEach { Tag(it.label, Palette.Amber) }
-        addon.kindLabels().forEach { Tag(it, Palette.TextDim) }
     }
 }
 
