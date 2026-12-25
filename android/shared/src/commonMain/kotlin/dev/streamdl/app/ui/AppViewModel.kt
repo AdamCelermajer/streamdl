@@ -203,8 +203,8 @@ class AppViewModel : ViewModel() {
     private suspend fun reloadAll(core: StreamCore) {
         try {
             withContext(ioDispatcher) {
-                setDownloads(core.downloads())
                 _user.value = core.user()
+                setDownloads(core.downloads())
             }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
@@ -442,10 +442,12 @@ class AppViewModel : ViewModel() {
                 val worked = withContext(ioDispatcher) { core.downloadedGroup(video.metaId) }
                 val wish = _smartPrefs.value.wishFor(video, runtime).copy(worked = worked)
                 val (streams, picked) = pickingSlots.withPermit {
-                    val streams = gatherStreams(
-                        // The release the others of this series are from: nothing better comes.
-                        core, video, enough = { found -> worked != null && found.any { it.bingeGroup == worked && isAcceptable(it, wish) } },
-                    ) { isAcceptable(it, wish) }
+                    val streams = withContext(Dispatchers.Default) {
+                        gatherStreams(
+                            // The release the others of this series are from: nothing better comes.
+                            core, video, enough = { found -> worked != null && found.any { it.bingeGroup == worked && isAcceptable(it, wish) } },
+                        ) { isAcceptable(it, wish) }
+                    }
                     streams to withContext(Dispatchers.Default) { pickStreams(streams, wish) }
                 }
                 val stream = picked.firstOrNull()

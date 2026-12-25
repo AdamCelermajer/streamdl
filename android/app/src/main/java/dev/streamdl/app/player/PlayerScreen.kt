@@ -133,7 +133,9 @@ internal fun PlayerScreen(
             // two come and go as one.
             val waitingAlpha by animateFloatAsState(if (state.waiting) 1f else 0f, tween(250), label = "waiting")
             val barAlpha by remember { derivedStateOf { if (state.inPip || state.error != null) 0f else maxOf(waitingAlpha, state.controlsAlpha) } }
-            if (barAlpha > 0f) {
+            // (Only whether it is there: how much of it is read where it is drawn.)
+            val barShown by remember { derivedStateOf { barAlpha > 0f } }
+            if (barShown) {
                 TitleBar(
                     state,
                     side = side,

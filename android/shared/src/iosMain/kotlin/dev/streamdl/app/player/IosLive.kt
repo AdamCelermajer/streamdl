@@ -64,7 +64,7 @@ internal class IosLive {
     private var lost = false
 
     /** Every tick while it plays. */
-    fun playing(request: PlayRequest, durationMs: Long, picture: Boolean) {
+    fun playing(request: PlayRequest, durationMs: Long, hasPicture: () -> Boolean) {
         val now = monotonicMillis()
         openedAt = null
         reconnecting = false
@@ -72,7 +72,7 @@ internal class IosLive {
         reconnects.settle(now)
         if (decided || ++ticks < DECIDE_TICKS) return
         decided = true
-        sound = !picture
+        sound = !hasPicture()
         live = durationMs <= 0 && isLive(request.kind, LiveSigns(endless = true, audioOnly = sound))
         LiveTitles.shared.saw(request.metaId, live = live, sound = sound)
         // Nobody has to look at it.

@@ -1,0 +1,8 @@
+# Compiled when the app is installed, not while it is used for the first times: the app's own code
+# and what calls the Rust library. (Compose and the player's library bring their own.)
+HSPLdev/streamdl/app/**->**(**)**
+Ldev/streamdl/app/**;
+HSPLcom/sun/jna/**->**(**)**
+Lcom/sun/jna/**;
+HSPLcoil3/**->**(**)**
+Lcoil3/**;

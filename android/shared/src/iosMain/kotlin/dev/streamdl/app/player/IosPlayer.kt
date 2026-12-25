@@ -58,6 +58,7 @@ import dev.streamdl.app.bridge.SubtitleTrack
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.appScope
 import dev.streamdl.app.ui.common.twoDigits
@@ -91,6 +92,7 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UIKit.UIModalPresentationFullScreen
@@ -420,7 +422,9 @@ private class Session(
         ui.durationMs = lastDurationMs
         val playing = engine.isPlaying()
         ui.playing = playing
-        if (playing) live.playing(request, lastDurationMs, engine.hasPicture())
+        if (playing) live.playing(request, lastDurationMs, engine::hasPicture)
+        // It got ready after the app was left: it does not play where nobody sees it.
+        if (playing && ui.waiting && Kinds.isFilm(request.kind) && UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateBackground) engine.pause()
         if (live.sound && nowPlaying == null) nowPlaying = IosNowPlaying(request, live.live, onPlay = { if (!engine.isPlaying()) togglePlay() }, onPause = { if (engine.isPlaying()) togglePlay() })
         if (live.opensNow()) {
             engine.stop()
@@ -626,9 +630,17 @@ private class Session(
         }
     }
 
+    /** The place counts at once, also while it is paused: closing now keeps it. */
+    fun seekTo(ms: Long) {
+        val target = ms.coerceAtLeast(0)
+        engine.seekTo(target)
+        lastPositionMs = target
+        ui.positionMs = target
+    }
+
     fun seekBy(deltaMs: Long) {
         val target = (engine.positionMs() + deltaMs).coerceAtLeast(0)
-        engine.seekTo(if (lastDurationMs > 0) target.coerceAtMost(lastDurationMs - 1000) else target)
+        seekTo(if (lastDurationMs > 0) target.coerceAtMost(lastDurationMs - 1000) else target)
     }
 
     fun menuContent(menu: PlayerMenu): PlayerMenuContent = when (menu) {
@@ -677,6 +689,7 @@ private class Session(
 
     /** A new subtitle size: VLC takes it when the video is opened, so it is opened again here. */
     suspend fun setSubtitleSize(size: SubtitleSize) {
+        if (size == prefs.subtitleStyle.size) return
         prefs.subtitleStyle = prefs.subtitleStyle.copy(size = size)
         if (failed || !started) return
         val at = engine.positionMs()
@@ -916,7 +929,7 @@ private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro
                             end()
                             if (seek != null && abs(seek.byMs) >= MIN_SEEK_MS && !session.failed && !session.ended) {
                                 touched()
-                                engine.seekTo(seek.toMs.coerceAtMost(seek.durationMs - 1000))
+                                session.seekTo(seek.toMs.coerceAtMost(seek.durationMs - 1000))
                             }
                         },
                     ) { change, by ->
@@ -937,7 +950,7 @@ private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro
                 if (session.live.reconnecting) ReconnectingText()
             }
             if (ui.controls && ui.error == null && !ui.over) {
-                Controls(request, ui, session, onTouch = ::touched, onSeekTo = { engine.seekTo(it) }, onNext = if (next.next != null) nextUp::next else null)
+                Controls(request, ui, session, onTouch = ::touched, onSeekTo = session::seekTo, onNext = if (next.next != null) nextUp::next else null)
             }
             if (ui.error == null) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -945,7 +958,7 @@ private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro
                     if (!ui.waiting && !ui.over) {
                         SkipIntroLayer(skipIntro, ui.controls, onSeekTo = {
                             touched()
-                            engine.seekTo(it)
+                            session.seekTo(it)
                         })
                     }
                     NextUpLayer(next, nextUp, small = false)
