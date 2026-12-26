@@ -84,8 +84,9 @@ internal class StepRule(val start: Step, private val weakest: Step = Step.LEAST)
 
 /**
  * How much the graphics card has to do for each picture. A strong one gets mpv's own good
- * settings; one that shares the processor's memory gets the cheap ones for large videos, where
- * nobody sees the difference; and when pictures are dropped it goes a step down ([StepRule]).
+ * settings. One that shares the processor's memory gets the cheap ones: on a small laptop the good
+ * ones keep it busy at 90 % and more with a 4K film, and with an HD film on a 4K screen, and it drops
+ * pictures; the cheap ones need 15 to 40 %. When pictures are dropped it goes a step down ([StepRule]).
  * On the thread of [Mpv].
  */
 internal class VideoQuality(private val property: (String) -> String?, private val set: (Map<String, String>) -> Unit) {
@@ -108,7 +109,7 @@ internal class VideoQuality(private val property: (String) -> String?, private v
         val video = tracks.firstOrNull { it.kind == "video" && !it.still }
         val large = video != null && video.width.toLong() * video.height * maxOf(video.fps, 24.0) > LARGE
         val needed = settings.getString(KEY)?.let { name -> Step.entries.firstOrNull { it.name == name } } ?: Step.GOOD
-        rule = StepRule(if (large) maxOf(needed, if (weakGraphics) Step.CHEAP else Step.GOOD) else Step.GOOD)
+        rule = StepRule(maxOf(if (large) needed else Step.GOOD, if (weakGraphics) Step.CHEAP else Step.GOOD))
         go(rule.step)
     }
 
@@ -158,10 +159,10 @@ internal class VideoQuality(private val property: (String) -> String?, private v
         private const val SAY_EVERY = 8
 
         private val CHEAP = mapOf(
-            "scale" to "bilinear", "cscale" to "bilinear", "dscale" to "bilinear", "dither" to "no", "correct-downscaling" to "no",
+            "scale" to "bicubic_fast", "cscale" to "bilinear", "dscale" to "bilinear", "correct-downscaling" to "no",
             "linear-downscaling" to "no", "sigmoid-upscaling" to "no", "hdr-compute-peak" to "no",
         )
-        private val LEAST = mapOf("vd-lavc-fast" to "yes", "vd-lavc-skiploopfilter" to "nonref", "framedrop" to "decoder+vo")
+        private val LEAST = mapOf("scale" to "bilinear", "dither" to "no", "vd-lavc-fast" to "yes", "vd-lavc-skiploopfilter" to "nonref", "framedrop" to "decoder+vo")
 
         /** The way back: mpv's own values. */
         private val BACK = mapOf(
