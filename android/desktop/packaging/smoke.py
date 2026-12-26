@@ -101,6 +101,8 @@ if not windows:
     subprocess.run(["codesign", "--verify", "--deep", "--strict", work / "StreamDL.app"], check=True)
     apps = {"disk-image": work / "StreamDL.app/Contents/MacOS/StreamDL"}
 else:
+    # In another time zone than the one it was packed in: the jars must keep their dates.
+    subprocess.run(["tzutil", "/s", "Tokyo Standard Time"], check=True)
     installer = next(dist.glob("*-setup.exe"))
     subprocess.run([installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={out / 'install.txt'}"], check=True)
     installed = Path(os.environ["LOCALAPPDATA"]) / "Programs/StreamDL"
@@ -110,15 +112,15 @@ else:
 
 for name, launcher in apps.items():
     check(launcher, f"{name}-check")
-    window(launcher, f"{name}-first", "-Dstreamdl.fake=true", "home")
-    # The start-up cache is taken, at the latest at the second start (JarDates).
-    if "[aot]" in window(launcher, f"{name}-second", "-Dstreamdl.fake=true", "detail/movie/tt1254207"):
+    first = window(launcher, f"{name}-first", "-Dstreamdl.fake=true", "home")
+    second = window(launcher, f"{name}-second", "-Dstreamdl.fake=true", "detail/series/fake%3Ashow1")
+    # The start-up cache is taken; in an unpacked zip from the second start on (JarDates).
+    if "[aot]" in second or ("[aot]" in first and name != "portable"):
         failed.append(f"{name}: the start-up cache is not taken")
 name, launcher = next(iter(apps.items()))
 window(launcher, f"{name}-real", "", seconds=20)
 # What the start-up cache brings.
 window(launcher, f"{name}-no-cache", "-Dstreamdl.fake=true -XX:AOTMode=off", "home")
-window(launcher, f"{name}-no-move", "-Dstreamdl.fake=true -XX:+UnlockDiagnosticVMOptions -XX:ArchiveRelocationMode=0", "home")
 
 if windows:
     menu = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/StreamDL.lnk"

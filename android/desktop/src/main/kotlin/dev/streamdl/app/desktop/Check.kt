@@ -19,7 +19,7 @@ import kotlin.system.exitProcess
  */
 internal object Check {
     private val mode: String? = System.getProperty("streamdl.check")
-    private val pages = listOf("home", "detail/movie/tt1254207", "discover", "library", "downloads", "settings", "home")
+    private val pages = listOf("home", "detail/movie/fake%3Amovie1", "detail/series/fake%3Ashow1", "discover", "library", "downloads", "settings", "home")
 
     val wanted: Boolean = mode != null
 

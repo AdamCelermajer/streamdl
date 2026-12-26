@@ -22,6 +22,7 @@ UninstallDisplayName=StreamDL
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
+TimeStampsInUTC=yes
 LZMAUseSeparateProcess=yes
 CloseApplications=force
 ChangesAssociations=yes
@@ -36,6 +37,7 @@ Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\runtime"
 
 [Files]
+; (Java looks at the dates of the jars: the same in every time zone, see TimeStampsInUTC.)
 Source: "{#App}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]

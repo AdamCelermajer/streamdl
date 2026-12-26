@@ -62,6 +62,7 @@ jobs:
           # (The C runtime inside the bridge: a fresh Windows has none.)
           - { system: windows-x64, runner: windows-2025, library: stremio_bridge.dll, rustflags: "-C target-feature=+crt-static" }
           - { system: macos-arm64, runner: macos-26, library: libstremio_bridge.dylib }
+          - { system: macos-x64, runner: macos-26-intel, library: libstremio_bridge.dylib }
     env:
       SYSTEM: ${{ matrix.system }}
     steps:
