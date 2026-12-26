@@ -81,7 +81,7 @@ internal class DesktopPlatform : AppPlatform {
     override val downloadFolder: DownloadFolder get() = library
 
     override val licenceNotice: String =
-        "GNU GPL, version 3. Uses mpv and FFmpeg (GPL), librqbit by Igor Katson, modified (Apache License 2.0), " +
+        "GNU GPL, version 3. Uses mpv and FFmpeg (LGPL), librqbit by Igor Katson, modified (Apache License 2.0), " +
             "stremio-core (MIT), and Compose Multiplatform (Apache License 2.0)."
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {

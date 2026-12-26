@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
@@ -155,7 +156,7 @@ internal object AppWindow {
         val usual = WindowPlace.usualSize()
         return WindowState(
             placement = if (place.maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
-            position = place.bounds?.run { WindowPosition(x.dp, y.dp) } ?: WindowPosition.PlatformDefault,
+            position = place.bounds?.run { WindowPosition(x.dp, y.dp) } ?: WindowPosition(Alignment.Center),
             size = place.bounds?.run { DpSize(width.dp, height.dp) } ?: DpSize(usual.width.dp, usual.height.dp),
         )
     }
