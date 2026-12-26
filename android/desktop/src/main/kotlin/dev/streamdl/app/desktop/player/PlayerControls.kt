@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -37,11 +38,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,10 +104,12 @@ private fun Controls(player: DesktopPlayer, session: PlaybackSession, controls: 
         if (session.live.sound) SoundLogo(session.request)
         Waiting(session)
         val fade = tween<Float>(200)
-        AnimatedVisibility((controls.shown || ui.waiting) && !ui.over, Modifier.align(Alignment.TopCenter), enter = fadeIn(fade), exit = fadeOut(fade)) {
+        // (Not behind a menu: the keys would go through them, too.)
+        val bars = controls.shown && controls.menu == null && !ui.over
+        AnimatedVisibility(bars || ui.waiting, Modifier.align(Alignment.TopCenter), enter = fadeIn(fade), exit = fadeOut(fade)) {
             TopBar(session, onClose = player::close, onNext = if (next.next != null) nextUp::next else null)
         }
-        AnimatedVisibility(controls.shown && !ui.waiting && !ui.over, Modifier.align(Alignment.BottomCenter), enter = fadeIn(fade), exit = fadeOut(fade)) {
+        AnimatedVisibility(bars && !ui.waiting, Modifier.align(Alignment.BottomCenter), enter = fadeIn(fade), exit = fadeOut(fade)) {
             BottomBar(player, session, controls, mpv::value)
         }
         if (!ui.waiting && !ui.over) SkipIntroLayer(player.episodes.skipIntro, controls.shown, onSeekTo = session::seekTo)
@@ -223,6 +230,15 @@ private fun BoxScope.Menu(menu: PlayerMenu, player: DesktopPlayer, session: Play
     var choices by remember { mutableStateOf(0) }
     val content = remember(menu, state.tracks, choices) { session.menuContent(menu).let { if (session.live.live) it.copy(speeds = emptyList()) else it } }
     var style by remember { mutableStateOf(session.prefs.subtitleStyle) }
+    val focus = LocalFocusManager.current
+    val input = LocalInputModeManager.current
+    DisposableEffect(focus) {
+        controls.step = { forward ->
+            input.requestInputMode(InputMode.Keyboard)
+            focus.moveFocus(if (forward) FocusDirection.Next else FocusDirection.Previous)
+        }
+        onDispose { controls.step = {} }
+    }
     fun chosen(choose: () -> Unit) {
         choose()
         choices++

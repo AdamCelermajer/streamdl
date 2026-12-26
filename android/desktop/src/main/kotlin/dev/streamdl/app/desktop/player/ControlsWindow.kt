@@ -49,6 +49,9 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
             touched()
         }
 
+    /** Moves the choice in the open menu to the next one (true) or the one before. */
+    var step: (Boolean) -> Unit = {}
+
     /** Something in them is being dragged. */
     var held = false
         set(value) {
@@ -132,7 +135,11 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         // (A sound has no picture they could be in the way of.)
         if (session.live.sound) shown = true
         if (shown && rests && openMenu == null && !held && monotonicMillis() - touchedAt > SHOWN_MS) shown = false
-        player.mpv.watched = shown
+        if (player.mpv.watched != shown) {
+            player.mpv.watched = shown
+            // (Subtitles make room for the bar.)
+            player.mpv.setAll(mapOf("sub-pos" to if (shown) "88" else "100"))
+        }
         // What shows without the bars.
         val other = !rests || ui.buffering || player.episodes.nextUp.state.value.card != null || player.episodes.skipIntro.run { offered && fresh }
         there(shown || other)

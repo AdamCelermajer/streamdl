@@ -164,13 +164,13 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         return true
     }
 
-    /** In a menu the arrows, Tab and Enter are the menu's. */
-    private fun isOurs(key: Int) = if (controls.menu != null) key == KeyEvent.VK_ESCAPE else key in KEYS
+    /** In a menu some keys move about in it, and the others are its own. */
+    private fun isOurs(key: Int) = key in if (controls.menu != null) MENU_KEYS else KEYS
 
     private fun press(key: Int, again: Boolean): Boolean {
         controls.touched()
         if (!isOurs(key)) return false
-        when (key) {
+        if (controls.menu != null && key != KeyEvent.VK_ESCAPE) controls.step(key != KeyEvent.VK_UP) else when (key) {
             KeyEvent.VK_LEFT, KeyEvent.VK_J -> if (canPlay) session.seekBy(-STEP_MS)
             KeyEvent.VK_RIGHT, KeyEvent.VK_L -> if (canPlay) session.seekBy(STEP_MS)
             KeyEvent.VK_UP -> volumeBy(5)
@@ -225,6 +225,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         private const val STEP_MS = 10_000L
         private const val DOUBLE_CLICK_MS = 250L
         private const val VOLUME = "volume"
+        private val MENU_KEYS = setOf(KeyEvent.VK_ESCAPE, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_TAB)
         private val KEYS = setOf(
             KeyEvent.VK_ESCAPE, KeyEvent.VK_F, KeyEvent.VK_F11, KeyEvent.VK_SPACE, KeyEvent.VK_K, KeyEvent.VK_M, KeyEvent.VK_N, KeyEvent.VK_C,
             KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_J, KeyEvent.VK_L,
