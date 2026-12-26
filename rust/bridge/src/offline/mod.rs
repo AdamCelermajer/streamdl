@@ -975,7 +975,8 @@ fn allocated_size(dir: &Path) -> u64 {
         match e.file_type() {
             Ok(t) if t.is_dir() => total += allocated_size(&e.path()),
             Ok(t) if t.is_file() => {
-                if let Ok(md) = e.metadata() {
+                // (Of the file itself: a folder's entry on Windows says 0 while the file is still written.)
+                if let Ok(md) = std::fs::symlink_metadata(e.path()) {
                     total += fastdl::platform::allocated(&e.path(), &md).min(md.len());
                 }
             }
