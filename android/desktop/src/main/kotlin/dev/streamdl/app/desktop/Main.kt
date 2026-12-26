@@ -39,7 +39,7 @@ fun main(args: Array<String>) {
             }
             val playing by platform.playing.collectAsState()
             Box(Modifier.fillMaxSize()) {
-                StreamDlRoot(args.firstOrNull())
+                AtTheDesk(window, keys = playing == null) { StreamDlRoot(args.firstOrNull()) }
                 playing?.let { request -> key(request) { PlayerPane(request, window, state, onClose = { platform.playing.compareAndSet(request, null) }) } }
             }
         }
