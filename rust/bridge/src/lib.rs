@@ -115,6 +115,20 @@ impl Bridge {
     }
 }
 
+/// The app is closed in an orderly way (a computer: the phones just end the process): downloads
+/// stop with their progress saved, and go on at the next start.
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return self.downloads.shutdown(); // (one of the runtime's own threads may not wait)
+        }
+        let _ = ctx::runtime().block_on(async { tokio::time::timeout(STOP_WAIT, self.downloads.stop()).await });
+    }
+}
+
+/// A slow disk or a server that does not hang up must not keep the app from closing.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 #[uniffi::export]
 impl Bridge {
     /// Opens the local state (Stremio storage, SQLite, the download queue) and resumes

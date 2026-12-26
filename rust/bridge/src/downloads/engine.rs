@@ -32,7 +32,6 @@ pub(crate) trait Engine: Send + Sync {
     fn pause(&self, ids: &[ItemId]);
     fn resume(&self, ids: &[ItemId]);
     fn remove(&self, ids: &[ItemId], delete_partial: bool);
-    #[cfg_attr(not(test), allow(dead_code))] // the tests restart the queue
     fn shutdown(&self);
     fn snapshot(&self) -> Vec<ItemView>;
     /// Starts its work on the runtime (once).

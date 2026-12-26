@@ -16,6 +16,9 @@ use crate::downloads::{Downloads, Refetch};
 use crate::offline::tests::{snapshot, test_ctx, Events};
 use crate::offline::Offline;
 
+#[cfg(target_os = "linux")]
+mod big;
+
 const PIECE: u32 = 64 * 1024;
 
 struct NoAddon;
@@ -361,7 +364,7 @@ fn the_next_episode_of_the_same_torrent() {
     // The first one was watched to its end: only its data goes, the second one plays on.
     app.downloads.release_stream(&first, true);
     // (A piece of both episodes can bring a bit of the first one back.)
-    let left = || std::fs::metadata(data(&one, "Show.S01E01.mkv")).map_or(0, |m| allocated_bytes(&m));
+    let left = || on_disk(&data(&one, "Show.S01E01.mkv"));
     wait_for("the data of the first episode is gone", || left() <= 2 * PIECE as u64);
     assert!(get(&second, "GET", None).2 == content(1, 5_000_003));
     assert!(left() <= 2 * PIECE as u64, "{} bytes of the first episode", left());
@@ -378,16 +381,9 @@ fn the_next_episode_of_the_same_torrent() {
     app.close();
 }
 
-#[cfg(unix)]
-fn allocated_bytes(m: &std::fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    m.blocks() * 512
-}
-
-/// (Windows keeps no holes in these files: their length says nothing about their data.)
-#[cfg(not(unix))]
-fn allocated_bytes(_: &std::fs::Metadata) -> u64 {
-    0
+/// What a file takes on the disk, without its holes.
+fn on_disk(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |m| fastdl::platform::allocated(path, &m))
 }
 
 /// The player that closes late must not end the video of the one that was opened after it.

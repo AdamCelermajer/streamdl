@@ -90,6 +90,8 @@ pub const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 #[cfg(windows)]
 const FILE_SHARE_READ: u32 = 0x1;
+#[cfg(windows)]
+const FILE_SHARE_DELETE: u32 = 0x4;
 
 /// Everything shared by all downloads.
 pub struct Ctx {
@@ -1105,8 +1107,9 @@ fn prepare_slot(
 
 #[cfg(windows)]
 fn open_part(path: &Path) -> io::Result<File> {
-    // Other programs may read the file meanwhile, but not write it.
-    OpenOptions::new().read(true).write(true).create(true).truncate(false).share_mode(FILE_SHARE_READ).open(path)
+    // Other programs may read the file meanwhile, but not write it. (Delete: a cancelled
+    // download's folder goes while its last connection is still ending.)
+    OpenOptions::new().read(true).write(true).create(true).truncate(false).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(path)
 }
 
 #[cfg(not(windows))]
