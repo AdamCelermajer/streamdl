@@ -474,12 +474,22 @@ impl Downloads {
         Ok(me)
     }
 
-    /// Stops the Manager and the supervisor (progress is saved). For tests ("the app restarts").
-    #[cfg(test)]
+    /// Stops the Manager and the supervisor (progress is saved). The queue stays as it is, and goes
+    /// on when the app is started again.
     pub(crate) fn shutdown(&self) {
         self.stopped.store(true, SeqCst);
         self.manager.shutdown();
         self.wake.notify_one();
+    }
+
+    /// `shutdown`, and waits until what has arrived is on the disk with a note of how much that is.
+    pub(crate) async fn stop(&self) {
+        self.shutdown();
+        let links_run = || self.manager.snapshot().iter().any(|i| i.id < torrents::FIRST_ID && i.status == Status::Running);
+        while links_run() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.torrents.stop().await;
     }
 
     #[cfg(test)]
