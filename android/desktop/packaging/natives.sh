@@ -26,6 +26,7 @@ windows-x64)
     ;;
 macos-arm64 | macos-x64)
     ARCH=${SYSTEM#macos-}; [ "$ARCH" = x64 ] && ARCH=x86_64
+    sed 's|^\([^ ]*\) .*|https://github.com/mpvkit/\1.xcframework.zip|' packaging/mpvkit.txt | (cd "$WORK" && xargs -P 8 -n 1 curl -fsSLO --retry 5 --retry-all-errors)
     while read -r address sum; do
         fetch "https://github.com/mpvkit/$address.xcframework.zip" "$sum"
         unzip -qo "$WORK/$(basename "$address").xcframework.zip" -d "$WORK"

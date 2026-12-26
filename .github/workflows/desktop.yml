@@ -79,13 +79,20 @@ jobs:
           cargo rustc --locked -p bridge --lib --release --crate-type cdylib
           mkdir -p "../android/desktop/natives/$SYSTEM"
           cp "target/release/${{ matrix.library }}" "../android/desktop/natives/$SYSTEM/"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: libmpv
         with:
           path: android/desktop/build/libmpv
           key: libmpv-${{ matrix.system }}-${{ hashFiles('android/desktop/packaging/natives.sh', 'android/desktop/packaging/mpvkit.txt') }}
       - name: libmpv
         timeout-minutes: 20
         run: android/desktop/packaging/natives.sh "$SYSTEM"
+      # (At once: a later step that fails does not lose it.)
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.libmpv.outputs.cache-hit != 'true' }}
+        with:
+          path: android/desktop/build/libmpv
+          key: ${{ steps.libmpv.outputs.cache-primary-key }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
