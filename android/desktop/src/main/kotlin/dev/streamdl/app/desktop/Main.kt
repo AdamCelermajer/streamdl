@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import dev.streamdl.app.desktop.mac.MacApp
 import dev.streamdl.app.desktop.player.DesktopPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.StreamDlRoot
@@ -21,6 +22,7 @@ import java.awt.Dimension
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
+    if (Os.current == Os.MAC) MacApp.setUp()
     val platform = DesktopPlatform.start()
     // A video to play at once: the tests of the player.
     System.getProperty("streamdl.play")?.let { platform.play(PlayRequest(url = it, title = "Test", subtitle = "S01E01 - Test", kind = "movie", metaId = "test", videoId = "test")) }

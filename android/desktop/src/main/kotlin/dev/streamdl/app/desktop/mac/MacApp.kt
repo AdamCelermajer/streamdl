@@ -1,0 +1,82 @@
+package dev.streamdl.app.desktop.mac
+
+import androidx.compose.ui.awt.ComposeWindow
+import com.sun.jna.Pointer
+import java.awt.Desktop
+import java.awt.EventQueue
+import java.awt.KeyboardFocusManager
+import java.awt.Window
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
+import java.awt.event.WindowEvent
+import javax.swing.JMenu
+import javax.swing.JMenuBar
+import javax.swing.JMenuItem
+import javax.swing.KeyStroke
+import javax.swing.UIManager
+
+/** What an app has on macOS beside its window: a name, dark title bars, the menu bar and its keys, and the full screen. */
+internal object MacApp {
+    /** Before the first window. [quit]: what "Quit StreamDL" does; the app ends itself then, and the place in an open video is kept. */
+    fun setUp(quit: () -> Unit = ::close) {
+        System.setProperty("apple.awt.application.name", "StreamDL")
+        System.setProperty("apple.awt.application.appearance", "NSAppearanceNameDarkAqua")
+        System.setProperty("apple.laf.useScreenMenuBar", "true")
+        EventQueue.invokeLater {
+            // (Only this one puts a menu into the bar at the top of the screen.)
+            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
+            val desktop = Desktop.getDesktop()
+            desktop.setQuitHandler { _, _ -> quit() }
+            desktop.setDefaultMenuBar(menuBar())
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(::onKey)
+            Cocoa.onMain(::keepSize)
+        }
+    }
+
+    // (Kept for good: the system knows only their addresses.)
+    private val sizes = mutableListOf<Cocoa.Observer>()
+
+    /** A window is as large after the full screen as it was before. (Java's come back as large as the screen.) */
+    private fun keepSize() {
+        var before: Cocoa.Rect.ByValue? = null
+        sizes += Cocoa.Observer(null, "NSWindowWillEnterFullScreenNotification") { before = Cocoa.rect(it, "frame") }
+        sizes += Cocoa.Observer(null, "NSWindowDidExitFullScreenNotification") { window -> before?.let { Cocoa.send(window, "setFrame:display:", it, 1) } }
+    }
+
+    /** The full screen of macOS itself, in or out. */
+    fun toggleFullScreen() = tell("toggleFullScreen:")
+
+    /** What the title bar's buttons do. (Java's own way to minimize never returns when the window is as large as the screen.) */
+    private fun tell(what: String) {
+        val window = window()?.takeIf { it.isShowing }?.windowHandle ?: return
+        Cocoa.onMain { Cocoa.send(Pointer(window), what, null) }
+    }
+
+    private class Entry(val name: String, val key: KeyStroke, val action: () -> Unit)
+
+    private val entries = listOf(
+        Entry("Close", KeyStroke.getKeyStroke(KeyEvent.VK_W, InputEvent.META_DOWN_MASK), ::close),
+        Entry("Minimize", KeyStroke.getKeyStroke(KeyEvent.VK_M, InputEvent.META_DOWN_MASK)) { tell("performMiniaturize:") },
+        Entry("Full Screen", KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.META_DOWN_MASK or InputEvent.CTRL_DOWN_MASK), ::toggleFullScreen),
+    )
+
+    private fun menuBar() = JMenuBar().apply {
+        add(JMenu("Window").apply {
+            for (entry in entries) add(JMenuItem(entry.name).apply { accelerator = entry.key }).addActionListener { entry.action() }
+        })
+    }
+
+    /** Java leaves the keys of the menu to the window that has the focus, and that does not know this menu. */
+    private fun onKey(e: KeyEvent): Boolean {
+        val entry = entries.find { it.key == KeyStroke.getKeyStrokeForEvent(e) } ?: return false
+        entry.action()
+        e.consume()
+        return true
+    }
+
+    private fun window(): ComposeWindow? = Window.getWindows().firstNotNullOfOrNull { (it as? ComposeWindow)?.takeIf(Window::isDisplayable) }
+
+    private fun close() {
+        window()?.let { it.dispatchEvent(WindowEvent(it, WindowEvent.WINDOW_CLOSING)) }
+    }
+}

@@ -4,7 +4,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
+import dev.streamdl.app.desktop.Os
 import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.desktop.mac.MacApp
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlaybackReports
@@ -263,10 +265,11 @@ internal class FullScreen(private val state: WindowState) {
     fun toggle() {
         if (on) return leave()
         before = state.placement
-        state.placement = WindowPlacement.Fullscreen
+        if (Os.current == Os.MAC) MacApp.toggleFullScreen() else state.placement = WindowPlacement.Fullscreen
     }
 
     fun leave() {
-        if (on) state.placement = before
+        if (!on) return
+        if (Os.current == Os.MAC) MacApp.toggleFullScreen() else state.placement = before
     }
 }

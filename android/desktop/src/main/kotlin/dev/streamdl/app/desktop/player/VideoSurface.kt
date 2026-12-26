@@ -8,6 +8,7 @@ import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinUser
 import com.sun.jna.win32.StdCallLibrary
 import dev.streamdl.app.desktop.Os
+import dev.streamdl.app.desktop.player.mac.MpvWindowSurface
 import java.awt.Canvas
 import java.awt.Color
 import java.awt.Component
@@ -53,7 +54,7 @@ internal interface VideoSurface {
 }
 
 /** The surface for this system. */
-internal fun videoSurface(): VideoSurface = CanvasSurface()
+internal fun videoSurface(): VideoSurface = if (Os.current == Os.MAC) MpvWindowSurface() else CanvasSurface()
 
 /** A window of its own inside the app's: Windows and X11 give one to every AWT canvas. */
 private class CanvasSurface : VideoSurface {
