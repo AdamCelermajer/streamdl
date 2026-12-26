@@ -46,12 +46,26 @@ internal class MpvWindowSurface : VideoSurface {
         NativeLibrary.getProcess().getFunction("setenv").invokeInt(arrayOf<Any>("MPVBUNDLE", "true", 1))
     }
 
-    /** ("-1": no window of someone else.) */
-    override fun whenReady(ready: (Long) -> Unit) = SwingUtilities.invokeLater { ready(-1) }
+    override fun whenReady(ready: (Long) -> Unit) = Cocoa.onMain {
+        brightScreen = hasBrightScreen()
+        // ("-1": no window of someone else.)
+        SwingUtilities.invokeLater { ready(-1) }
+    }
+
+    @Volatile
+    private var brightScreen = false
+
+    /** One that can show more than white: HDR goes to it as it is, and macOS fits it to what the screen can do at the moment. */
+    private fun hasBrightScreen(): Boolean {
+        val screens = Cocoa.pointer(Cocoa.type("NSScreen"), "screens") ?: return false
+        return (0 until Cocoa.long(screens, "count")).any { i -> Cocoa.double(Cocoa.pointer(screens, "objectAtIndex:", i)!!, "maximumPotentialExtendedDynamicRangeColorComponentValue") > 1.0 }
+    }
 
     override val mpvOptions: Map<String, String>
         get() = mapOf(
             "gpu-context" to "macvk",
+            // (mpv does not ask the screen here: "auto" would be no.)
+            "target-colorspace-hint" to if (brightScreen) "yes" else "no",
             // Until it has its place it lies behind all windows, as large as it will be.
             "ontop" to "yes", "ontop-level" to "desktop", "geometry" to place(),
             "border" to "no", "keepaspect-window" to "no", "auto-window-resize" to "no",

@@ -4,7 +4,6 @@ import androidx.compose.ui.awt.ComposeWindow
 import com.sun.jna.Pointer
 import java.awt.Desktop
 import java.awt.EventQueue
-import java.awt.Frame
 import java.awt.KeyboardFocusManager
 import java.awt.Window
 import java.awt.event.InputEvent
@@ -33,17 +32,20 @@ internal object MacApp {
         }
     }
 
-    /** The full screen of macOS itself, in or out. (Compose's way out leaves the window as large as the screen.) */
-    fun toggleFullScreen() {
+    /** The full screen of macOS itself, in or out. */
+    fun toggleFullScreen() = tell("toggleFullScreen:")
+
+    /** What the title bar's buttons do. (Java's own way to minimize never returns when the window is as large as the screen.) */
+    private fun tell(what: String) {
         val window = window()?.takeIf { it.isShowing }?.windowHandle ?: return
-        Cocoa.onMain { Cocoa.send(Pointer(window), "toggleFullScreen:", null) }
+        Cocoa.onMain { Cocoa.send(Pointer(window), what, null) }
     }
 
     private class Entry(val name: String, val key: KeyStroke, val action: () -> Unit)
 
     private val entries = listOf(
         Entry("Close", KeyStroke.getKeyStroke(KeyEvent.VK_W, InputEvent.META_DOWN_MASK), ::close),
-        Entry("Minimize", KeyStroke.getKeyStroke(KeyEvent.VK_M, InputEvent.META_DOWN_MASK)) { window()?.let { it.extendedState = it.extendedState or Frame.ICONIFIED } },
+        Entry("Minimize", KeyStroke.getKeyStroke(KeyEvent.VK_M, InputEvent.META_DOWN_MASK)) { tell("performMiniaturize:") },
         Entry("Full Screen", KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.META_DOWN_MASK or InputEvent.CTRL_DOWN_MASK), ::toggleFullScreen),
     )
 

@@ -33,6 +33,7 @@ internal object Cocoa {
     fun send(target: Pointer, message: String, vararg args: Any?) = send.invokeVoid(arguments(target, message, args))
     fun pointer(target: Pointer, message: String, vararg args: Any?): Pointer? = send.invokePointer(arguments(target, message, args))
     fun long(target: Pointer, message: String): Long = send.invokeLong(arguments(target, message, emptyArray()))
+    fun double(target: Pointer, message: String): Double = send.invokeDouble(arguments(target, message, emptyArray()))
 
     /** (BOOL is one byte: the rest of what comes back means nothing.) */
     fun flag(target: Pointer, message: String): Boolean = send.invokeInt(arguments(target, message, emptyArray())) and 0xFF != 0
