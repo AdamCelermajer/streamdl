@@ -38,7 +38,7 @@ jobs:
         run: cd android; sed -i '' 's|"terminal" to "no",|"terminal" to "no", "log-file" to (System.getenv("RUNNER_TEMP") + "/out/mpv.txt"), "msg-level" to "all=v",|' desktop/src/main/kotlin/dev/streamdl/app/desktop/player/Mpv.kt; bash ./gradlew -p desktop --console=plain -q appJars
       - name: Run it
         timeout-minutes: 8
-        run: bash tools/mac-check/run.sh tools/mac-check/steps.sh
+        run: bash tools/mac-check/run.sh "$PWD/tools/mac-check/steps.sh"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { name: "out-${{ matrix.os }}", path: "${{ runner.temp }}/out", retention-days: 1 }
