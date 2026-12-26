@@ -9,6 +9,7 @@ import dev.streamdl.app.core.FakeCore
 import dev.streamdl.app.core.RustCore
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.platform.AppPlatform
+import dev.streamdl.app.platform.DownloadFolder
 import dev.streamdl.app.platform.KeyValueStore
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.pictureFetcher
@@ -20,9 +21,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import java.net.NetworkInterface
+import java.awt.Frame
+import java.io.File
 import java.util.TimeZone
 
 /** Work that outlives a screen. */
@@ -38,30 +40,52 @@ internal class DesktopPlatform : AppPlatform {
         Os.LINUX -> "Linux"
     }
 
-    private val online = MutableStateFlow(connected())
+    private val online = MutableStateFlow(Network.connected())
     override fun isOnline(): Boolean = online.value
     override fun observeOnline(): Flow<Boolean> = online
 
     override val hasTorrentEngine: Boolean = true
 
-    // Downloads run in this process as long as it does.
+    val downloads = DownloadWatch()
+
+    // Downloads run in this process, and it goes on as long as they do (Main.kt).
     override fun ensureDownloadsRunning() = Unit
     override fun cancelFinishedNotifications(downloadIds: List<String>) = Unit
 
     /** What is played now; the window shows it. */
     val playing = MutableStateFlow<PlayRequest?>(null)
 
+    /** The player says when it is paused: then the screen may go dark. */
+    val paused = MutableStateFlow(false)
+
     override fun play(request: PlayRequest) {
         playing.value = request
     }
 
-    override val openDownloadsRequest: StateFlow<Boolean> = MutableStateFlow(false)
-    override fun downloadsShown() = Unit
+    // A link is copied, and a video shown where it lies: from there it goes anywhere.
+    override val shareVideoLabel: String = if (Os.current == Os.MAC) "Show in Finder" else "Show in folder"
+    override fun shareVideo(request: PlayRequest): String? = LibraryFolder.show(File(request.url))
+
+    override val openDownloadsRequest = MutableStateFlow(false)
+    override fun downloadsShown() {
+        openDownloadsRequest.value = false
+    }
 
     override val imageCacheDir: String get() = Folders.cache.path
     override fun picture(name: String): ByteArray? = javaClass.getResourceAsStream("/pictures/$name.webp")?.use { it.readBytes() }
-    override val downloadsLocationText: String = Folders.downloads.path
+    override val downloadsLocationText: String? = null
+
+    /** The app's window, for the dialogs of the system. */
+    var window: Frame? = null
+    private val library = LibraryFolder(settings("library"), Folders.downloads, Folders.unfinished) { start -> pickFolder(window, start) }
+    override val downloadFolder: DownloadFolder get() = library
+
+    override val licenceNotice: String =
+        "GNU GPL, version 3. Uses mpv and FFmpeg (GPL), librqbit by Igor Katson, modified (Apache License 2.0), " +
+            "stremio-core (MIT), and Compose Multiplatform (Apache License 2.0)."
+
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
+        parts.add(OnlyPictures)
         parts.add(pictureFetcher())
     }
 
@@ -72,35 +96,43 @@ internal class DesktopPlatform : AppPlatform {
         val torrents = TorrentPrefsStore(settings(TorrentPrefsStore.NAME)).load().options()
         if (System.getProperty("streamdl.fake") == "true") return FakeCore().also { it.setTorrentOptions(torrents) }
         System.setProperty("uniffi.component.stremio_bridge.libraryOverride", Folders.library("stremio_bridge"))
-        for (folder in listOf(Folders.data, Folders.cache, Folders.downloads)) folder.mkdirs()
+        for (folder in listOf(Folders.data, Folders.cache)) folder.mkdirs()
         initLogging(false)
         val config = BridgeConfig(
             dataDir = Folders.data.path,
             cacheDir = Folders.cache.path,
-            downloadsDir = Folders.downloads.path,
+            downloadsDir = library.unfinished().path,
             appVersion = appVersion,
             deviceName = "StreamDL on $name",
             online = online.value,
-            storageKey = StorageKey.get(),
+            storageKey = testKey ?: StorageKey.get(),
             torrents = torrents,
+            libraryDir = library.dir(),
+            libraryRoots = library.roots(),
         )
-        return RustCore.create { listener -> Bridge(config, listener) }
+        return RustCore.create { listener -> Bridge(config, listener).also { bridge = it } }
     }
 
-    private suspend fun watchNetwork() {
-        val core = CoreProvider.await()
+    @Volatile
+    private var bridge: Bridge? = null
+
+    /** Downloads stop with their progress saved, to go on at the next start. The core is gone afterwards. */
+    fun closeCore() {
+        bridge?.close()
+    }
+
+    /** `-Dstreamdl.key=<64 hex digits>`: for tests on a system without a place for keys. */
+    private val testKey = System.getProperty("streamdl.key")?.hexToByteArray()
+
+    private suspend fun watchNetwork(core: StreamCore) {
         while (true) {
             delay(3000)
-            val now = connected()
+            val now = Network.connected()
             if (now == online.value) continue
             online.value = now
             runCatching { core.setOnline(now) }
         }
     }
-
-    private fun connected(): Boolean = runCatching {
-        NetworkInterface.networkInterfaces().anyMatch { n -> n.isUp && !n.isLoopback && n.inetAddresses().anyMatch { !it.isLinkLocalAddress } }
-    }.getOrDefault(true)
 
     companion object {
         /** Before any UI. */
@@ -108,7 +140,13 @@ internal class DesktopPlatform : AppPlatform {
             val platform = DesktopPlatform()
             Platform.current = platform
             CoreProvider.factory = platform::createCore
-            appScope.launch(Dispatchers.IO) { platform.watchNetwork() }
+            appScope.launch { platform.downloads.active.collect(Awake::downloading) }
+            appScope.launch { combine(platform.playing, platform.paused) { video, paused -> video != null && !paused }.collect(Awake::watching) }
+            appScope.launch(Dispatchers.IO) {
+                val core = CoreProvider.await()
+                launch { platform.watchNetwork(core) }
+                launch { platform.downloads.run(core, appScope) }
+            }
             return platform
         }
     }

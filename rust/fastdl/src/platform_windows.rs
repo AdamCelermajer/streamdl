@@ -110,7 +110,8 @@ pub fn set_sparse(file: &std::fs::File, sparse: bool) -> std::io::Result<()> {
     }
 }
 
-/// Bytes the file at `path` (`md`: its metadata) takes on the disk, without its holes.
+/// Bytes the file at `path` (`md`: its metadata) takes on the disk, without its holes. What was
+/// written in the last seconds may not be counted yet.
 pub fn allocated(path: &std::path::Path, md: &std::fs::Metadata) -> u64 {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
@@ -167,6 +168,8 @@ mod tests {
         f.set_len(65536).unwrap();
         assert!(allocated(&p, &f.metadata().unwrap()) < 65536, "nothing is written yet");
         std::os::windows::fs::FileExt::seek_write(&f, &[7u8; 65536], 0).unwrap();
+        // (What is written gets its room when it goes to the disk, a few seconds later by itself.)
+        f.sync_all().unwrap();
         assert!(allocated(&p, &f.metadata().unwrap()) >= 65536);
         set_sparse(&f, false).unwrap();
         drop(f);

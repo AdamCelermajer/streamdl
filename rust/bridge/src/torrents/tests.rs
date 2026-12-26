@@ -664,7 +664,7 @@ fn a_cancelled_download_leaves_nothing() {
     let s = seeder.stream("Movie.mkv", "tt1:1:1");
     let id = app.start(&s, 1);
     wait_for("some of it", || app.item(&id).is_some_and(|i| i.downloaded_bytes > 2_000_000));
-    assert!(app.offline.storage_stats().downloads_bytes > 1_000_000);
+    wait_for("its room is counted", || app.offline.storage_stats().downloads_bytes > 1_000_000);
     app.downloads.cancel(id);
     wait_for("it is gone", || !app.is_open() && !app.folder(&s).exists());
     wait_for("no room is used", || app.offline.storage_stats().downloads_bytes == 0);

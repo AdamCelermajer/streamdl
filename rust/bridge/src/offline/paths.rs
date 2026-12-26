@@ -9,7 +9,7 @@ use crate::types::MetaSnapshot;
 /// Longest name part we create, in bytes (file systems allow 255; the extension, " (2)" and
 /// `.part.meta` need room). Shorter on Windows: many programs, Explorer too, take only paths of up
 /// to 259 characters, and a title's name is in the path twice.
-const MAX_NAME_BYTES: usize = if cfg!(windows) { 80 } else { 120 };
+pub(crate) const MAX_NAME_BYTES: usize = if cfg!(windows) { 80 } else { 120 };
 
 /// Extension used when neither the downloaded file nor the stream names one.
 const DEFAULT_EXT: &str = "mp4";

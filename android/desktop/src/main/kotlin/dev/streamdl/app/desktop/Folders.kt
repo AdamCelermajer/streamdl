@@ -35,7 +35,11 @@ internal object Folders {
         Os.LINUX -> (env("XDG_CACHE_HOME") ?: home.resolve(".cache")).resolve("streamdl")
     }
 
-    val downloads: File = all?.resolve("downloads") ?: home.resolve("Downloads/StreamDL")
+    /** Finished downloads, unless the user chose another folder ([LibraryFolder]). */
+    val downloads: File = (all?.resolve("Downloads") ?: (if (Os.current == Os.WINDOWS) Windows.downloads() else null) ?: home.resolve("Downloads")).resolve(LibraryFolder.NAME)
+
+    /** Unfinished ones, out of the user's sight. */
+    val unfinished: File = data.resolve("Downloads")
 
     /** Where the Rust bridge and libmpv are. */
     val natives: File? = (System.getProperty("compose.application.resources.dir") ?: System.getProperty("streamdl.natives"))?.let(::File)
