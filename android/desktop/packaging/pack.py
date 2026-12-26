@@ -108,6 +108,8 @@ if mac:
     disk.mkdir()
     run("ditto", app, disk / name)
     (disk / "Applications").symlink_to("/Applications")
+    # Finder's view of it: the two icons side by side (written with Python's ds_store).
+    shutil.copy(packaging / "disk.DS_Store", disk / ".DS_Store")
     for attempt in range(5):
         try:
             run("hdiutil", "create", "-volname", "StreamDL", "-srcfolder", disk, "-fs", "HFS+", "-format", "ULMO", "-ov", f"{base}.dmg")

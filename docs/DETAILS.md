@@ -160,7 +160,8 @@ below, which keep their own licence:
 Used, not copied: [stremio-core](https://github.com/Stremio/stremio-core) (MIT; the code taken from it is
 MIT too), AndroidX Media3 and Compose (Apache-2.0),
 [nextlib](https://github.com/anilbeesetti/nextlib) with FFmpeg and libass (GPL-3.0; the texts are in the APK
-under `assets/native-dependencies`), and on iOS MobileVLCKit (LGPL-2.1). Whoever gets an APK can get
+under `assets/native-dependencies`), on iOS MobileVLCKit (LGPL-2.1), and on desktop libmpv with FFmpeg
+(LGPL; the texts are in the app's folder `resources/licenses`). Whoever gets an APK can get
 the source of exactly that version here: every release has a tag.
 
 ## Films in the pictures

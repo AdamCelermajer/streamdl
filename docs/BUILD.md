@@ -259,6 +259,31 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
   offline playback),
   and `ios-build-logs-…` (xcodebuild logs and `StreamDLShared.h`, also after a failure).
 
+## Desktop (Windows and macOS)
+
+`android/desktop` is a Gradle build of its own: no Android SDK, JDK 25. It needs two libraries in
+`android/desktop/natives/<system>` (`windows-x64`, `macos-arm64` or `macos-x64`):
+
+```bash
+(cd rust && cargo rustc -p bridge --lib --release --crate-type cdylib)   # copy target/release/stremio_bridge.dll or libstremio_bridge.dylib there
+android/desktop/packaging/natives.sh macos-arm64                         # libmpv: fixed versions, checked by sha256
+cd android && ./gradlew -p desktop run
+```
+
+What people get (the installer and a zip for Windows 10 1809 and newer, a disk image for macOS 12 and newer):
+
+```bash
+./gradlew -p desktop createDistributable && python3 desktop/packaging/pack.py macos-arm64   # in desktop/build/dist
+python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke                                   # installs and starts it
+```
+
+- `pack.py` starts the app once to make Java's start-up cache (`start.aot`). Java takes it only with the same jars, dates
+  included, and the same Java, so it is made for each build.
+- The installer is made with Inno Setup 6: for one user, without administrator rights. Its `AppId` never changes.
+- Nothing is signed with a certificate: Windows (SmartScreen) and macOS (Privacy & Security, "Open Anyway") ask at the first start.
+- The version is Android's (`versionName`), the icons come from `docs/icon`.
+- `.github/workflows/desktop.yml` does all of this for branches `desktop-**` and by hand.
+
 ## Emulator
 
 AVD `streamdl_api37`: Pixel 9 profile, `system-images;android-37.0;google_apis_playstore;x86_64`,
