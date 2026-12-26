@@ -90,6 +90,7 @@ name, launcher = next(iter(apps.items()))
 window(launcher, f"{name}-real", "", 20)
 # What the start-up cache brings.
 window(launcher, f"{name}-no-cache", "-Dstreamdl.fake=true -XX:AOTMode=off")
+window(launcher, f"{name}-no-move", "-Dstreamdl.fake=true -XX:+UnlockDiagnosticVMOptions -XX:ArchiveRelocationMode=0")
 
 if system.startswith("windows"):
     menu = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/StreamDL.lnk"

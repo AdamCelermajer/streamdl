@@ -22,8 +22,7 @@ case $SYSTEM in
 windows-x64)
     fetch https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip \
         8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce
-    unzip -qo "$WORK"/libmpv-*.zip libmpv-2.dll -d "$WORK"
-    cp "$WORK/libmpv-2.dll" "$OUT/"
+    7z e -y -o"$OUT" "$WORK"/libmpv-*.zip libmpv-2.dll >/dev/null
     ;;
 macos-arm64 | macos-x64)
     ARCH=${SYSTEM#macos-}; [ "$ARCH" = x64 ] && ARCH=x86_64

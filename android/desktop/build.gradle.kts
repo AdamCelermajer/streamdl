@@ -54,13 +54,17 @@ kotlin {
 
 compose.desktop.application {
     mainClass = "dev.streamdl.app.desktop.MainKt"
-    jvmArgs("-Xmx512m", "-XX:+UseG1GC", "--enable-native-access=ALL-UNNAMED")
+    // (Without -Xms Java takes a 64th of the computer's memory at once, and the screens need less.)
+    jvmArgs("-Xms64m", "-Xmx512m", "-XX:+UseG1GC", "--enable-native-access=ALL-UNNAMED")
     // JNA's own library lies there in the finished app (packaging/pack.py).
     jvmArgs("-Djna.boot.library.path=\$APPDIR/resources")
     natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }
     nativeDistributions {
         packageName = "StreamDL"
         packageVersion = appVersion
+        copyright = "GPL-3.0"
+        // (jdk.accessibility: where a screen reader is set up, Java on Windows does not start without it.)
+        modules("jdk.unsupported", "jdk.accessibility")
         appResourcesRootDir = layout.projectDirectory.dir("natives")
         windows {
             iconFile = file("packaging/StreamDL.ico")
@@ -68,6 +72,8 @@ compose.desktop.application {
         macOS {
             iconFile = file("packaging/StreamDL.icns")
             bundleID = "io.github.adamcelermajer.streamdl"
+            minimumSystemVersion = "12.0"
+            appCategory = "public.app-category.entertainment"
             // A version of macOS apps may not begin with 0 when jpackage makes them.
             packageVersion = if (appVersion.startsWith("0.")) "1.0.0" else appVersion
         }
