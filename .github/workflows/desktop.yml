@@ -1,4 +1,8 @@
-# The desktop app for macOS and Windows (android/desktop), complete: Java, the Rust bridge and libmpv are inside.
+# The desktop app for Windows and macOS (android/desktop), complete: Java, the Rust bridge and libmpv are inside.
+# - one job per system builds the bridge, gets libmpv (packaging/natives.sh), packs the app (packaging/pack.py) and starts
+#   the finished app: do both libraries load, does the window come;
+# - the Rust tests run beside it, on the same systems;
+# - nothing is signed with a certificate.
 name: Desktop
 
 on:
@@ -22,40 +26,66 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: never
-  RUST_PROFILE: android
+  # The oldest macOS the app runs on.
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
 
 jobs:
-  app:
-    name: ${{ matrix.system }}
+  tests:
+    name: Rust tests (${{ matrix.system }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { system: macos-arm64, runner: macos-26, library: libstremio_bridge.dylib }
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
+          - { system: windows-x64, runner: windows-2025 }
+          - { system: macos-arm64, runner: macos-26 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust -> target
-          key: ${{ env.RUST_PROFILE }}
+          key: test
+          cache-on-failure: true
+      - name: cargo test
+        working-directory: rust
+        run: cargo test --locked --no-fail-fast -p bridge -p fastdl
+
+  app:
+    name: The app (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # (The C runtime inside the bridge: a fresh Windows has none.)
+          - { system: windows-x64, runner: windows-2025, library: stremio_bridge.dll, rustflags: "-C target-feature=+crt-static" }
+          - { system: macos-arm64, runner: macos-26, library: libstremio_bridge.dylib }
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust -> target
+          key: release
           cache-on-failure: true
       - name: The Rust bridge
         working-directory: rust
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
         run: |
-          cargo rustc --locked -p bridge --lib --profile "$RUST_PROFILE" --crate-type cdylib
-          mkdir -p "../android/desktop/natives/${{ matrix.system }}"
-          cp "target/$RUST_PROFILE/${{ matrix.library }}" "../android/desktop/natives/${{ matrix.system }}/"
+          cargo rustc --locked -p bridge --lib --release --crate-type cdylib
+          mkdir -p "../android/desktop/natives/$SYSTEM"
+          cp "target/release/${{ matrix.library }}" "../android/desktop/natives/$SYSTEM/"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: android/desktop/build/libmpv
           key: libmpv-${{ matrix.system }}-${{ hashFiles('android/desktop/packaging/natives.sh', 'android/desktop/packaging/mpvkit.txt') }}
       - name: libmpv
-        timeout-minutes: 15
-        run: android/desktop/packaging/natives.sh ${{ matrix.system }}
+        timeout-minutes: 20
+        run: android/desktop/packaging/natives.sh "$SYSTEM"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
@@ -66,16 +96,25 @@ jobs:
       - name: The app
         timeout-minutes: 20
         working-directory: android
-        run: |
-          bash ./gradlew -p desktop --console=plain createDistributable suggestRuntimeModules
-          find desktop/build/compose/binaries/main -maxdepth 6 | head -60
-      - name: Pack it
-        working-directory: android/desktop/build/compose/binaries/main/app
-        run: |
-          codesign --verify --deep --strict -v StreamDL.app
-          ditto -c -k --keepParent StreamDL.app "$RUNNER_TEMP/StreamDL-${{ matrix.system }}.zip"
+        run: bash ./gradlew -p desktop --console=plain createDistributable
+      - name: Installer and disk image
+        timeout-minutes: 20
+        run: python3 android/desktop/packaging/pack.py "$SYSTEM"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: StreamDL-${{ matrix.system }}
-          path: ${{ runner.temp }}/StreamDL-${{ matrix.system }}.zip
-          retention-days: 7
+          path: android/desktop/build/dist/StreamDL-*
+          # They are packed already.
+          compression-level: 0
+          retention-days: 14
+      # As a user gets it: from the installer or the disk image.
+      - name: The finished app starts
+        timeout-minutes: 10
+        run: python3 android/desktop/packaging/smoke.py "$SYSTEM" "$RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: smoke-${{ matrix.system }}
+          path: ${{ runner.temp }}/smoke
+          if-no-files-found: ignore
+          retention-days: 14

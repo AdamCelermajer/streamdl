@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 SYSTEM=$1; OUT=build/libmpv/$SYSTEM; WORK=build/libmpv-parts/$SYSTEM
 finish() { mkdir -p "natives/$SYSTEM"; cp -R "$OUT/." "natives/$SYSTEM/"; ls -la "natives/$SYSTEM"; exit 0; }
 [ ! -f "$OUT.complete" ] || finish
-rm -rf "$OUT"; mkdir -p "$OUT/licenses" "$WORK"
+rm -rf "$OUT"; mkdir -p "$OUT" "$WORK"
 
 fetch() { # <address> <sha256>: the file, in $WORK
     local file; file="$WORK/$(basename "$1")"
@@ -22,9 +22,8 @@ case $SYSTEM in
 windows-x64)
     fetch https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip \
         8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce
-    unzip -qo "$WORK"/libmpv-*.zip libmpv-2.dll LICENSE.LGPL -d "$WORK"
+    unzip -qo "$WORK"/libmpv-*.zip libmpv-2.dll -d "$WORK"
     cp "$WORK/libmpv-2.dll" "$OUT/"
-    cp "$WORK/LICENSE.LGPL" "$OUT/licenses/mpv-LGPL.txt"
     ;;
 macos-arm64 | macos-x64)
     ARCH=${SYSTEM#macos-}; [ "$ARCH" = x64 ] && ARCH=x86_64

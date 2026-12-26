@@ -1,0 +1,25 @@
+StreamDL is free software under the GNU General Public License, version 3 (StreamDL-GPL-3.0.txt).
+Its source: https://github.com/AdamCelermajer/streamdl
+
+It comes with the work of others. Each part stays under its own licence:
+
+mpv 0.42.0 (libmpv), LGPL 2.1 or later. https://github.com/mpv-player/mpv
+FFmpeg, LGPL 3 or later as it is built here. https://ffmpeg.org
+  With the libraries that are linked into libmpv, among them: libass (ISC), libplacebo (LGPL 2.1), dav1d (BSD 2-Clause),
+  FreeType (FTL), FriBidi (LGPL 2.1), HarfBuzz (MIT), Little CMS (MIT), uchardet (MPL 1.1/GPL 2/LGPL 2.1), libbluray (LGPL 2.1),
+  shaderc and SPIRV-Cross (Apache 2.0), LuaJIT (MIT), libunibreak (zlib), libdovi (MIT).
+  Windows: the build of mpv's own release, https://github.com/mpv-player/mpv/releases/tag/v0.42.0
+  macOS: the build of MPVKit 1.1.1, https://github.com/mpvkit/MPVKit, also with MoltenVK (Apache 2.0), GnuTLS (LGPL 2.1),
+  Nettle and GMP (LGPL 3). How they are put together: android/desktop/packaging/natives.sh in the source of StreamDL.
+
+Java (OpenJDK, Eclipse Temurin), GPL 2 with the Classpath Exception. https://github.com/openjdk/jdk25u
+  Its own notices are in the folder "legal" of the runtime.
+
+Kotlin and its libraries, Compose Multiplatform, AndroidX, Coil, OkHttp, Okio, Apache 2.0.
+Skia (BSD 3-Clause), through Skiko (Apache 2.0). https://github.com/JetBrains/skiko
+JNA, Apache 2.0 or LGPL 2.1. https://github.com/java-native-access/jna
+
+stremio-core (MIT). https://github.com/Stremio/stremio-core
+librqbit (Apache 2.0), changed: rust/librqbit/CHANGES.md in the source of StreamDL.
+SQLite (public domain). The other Rust libraries are listed with their versions in rust/Cargo.lock; they are under the MIT,
+Apache 2.0, BSD, ISC, MPL 2.0, Unicode or zlib licence.

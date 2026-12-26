@@ -54,7 +54,9 @@ kotlin {
 
 compose.desktop.application {
     mainClass = "dev.streamdl.app.desktop.MainKt"
-    jvmArgs("-Xmx512m", "--enable-native-access=ALL-UNNAMED")
+    jvmArgs("-Xmx512m", "-XX:+UseG1GC", "--enable-native-access=ALL-UNNAMED")
+    // JNA's own library lies there in the finished app (packaging/pack.py).
+    jvmArgs("-Djna.boot.library.path=\$APPDIR/resources")
     natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }
     nativeDistributions {
         packageName = "StreamDL"

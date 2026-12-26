@@ -24,6 +24,7 @@ import java.awt.Dimension
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
+    if (Check.wanted) Check.libraries()
     val platform = DesktopPlatform.start()
     // A video to play at once: the tests of the player.
     System.getProperty("streamdl.play")?.let { platform.play(PlayRequest(url = it, title = "Test", subtitle = "S01E01 - Test", kind = "movie", metaId = "test", videoId = "test")) }
@@ -36,10 +37,12 @@ fun main(args: Array<String>) {
                 window.minimumSize = Dimension(420, 560)
                 withFrameNanos { }
                 Times.mark("window")
+                JarDates.repair()
             }
             val playing by platform.playing.collectAsState()
             Box(Modifier.fillMaxSize()) {
-                StreamDlRoot(args.firstOrNull())
+                val page = Check.page(::exitApplication) ?: args.firstOrNull()
+                key(page) { StreamDlRoot(page) }
                 playing?.let { request -> key(request) { PlayerPane(request, window, state, onClose = { platform.playing.compareAndSet(request, null) }) } }
             }
         }
