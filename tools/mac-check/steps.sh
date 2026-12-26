@@ -2,14 +2,18 @@ ffmpeg -loglevel error -y -f lavfi -i testsrc2=s=1920x1080:r=30 -f lavfi -i sine
 export NATIVES=$D/natives/macos-arm64
 JOPT="-Dstreamdl.play=$PWD/clip.mkv"
 export MPV_OPTS="profile=fast"
-app
-for i in 1 2 3 4 5 6 7 8; do sleep 1; ./windows | tr '\n' ';'; echo; done
-shot 1-playing; sleep 3; shot 2-later
-cliclick m:600,500; sleep 0.5; shot 3-mouse
-cliclick kp:space; sleep 1; shot 4-space
-cliclick kd:ctrl,cmd t:f ku:ctrl,cmd; sleep 4; shot 5-full
-cliclick kd:ctrl,cmd t:f ku:ctrl,cmd; sleep 4; shot 6-back
-cliclick kp:esc; sleep 2; shot 7-closed
-cliclick kd:cmd t:q ku:cmd; sleep 3; ps -p $APP && echo "still there"
-tail -40 "$OUT/log.txt"; ls ~/Library/Logs/DiagnosticReports 2>/dev/null
-grep -E "hwdec|hardware|Metal layer|HDR|Drop|VO:" "$OUT/mpv.txt" | tail -20
+key() { osascript -e "tell application \"System Events\" to $1" 2>&1; }
+app; sleep 9
+shot 1-playing
+key 'key code 49'; sleep 1; shot 2-space
+key 'key code 49'; cliclick c:600,400; sleep 1; shot 3-click
+cliclick c:600,400; sleep 1
+key 'keystroke "f" using {control down, command down}'; sleep 4; shot 4-full
+key 'key code 124'; sleep 1; shot 5-full-right
+key 'keystroke "f" using {control down, command down}'; sleep 4; shot 6-back
+key 'keystroke "m" using {command down}'; sleep 3; shot 7-minimized
+open -b com.apple.finder; osascript -e 'tell application "System Events" to tell process "Dock" to click UI element "StreamDL" of list 1' || osascript -e 'tell application "System Events" to tell process "Dock" to name of every UI element of list 1'; sleep 3; shot 8-again
+key 'key code 53'; sleep 2; shot 9-closed
+key 'keystroke "q" using command down'; sleep 3; ps -p $APP && echo "still there"
+grep -v "mvk\|VK_" "$OUT/log.txt" | tail -150; ls ~/Library/Logs/DiagnosticReports 2>/dev/null
+grep -E "hwdec|hardware|Drop|VO:" "$OUT/mpv.txt" | tail -20
