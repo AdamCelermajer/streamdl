@@ -1,0 +1,59 @@
+package dev.streamdl.app.desktop.player
+
+import com.sun.jna.Native
+import java.awt.Canvas
+import java.awt.Color
+import java.awt.Component
+import javax.swing.SwingUtilities
+
+/**
+ * Where mpv shows the picture: a part of the app's window that belongs to the system, so that the
+ * picture goes straight to the screen (no copy, and HDR stays HDR). One for each open player.
+ */
+internal interface VideoSurface {
+    /** What lies in the app's window; the controls are put exactly over it. */
+    val component: Component
+
+    /** Calls [ready] once, when there is something to draw into, with its handle: mpv's option `wid`. Window's thread. */
+    fun whenReady(ready: (handle: Long) -> Unit)
+
+    /** What mpv has to be told beside `wid` to draw here. */
+    val mpvOptions: Map<String, String> get() = emptyMap()
+
+    /** The player is going away, and mpv with it (it is still being stopped). */
+    fun close() = Unit
+}
+
+/** The surface for this system. */
+internal fun videoSurface(): VideoSurface = CanvasSurface()
+
+/** A window of its own inside the app's: Windows and X11 give one to every AWT canvas. */
+private class CanvasSurface : VideoSurface {
+    private var ready: ((Long) -> Unit)? = null
+
+    override val component = object : Canvas() {
+        init {
+            background = Color.BLACK
+            ignoreRepaint = true
+        }
+
+        override fun addNotify() {
+            super.addNotify()
+            check()
+        }
+    }
+
+    override fun whenReady(ready: (Long) -> Unit) {
+        this.ready = ready
+        // (It can be on the screen already.)
+        SwingUtilities.invokeLater(::check)
+    }
+
+    override fun close() {
+        ready = null
+    }
+
+    private fun check() {
+        if (component.isDisplayable) ready?.also { ready = null }?.invoke(Native.getComponentID(component))
+    }
+}
