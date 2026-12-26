@@ -112,7 +112,8 @@ fn split_ext(name: &str) -> (&str, &str) {
     (name, "")
 }
 
-fn is_reserved(name: &str) -> bool {
+/// "CON", "nul.txt": the name of a device on Windows, never of a file.
+pub fn is_reserved(name: &str) -> bool {
     let stem: String = name
         .split('.')
         .next()

@@ -32,7 +32,7 @@ const WATCHED: &str = "watched";
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    fastdl::platform::rename(&tmp, path)
 }
 
 /// The folders of all torrents.
@@ -92,19 +92,7 @@ impl Folders {
     /// Bytes its files take on the disk (without the holes).
     pub fn size(&self, hash: &str) -> u64 {
         let Ok(rd) = std::fs::read_dir(self.of(hash)) else { return 0 };
-        rd.flatten().filter_map(|e| e.metadata().ok()).map(|m| allocated(&m)).sum()
-    }
-}
-
-fn allocated(m: &std::fs::Metadata) -> u64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        m.blocks() * 512
-    }
-    #[cfg(not(unix))]
-    {
-        m.len()
+        rd.flatten().filter_map(|e| Some(fastdl::platform::allocated(&e.path(), &e.metadata().ok()?))).sum()
     }
 }
 
@@ -138,6 +126,10 @@ impl Store {
             return Ok(f.clone());
         }
         let f = Arc::new(OpenOptions::new().read(true).write(true).create(create).truncate(false).open(self.path(file))?);
+        if create {
+            // Pieces arrive in any order: what is not there yet takes no room. (Windows has to be told.)
+            let _ = fastdl::platform::set_sparse(&f, true);
+        }
         open.insert(file, f.clone());
         Ok(f)
     }
@@ -154,7 +146,7 @@ impl Store {
         if let Some(dir) = to.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::rename(self.path(file), to)
+        fastdl::platform::rename(&self.path(file), to)
     }
 
     /// Deletes the data of a file that nobody needs any more.

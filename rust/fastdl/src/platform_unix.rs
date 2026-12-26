@@ -26,6 +26,17 @@ pub fn set_sparse(_file: &std::fs::File, _sparse: bool) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Bytes the file at `path` (`md`: its metadata) takes on the disk, without its holes.
+pub fn allocated(_path: &std::path::Path, md: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    md.blocks() * 512
+}
+
+/// True for a rename that can work a moment later (never here: see Windows).
+pub fn is_in_use(_e: &std::io::Error) -> bool {
+    false
+}
+
 /// Free space available to this user on the disk holding `dir`.
 pub fn free_space(dir: &std::path::Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;

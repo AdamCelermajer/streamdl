@@ -110,6 +110,29 @@ pub fn set_sparse(file: &std::fs::File, sparse: bool) -> std::io::Result<()> {
     }
 }
 
+/// Bytes the file at `path` (`md`: its metadata) takes on the disk, without its holes.
+pub fn allocated(path: &std::path::Path, md: &std::fs::Metadata) -> u64 {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
+    use windows_sys::Win32::Storage::FileSystem::{GetCompressedFileSizeW, INVALID_FILE_SIZE};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut high = 0u32;
+    let low = unsafe {
+        SetLastError(0);
+        GetCompressedFileSizeW(wide.as_ptr(), &mut high)
+    };
+    if low == INVALID_FILE_SIZE && unsafe { GetLastError() } != 0 {
+        return md.len();
+    }
+    (high as u64) << 32 | low as u64
+}
+
+/// True for a rename that can work a moment later: a scanner or a player has the file open
+/// (ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION).
+pub fn is_in_use(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(5 | 32 | 33))
+}
+
 /// Free space available to this user on the disk holding `dir`.
 pub fn free_space(dir: &std::path::Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
@@ -142,7 +165,9 @@ mod tests {
         let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&p).unwrap();
         set_sparse(&f, true).unwrap();
         f.set_len(65536).unwrap();
+        assert!(allocated(&p, &f.metadata().unwrap()) < 65536, "nothing is written yet");
         std::os::windows::fs::FileExt::seek_write(&f, &[7u8; 65536], 0).unwrap();
+        assert!(allocated(&p, &f.metadata().unwrap()) >= 65536);
         set_sparse(&f, false).unwrap();
         drop(f);
         std::fs::remove_file(&p).unwrap();
