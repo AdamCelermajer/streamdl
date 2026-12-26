@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.common
 
 import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -57,6 +58,13 @@ class DragOrder internal constructor(private val list: LazyListState, private va
 
     private fun place(key: String?): LazyListItemInfo? = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
 
+    /** Its index among all rows of the list, reckoned from another one that is in sight. */
+    private fun placeInList(key: String): Int? {
+        val now = order ?: return null
+        val seen = list.layoutInfo.visibleItemsInfo.firstOrNull { now.indexOf(it.key) >= 0 } ?: return null
+        return seen.index + now.indexOf(key) - now.indexOf(seen.key)
+    }
+
     internal fun shift(key: String): Float = if (key == held) place(key)?.let { top - it.offset } ?: 0f else 0f
 
     internal fun take(key: String) {
@@ -92,7 +100,19 @@ class DragOrder internal constructor(private val list: LazyListState, private va
         haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
     }
 
-    /** At the upper or lower edge the list scrolls on, as far as there are rows to pass. */
+    /** How far the held row's own place is out of sight: above (less than 0) or below. Null: all of it. */
+    private fun hidden(): Float? {
+        val at = place(held) ?: return null
+        val info = list.layoutInfo
+        val below = at.offset + at.size - (info.viewportEndOffset - info.afterContentPadding)
+        return when {
+            at.offset < 0 -> at.offset.toFloat()
+            below > 0 -> below.toFloat()
+            else -> 0f
+        }
+    }
+
+    /** At the upper or lower edge the list scrolls on: while there are rows to pass, and until the place of the first or last is in sight. */
     internal suspend fun scrollAtEdges() {
         while (held != null) {
             withFrameNanos { }
@@ -102,8 +122,8 @@ class DragOrder internal constructor(private val list: LazyListState, private va
             val edge = size / 2f
             val index = now.indexOf(held)
             val over = when {
-                index > 0 && top < info.viewportStartOffset + edge -> top - (info.viewportStartOffset + edge)
-                index < now.lastIndex && top + size > info.viewportEndOffset - edge -> top + size - (info.viewportEndOffset - edge)
+                (index > 0 || (hidden() ?: -1f) < 0) && top < info.viewportStartOffset + edge -> top - (info.viewportStartOffset + edge)
+                (index < now.lastIndex || (hidden() ?: 1f) > 0) && top + size > info.viewportEndOffset - edge -> top + size - (info.viewportEndOffset - edge)
                 else -> continue
             }
             list.scrollBy((over / 4).coerceIn(-edge / 2, edge / 2))
@@ -116,6 +136,11 @@ class DragOrder internal constructor(private val list: LazyListState, private va
         val now = order
         if (now != null && now != rows) onOrder(now)
         dropping = scope.launch {
+            // The last change may not be laid out yet: that is done after the first of these.
+            repeat(2) { withFrameNanos { } }
+            // Let go while the list was scrolling: it goes on until the row's place is in sight.
+            val rest = hidden()
+            if (rest == null) placeInList(key)?.let { list.scrollToItem(it) } else if (rest != 0f) launch { list.animateScrollBy(rest) }
             animate(shift(key), 0f) { value, _ -> place(key)?.let { top = it.offset + value } }
             held = null
             order = null
