@@ -1,6 +1,10 @@
 package dev.streamdl.app.desktop.player
 
+import androidx.compose.ui.awt.ComposeDialog
+import androidx.compose.ui.awt.ComposeWindow
 import com.sun.jna.Native
+import dev.streamdl.app.desktop.Os
+import dev.streamdl.app.desktop.player.mac.MpvWindowSurface
 import java.awt.Canvas
 import java.awt.Color
 import java.awt.Component
@@ -20,12 +24,18 @@ internal interface VideoSurface {
     /** What mpv has to be told beside `wid` to draw here. */
     val mpvOptions: Map<String, String> get() = emptyMap()
 
+    /** The controls got their window [over], which belongs to the app's window [owner] and lies over [component]. */
+    fun controls(over: ComposeDialog, owner: ComposeWindow) = Unit
+
+    /** mpv has made a window of its own, with this handle. Any thread. */
+    fun onMpvWindow(handle: Long) = Unit
+
     /** The player is going away, and mpv with it (it is still being stopped). */
     fun close() = Unit
 }
 
 /** The surface for this system. */
-internal fun videoSurface(): VideoSurface = CanvasSurface()
+internal fun videoSurface(): VideoSurface = if (Os.current == Os.MAC) MpvWindowSurface() else CanvasSurface()
 
 /** A window of its own inside the app's: Windows and X11 give one to every AWT canvas. */
 private class CanvasSurface : VideoSurface {

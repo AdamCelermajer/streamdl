@@ -1,6 +1,7 @@
 package dev.streamdl.app.desktop
 
 import com.sun.jna.platform.win32.Crypt32Util
+import dev.streamdl.app.desktop.mac.Keychain
 import java.io.File
 import java.security.SecureRandom
 
@@ -13,8 +14,8 @@ internal object StorageKey {
 
     fun get(): ByteArray? = when (Os.current) {
         Os.WINDOWS -> runCatching { windows(Folders.data.resolve("key")) }.getOrNull()
-        // Not yet: the Keychain on macOS.
-        else -> null
+        Os.MAC -> runCatching { Keychain().storageKey() }.getOrNull()
+        Os.LINUX -> null
     }
 
     private fun windows(file: File): ByteArray? {

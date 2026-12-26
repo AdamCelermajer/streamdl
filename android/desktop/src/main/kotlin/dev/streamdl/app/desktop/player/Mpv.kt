@@ -30,7 +30,7 @@ internal data class MpvState(
  * One mpv that draws into the window with the handle [window]. All calls return at once: a thread of
  * its own waits for mpv and keeps [state].
  */
-internal class Mpv(window: Long, forSurface: Map<String, String> = emptyMap()) : AutoCloseable {
+internal class Mpv(window: Long, forSurface: Map<String, String> = emptyMap(), private val onWindow: (Long) -> Unit = {}) : AutoCloseable {
     private val lib = LibMpv.instance
     private val mpv: Pointer = lib.mpv_create() ?: error("mpv cannot start")
     private val closed = AtomicBoolean(false)
@@ -101,9 +101,10 @@ internal class Mpv(window: Long, forSurface: Map<String, String> = emptyMap()) :
     private fun watch() {
         var started = false
         var failed = false
+        var window = 0L
         while (!closed.get()) {
             // Until something happens, at most a fifth of a second: the position moves by itself.
-            var wait = 0.2
+            var wait = if (window == 0L) 0.02 else 0.2
             while (true) {
                 val event = lib.mpv_wait_event(mpv, wait)
                 wait = 0.0
@@ -120,6 +121,7 @@ internal class Mpv(window: Long, forSurface: Map<String, String> = emptyMap()) :
                 }
             }
             if (closed.get()) break
+            text("window-id")?.toLongOrNull()?.takeIf { it != window }?.let { window = it; onWindow(it) }
             now.value = read(started, failed)
         }
         // (Can take seconds with a server that does not answer: the window is not held up by it.)

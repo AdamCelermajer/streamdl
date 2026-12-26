@@ -19,7 +19,6 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.theme.StreamDlTheme
-import java.awt.Component
 import java.awt.Dialog
 import java.awt.Rectangle
 import java.awt.event.ComponentAdapter
@@ -44,7 +43,7 @@ internal fun PlayerPane(request: PlayRequest, window: ComposeWindow, windowState
     DisposableEffect(surface) {
         surface.whenReady { handle ->
             try {
-                val mpv = Mpv(handle, surface.mpvOptions)
+                val mpv = Mpv(handle, surface.mpvOptions, surface::onMpvWindow)
                 playback = mpv to Playback(request, mpv) { close() }
             } catch (e: LinkageError) {
                 broken = true
@@ -60,7 +59,7 @@ internal fun PlayerPane(request: PlayRequest, window: ComposeWindow, windowState
     val fullScreen = remember { FullScreen(windowState) }
     DisposableEffect(Unit) { onDispose(fullScreen::leave) }
 
-    Over(surface.component, window) {
+    Over(surface, window) {
         val (mpv, video) = playback ?: return@Over PlayerControls(null, MpvState(), null, fullScreen, if (broken) "The player is missing." else null, onClose)
         val state by mpv.state.collectAsState()
         LaunchedEffect(video) { video.open() }
@@ -84,15 +83,17 @@ internal class FullScreen(private val state: WindowState) {
     }
 }
 
-/** [content] in a transparent window that lies over [below] and moves with it. */
+/** [content] in a transparent window that lies over [surface] and moves with it. */
 @Composable
-private fun Over(below: Component, owner: ComposeWindow, content: @Composable () -> Unit) {
+private fun Over(surface: VideoSurface, owner: ComposeWindow, content: @Composable () -> Unit) {
+    val below = surface.component
     val current by rememberUpdatedState(content)
     DisposableEffect(below, owner) {
         val dialog = ComposeDialog(owner, Dialog.ModalityType.MODELESS)
         dialog.isUndecorated = true
         dialog.isTransparent = true
         dialog.setContent { StreamDlTheme { current() } }
+        surface.controls(dialog, owner)
         fun follow() {
             if (!below.isShowing || below.width <= 0) return
             val place = Rectangle(below.locationOnScreen, below.size)
