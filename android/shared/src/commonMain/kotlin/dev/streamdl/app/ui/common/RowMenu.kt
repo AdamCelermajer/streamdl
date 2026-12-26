@@ -11,6 +11,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,17 +31,16 @@ fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnSc
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.medium, containerColor = Palette.SlateHigh, content = content)
 
 /** A small menu, opened by a long press on a row (and by [RowMenuButton]). No [actions]: there is none. */
-class RowMenu {
-    internal var open by mutableStateOf(false)
-    internal var actions by mutableStateOf<List<RowAction>>(emptyList())
+class RowMenu internal constructor(open: MutableState<Boolean>, internal val actions: List<RowAction>) {
+    internal var open by open
     val hasActions: Boolean get() = actions.isNotEmpty()
 }
 
 @Composable
 fun rememberRowMenu(actions: List<RowAction>): RowMenu {
-    val menu = remember { RowMenu() }
-    menu.actions = actions
-    return menu
+    val open = remember { mutableStateOf(false) }
+    // The actions are no state: a row that sets them and also asks for them would be composed again and again.
+    return remember(actions) { RowMenu(open, actions) }
 }
 
 /** `clickable`, and a long press opens [menu]. */
