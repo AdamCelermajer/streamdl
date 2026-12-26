@@ -65,7 +65,7 @@ private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowSta
     }
     val playing by platform.playing.collectAsState()
     Box(Modifier.fillMaxSize()) {
-        StreamDlRoot(page)
+        AtTheDesk(window, keys = playing == null) { StreamDlRoot(page) }
         playing?.let { request -> key(request) { PlayerPane(request, window, state, onClose = { platform.playing.compareAndSet(request, null) }) } }
     }
 }
