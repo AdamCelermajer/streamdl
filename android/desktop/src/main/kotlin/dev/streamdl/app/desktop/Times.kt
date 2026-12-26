@@ -5,7 +5,7 @@ import java.time.Instant
 
 /** `-Dstreamdl.times=true` prints how long after the start of the process something was there. */
 internal object Times {
-    private val on = System.getProperty("streamdl.times") == "true"
+    val on = System.getProperty("streamdl.times") == "true"
 
     fun mark(what: String) {
         if (!on) return
