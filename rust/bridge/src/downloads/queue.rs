@@ -1275,7 +1275,6 @@ impl Downloads {
     fn reconcile(self: &Arc<Self>) -> bool {
         #[cfg(test)]
         self.looks.fetch_add(1, Relaxed);
-        let snapshot: HashMap<ItemId, ItemView> = self.manager.snapshot().into_iter().map(|v| (v.id, v)).collect();
         let online = self.ctx.is_online();
         let now = Instant::now();
         let mut changed = false;
@@ -1286,6 +1285,9 @@ impl Downloads {
         let due;
         {
             let mut st = self.lock();
+            // (Under the lock: an older look would take an item that has just got a fresh link,
+            // or was just started again, for a failed one.)
+            let snapshot: HashMap<ItemId, ItemView> = self.manager.snapshot().into_iter().map(|v| (v.id, v)).collect();
             for e in st.entries.iter_mut() {
                 if matches!(e.phase, Phase::Finalizing) {
                     continue;
