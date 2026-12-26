@@ -37,7 +37,7 @@ internal fun FolderSettings(app: AppViewModel, folder: DownloadFolder, stats: St
     MenuRow(
         "Folder", now.name,
         listOfNotNull(if (now.canOpen) MenuItem("Open folder") { app.changeFolder { it.open() } } else null) +
-            Usual.entries.filter { it != now.usual }.map { usual -> MenuItem(folder.nameOf(usual)) { app.changeFolder { it.use(usual) } } } +
+            folder.usuals.filter { it != now.usual }.map { usual -> MenuItem(folder.nameOf(usual)) { app.changeFolder { it.use(usual) } } } +
             MenuItem("Choose a folder") { app.changeFolder { it.pick() } },
     )
     if (stats != null && (stats.moving || stats.elsewhere > 0)) MoveRow(app, stats, Modifier.padding(start = 16.dp, end = 4.dp))

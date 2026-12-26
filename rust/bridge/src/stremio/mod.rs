@@ -219,6 +219,14 @@ async fn answered_within<T>(jobs: impl IntoIterator<Item = impl std::future::Fut
     answers
 }
 
+/// An addon nobody answers for: that of Stremio's own desktop app ("Local Files",
+/// http://127.0.0.1:11470), and on a phone every one on the device itself. (On a computer people do
+/// run addons of their own.)
+fn is_not_there(url: &Url) -> bool {
+    let phone = cfg!(any(target_os = "android", target_os = "ios"));
+    is_loopback(url) && (phone || url.port() == Some(11470))
+}
+
 fn is_loopback(url: &Url) -> bool {
     match url.host() {
         Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
@@ -753,11 +761,10 @@ impl Stremio {
         self.core.model().profile.addons.clone()
     }
 
-    /// The addons to send requests to: the installed ones, minus those served by the Stremio
-    /// desktop app on its own machine ("Local Files", http://127.0.0.1:11470). There is no such
-    /// server on a phone, so asking would only add a failed section to every streams list.
+    /// The addons to send requests to: the installed ones, minus those that are never there
+    /// (`is_not_there`): asking would only add a failed section to every streams list.
     fn askable(&self) -> Vec<Descriptor> {
-        self.core.model().profile.addons.iter().filter(|a| !is_loopback(&a.transport_url)).cloned().collect()
+        self.core.model().profile.addons.iter().filter(|a| !is_not_there(&a.transport_url)).cloned().collect()
     }
 
     fn library_item(&self, meta_id: &str) -> Option<CoreLibraryItem> {

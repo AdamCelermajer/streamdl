@@ -5,6 +5,7 @@ import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import dev.streamdl.app.desktop.Os
+import dev.streamdl.app.desktop.DesktopPlatform
 import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.desktop.mac.MacApp
 import dev.streamdl.app.platform.Platform
@@ -40,7 +41,7 @@ import java.util.Locale
 import javax.swing.JLayeredPane
 import javax.swing.SwingUtilities
 
-/** This computer around the player. (mpv keeps the screen on while it plays.) */
+/** This computer around the player. (The app keeps the screen on, unless [DesktopPlatform.paused].) */
 private object DesktopHost : PlayerHost {
     override fun languages(): List<String> = listOf(Locale.getDefault().language).filter { it.isNotBlank() }
     override fun fileExists(path: String) = File(path).isFile
@@ -58,7 +59,8 @@ private object DesktopHost : PlayerHost {
 internal class DesktopPlayer private constructor(request: PlayRequest, private val window: ComposeWindow, windowState: WindowState) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val closed = CompletableDeferred<Unit>()
-    private val settings = Platform.current.settings("player")
+    private val platform = Platform.current as DesktopPlatform
+    private val settings = platform.settings("player")
     private val surface = videoSurface()
     val mpv = Mpv(onWindow = if (surface.asksForMpvWindow) surface::onMpvWindow else null)
     val episodes = PlayerEpisodes(request, { MpvEngine(mpv, DesktopHost.languages(), scope) }, DesktopHost, scope, ::leave)
@@ -96,6 +98,8 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
                 delay(TICK_MS)
                 episodes.tick()
                 controls.tick()
+                val ui = session.ui
+                platform.paused.value = !(ui.playing || ui.waiting) || ui.error != null || ui.over || session.live.sound
                 // (Another program in front can lie over it, or not: nobody says which.)
                 mpv.setInSight(window.isActive && window.extendedState and Frame.ICONIFIED == 0)
             }
@@ -210,6 +214,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         if (!closed.complete(Unit)) return
         scope.cancel()
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keys)
+        platform.paused.value = false
         settings.putString(VOLUME, mpv.state.value.volume.toString())
         fullScreen.leave()
         screens.isVisible = true

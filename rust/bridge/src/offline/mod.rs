@@ -831,7 +831,7 @@ impl Offline {
         let recorded = rows.iter().any(|r| r.file_path.as_ref() == Some(&to));
         let back = || {
             let _ = Path::new(&from).parent().map(std::fs::create_dir_all);
-            std::fs::rename(&to, &from).is_ok()
+            fastdl::platform::rename(Path::new(&to), Path::new(&from)).is_ok()
         };
         if recorded || Path::new(&from).exists() || !Path::new(&to).exists() || back() {
             let _ = std::fs::remove_file(at);
@@ -975,16 +975,9 @@ fn allocated_size(dir: &Path) -> u64 {
         match e.file_type() {
             Ok(t) if t.is_dir() => total += allocated_size(&e.path()),
             Ok(t) if t.is_file() => {
-                if let Ok(md) = e.metadata() {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::MetadataExt;
-                        total += (md.blocks() * 512).min(md.len());
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        total += md.len();
-                    }
+                // (Of the file itself: a folder's entry on Windows says 0 while the file is still written.)
+                if let Ok(md) = std::fs::symlink_metadata(e.path()) {
+                    total += fastdl::platform::allocated(&e.path(), &md).min(md.len());
                 }
             }
             _ => {}

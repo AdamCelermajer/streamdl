@@ -426,7 +426,7 @@ private fun TitleRow(
 /** What can be done with a downloaded file. [delete] asks first. */
 private fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> PlayRequest): List<RowAction> = listOfNotNull(
     OtherPlayer.labelForFile()?.let { RowAction(it) { app.openElsewhere(request()) } },
-    RowAction("Share") { app.shareVideo(request()) },
+    RowAction(Platform.current.shareVideoLabel) { app.shareVideo(request()) },
     RowAction("Delete", danger = true, run = delete),
 )
 

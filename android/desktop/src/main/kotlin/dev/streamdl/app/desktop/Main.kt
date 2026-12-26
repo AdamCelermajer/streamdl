@@ -1,52 +1,93 @@
 package dev.streamdl.app.desktop
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.application
-import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.window.FrameWindowScope
+import androidx.compose.ui.window.WindowState
 import dev.streamdl.app.desktop.mac.MacApp
 import dev.streamdl.app.desktop.player.DesktopPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.StreamDlRoot
+import dev.streamdl.app.ui.addons.AppLinks
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Color
 import java.awt.Dimension
+import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
+/** [args]: a `stremio://` link the browser hands over, or (tests) the page to start on. */
 fun main(args: Array<String>) {
-    if (Os.current == Os.MAC) MacApp.setUp()
+    if (Os.current == Os.MAC) MacApp.setUp(AppWindow::quit)
+    CrashLog.install()
+    val argument = args.firstOrNull()
+    val link = argument?.takeIf(::isAppLink)
+    val one = OneInstance(Folders.data)
+    val first = one.claim(link) { other ->
+        other?.takeIf(::isAppLink)?.let(AppLinks::open)
+        AppWindow.show()
+    }
+    if (!first) exitProcess(0)
+
     val platform = DesktopPlatform.start()
+    link?.let(AppLinks::open)
+    if (Os.current == Os.MAC) Mac.listen(onLink = { if (isAppLink(it)) AppLinks.open(it) }, onShow = AppWindow::show)
     // A video to play at once: the tests of the player.
     System.getProperty("streamdl.play")?.let { platform.play(PlayRequest(url = it, title = "Test", subtitle = "S01E01 - Test", kind = "movie", metaId = "test", videoId = "test")) }
-    application(exitProcessOnExit = false) {
-        val state = rememberWindowState(size = DpSize(1280.dp, 800.dp))
-        Window(onCloseRequest = ::exitApplication, state = state, title = "StreamDL") {
-            LaunchedEffect(Unit) {
-                // No white window before the first picture, and none too small for the screens.
-                window.background = Color(0x0B, 0x0B, 0x0F)
-                window.minimumSize = Dimension(420, 560)
-                withFrameNanos { }
-                Times.mark("window")
-            }
-            LaunchedEffect(Unit) {
-                platform.playing.filterNotNull().collect { request ->
-                    DesktopPlayer.play(request, window, state, until = { platform.playing.first { it !== request } })
-                    platform.playing.compareAndSet(request, null)
-                }
-            }
-            val playing by platform.playing.collectAsState()
-            AtTheDesk(window, keys = playing == null) { StreamDlRoot(args.firstOrNull()) }
+
+    val end = Ending {
+        one.close()
+        // The place in a video that was open to the last.
+        runBlocking { withTimeoutOrNull(1500) { DesktopPlayer.finish() } }
+        platform.closeCore()
+    }
+    // Also when the user signs out, or the system ends the app.
+    Runtime.getRuntime().addShutdownHook(thread(start = false) { end.once() })
+    AppWindow.run(platform) { state -> Content(platform, state, argument.takeIf { link == null }) }
+    // Whatever may hang now: no process stays behind without a window.
+    thread(isDaemon = true) {
+        Thread.sleep(10_000)
+        Runtime.getRuntime().halt(1)
+    }
+    end.once()
+    exitProcess(0)
+}
+
+@Composable
+private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowState, page: String?) {
+    LaunchedEffect(Unit) {
+        // No white window before the first picture, and none too small for the screens.
+        window.background = Color(0x0B, 0x0B, 0x0F)
+        window.minimumSize = Dimension(WindowPlace.MIN_WIDTH, WindowPlace.MIN_HEIGHT)
+        withFrameNanos { }
+        Times.mark("window")
+    }
+    LaunchedEffect(Unit) {
+        platform.playing.filterNotNull().collect { request ->
+            DesktopPlayer.play(request, window, state, until = { platform.playing.first { it !== request } })
+            platform.playing.compareAndSet(request, null)
         }
     }
-    // A video that was open to the last.
-    runBlocking { withTimeoutOrNull(1500) { DesktopPlayer.finish() } }
-    exitProcess(0)
+    val playing by platform.playing.collectAsState()
+    AtTheDesk(window, keys = playing == null) { StreamDlRoot(page) }
+}
+
+/** The only links the app takes. (They are never logged: an addon's address can hold the user's keys.) */
+internal fun isAppLink(text: String): Boolean = text.startsWith("stremio:", ignoreCase = true)
+
+/** What is done once at the end, however it comes. Whoever asks second waits for it. */
+private class Ending(private val work: () -> Unit) {
+    private var done = false
+
+    @Synchronized
+    fun once() {
+        if (done) return
+        done = true
+        runCatching(work).onFailure { CrashLog.write("ending", it) }
+    }
 }

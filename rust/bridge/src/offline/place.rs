@@ -72,6 +72,38 @@ pub fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") }
 }
 
+/// The system does not tell big letters from small ones in a path. (Not said of shared storage on
+/// Android, where only the app names the folders.)
+const ANY_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
+/// The names of `path` below `root`. None: it is not in there. `any_case`: "c:\\videos" is "C:\\Videos".
+fn below<'a>(root: &Path, path: &'a Path, any_case: bool) -> Option<Vec<&'a str>> {
+    let mut rest = path.components();
+    for part in root.components() {
+        let (a, b) = (part.as_os_str(), rest.next()?.as_os_str());
+        if a != b && !(any_case && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()) {
+            return None;
+        }
+    }
+    rest.map(|c| if let std::path::Component::Normal(p) = c { p.to_str() } else { None }).collect()
+}
+
+/// Makes or replaces a small file in one step. The app's own notes (".streamdl.json") are hidden,
+/// also where a dot in front does not do that.
+fn write_whole(tmp: &str, to: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create(true).truncate(true);
+    #[cfg(windows)]
+    if to.rsplit(['/', '\\']).next().is_some_and(|name| name.starts_with('.')) {
+        std::os::windows::fs::OpenOptionsExt::attributes(&mut new, 2); // FILE_ATTRIBUTE_HIDDEN
+    }
+    let done = new.open(tmp).and_then(|mut f| std::io::Write::write_all(&mut f, bytes)).and_then(|()| fastdl::platform::rename(tmp.as_ref(), to.as_ref()));
+    if done.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    done
+}
+
 /// A video was brought into a place.
 pub struct Put {
     pub rel: String,
@@ -100,7 +132,7 @@ impl Place {
 
     pub fn same_as(&self, other: &Place) -> bool {
         match (self, other) {
-            (Place::Plain(a), Place::Plain(b)) => a == b,
+            (Place::Plain(a), Place::Plain(b)) => a == b || (ANY_CASE && below(a, b, true).is_some_and(|rest| rest.is_empty())),
             (Place::Picked { root: a, .. }, Place::Picked { root: b, .. }) => a == b,
             _ => false,
         }
@@ -121,15 +153,7 @@ impl Place {
     /// The reverse of `address`. None: not in this place.
     pub fn rel_of(&self, address: &str) -> Option<String> {
         let rel = match self {
-            Place::Plain(root) => {
-                let parts: Option<Vec<&str>> = Path::new(address)
-                    .strip_prefix(root)
-                    .ok()?
-                    .components()
-                    .map(|c| if let std::path::Component::Normal(p) = c { p.to_str() } else { None })
-                    .collect();
-                parts?.join("/")
-            }
+            Place::Plain(root) => below(root, Path::new(address), ANY_CASE)?.join("/"),
             Place::Picked { root, .. } => {
                 let rest = address.strip_prefix(root.as_str())?;
                 let rest = if root.ends_with("%3A") { rest } else { rest.strip_prefix("%2F")? };
@@ -188,12 +212,7 @@ impl Place {
         }
         match self {
             Place::Plain(_) => {
-                let (tmp, to) = (self.address(&join(dir, &format!(".{name}.tmp"))), self.address(rel));
-                let done = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &to)).is_ok();
-                if !done {
-                    let _ = std::fs::remove_file(&tmp);
-                }
-                done
+                write_whole(&self.address(&join(dir, &format!(".{name}.tmp"))), &self.address(rel), bytes).is_ok()
             }
             Place::Picked { folders, .. } => folders.write(self.address(dir), name.to_owned(), bytes.to_vec()),
         }
@@ -279,7 +298,7 @@ impl Place {
             if !is_picked(from) {
                 note(Note { renamed: Some((from.to_owned(), to.clone())), ..Note::default() });
                 // A second look: the file can be locked for a moment (a scanner).
-                if std::fs::rename(from, &to).is_ok() || { std::thread::sleep(Duration::from_millis(200)); std::fs::rename(from, &to).is_ok() } {
+                if fastdl::platform::rename(from.as_ref(), to.as_ref()).is_ok() || { std::thread::sleep(Duration::from_millis(200)); std::fs::rename(from, &to).is_ok() } {
                     return Ok(Put { address: to, rel, size, moved: true });
                 }
             }
@@ -298,7 +317,7 @@ impl Place {
                 } else {
                     std::fs::copy(from, &part).is_ok()
                 };
-                let whole = done && std::fs::metadata(&part).is_ok_and(|m| m.len() == size) && std::fs::rename(&part, &to).is_ok();
+                let whole = done && std::fs::metadata(&part).is_ok_and(|m| m.len() == size) && fastdl::platform::rename(part.as_ref(), to.as_ref()).is_ok();
                 if !whole {
                     let _ = std::fs::remove_file(&part);
                 }
@@ -477,6 +496,29 @@ mod tests {
         assert_eq!(card.address("Movies/a"), "content://p/tree/AB-12%3A/document/AB-12%3AMovies%2Fa");
         assert_eq!(card.rel_of(&card.address("Movies/a")).as_deref(), Some("Movies/a"));
         assert!(Place::of(ROOT, None).is_none());
+    }
+
+    #[test]
+    fn a_path_is_found_below_its_folder_whatever_its_letters() {
+        let rel = |root: &str, path: &'static str, any_case| below(Path::new(root), Path::new(path), any_case).map(|p| p.join("/"));
+        assert_eq!(rel("/Vids/StreamDL", "/vids/streamdl/Movies/A.mkv", true).as_deref(), Some("Movies/A.mkv"));
+        assert_eq!(rel("/Vids/StreamDL", "/vids/streamdl/Movies/A.mkv", false), None);
+        assert_eq!(rel("/Vids/StreamDL/", "/Vids/StreamDL/A.mkv", false).as_deref(), Some("A.mkv"));
+        assert_eq!(rel("/Vids", "/VidsToo/A.mkv", true), None);
+        assert_eq!(rel("/Vids", "/Vids", true).as_deref(), Some(""));
+        assert_eq!(rel("/Vids/StreamDL", "/Vids", true), None);
+        assert_eq!(rel("/Vids", "/Vids/../etc", true), None);
+    }
+
+    /// Runs where paths look like this.
+    #[cfg(windows)]
+    #[test]
+    fn drives_and_backslashes() {
+        let place = Place::of("D:\\Videos\\StreamDL", None).unwrap();
+        assert_eq!(place.address("Movies/A (2000)/A.mkv"), "D:\\Videos\\StreamDL\\Movies\\A (2000)\\A.mkv");
+        assert_eq!(place.rel_of("d:\\videos\\StreamDL\\Movies\\A (2000)\\A.mkv").as_deref(), Some("Movies/A (2000)/A.mkv"));
+        assert_eq!(place.rel_of("C:\\Videos\\StreamDL\\A.mkv"), None);
+        assert!(place.same_as(&Place::of("d:/videos/streamdl", None).unwrap()));
     }
 
     #[test]

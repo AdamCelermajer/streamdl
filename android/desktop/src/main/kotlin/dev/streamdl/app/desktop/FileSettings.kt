@@ -22,7 +22,15 @@ internal class FileSettings private constructor(private val file: File) : KeyVal
             file.parentFile.mkdirs()
             val new = File(file.path + ".new")
             new.writer().use { values.store(it, null) }
-            Files.move(new.toPath(), file.toPath(), REPLACE_EXISTING)
+            replace(new, file)
+        }
+    }
+
+    /** (On Windows a virus scanner can have the file open for a moment.) */
+    private fun replace(new: File, old: File) {
+        repeat(TRIES) {
+            if (runCatching { Files.move(new.toPath(), old.toPath(), REPLACE_EXISTING) }.isSuccess) return
+            Thread.sleep(20)
         }
     }
 
@@ -30,6 +38,7 @@ internal class FileSettings private constructor(private val file: File) : KeyVal
     override fun putBoolean(key: String, value: Boolean) = putString(key, value.toString())
 
     companion object {
+        private const val TRIES = 5
         private val open = HashMap<String, FileSettings>()
 
         fun of(group: String): FileSettings = synchronized(open) { open.getOrPut(group) { FileSettings(Folders.data.resolve("settings/$group.properties")) } }

@@ -64,12 +64,13 @@ import coil3.compose.AsyncImage
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.platform.isPath
 import dev.streamdl.app.ui.theme.Palette
 
 /** A remote URL or an absolute local path, as Coil wants it. */
 fun imageModel(source: String?): Any? = when {
     source.isNullOrBlank() -> null
-    source.startsWith("/") -> localImageModel(source)
+    isPath(source) -> localImageModel(source)
     else -> source
 }
 

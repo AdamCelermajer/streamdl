@@ -723,8 +723,7 @@ impl Torrents {
         })
     }
 
-    /// Ends everything now ("the app restarts").
-    #[cfg(test)]
+    /// Ends everything now; what has arrived is noted down.
     pub async fn stop(self: &Arc<Self>) {
         loop {
             {

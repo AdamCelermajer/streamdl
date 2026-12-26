@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use crate::types::MetaSnapshot;
 
 /// Longest name part we create, in bytes (file systems allow 255; the extension, " (2)" and
-/// `.part.meta` need room).
-const MAX_NAME_BYTES: usize = 120;
+/// `.part.meta` need room). Shorter on Windows: many programs, Explorer too, take only paths of up
+/// to 259 characters, and a title's name is in the path twice.
+pub(crate) const MAX_NAME_BYTES: usize = if cfg!(windows) { 80 } else { 120 };
 
 /// Extension used when neither the downloaded file nor the stream names one.
 const DEFAULT_EXT: &str = "mp4";
@@ -51,6 +52,12 @@ pub fn sanitize(name: &str) -> String {
     s
 }
 
+/// `name` (a whole file or folder name) as Windows takes it: "Con", "Nul.mkv" and the like are
+/// devices there, and get a `_` in front.
+fn no_device(name: String, windows: bool) -> String {
+    if windows && fastdl::naming::is_reserved(&name) { format!("_{name}") } else { name }
+}
+
 /// An episode of a show (goes under `Shows/`), as opposed to a single video (`Movies/`).
 pub fn is_episode(meta: &MetaSnapshot) -> bool {
     meta.kind == "series" || (meta.season.is_some() && meta.episode.is_some())
@@ -58,10 +65,11 @@ pub fn is_episode(meta: &MetaSnapshot) -> bool {
 
 /// "Show (2019)", or "Show" when the year is unknown.
 pub fn title_folder_name(name: &str, year: Option<i32>) -> String {
-    match year.filter(|y| *y > 0) {
+    let name = match year.filter(|y| *y > 0) {
         Some(y) => format!("{} ({y})", sanitize(name)),
         None => sanitize(name),
-    }
+    };
+    no_device(name, cfg!(windows))
 }
 
 /// The title's folder: `Shows/<Show (Year)>` or `Movies/<Movie (Year)>`.
@@ -229,6 +237,13 @@ mod tests {
         let s = sanitize(&long);
         assert!(s.len() <= MAX_NAME_BYTES && !s.is_empty());
         assert!(s.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn names_of_devices_on_windows() {
+        let on = |windows: bool| ["Con", "NUL.2019", "Com1", "Con (2019)", "Contact", "aux "].map(|n| no_device(n.to_owned(), windows));
+        assert_eq!(on(true), ["_Con", "_NUL.2019", "_Com1", "Con (2019)", "Contact", "_aux "]);
+        assert_eq!(on(false), ["Con", "NUL.2019", "Com1", "Con (2019)", "Contact", "aux "]);
     }
 
     #[test]

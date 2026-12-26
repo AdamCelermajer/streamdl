@@ -65,14 +65,18 @@ interface AppPlatform {
      */
     suspend fun playElsewhere(request: PlayRequest, startMs: Long): String? = null
 
-    /** [share] works here. */
+    /** [share] works here. False: a link is copied instead. */
     val canShare: Boolean get() = false
 
     /** Opens the system's sheet to send [text] to somebody. */
     fun share(text: String) = Unit
 
+    /** What a menu calls [shareVideo]. */
+    val shareVideoLabel: String get() = "Share"
+
     /**
-     * Opens the system's sheet to send a downloaded video ([PlayRequest.url] is its file).
+     * Opens the system's sheet to send a downloaded video ([PlayRequest.url] is its file). A computer
+     * shows the file in its folder.
      * Returns what went wrong, in words, or null.
      */
     fun shareVideo(request: PlayRequest): String? = null

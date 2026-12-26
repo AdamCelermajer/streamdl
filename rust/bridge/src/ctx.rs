@@ -78,6 +78,17 @@ pub fn is_sealed(data: &[u8]) -> bool {
     data.starts_with(SEAL_MAGIC)
 }
 
+/// What the app says it runs on when it asks for something.
+const SYSTEM: &str = if cfg!(target_os = "ios") {
+    "iOS"
+} else if cfg!(windows) {
+    "Windows"
+} else if cfg!(target_os = "macos") {
+    "macOS"
+} else {
+    "Android"
+};
+
 /// Shared by every module (`Arc<Ctx>`).
 pub struct Ctx {
     pub config: BridgeConfig,
@@ -98,7 +109,7 @@ pub struct Ctx {
 impl Ctx {
     pub fn new(config: BridgeConfig, listener: Box<dyn EventListener>) -> CoreResult<Arc<Ctx>> {
         let http = fastdl::net::client_builder_h2()
-            .user_agent(format!("StreamDL/{} ({})", config.app_version, if cfg!(target_os = "ios") { "iOS" } else { "Android" }))
+            .user_agent(format!("StreamDL/{} ({})", config.app_version, SYSTEM))
             .connect_timeout(std::time::Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 // A server on the internet does not send the app to the router. (A server at home may.)
