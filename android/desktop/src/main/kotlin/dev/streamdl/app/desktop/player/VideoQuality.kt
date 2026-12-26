@@ -67,18 +67,14 @@ internal class VideoQuality(private val property: (String) -> String?, private v
             "VIDEO hwdec=${of("hwdec-current")} vo=${of("current-vo")}/${of("current-gpu-context")} codec=${of("video-format")} " +
                 "in=${of("video-params/w")}x${of("video-params/h")},${of("video-params/hw-pixelformat").takeIf { it != "-" } ?: of("video-params/pixelformat")},${of("video-params/gamma")} " +
                 "out=${of("osd-width")}x${of("osd-height")},${of("video-target-params/gamma")} fps=${of("estimated-vf-fps")}/${of("container-fps")} " +
-                "dropped=${of("frame-drop-count")}+${of("decoder-frame-drop-count")} late=${of("vo-delayed-frame-count")} step=$step cache=${of("demuxer-cache-duration")}s",
+                "dropped=${of("frame-drop-count")}+${of("decoder-frame-drop-count")} late=${of("vo-delayed-frame-count")} step=$step cache=${of("demuxer-cache-duration")}s ${Times.work()}",
         )
     }
 
     companion object {
-        /** The graphics card is part of the processor (the window finds out: [isWeak]). */
+        /** The graphics card is part of the processor, or there is none ([isWeakGraphics]). */
         @Volatile
         var weakGraphics = false
-
-        /** By what the system calls it. */
-        fun isWeak(name: String): Boolean = Regex("intel|\\buhd\\b|iris|radeon(\\(tm\\)|™)? graphics|vega \\d+ graphics|basic render|llvmpipe|adreno", RegexOption.IGNORE_CASE).containsMatchIn(name) &&
-            !Regex("\\barc\\b.*\\d", RegexOption.IGNORE_CASE).containsMatchIn(name)
 
         private const val KEY = "video_step"
 

@@ -173,14 +173,17 @@ private fun BottomBar(player: DesktopPlayer, session: PlaybackSession, controls:
     val ui = session.ui
     val live = session.live.live
     val length = ui.durationMs
+    // In whole seconds: nothing is drawn again for less.
+    val now by remember { derivedStateOf { ui.positionMs / 1000 * 1000 } }
+    val loaded by remember { derivedStateOf { if (ui.positionMs >= 0) session.loadedUntil(player.mpv.loadedMs) / 1000 * 1000 else 0 } }
     // While it is dragged the time is where the mouse is, not where the video is.
     var dragged by remember { mutableStateOf<Float?>(null) }
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))).padding(horizontal = 20.dp, vertical = 12.dp)) {
         Spacer(Modifier.height(32.dp))
         if (length > 0 && !live) {
             Bar(
-                value = { ui.positionMs.toFloat() / length }, name = "Time", modifier = Modifier.fillMaxWidth(),
-                loaded = { if (ui.positionMs >= 0) session.loadedUntil(player.mpv.loadedMs).toFloat() / length else 0f },
+                value = { now.toFloat() / length }, name = "Time", modifier = Modifier.fillMaxWidth(),
+                loaded = { loaded.toFloat() / length },
                 onMove = { dragged = it },
                 onDone = {
                     dragged = null
@@ -201,7 +204,7 @@ private fun BottomBar(player: DesktopPlayer, session: PlaybackSession, controls:
             Bar({ if (mpv().muted) 0f else mpv().volume / 100f }, "Volume", Modifier.width(96.dp), onMove = { player.setVolume((it * 100).toInt()) }, onHeld = { controls.held = it })
             if (length > 0 && !live) {
                 Text(
-                    "${clockText(dragged?.let { (it * length).toLong() } ?: ui.positionMs)} / ${clockText(length)}",
+                    "${clockText(dragged?.let { (it * length).toLong() } ?: now)} / ${clockText(length)}",
                     style = MaterialTheme.typography.bodyMedium, color = Palette.Text, modifier = Modifier.padding(start = 12.dp),
                 )
             }

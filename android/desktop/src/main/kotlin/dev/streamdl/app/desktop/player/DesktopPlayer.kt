@@ -57,7 +57,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     private val closed = CompletableDeferred<Unit>()
     private val settings = Platform.current.settings("player")
     private val surface = videoSurface()
-    val mpv = Mpv()
+    val mpv = Mpv(onWindow = if (surface.asksForMpvWindow) surface::onMpvWindow else null)
     val episodes = PlayerEpisodes(request, { MpvEngine(mpv, DesktopHost.languages(), scope) }, DesktopHost, scope, ::leave)
     val fullScreen = FullScreen(windowState)
     private val controls = ControlsWindow(this, surface, window, scope)
@@ -70,6 +70,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     }
 
     init {
+        VideoQuality.weakGraphics = isWeakGraphics(window)
         mpv.setVolume(settings.getString(VOLUME)?.toIntOrNull() ?: 100)
         window.layeredPane.add(surface.component, JLayeredPane.PALETTE_LAYER as Any)
         window.layeredPane.addComponentListener(sized)

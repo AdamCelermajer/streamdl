@@ -19,6 +19,11 @@ import java.util.concurrent.TimeUnit
 internal object SubtitleFetch {
     private const val MAX_BYTES = 10L * 1024 * 1024
 
+    init {
+        // What an app that was cut off has left behind.
+        Folders.cache.resolve("subtitles").listFiles()?.forEach(File::delete)
+    }
+
     private val http by lazy {
         OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).followSslRedirects(false).build()
     }
@@ -42,10 +47,5 @@ internal object SubtitleFetch {
         null
     } catch (e: IllegalArgumentException) {
         null
-    }
-
-    /** What an app that was cut off has left behind. */
-    fun clear() {
-        Folders.cache.resolve("subtitles").listFiles()?.forEach(File::delete)
     }
 }

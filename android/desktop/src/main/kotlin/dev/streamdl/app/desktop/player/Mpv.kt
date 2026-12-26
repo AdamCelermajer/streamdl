@@ -48,7 +48,10 @@ internal data class MpvState(
  * queue there, so no call holds anybody up, and closing it is safe at any moment. mpv tells of
  * changes; only the place in the video is asked for, a few times a second.
  */
-internal class Mpv : AutoCloseable {
+internal class Mpv(
+    /** Is told the handle of the window mpv has made for itself. */
+    private val onWindow: ((Long) -> Unit)? = null,
+) : AutoCloseable {
     private val now = MutableStateFlow(MpvState())
     val state: StateFlow<MpvState> = now
 
@@ -126,6 +129,7 @@ internal class Mpv : AutoCloseable {
         ask {
             positionMs = ms
             file.jumping = true
+            Times.mark("jump asked for")
             run("seek", seconds(ms), if (exact) "absolute+exact" else "absolute+keyframes")
         }
     }
@@ -209,6 +213,7 @@ internal class Mpv : AutoCloseable {
         while (!closed) {
             // It sleeps until something happens; the place in the video moves by itself.
             var wait = if (now.value.started && !now.value.paused && !now.value.ended) EVERY_S else -1.0
+            if (onWindow != null && ownWindow == 0L) wait = 0.02
             if (asked.isNotEmpty()) wait = 0.0
             while (true) {
                 val event = lib.mpv_wait_event(made, wait)
@@ -219,6 +224,7 @@ internal class Mpv : AutoCloseable {
             }
             while (!closed) (asked.poll() ?: break)()
             if (closed) return
+            if (onWindow != null && ownWindow == 0L) findWindow()
             if (file.begun) look()
         }
     }
@@ -233,11 +239,13 @@ internal class Mpv : AutoCloseable {
             }
             LibMpv.EVENT_PLAYBACK_RESTART -> {
                 if (property("seeking") != "yes") file.jumping = false
+                if (now.value.started) Times.mark("picture after a jump")
                 if (file.begun && !now.value.started) {
                     Times.mark("first picture")
                     changed { it.copy(started = true) }
                 }
             }
+            LibMpv.EVENT_VIDEO_RECONFIG -> findWindow()
             LibMpv.EVENT_END_FILE -> if (file.begun && event.getPointer(16).getInt(0) == LibMpv.END_ERROR) file.error = true
             LibMpv.EVENT_PROPERTY_CHANGE -> {
                 val data = event.getPointer(16)
@@ -245,6 +253,16 @@ internal class Mpv : AutoCloseable {
                 Watched.entries.getOrNull(event.getLong(8).toInt())?.let { onChange(it, value) }
             }
         }
+    }
+
+    private var ownWindow = 0L
+
+    private fun findWindow() {
+        val tell = onWindow ?: return
+        val handle = property("window-id")?.toLongOrNull() ?: return
+        if (handle == ownWindow) return
+        ownWindow = handle
+        tell(handle)
     }
 
     private fun onChange(what: Watched, value: Pointer?) {
@@ -334,6 +352,8 @@ internal class Mpv : AutoCloseable {
             "terminal" to "no", "msg-level" to "all=no",
             // What an addon links to opens nothing but itself: no file on this computer, no other film.
             "load-unsafe-playlists" to "no", "autoload-files" to "no", "ordered-chapters" to "no", "resume-playback" to "no",
+            // A server has to be the one its address says. (Not every build of mpv looks at that by itself.)
+            "tls-verify" to "yes",
             "vo" to "gpu-next,gpu",
             // Pictures stay in the memory of the graphics card, from the decoder to the screen.
             "hwdec" to "auto-safe",

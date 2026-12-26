@@ -151,7 +151,7 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
     private fun follow() {
         if (closed || !isThere || !picture.isShowing || picture.width <= 0) return
         val place = Rectangle(picture.locationOnScreen, picture.size)
-        if (dialog.bounds != place) dialog.bounds = place
+        if (dialog.bounds != place && !(surface.placesControls && dialog.isVisible)) dialog.bounds = place
         if (dialog.isVisible) return
         leaveFullScreenAlone(dialog)
         dialog.isVisible = true

@@ -30,6 +30,7 @@ internal interface LibMpv : Library {
         const val EVENT_START_FILE = 6
         const val EVENT_END_FILE = 7
         const val EVENT_FILE_LOADED = 8
+        const val EVENT_VIDEO_RECONFIG = 17
         const val EVENT_PLAYBACK_RESTART = 21
         const val EVENT_PROPERTY_CHANGE = 22
         const val END_ERROR = 4

@@ -33,6 +33,15 @@ internal interface VideoSurface {
     /** The controls got their window [over], which belongs to the app's window [owner] and lies over [component]. */
     fun controls(over: ComposeDialog, owner: ComposeWindow) = Unit
 
+    /** Once they are shown it keeps the controls in their place itself. */
+    val placesControls: Boolean get() = false
+
+    /** It has to know of the window mpv makes for itself ([onMpvWindow]). */
+    val asksForMpvWindow: Boolean get() = false
+
+    /** mpv has made a window of its own, with this handle. Any thread. */
+    fun onMpvWindow(handle: Long) = Unit
+
     /** The window of the controls was shown or hidden. */
     fun controlsShown(shown: Boolean) = Unit
 
