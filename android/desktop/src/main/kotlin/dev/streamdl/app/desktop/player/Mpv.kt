@@ -30,7 +30,7 @@ internal data class MpvState(
  * One mpv that draws into the window with the handle [window]. All calls return at once: a thread of
  * its own waits for mpv and keeps [state].
  */
-internal class Mpv(window: Long) : AutoCloseable {
+internal class Mpv(window: Long, forSurface: Map<String, String> = emptyMap()) : AutoCloseable {
     private val lib = LibMpv.instance
     private val mpv: Pointer = lib.mpv_create() ?: error("mpv cannot start")
     private val closed = AtomicBoolean(false)
@@ -52,7 +52,7 @@ internal class Mpv(window: Long) : AutoCloseable {
             "keep-open" to "yes", "idle" to "yes", "force-window" to "yes",
             "cache" to "yes", "demuxer-max-bytes" to "150MiB", "demuxer-max-back-bytes" to "50MiB",
             "audio-client-name" to "StreamDL", "sub-auto" to "no",
-        )
+        ) + forSurface
         for ((name, value) in options) lib.mpv_set_option_string(mpv, name, value)
         val result = lib.mpv_initialize(mpv)
         if (result < 0) {

@@ -17,10 +17,9 @@ import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
-import com.sun.jna.Native
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.theme.StreamDlTheme
-import java.awt.Canvas
+import java.awt.Component
 import java.awt.Dialog
 import java.awt.Rectangle
 import java.awt.event.ComponentAdapter
@@ -30,23 +29,22 @@ import java.awt.event.HierarchyEvent
 import javax.swing.SwingUtilities
 
 /**
- * The player over the app's window: mpv draws into a [Canvas] of its own, straight to the screen (no
- * copy of the picture, and HDR stays HDR). Nothing of Compose can be drawn over such a canvas, so the
- * controls are in a transparent window that always lies exactly over it.
+ * The player over the app's window: mpv draws into a [VideoSurface]. Nothing of Compose can be drawn
+ * over that, so the controls are in a transparent window that always lies exactly over it.
  */
 @Composable
 internal fun PlayerPane(request: PlayRequest, window: ComposeWindow, windowState: WindowState, onClose: () -> Unit) {
-    val canvas = remember { VideoCanvas() }
+    val surface = remember { videoSurface() }
     val close by rememberUpdatedState(onClose)
     var playback by remember { mutableStateOf<Pair<Mpv, Playback>?>(null) }
     var broken by remember { mutableStateOf(false) }
 
-    SwingPanel(background = Color.Black, factory = { canvas }, modifier = Modifier.fillMaxSize())
+    SwingPanel(background = Color.Black, factory = { surface.component }, modifier = Modifier.fillMaxSize())
 
-    DisposableEffect(canvas) {
-        canvas.onReady = {
+    DisposableEffect(surface) {
+        surface.whenReady { handle ->
             try {
-                val mpv = Mpv(Native.getComponentID(canvas))
+                val mpv = Mpv(handle, surface.mpvOptions)
                 playback = mpv to Playback(request, mpv) { close() }
             } catch (e: LinkageError) {
                 broken = true
@@ -54,14 +52,15 @@ internal fun PlayerPane(request: PlayRequest, window: ComposeWindow, windowState
                 broken = true
             }
         }
-        // (It can be on the screen already.)
-        SwingUtilities.invokeLater(canvas::check)
-        onDispose { playback?.second?.close() }
+        onDispose {
+            playback?.second?.close()
+            surface.close()
+        }
     }
     val fullScreen = remember { FullScreen(windowState) }
     DisposableEffect(Unit) { onDispose(fullScreen::leave) }
 
-    Over(canvas, window) {
+    Over(surface.component, window) {
         val (mpv, video) = playback ?: return@Over PlayerControls(null, MpvState(), null, fullScreen, if (broken) "The player is missing." else null, onClose)
         val state by mpv.state.collectAsState()
         LaunchedEffect(video) { video.open() }
@@ -85,38 +84,18 @@ internal class FullScreen(private val state: WindowState) {
     }
 }
 
-/** Calls [onReady] once, when it has a window of the system to draw into. */
-private class VideoCanvas : Canvas() {
-    var onReady: (() -> Unit)? = null
-
-    init {
-        background = java.awt.Color.BLACK
-        ignoreRepaint = true
-    }
-
-    override fun addNotify() {
-        super.addNotify()
-        check()
-    }
-
-    fun check() {
-        if (!isDisplayable) return
-        onReady?.also { onReady = null }?.invoke()
-    }
-}
-
-/** [content] in a transparent window that lies over [canvas] and moves with it. */
+/** [content] in a transparent window that lies over [below] and moves with it. */
 @Composable
-private fun Over(canvas: Canvas, owner: ComposeWindow, content: @Composable () -> Unit) {
+private fun Over(below: Component, owner: ComposeWindow, content: @Composable () -> Unit) {
     val current by rememberUpdatedState(content)
-    DisposableEffect(canvas, owner) {
+    DisposableEffect(below, owner) {
         val dialog = ComposeDialog(owner, Dialog.ModalityType.MODELESS)
         dialog.isUndecorated = true
         dialog.isTransparent = true
         dialog.setContent { StreamDlTheme { current() } }
         fun follow() {
-            if (!canvas.isShowing || canvas.width <= 0) return
-            val place = Rectangle(canvas.locationOnScreen, canvas.size)
+            if (!below.isShowing || below.width <= 0) return
+            val place = Rectangle(below.locationOnScreen, below.size)
             if (dialog.bounds != place) dialog.bounds = place
             if (!dialog.isVisible) {
                 dialog.isVisible = true
@@ -133,12 +112,12 @@ private fun Over(canvas: Canvas, owner: ComposeWindow, content: @Composable () -
             override fun ancestorMoved(e: HierarchyEvent) = follow()
             override fun ancestorResized(e: HierarchyEvent) = follow()
         }
-        canvas.addComponentListener(sized)
-        canvas.addHierarchyBoundsListener(moved)
+        below.addComponentListener(sized)
+        below.addHierarchyBoundsListener(moved)
         SwingUtilities.invokeLater(::follow)
         onDispose {
-            canvas.removeComponentListener(sized)
-            canvas.removeHierarchyBoundsListener(moved)
+            below.removeComponentListener(sized)
+            below.removeHierarchyBoundsListener(moved)
             dialog.dispose()
             owner.requestFocus()
         }
