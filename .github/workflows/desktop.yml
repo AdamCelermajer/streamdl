@@ -8,7 +8,7 @@ name: Desktop
 
 on:
   push:
-    branches: ["desktop-none"]
+    branches: ["desktop-**"]
     paths-ignore:
       - "docs/**"
       - "**/*.md"
@@ -83,12 +83,20 @@ jobs:
       SYSTEM: ${{ matrix.system }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # (It takes the longest, and is the same as long as the Rust code is.)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: bridge
+        with:
+          path: android/desktop/natives/${{ matrix.system }}/${{ matrix.library }}
+          key: bridge-${{ matrix.system }}-${{ hashFiles('rust/**') }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
         with:
           workspaces: rust -> target
           key: release
           cache-on-failure: true
       - name: The Rust bridge
+        if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
         working-directory: rust
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
@@ -96,6 +104,11 @@ jobs:
           cargo rustc --locked -p bridge --lib --release --crate-type cdylib
           mkdir -p "../android/desktop/natives/$SYSTEM"
           cp "target/release/${{ matrix.library }}" "../android/desktop/natives/$SYSTEM/"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
+        with:
+          path: android/desktop/natives/${{ matrix.system }}/${{ matrix.library }}
+          key: ${{ steps.bridge.outputs.cache-primary-key }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: libmpv
         with:

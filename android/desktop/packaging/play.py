@@ -277,7 +277,7 @@ def tray():
     shot("tray-1-page")
     mouse(left + width - 44, top + 134)
     click()
-    time.sleep(2)
+    time.sleep(6)
     shot("tray-2-downloads")
     window = main_window()
     user.PostMessageW(window[1], 0x0112, 0xF060, 0)

@@ -2,6 +2,7 @@ package dev.streamdl.app.desktop.player
 
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
+import dev.streamdl.app.desktop.CrashLog
 import dev.streamdl.app.desktop.Folders
 import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.player.Chapter
@@ -195,16 +196,22 @@ internal class Mpv(
             val made = lib.mpv_create() ?: error("mpv cannot start")
             for ((name, value) in BASE) lib.mpv_set_option_string(made, name, value)
             Times.mark("mpv there")
-            if (start(lib, made)) loop(lib, made)
-            synchronized(lock) {
-                closed = true
-                mpv = null
+            try {
+                if (start(lib, made)) loop(lib, made)
+            } finally {
+                // (Also after an error: else it would play on, with nobody to stop it.)
+                synchronized(lock) {
+                    closed = true
+                    mpv = null
+                }
+                // (Can take a moment with a server that does not answer.)
+                lib.mpv_terminate_destroy(made)
             }
-            // (Can take a moment with a server that does not answer.)
-            lib.mpv_terminate_destroy(made)
         } catch (e: LinkageError) {
+            CrashLog.write("mpv", e)
             changed { it.copy(missing = true) }
         } catch (e: IllegalStateException) {
+            CrashLog.write("mpv", e)
             changed { it.copy(missing = true) }
         } finally {
             stopped.complete(Unit)

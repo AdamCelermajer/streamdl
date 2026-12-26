@@ -73,7 +73,8 @@ compose.desktop.application {
         packageVersion = appVersion
         copyright = "GPL-3.0"
         // (jdk.accessibility: where a screen reader is set up, Java on Windows does not start without it.)
-        modules("jdk.unsupported", "jdk.accessibility")
+        // (java.management: what is measured with -Dstreamdl.times=true.)
+        modules("jdk.unsupported", "jdk.accessibility", "java.management")
         appResourcesRootDir = layout.projectDirectory.dir("natives")
         windows {
             iconFile = file("packaging/StreamDL.ico")
