@@ -48,8 +48,7 @@ macos-arm64 | macos-x64)
         -L"$(xcrun --show-sdk-path)/usr/lib/swift" -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/macosx" \
         -lbz2 -liconv -lexpat -lresolv -lxml2 -lz -lc++
     otool -L "$OUT/libmpv.dylib"
-    # Only the system's own libraries.
-    ! otool -L "$OUT/libmpv.dylib" | tail -n +3 | grep -vE '^\s+(/usr/lib/|/System/Library/)'
+    if otool -L "$OUT/libmpv.dylib" | tail -n +3 | grep -vE '^\s+(/usr/lib/|/System/Library/)'; then echo "it needs more than the system has" >&2; exit 1; fi
     ;;
 *) echo "unknown system: $SYSTEM" >&2; exit 1 ;;
 esac
