@@ -111,7 +111,7 @@ internal class Mpv(
             changed { MpvState(video = number, volume = it.volume, muted = it.muted) }
             for ((name, value) in options) run("set", name, value)
             // (One by one: a comma would end a header in a list.)
-            run("set", "http-header-fields", "")
+            run("change-list", "http-header-fields", "clr", "")
             for ((name, value) in headers) run("change-list", "http-header-fields", "append", "$name: $value")
             run("set", "start", if (startMs > 0) seconds(startMs) else "none")
             run("set", "pause", "no")
@@ -351,6 +351,7 @@ internal class Mpv(
             // (Its messages have addresses in them.)
             "terminal" to "no", "msg-level" to "all=no",
             // What an addon links to opens nothing but itself: no file on this computer, no other film.
+            "demuxer-lavf-o" to "protocol_whitelist=[http,https,httpproxy,tcp,tls,crypto,data]",
             "load-unsafe-playlists" to "no", "autoload-files" to "no", "ordered-chapters" to "no", "resume-playback" to "no",
             // A server has to be the one its address says. (Not every build of mpv looks at that by itself.)
             "tls-verify" to "yes",

@@ -31,6 +31,19 @@ fun addonHeadersGoTo(
         firstPort == 80 && port == 443
 }
 
+/** Headers that hold no secret; many a server wants them with every request. */
+private val HARMLESS_HEADERS = setOf("user-agent", "referer", "origin", "accept", "accept-language", "accept-encoding")
+
+/** Whether a header of an addon can be a credential: Cookie, Authorization, one of its own. */
+fun isSecretHeader(name: String): Boolean = name.lowercase() !in HARMLESS_HEADERS
+
+/** What the HLS playlist [text] links to: segments, keys, other playlists. */
+fun playlistLinks(text: String): List<String> = text.lines().map { it.trim() }.flatMap { line ->
+    if (line.startsWith("#")) PLAYLIST_URI.findAll(line).map { it.groupValues[1] }.toList() else listOf(line)
+}.filter { it.isNotEmpty() }
+
+private val PLAYLIST_URI = Regex("URI=\"([^\"]*)\"")
+
 /** A placeholder clip is smaller than this (the same rule as the download queue's, `downloads/queue.rs`). */
 private const val PLACEHOLDER_MAX_BYTES = 40L * 1024 * 1024
 

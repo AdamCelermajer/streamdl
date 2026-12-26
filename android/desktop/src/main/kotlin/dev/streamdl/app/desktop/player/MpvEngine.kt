@@ -8,6 +8,7 @@ import dev.streamdl.app.player.PlayerTrack
 import dev.streamdl.app.player.SubtitleFile
 import dev.streamdl.app.player.SubtitleStyle
 import dev.streamdl.app.player.SubtitleTrackInfo
+import dev.streamdl.app.player.isSecretHeader
 import dev.streamdl.app.player.languageCode
 import dev.streamdl.app.torrents.isTorrentAddress
 import kotlinx.coroutines.CoroutineScope
@@ -35,10 +36,20 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         options["slang"] = chosenLanguage.orEmpty()
         options["sid"] = if (video.subtitleLanguage == "") "no" else "auto"
         options["aid"] = "auto"
-        options["speed"] = "1"
         options += styled(video.style)
-        this.video = mpv.open(video.url, video.headers, video.startMs, options)
+        rate = 1f
+        fun open(url: String, headers: List<Pair<String, String>>) {
+            this.video = mpv.open(url, headers, video.startMs, options + ("speed" to rate.toString()))
+        }
+        checking?.cancel()
+        if (video.local || video.headers.none { isSecretHeader(it.first) }) return open(video.url, video.headers)
+        this.video = 0
+        mpv.stop()
+        checking = scope.launch { SecretHeaders.check(video.url, video.headers).let { open(it.url, it.headers) } }
     }
+
+    private var checking: Job? = null
+    private var rate = 1f
 
     override fun play() = whileOpen { mpv.setPaused(false) }
     override fun pause() = whileOpen { mpv.setPaused(true) }
@@ -48,6 +59,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         if (disposed) return
         mpv.stop()
         disposed = true
+        checking?.cancel()
         forget()
     }
 
@@ -76,7 +88,10 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     override fun isPlaying(): Boolean = now.let { it.started && !it.paused && !it.ended && !it.failed }
     override fun waitsForMore(): Boolean = now.let { isPlaying() && it.starved || it.started && it.seeking }
     override fun hasPicture(): Boolean = now.tracks.any { it.kind == "video" && !it.still }
-    override fun setRate(rate: Float) = whileOpen { mpv.setSpeed(rate) }
+    override fun setRate(rate: Float) = whileOpen {
+        this.rate = rate
+        mpv.setSpeed(rate)
+    }
     override fun chapters(): List<Chapter> = now.chapters
     override fun fileSize(): Long? = now.fileSize
 
