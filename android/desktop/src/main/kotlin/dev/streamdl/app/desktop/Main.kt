@@ -1,23 +1,18 @@
 package dev.streamdl.app.desktop
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import dev.streamdl.app.desktop.mac.MacApp
-import dev.streamdl.app.desktop.player.PlayerPane
-import dev.streamdl.app.desktop.player.Playback
+import dev.streamdl.app.desktop.player.DesktopPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.StreamDlRoot
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Color
@@ -39,14 +34,16 @@ fun main(args: Array<String>) {
                 withFrameNanos { }
                 Times.mark("window")
             }
-            val playing by platform.playing.collectAsState()
-            Box(Modifier.fillMaxSize()) {
-                StreamDlRoot(args.firstOrNull())
-                playing?.let { request -> key(request) { PlayerPane(request, window, state, onClose = { platform.playing.compareAndSet(request, null) }) } }
+            LaunchedEffect(Unit) {
+                platform.playing.filterNotNull().collectLatest { request ->
+                    DesktopPlayer.play(request, window, state)
+                    platform.playing.compareAndSet(request, null)
+                }
             }
+            StreamDlRoot(args.firstOrNull())
         }
     }
-    // The place in a video that was open to the last.
-    runBlocking { withTimeoutOrNull(1500) { Playback.reported() } }
+    // A video that was open to the last.
+    runBlocking { withTimeoutOrNull(1500) { DesktopPlayer.finish() } }
     exitProcess(0)
 }

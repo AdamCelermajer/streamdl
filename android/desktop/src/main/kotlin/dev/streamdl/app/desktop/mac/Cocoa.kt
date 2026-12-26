@@ -26,7 +26,9 @@ internal object Cocoa {
     }
 
     private fun arguments(target: Pointer, message: String, args: Array<out Any?>): Array<Any?> =
-        arrayOf(target, process.getFunction("sel_registerName").invokePointer(arrayOf(message)), *args)
+        arrayOf(target, selector(message), *args)
+
+    private fun selector(name: String): Pointer = process.getFunction("sel_registerName").invokePointer(arrayOf(name))
 
     fun send(target: Pointer, message: String, vararg args: Any?) = send.invokeVoid(arguments(target, message, args))
     fun pointer(target: Pointer, message: String, vararg args: Any?): Pointer? = send.invokePointer(arguments(target, message, args))
@@ -38,6 +40,14 @@ internal object Cocoa {
     fun rect(target: Pointer, message: String): Rect.ByValue {
         val function = if (Platform.isIntel()) process.getFunction("objc_msgSend_stret") else send
         return function.invoke(Rect.ByValue::class.java, arguments(target, message, emptyArray())) as Rect.ByValue
+    }
+
+    /** For good, and all windows of its kind: it says no when macOS looks for one to have the keys. */
+    fun neverTakesKeys(window: Pointer) {
+        val kind = process.getFunction("object_getClass").invokePointer(arrayOf(window))
+        // (A method every object has that says no.)
+        val no = process.getFunction("class_getMethodImplementation").invokePointer(arrayOf(type("NSObject"), selector("isProxy")))
+        for (question in listOf("canBecomeKeyWindow", "canBecomeMainWindow")) process.getFunction("class_replaceMethod").invokePointer(arrayOf(kind, selector(question), no, "c@:"))
     }
 
     fun type(name: String): Pointer = process.getFunction("objc_getClass").invokePointer(arrayOf(name))

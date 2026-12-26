@@ -8,7 +8,6 @@ import dev.streamdl.app.desktop.mac.Cocoa
 import dev.streamdl.app.desktop.player.VideoSurface
 import java.awt.Color
 import java.awt.Component
-import java.awt.KeyboardFocusManager
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import javax.swing.JPanel
@@ -29,6 +28,7 @@ internal class MpvWindowSurface : VideoSurface {
     override val component: Component = JPanel().apply { background = Color.BLACK }
 
     override val placesControls get() = true
+    override val asksForMpvWindow get() = true
 
     // The window's thread of Java.
     private var controls: ComposeDialog? = null
@@ -72,12 +72,7 @@ internal class MpvWindowSurface : VideoSurface {
         this.owner = owner
         over.addComponentListener(object : ComponentAdapter() {
             override fun componentShown(e: ComponentEvent) = lookAgain()
-
-            override fun componentHidden(e: ComponentEvent) {
-                // (Else mpv's window can get the keys.)
-                if (KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow != null) owner.toFront()
-                lookAgain()
-            }
+            override fun componentHidden(e: ComponentEvent) = lookAgain()
         })
         component.addComponentListener(object : ComponentAdapter() {
             override fun componentResized(e: ComponentEvent) = lookAgain()
@@ -124,14 +119,23 @@ internal class MpvWindowSurface : VideoSurface {
         if (video != null) {
             val isNew = Cocoa.pointer(video, "parentWindow") != app
             if (isNew) {
+                Cocoa.neverTakesKeys(video)
                 Cocoa.send(video, "setStyleMask:", BORDERLESS)
+                Cocoa.send(video, "setIgnoresMouseEvents:", 1)
                 Cocoa.send(video, "setHasShadow:", 0)
                 Cocoa.send(video, "setCollectionBehavior:", IN_FULL_SCREEN or NOT_BY_ITSELF)
                 Cocoa.send(video, "setLevel:", Cocoa.long(app, "level"))
             }
             Cocoa.send(video, "setFrame:display:", place, 1)
             // A child moves with its window, also to the space of its own that a full screen has.
-            if (isNew) Cocoa.send(app, "addChildWindow:ordered:", video, ABOVE)
+            if (isNew) {
+                Cocoa.send(app, "addChildWindow:ordered:", video, ABOVE)
+                // (mpv made its window the first one when it opened it.)
+                if (Cocoa.flag(Cocoa.pointer(Cocoa.type("NSApplication"), "sharedApplication")!!, "isActive")) {
+                    Cocoa.send(app, "makeMainWindow")
+                    Cocoa.send(app, "makeKeyWindow")
+                }
+            }
         }
 
         val dialog = dialog?.takeIf { Cocoa.flag(it, "isVisible") } ?: return
@@ -143,8 +147,6 @@ internal class MpvWindowSurface : VideoSurface {
         if (parent == under) return
         parent?.let { Cocoa.send(it, "removeChildWindow:", dialog) }
         Cocoa.send(under, "addChildWindow:ordered:", dialog, ABOVE)
-        // (mpv gave the keys to its window when it made it.)
-        if (Cocoa.flag(Cocoa.pointer(Cocoa.type("NSApplication"), "sharedApplication")!!, "isActive")) Cocoa.send(dialog, "makeKeyWindow")
     }
 
     override fun close() {

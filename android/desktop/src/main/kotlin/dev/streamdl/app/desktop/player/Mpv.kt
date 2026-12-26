@@ -1,161 +1,370 @@
 package dev.streamdl.app.desktop.player
 
+import com.sun.jna.Memory
 import com.sun.jna.Pointer
+import dev.streamdl.app.desktop.Folders
+import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.player.Chapter
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /** A track of the open video. */
-internal data class MpvTrack(val id: Int, val kind: String, val title: String?, val language: String?, val selected: Boolean)
+internal data class MpvTrack(
+    val id: Int, val kind: String, val title: String?, val language: String?, val selected: Boolean,
+    /** The file it was added from; null: it is in the video. */
+    val file: String?, val codec: String?, val channels: String?,
+    val width: Int, val height: Int, val fps: Double,
+    /** A cover, not a video. */
+    val still: Boolean,
+)
 
-/** What the player does right now. */
+/** What mpv does. A new one comes only when something of it changed; the place in the video is not in it ([Mpv.positionMs]). */
 internal data class MpvState(
-    /** The first picture was shown. */
+    /** The video this is said of ([Mpv.open]). */
+    val video: Int = 0,
+    /** mpv could not be started. */
+    val missing: Boolean = false,
+    val loaded: Boolean = false,
+    /** The first picture was shown (or the first sound was heard). */
     val started: Boolean = false,
-    /** It waits for the network, or looks for the place it was sent to. */
-    val waiting: Boolean = true,
+    val seeking: Boolean = false,
+    /** It ran out of what it had loaded. */
+    val starved: Boolean = false,
     val paused: Boolean = false,
-    val positionMs: Long = 0,
     val durationMs: Long = 0,
-    /** Loaded up to here. */
-    val loadedMs: Long = 0,
+    val fileSize: Long? = null,
     val ended: Boolean = false,
     val failed: Boolean = false,
     val volume: Int = 100,
     val muted: Boolean = false,
     val tracks: List<MpvTrack> = emptyList(),
+    val chapters: List<Chapter> = emptyList(),
 )
 
 /**
- * One mpv that draws into the window with the handle [window]. All calls return at once: a thread of
- * its own waits for mpv and keeps [state].
+ * One mpv. It is used by a thread of its own alone: what is asked of it from outside waits in a
+ * queue there, so no call holds anybody up, and closing it is safe at any moment. mpv tells of
+ * changes; only the place in the video is asked for, a few times a second.
  */
-internal class Mpv(window: Long, forSurface: Map<String, String> = emptyMap(), private val onWindow: (Long) -> Unit = {}) : AutoCloseable {
-    private val lib = LibMpv.instance
-    private val mpv: Pointer = lib.mpv_create() ?: error("mpv cannot start")
-    private val closed = AtomicBoolean(false)
+internal class Mpv(
+    /** Is told the handle of the window mpv has made for itself. */
+    private val onWindow: ((Long) -> Unit)? = null,
+) : AutoCloseable {
     private val now = MutableStateFlow(MpvState())
     val state: StateFlow<MpvState> = now
 
+    /** Where the video is, or where it was just sent. */
+    @Volatile
+    var positionMs = 0L
+        private set
+
+    /** Loaded up to here; asked for only while [watched]. */
+    @Volatile
+    var loadedMs = 0L
+        private set
+
+    /** Somebody looks at [loadedMs]. */
+    @Volatile
+    var watched = false
+
+    private val window = CompletableDeferred<Pair<Long, Map<String, String>>>()
+    private val asked = ConcurrentLinkedQueue<() -> Unit>()
+    private val stopped = CompletableDeferred<Unit>()
+
+    // Only the thread of mpv sets these two; [lock]: it is not freed while it is woken up.
+    private val lock = Any()
+    private var mpv: Pointer? = null
+    @Volatile
+    private var closed = false
+
+    private var videos = 0
+
     init {
-        val options = mapOf(
-            "wid" to window.toString(),
-            // Nothing of the user's own mpv, no scripts, no keys, nothing written on the video.
-            "config" to "no", "load-scripts" to "no", "ytdl" to "no", "osc" to "no", "osd-level" to "0",
-            "input-default-bindings" to "no", "input-vo-keyboard" to "no", "input-cursor" to "no",
-            // (Its messages have addresses in them.)
-            "terminal" to "no",
-            "vo" to (System.getProperty("streamdl.vo") ?: "gpu-next,gpu"),
-            "hwdec" to "auto-safe",
-            // HDR goes to a screen that can show it; else its colours are fitted to the screen.
-            "target-colorspace-hint" to "yes",
-            "keep-open" to "yes", "idle" to "yes", "force-window" to "yes",
-            "cache" to "yes", "demuxer-max-bytes" to "150MiB", "demuxer-max-back-bytes" to "50MiB",
-            "audio-client-name" to "StreamDL", "sub-auto" to "no",
-        ) + forSurface
-        for ((name, value) in options) lib.mpv_set_option_string(mpv, name, value)
-        val result = lib.mpv_initialize(mpv)
-        if (result < 0) {
-            lib.mpv_terminate_destroy(mpv)
-            error("mpv cannot start ($result)")
+        Thread(::run, "mpv").apply { isDaemon = true }.start()
+    }
+
+    /** It draws into the window [handle] from now on, with [options] of that surface's own. Nothing is played before. */
+    fun drawInto(handle: Long, options: Map<String, String>) {
+        window.complete(handle to options)
+    }
+
+    private fun ask(what: () -> Unit) {
+        synchronized(lock) {
+            if (closed) return
+            asked += what
+            mpv?.let(LibMpv.instance::mpv_wakeup)
         }
-        Thread(::watch, "mpv").apply { isDaemon = true }.start()
     }
 
-    private fun command(vararg args: String) {
-        // (Closing it frees it: no call may be under way then.)
-        synchronized(this) { if (!closed.get()) lib.mpv_command_async(mpv, 0, arrayOf(*args, null)) }
-    }
-
+    private fun command(vararg args: String) = ask { run(*args) }
     private fun set(name: String, value: String) = command("set", name, value)
 
-    /** [headers] are safe to send (`sanitizeHeaders`). */
-    fun open(url: String, headers: List<Pair<String, String>>, startMs: Long) {
-        now.value = MpvState(volume = now.value.volume, muted = now.value.muted)
-        set("http-header-fields", "")
-        for ((name, value) in headers) command("change-list", "http-header-fields", "append", "$name: $value")
-        set("start", if (startMs > 0) (startMs / 1000.0).toString() else "none")
-        set("pause", "no")
-        command("loadfile", url)
+    /** Opens [url] with these [options]. [headers] are safe to send (`sanitizeHeaders`). Returns the number of the video. */
+    fun open(url: String, headers: List<Pair<String, String>>, startMs: Long, options: Map<String, String>): Int {
+        val number = ++videos
+        ask {
+            positionMs = startMs
+            loadedMs = 0
+            file = OpenFile(number)
+            changed { MpvState(video = number, volume = it.volume, muted = it.muted) }
+            for ((name, value) in options) run("set", name, value)
+            // (One by one: a comma would end a header in a list.)
+            run("set", "http-header-fields", "")
+            for ((name, value) in headers) run("change-list", "http-header-fields", "append", "$name: $value")
+            run("set", "start", if (startMs > 0) seconds(startMs) else "none")
+            run("set", "pause", "no")
+            run("loadfile", url)
+        }
+        return number
     }
 
+    fun stop() = command("stop")
     fun setPaused(paused: Boolean) = set("pause", if (paused) "yes" else "no")
-    fun seekTo(ms: Long) = command("seek", (ms / 1000.0).toString(), "absolute")
+
+    /** [exact]: to the very moment, which takes longer: all pictures since the last whole one are decoded. */
+    fun seekTo(ms: Long, exact: Boolean) {
+        positionMs = ms
+        ask {
+            positionMs = ms
+            file.jumping = true
+            Times.mark("jump asked for")
+            run("seek", seconds(ms), if (exact) "absolute+exact" else "absolute+keyframes")
+        }
+    }
+
     fun setVolume(percent: Int) = set("volume", percent.coerceIn(0, 100).toString())
     fun setMuted(muted: Boolean) = set("mute", if (muted) "yes" else "no")
     fun setSpeed(speed: Float) = set("speed", speed.toString())
     fun selectAudio(id: Int) = set("aid", id.toString())
     fun selectSubtitle(id: Int) = set("sid", if (id < 0) "no" else id.toString())
-    fun addSubtitle(url: String, title: String, language: String, select: Boolean) = command("sub-add", url, if (select) "select" else "auto", title, language)
-    fun setSubtitleScale(scale: Float) = set("sub-scale", scale.toString())
+    fun addSubtitle(path: String, title: String, language: String) = command("sub-add", path, "select", title, language)
+    fun setAll(options: Map<String, String>) = options.forEach(::set)
 
     override fun close() {
-        synchronized(this) {
-            if (!closed.compareAndSet(false, true)) return
-            lib.mpv_wakeup(mpv)
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            window.cancel()
+            mpv?.let(LibMpv.instance::mpv_wakeup)
         }
     }
 
-    // ---- its own thread ----------------------------------------------------------------------
+    /** Returns when mpv is gone, some time after [close]. */
+    suspend fun gone() = stopped.await()
 
-    private fun watch() {
-        var started = false
-        var failed = false
-        var window = 0L
-        while (!closed.get()) {
-            // Until something happens, at most a fifth of a second: the position moves by itself.
-            var wait = if (window == 0L) 0.02 else 0.2
+    private fun seconds(ms: Long) = "${ms / 1000}.${(ms % 1000).toString().padStart(3, '0')}"
+
+    // ---- Its own thread ----------------------------------------------------------------------
+
+    private class OpenFile(val number: Int) {
+        /** mpv has begun with it: what it says is not of the one before. */
+        var begun = false
+        var error = false
+
+        /** Sent to another place, and not there yet. */
+        var jumping = false
+    }
+
+    private var file = OpenFile(0)
+    private val number = Memory(8)
+    private val quality = VideoQuality(::property) { options -> for ((name, value) in options) run("set", name, value) }
+
+    private fun changed(change: (MpvState) -> MpvState) {
+        now.value = change(now.value)
+    }
+
+    private fun run() {
+        try {
+            val lib = LibMpv.instance
+            val made = lib.mpv_create() ?: error("mpv cannot start")
+            for ((name, value) in BASE) lib.mpv_set_option_string(made, name, value)
+            Times.mark("mpv there")
+            if (start(lib, made)) loop(lib, made)
+            synchronized(lock) {
+                closed = true
+                mpv = null
+            }
+            // (Can take a moment with a server that does not answer.)
+            lib.mpv_terminate_destroy(made)
+        } catch (e: LinkageError) {
+            changed { it.copy(missing = true) }
+        } catch (e: IllegalStateException) {
+            changed { it.copy(missing = true) }
+        } finally {
+            stopped.complete(Unit)
+        }
+    }
+
+    /** False: it was closed before there was a window. */
+    private fun start(lib: LibMpv, made: Pointer): Boolean {
+        val (handle, options) = runCatching { kotlinx.coroutines.runBlocking { window.await() } }.getOrNull() ?: return false
+        lib.mpv_set_option_string(made, "wid", handle.toString())
+        for ((name, value) in options + DEVELOPER) lib.mpv_set_option_string(made, name, value)
+        if (lib.mpv_initialize(made) < 0) error("mpv cannot start")
+        Watched.entries.forEach { lib.mpv_observe_property(made, it.ordinal.toLong(), it.property, it.format) }
+        Times.mark("mpv ready")
+        synchronized(lock) { if (!closed) mpv = made }
+        return mpv != null
+    }
+
+    private fun loop(lib: LibMpv, made: Pointer) {
+        while (!closed) {
+            // It sleeps until something happens; the place in the video moves by itself.
+            var wait = if (now.value.started && !now.value.paused && !now.value.ended) EVERY_S else -1.0
+            if (onWindow != null && ownWindow == 0L) wait = 0.02
+            if (asked.isNotEmpty()) wait = 0.0
             while (true) {
-                val event = lib.mpv_wait_event(mpv, wait)
+                val event = lib.mpv_wait_event(made, wait)
+                if (event.getInt(0) == LibMpv.EVENT_NONE) break
+                if (event.getInt(0) == LibMpv.EVENT_SHUTDOWN) return
+                on(event)
                 wait = 0.0
-                when (event.getInt(0)) {
-                    LibMpv.EVENT_NONE -> break
-                    LibMpv.EVENT_SHUTDOWN -> return
-                    LibMpv.EVENT_FILE_LOADED -> failed = false
-                    LibMpv.EVENT_PLAYBACK_RESTART -> started = true
-                    LibMpv.EVENT_END_FILE -> {
-                        val end = event.getPointer(16)
-                        if (end.getInt(0) == LibMpv.END_ERROR) failed = true
-                        started = false
-                    }
+            }
+            while (!closed) (asked.poll() ?: break)()
+            if (closed) return
+            if (onWindow != null && ownWindow == 0L) findWindow()
+            if (file.begun) look()
+        }
+    }
+
+    private fun on(event: Pointer) {
+        when (event.getInt(0)) {
+            LibMpv.EVENT_START_FILE -> file.begun = true
+            LibMpv.EVENT_FILE_LOADED -> {
+                file.error = false
+                changed { it.copy(loaded = true, fileSize = property("file-size")?.toLongOrNull()) }
+                quality.opened(now.value.tracks)
+            }
+            LibMpv.EVENT_PLAYBACK_RESTART -> {
+                if (property("seeking") != "yes") file.jumping = false
+                if (now.value.started) Times.mark("picture after a jump")
+                if (file.begun && !now.value.started) {
+                    Times.mark("first picture")
+                    changed { it.copy(started = true) }
                 }
             }
-            if (closed.get()) break
-            text("window-id")?.toLongOrNull()?.takeIf { it != window }?.let { window = it; onWindow(it) }
-            now.value = read(started, failed)
+            LibMpv.EVENT_VIDEO_RECONFIG -> findWindow()
+            LibMpv.EVENT_END_FILE -> if (file.begun && event.getPointer(16).getInt(0) == LibMpv.END_ERROR) file.error = true
+            LibMpv.EVENT_PROPERTY_CHANGE -> {
+                val data = event.getPointer(16)
+                val value = if (data.getInt(8) == LibMpv.FORMAT_NONE) null else data.getPointer(16)
+                Watched.entries.getOrNull(event.getLong(8).toInt())?.let { onChange(it, value) }
+            }
         }
-        // (Can take seconds with a server that does not answer: the window is not held up by it.)
-        lib.mpv_terminate_destroy(mpv)
     }
 
-    private fun read(started: Boolean, failed: Boolean) = MpvState(
-        started = started,
-        waiting = !started || flag("paused-for-cache") || flag("seeking"),
-        paused = flag("pause"),
-        positionMs = ms("time-pos"),
-        durationMs = ms("duration"),
-        loadedMs = ms("demuxer-cache-time"),
-        ended = started && flag("eof-reached"),
-        failed = failed,
-        volume = text("volume")?.toDoubleOrNull()?.toInt() ?: 100,
-        muted = flag("mute"),
-        tracks = tracks(),
-    )
+    private var ownWindow = 0L
 
-    private fun tracks(): List<MpvTrack> = List(text("track-list/count")?.toIntOrNull() ?: 0) { i ->
-        fun of(what: String) = text("track-list/$i/$what")
-        MpvTrack(of("id")?.toIntOrNull() ?: -1, of("type").orEmpty(), of("title"), of("lang"), of("selected") == "yes")
-    }.filter { it.id >= 0 && (it.kind == "audio" || it.kind == "sub") }
+    private fun findWindow() {
+        val tell = onWindow ?: return
+        val handle = property("window-id")?.toLongOrNull() ?: return
+        if (handle == ownWindow) return
+        ownWindow = handle
+        tell(handle)
+    }
 
-    private fun text(name: String): String? {
-        val p = lib.mpv_get_property_string(mpv, name) ?: return null
+    private fun onChange(what: Watched, value: Pointer?) {
+        val yes = value != null && what.format == LibMpv.FORMAT_FLAG && value.getInt(0) != 0
+        fun number() = if (value != null && what.format == LibMpv.FORMAT_DOUBLE) value.getDouble(0) else 0.0
+        when (what) {
+            Watched.PAUSE -> changed { it.copy(paused = yes) }
+            Watched.STARVED -> changed { it.copy(starved = yes) }
+            Watched.SEEKING -> changed { it.copy(seeking = yes) }
+            Watched.ENDED -> changed { it.copy(ended = yes && it.started) }
+            Watched.DURATION -> changed { it.copy(durationMs = if (file.begun) (number() * 1000).toLong().coerceAtLeast(0) else 0) }
+            Watched.VOLUME -> changed { it.copy(volume = Math.round(number()).toInt()) }
+            Watched.MUTED -> changed { it.copy(muted = yes) }
+            // (A list of addresses can have gone on to the next one: it failed when nothing is left.)
+            Watched.IDLE -> if (yes && file.begun && file.error) changed { it.copy(failed = true, started = false) }
+            Watched.TRACKS -> if (file.begun) changed { it.copy(tracks = tracks()) }
+            Watched.CHAPTERS -> if (file.begun) changed { it.copy(chapters = chapters()) }
+        }
+    }
+
+    /** What moves by itself. */
+    private fun look() {
+        val state = now.value
+        if (!state.started) return
+        if (!file.jumping) double("time-pos")?.let { positionMs = (it * 1000).toLong().coerceAtLeast(0) }
+        if (watched) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
+        quality.look(playing = !state.paused && !state.seeking && !state.starved && !state.ended)
+    }
+
+    private fun tracks(): List<MpvTrack> = List(property("track-list/count")?.toIntOrNull() ?: 0) { i ->
+        fun of(what: String) = property("track-list/$i/$what")
+        MpvTrack(
+            of("id")?.toIntOrNull() ?: -1, of("type").orEmpty(), of("title"), of("lang"), of("selected") == "yes",
+            of("external-filename"), of("codec"), of("demux-channel-count"),
+            of("demux-w")?.toIntOrNull() ?: 0, of("demux-h")?.toIntOrNull() ?: 0, of("demux-fps")?.toDoubleOrNull() ?: 0.0,
+            still = of("albumart") == "yes" || of("image") == "yes",
+        )
+    }.filter { it.id >= 0 }
+
+    private fun chapters(): List<Chapter> = List(property("chapter-list/count")?.toIntOrNull() ?: 0) { i ->
+        Chapter(((property("chapter-list/$i/time")?.toDoubleOrNull() ?: 0.0) * 1000).toLong(), property("chapter-list/$i/title"))
+    }
+
+    /** A command for mpv. (An answer is not waited for; none is needed.) */
+    private fun run(vararg args: String) {
+        mpv?.let { LibMpv.instance.mpv_command_async(it, 0, arrayOf(*args, null)) }
+    }
+
+    private fun double(name: String): Double? {
+        val mpv = mpv ?: return null
+        return if (LibMpv.instance.mpv_get_property(mpv, name, LibMpv.FORMAT_DOUBLE, number) >= 0) number.getDouble(0) else null
+    }
+
+    private fun property(name: String): String? {
+        val lib = LibMpv.instance
+        val text = lib.mpv_get_property_string(mpv ?: return null, name) ?: return null
         return try {
-            p.getString(0, "UTF-8")
+            text.getString(0, "UTF-8")
         } finally {
-            lib.mpv_free(p)
+            lib.mpv_free(text)
         }
     }
 
-    private fun flag(name: String) = text(name) == "yes"
-    private fun ms(name: String) = ((text(name)?.toDoubleOrNull() ?: 0.0) * 1000).toLong().coerceAtLeast(0)
+    /** What mpv tells of by itself. */
+    private enum class Watched(val property: String, val format: Int) {
+        PAUSE("pause", LibMpv.FORMAT_FLAG),
+        STARVED("paused-for-cache", LibMpv.FORMAT_FLAG),
+        SEEKING("seeking", LibMpv.FORMAT_FLAG),
+        ENDED("eof-reached", LibMpv.FORMAT_FLAG),
+        DURATION("duration", LibMpv.FORMAT_DOUBLE),
+        VOLUME("volume", LibMpv.FORMAT_DOUBLE),
+        MUTED("mute", LibMpv.FORMAT_FLAG),
+        IDLE("idle-active", LibMpv.FORMAT_FLAG),
+        TRACKS("track-list", LibMpv.FORMAT_NONE),
+        CHAPTERS("chapter-list", LibMpv.FORMAT_NONE),
+    }
+
+    private companion object {
+        /** How often it is asked where the video is. */
+        const val EVERY_S = 0.25
+
+        val BASE = mapOf(
+            // Nothing of the user's own mpv, no scripts, no keys, nothing written on the video.
+            "config" to "no", "load-scripts" to "no", "ytdl" to "no", "osc" to "no", "osd-level" to "0", "osd-bar" to "no",
+            "input-default-bindings" to "no", "input-vo-keyboard" to "no", "input-cursor" to "no", "cursor-autohide" to "no",
+            // (Its messages have addresses in them.)
+            "terminal" to "no", "msg-level" to "all=no",
+            // What an addon links to opens nothing but itself: no file on this computer, no other film.
+            "load-unsafe-playlists" to "no", "autoload-files" to "no", "ordered-chapters" to "no", "resume-playback" to "no",
+            "vo" to "gpu-next,gpu",
+            // Pictures stay in the memory of the graphics card, from the decoder to the screen.
+            "hwdec" to "auto-safe",
+            // HDR goes to a screen that can show it; else its colours are fitted to the screen. (Older versions do not know "auto".)
+            "target-colorspace-hint" to "auto",
+            "gpu-shader-cache-dir" to Folders.cache.resolve("shaders").path,
+            "keep-open" to "yes", "idle" to "yes", "force-window" to "yes", "audio-display" to "no",
+            // To the picture at hand; the exact moment is asked for where it matters.
+            "hr-seek" to "no",
+            "audio-client-name" to "StreamDL",
+        )
+
+        /** `-Dstreamdl.vo=x11`, `-Dstreamdl.mpv=name=value;name=value`: other options, to measure what they do. */
+        val DEVELOPER: Map<String, String> = (System.getProperty("streamdl.vo")?.let { "vo=$it;" }.orEmpty() + System.getProperty("streamdl.mpv").orEmpty()).split(';').filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
+    }
 }

@@ -1,0 +1,208 @@
+package dev.streamdl.app.desktop.player
+
+import dev.streamdl.app.player.Chapter
+import dev.streamdl.app.player.EngineState
+import dev.streamdl.app.player.EngineVideo
+import dev.streamdl.app.player.PlaybackEngine
+import dev.streamdl.app.player.PlayerTrack
+import dev.streamdl.app.player.SubtitleFile
+import dev.streamdl.app.player.SubtitleStyle
+import dev.streamdl.app.player.SubtitleTrackInfo
+import dev.streamdl.app.player.languageCode
+import dev.streamdl.app.torrents.isTorrentAddress
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
+import kotlin.math.abs
+
+/** [Mpv] for one video of an open player. The next episode has an engine of its own on the same mpv. */
+internal class MpvEngine(private val mpv: Mpv, private val languages: List<String>, private val scope: CoroutineScope) : PlaybackEngine {
+    private var video = 0
+    private var disposed = false
+
+    /** What mpv says of this video; that it is opened as long as it speaks of another. */
+    private val now: MpvState get() = mpv.state.value.let { if (it.video == video && !disposed) it else MpvState(volume = it.volume, muted = it.muted) }
+
+    override fun open(video: EngineVideo) {
+        if (disposed) return
+        forget()
+        chosenLanguage = video.subtitleLanguage?.takeIf { it.isNotEmpty() }
+        val options = HashMap<String, String>(if (video.local) FILE else NETWORK)
+        if (!video.local) options["network-timeout"] = if (isTorrentAddress(video.url)) "75" else "30"
+        options["alang"] = languages.joinToString(",")
+        options["slang"] = chosenLanguage.orEmpty()
+        options["sid"] = if (video.subtitleLanguage == "") "no" else "auto"
+        options["aid"] = "auto"
+        options["speed"] = "1"
+        options += styled(video.style)
+        this.video = mpv.open(video.url, video.headers, video.startMs, options)
+    }
+
+    override fun play() = whileOpen { mpv.setPaused(false) }
+    override fun pause() = whileOpen { mpv.setPaused(true) }
+    override fun stop() = whileOpen { mpv.stop() }
+
+    override fun dispose() {
+        if (disposed) return
+        mpv.stop()
+        disposed = true
+        forget()
+    }
+
+    private inline fun whileOpen(what: () -> Unit) {
+        if (!disposed) what()
+    }
+
+    /** A step lands on the moment that was meant; a leap to another part of the video on the picture that is there at once. */
+    override fun seekTo(ms: Long) = whileOpen { mpv.seekTo(ms, exact = abs(ms - mpv.positionMs) <= STEP_MS) }
+    override fun positionMs(): Long = if (now.video == video && video != 0) mpv.positionMs else 0
+    override fun durationMs(): Long = now.durationMs
+
+    override fun state(): EngineState {
+        showWanted()
+        val now = now
+        return when {
+            now.failed || now.missing -> EngineState.ERROR
+            now.ended -> EngineState.ENDED
+            !now.started -> EngineState.OPENING
+            now.paused -> EngineState.PAUSED
+            now.starved || now.seeking -> EngineState.BUFFERING
+            else -> EngineState.PLAYING
+        }
+    }
+
+    override fun isPlaying(): Boolean = now.let { it.started && !it.paused && !it.ended && !it.failed }
+    override fun waitsForMore(): Boolean = now.let { isPlaying() && it.starved || it.started && it.seeking }
+    override fun hasPicture(): Boolean = now.tracks.any { it.kind == "video" && !it.still }
+    override fun setRate(rate: Float) = whileOpen { mpv.setSpeed(rate) }
+    override fun chapters(): List<Chapter> = now.chapters
+    override fun fileSize(): Long? = now.fileSize
+
+    override fun setSubtitleStyle(style: SubtitleStyle): Boolean {
+        whileOpen { mpv.setAll(styled(style)) }
+        return true
+    }
+
+    private fun styled(style: SubtitleStyle) = mapOf(
+        "sub-scale" to style.size.scale.toString(),
+        "sub-border-style" to if (style.background) "opaque-box" else "outline-and-shadow",
+        "sub-back-color" to if (style.background) "#B3000000" else "#00000000",
+    )
+
+    // ---- Tracks ------------------------------------------------------------------------------
+
+    override fun audioTracks(): List<PlayerTrack> = now.tracks.filter { it.kind == "audio" }.map { track ->
+        val language = track.language?.let(::languageName)
+        val sound = listOfNotNull(track.title, track.codec?.uppercase(), track.channels?.toIntOrNull()?.let(::channelsName)).joinToString(" · ")
+        PlayerTrack(track.id, language ?: "Track ${track.id}", sound.ifEmpty { null }, SubtitleTrackInfo(track.language, language, track.title, addon = null))
+    }
+
+    override fun currentAudio(): Int = now.tracks.firstOrNull { it.kind == "audio" && it.selected }?.id ?: -1
+    override fun selectAudio(id: Int) = whileOpen { mpv.selectAudio(id) }
+
+    /** A subtitle file that can be shown; it is fetched when it is. [id]: above all of mpv's own. */
+    private class Offered(val id: Int, val file: SubtitleFile) {
+        var path: String? = null
+        var fetched: File? = null
+    }
+
+    private val offered = ArrayList<Offered>()
+    private var chosenLanguage: String? = null
+
+    /** The one to be shown once the video is there and its own subtitles are known. */
+    private var wanted: Offered? = null
+    private var fetching: Job? = null
+
+    /** What was chosen last; null: what mpv shows by itself. */
+    private var shown: Int? = null
+
+    private fun forget() {
+        fetching?.cancel()
+        val files = offered.mapNotNull { it.fetched }
+        offered.clear()
+        wanted = null
+        shown = null
+        files.forEach(File::delete)
+    }
+
+    override fun addSubtitle(file: SubtitleFile, select: Boolean) {
+        if (disposed) return
+        val new = Offered(OFFERED + offered.size, file).also { if (file.local) it.path = file.url }
+        offered += new
+        if (select) wanted = new
+        showWanted()
+    }
+
+    private fun showWanted() {
+        val file = wanted ?: return
+        if (!now.loaded) return
+        wanted = null
+        if (shown != null) return
+        // The video has them itself: those fit it best.
+        if (inside().any { it.selected && it.language?.let(::languageCode) == chosenLanguage }) return
+        selectSubtitle(file.id)
+    }
+
+    private fun inside() = now.tracks.filter { it.kind == "sub" && it.file == null }
+
+    override fun subtitleTracks(): List<PlayerTrack> =
+        inside().map { it.id to SubtitleTrackInfo(it.language, it.language?.let(::languageName), it.title, addon = null) }
+            .plus(offered.map { it.id to SubtitleTrackInfo(languageCode(it.file.lang), languageName(it.file.lang), it.file.label, it.file.addon.ifBlank { "Subtitle addon" }) })
+            .map { (id, info) -> PlayerTrack(id, info.languageName ?: "Track $id", null, info) }
+
+    override fun currentSubtitle(): Int = shown ?: inside().firstOrNull { it.selected }?.id ?: -1
+
+    override fun selectSubtitle(id: Int) {
+        if (disposed) return
+        fetching?.cancel()
+        shown = id
+        val file = offered.firstOrNull { it.id == id } ?: return mpv.selectSubtitle(id)
+        val there = now.tracks.firstOrNull { it.kind == "sub" && it.file != null && it.file == file.path }
+        if (there != null) return mpv.selectSubtitle(there.id)
+        fetching = scope.launch {
+            val path = file.path ?: SubtitleFetch.get(file.file.url)?.also { file.fetched = it }?.path
+            when {
+                shown != id || disposed -> Unit
+                path == null -> selectSubtitle(-1)
+                else -> {
+                    file.path = path
+                    mpv.addSubtitle(path, file.file.label.orEmpty(), languageCode(file.file.lang))
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val OFFERED = 1000
+        const val STEP_MS = 65_000L
+
+        /** A file on the disk is read as it is played: next to nothing is kept of it. */
+        val FILE = mapOf(
+            "cache" to "no", "demuxer-max-bytes" to "64MiB", "demuxer-max-back-bytes" to "16MiB",
+            "access-references" to "no",
+        )
+
+        /** 16 s of the largest films (100 Mbit/s) ahead, and a step or two back; what is not needed ahead goes to the part behind. */
+        val NETWORK = mapOf(
+            "cache" to "yes", "demuxer-max-bytes" to "200MiB", "demuxer-max-back-bytes" to "64MiB",
+            "access-references" to "yes",
+        )
+
+        /** "eng", "pt-BR" in words. */
+        fun languageName(code: String): String? {
+            val short = languageCode(code)
+            if (short.isBlank() || short == "und") return null
+            return Locale.forLanguageTag(short).getDisplayLanguage(Locale.ENGLISH).ifEmpty { code }
+        }
+
+        fun channelsName(count: Int) = when (count) {
+            1 -> "Mono"
+            2 -> "Stereo"
+            6 -> "5.1"
+            8 -> "7.1"
+            else -> "$count channels"
+        }
+    }
+}

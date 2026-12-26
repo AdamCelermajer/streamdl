@@ -3,6 +3,10 @@ package dev.streamdl.app.desktop.player
 import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.awt.ComposeWindow
 import com.sun.jna.Native
+import com.sun.jna.platform.win32.User32
+import com.sun.jna.platform.win32.WinDef
+import com.sun.jna.platform.win32.WinUser
+import com.sun.jna.win32.StdCallLibrary
 import dev.streamdl.app.desktop.Os
 import dev.streamdl.app.desktop.player.mac.MpvWindowSurface
 import java.awt.Canvas
@@ -15,7 +19,10 @@ import javax.swing.SwingUtilities
  * picture goes straight to the screen (no copy, and HDR stays HDR). One for each open player.
  */
 internal interface VideoSurface {
-    /** What lies in the app's window; the controls are put exactly over it. */
+    /**
+     * What lies in the app's window; the controls are put exactly over it. While they are hidden the
+     * mouse over the picture has to reach this.
+     */
     val component: Component
 
     /** Calls [ready] once, when there is something to draw into, with its handle: mpv's option `wid`. Window's thread. */
@@ -30,8 +37,14 @@ internal interface VideoSurface {
     /** Once they are shown it keeps the controls in their place itself. */
     val placesControls: Boolean get() = false
 
+    /** It has to know of the window mpv makes for itself ([onMpvWindow]). */
+    val asksForMpvWindow: Boolean get() = false
+
     /** mpv has made a window of its own, with this handle. Any thread. */
     fun onMpvWindow(handle: Long) = Unit
+
+    /** The window of the controls was shown or hidden. */
+    fun controlsShown(shown: Boolean) = Unit
 
     /** The player is going away, and mpv with it (it is still being stopped). */
     fun close() = Unit
@@ -60,6 +73,26 @@ private class CanvasSurface : VideoSurface {
         this.ready = ready
         // (It can be on the screen already.)
         SwingUtilities.invokeLater(::check)
+    }
+
+    /**
+     * On Windows the mouse belongs to mpv's window in this one, as long as that takes any. (On X11
+     * what a window has no use for goes to the one around it.)
+     */
+    override fun controlsShown(shown: Boolean) {
+        if (shown || Os.current != Os.WINDOWS || !component.isDisplayable) return
+        val inner = WinUser.WNDENUMPROC { window, _ -> true.also { WindowInput.instance.EnableWindow(window, false) } }
+        User32.INSTANCE.EnumChildWindows(WinDef.HWND(Native.getComponentPointer(component)), inner, null)
+    }
+
+    /** (Not in jna-platform.) */
+    @Suppress("FunctionName")
+    private interface WindowInput : StdCallLibrary {
+        fun EnableWindow(window: WinDef.HWND, on: Boolean): Boolean
+
+        companion object {
+            val instance: WindowInput by lazy { Native.load("user32", WindowInput::class.java) }
+        }
     }
 
     override fun close() {
