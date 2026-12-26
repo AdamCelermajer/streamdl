@@ -1,10 +1,11 @@
 package dev.streamdl.app.desktop.mac
 
 import androidx.compose.ui.awt.ComposeWindow
-import androidx.compose.ui.window.WindowPlacement
+import com.sun.jna.Pointer
 import java.awt.Desktop
 import java.awt.EventQueue
 import java.awt.Frame
+import java.awt.KeyboardFocusManager
 import java.awt.Window
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
@@ -15,10 +16,10 @@ import javax.swing.JMenuItem
 import javax.swing.KeyStroke
 import javax.swing.UIManager
 
-/** What an app has on macOS beside its window: a name, dark title bars, and the menu bar with its keys. */
+/** What an app has on macOS beside its window: a name, dark title bars, the menu bar and its keys, and the full screen. */
 internal object MacApp {
-    /** Before the first window. */
-    fun setUp() {
+    /** Before the first window. [quit]: what "Quit StreamDL" does; the app ends itself then, and the place in an open video is kept. */
+    fun setUp(quit: () -> Unit = ::close) {
         System.setProperty("apple.awt.application.name", "StreamDL")
         System.setProperty("apple.awt.application.appearance", "NSAppearanceNameDarkAqua")
         System.setProperty("apple.laf.useScreenMenuBar", "true")
@@ -26,26 +27,38 @@ internal object MacApp {
             // (Only this one puts a menu into the bar at the top of the screen.)
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
             val desktop = Desktop.getDesktop()
-            // Quit is what closing the window is: the place in an open video is kept. (The process ends by itself then.)
-            desktop.setQuitHandler { _, _ -> close() }
+            desktop.setQuitHandler { _, _ -> quit() }
             desktop.setDefaultMenuBar(menuBar())
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(::onKey)
         }
     }
 
+    /** The full screen of macOS itself, in or out. (Compose's way out leaves the window as large as the screen.) */
+    fun toggleFullScreen() {
+        val window = window()?.takeIf { it.isShowing }?.windowHandle ?: return
+        Cocoa.onMain { Cocoa.send(Pointer(window), "toggleFullScreen:", null) }
+    }
+
+    private class Entry(val name: String, val key: KeyStroke, val action: () -> Unit)
+
+    private val entries = listOf(
+        Entry("Close", KeyStroke.getKeyStroke(KeyEvent.VK_W, InputEvent.META_DOWN_MASK), ::close),
+        Entry("Minimize", KeyStroke.getKeyStroke(KeyEvent.VK_M, InputEvent.META_DOWN_MASK)) { window()?.let { it.extendedState = it.extendedState or Frame.ICONIFIED } },
+        Entry("Full Screen", KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.META_DOWN_MASK or InputEvent.CTRL_DOWN_MASK), ::toggleFullScreen),
+    )
+
     private fun menuBar() = JMenuBar().apply {
-        val command = InputEvent.META_DOWN_MASK
         add(JMenu("Window").apply {
-            add(item("Close", KeyEvent.VK_W, command) { close() })
-            add(item("Minimize", KeyEvent.VK_M, command) { window()?.let { it.extendedState = it.extendedState or Frame.ICONIFIED } })
-            add(item("Full Screen", KeyEvent.VK_F, command or InputEvent.CTRL_DOWN_MASK) {
-                window()?.let { it.placement = if (it.placement == WindowPlacement.Fullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen }
-            })
+            for (entry in entries) add(JMenuItem(entry.name).apply { accelerator = entry.key }).addActionListener { entry.action() }
         })
     }
 
-    private fun item(name: String, key: Int, modifiers: Int, action: () -> Unit) = JMenuItem(name).apply {
-        accelerator = KeyStroke.getKeyStroke(key, modifiers)
-        addActionListener { action() }
+    /** Java leaves the keys of the menu to the window that has the focus, and that does not know this menu. */
+    private fun onKey(e: KeyEvent): Boolean {
+        val entry = entries.find { it.key == KeyStroke.getKeyStrokeForEvent(e) } ?: return false
+        entry.action()
+        e.consume()
+        return true
     }
 
     private fun window(): ComposeWindow? = Window.getWindows().firstNotNullOfOrNull { (it as? ComposeWindow)?.takeIf(Window::isDisplayable) }

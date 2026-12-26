@@ -97,9 +97,9 @@ internal class Keychain(private val service: String = "io.github.adamcelermajer.
 
     private companion object {
         const val UTF_8 = 0x08000100
-        val coreFoundation: NativeLibrary = NativeLibrary.getInstance("CoreFoundation")
-        val cf: CoreFoundation = Native.load("CoreFoundation", CoreFoundation::class.java, mapOf(Library.OPTION_STRING_ENCODING to "UTF-8"))
-        val security: Security = Native.load("Security", Security::class.java)
+        val coreFoundation: NativeLibrary by lazy { NativeLibrary.getInstance("CoreFoundation") }
+        val cf: CoreFoundation by lazy { Native.load("CoreFoundation", CoreFoundation::class.java, mapOf(Library.OPTION_STRING_ENCODING to "UTF-8")) }
+        val security: Security by lazy { Native.load("Security", Security::class.java) }
 
         /** `kSecClass` and the like (a CoreFoundation constant is found from Security too). */
         fun constant(name: String): Pointer = NativeLibrary.getInstance("Security").getGlobalVariableAddress(name).getPointer(0)
