@@ -74,7 +74,7 @@ fn a_new_installation_finds_the_downloads_of_the_old_one() {
     let public = public.to_str().unwrap();
     let old = app(tmp.path(), "old", Some(public), &[], None);
     let file = old.finish("d1", &film(), b"film");
-    assert_eq!(file, format!("{public}/Movies/Film (2008)/Film (2008).mkv"));
+    assert_eq!(Path::new(&file), Path::new(public).join("Movies/Film (2008)/Film (2008).mkv"));
     old.finish("d2", &episode(1), b"one");
     old.finish("d3", &episode(2), b"two!");
     assert_eq!(old.ids(), ["tt1", "tt2:1:1", "tt2:1:2"]);
@@ -114,7 +114,7 @@ fn what_is_done_outside_the_app_is_noticed() {
     assert_eq!(a.ids(), ["tt1", "tt2:1:2"]);
     let m = &a.offline.library().movies[0];
     assert_eq!((m.position_ms, m.download_id.as_str()), (5000, "d1"), "it is still the same download");
-    assert!(m.file_path.ends_with("Seen/The film/Film (2008).mkv"));
+    assert!(Path::new(&m.file_path).ends_with("Seen/The film/Film (2008).mkv"));
 
     // Deleted in the app: its file and what the app wrote go, the user's own file stays.
     std::fs::write(public.join("Seen/The film/notes.txt"), b"mine").unwrap();
