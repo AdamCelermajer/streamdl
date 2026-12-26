@@ -727,6 +727,8 @@ fn a_video_can_be_watched_again_after_a_write_failed() {
     let s = seeder.stream("Show.S01E01.mkv", "tt1:1:1");
     // Nothing can be written there: a folder has the name of the file.
     let in_the_way = app.folder(&s).join(seeder.index("Show.S01E01.mkv").to_string());
+    // (Marked as watched, else the tidying at the start may remove it.)
+    app.torrents().folders.mark_watched(in_the_way.parent().unwrap().file_name().unwrap().to_str().unwrap());
     std::fs::create_dir_all(&in_the_way).unwrap();
     assert!(block_on(app.downloads.resolve_stream(s.clone())).is_err());
     std::fs::remove_dir(&in_the_way).unwrap();

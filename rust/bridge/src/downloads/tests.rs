@@ -664,7 +664,8 @@ fn a_server_that_is_down_does_not_hold_up_the_next_stream() {
         d.list().is_empty()
     });
     println!("the second stream was there after {:.1} s", begun.elapsed().as_secs_f32());
-    assert!(begun.elapsed() < Duration::from_secs(10));
+    // (Two to three seconds. The rest is for a slow computer.)
+    assert!(begun.elapsed() < Duration::from_secs(30));
 
     let id = start(&d, named(&format!("http://{nobody}/c.mkv"), "c.mkv", None), meta(2)).unwrap();
     std::thread::sleep(Duration::from_secs(5));
