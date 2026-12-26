@@ -280,34 +280,22 @@ def clean(name):
         failed.append(f"{name}: {file.name}")
 
 
-PARTS = """Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $a=[System.Windows.Automation.AutomationElement]
-$c=[System.Windows.Automation.PropertyCondition]; foreach ($n in 'Shell_TrayWnd','TopLevelWindowForOverflowXamlIsland') {
-$t=$a::RootElement.FindFirst('Children',(New-Object $c($a::ClassNameProperty,$n)))
-if ($t) { $t.FindAll('Descendants',[System.Windows.Automation.Condition]::TrueCondition) | % { $r=$_.Current.BoundingRectangle
-if ($_.Current.Name -and -not $r.IsEmpty) { '{0}|{1}|{2}' -f [int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2),($_.Current.Name -replace '\\s+',' ') } } } }"""
-
-
-def bar():
-    """What lies in the bar at the bottom, and among the hidden icons when those are open: [(x, y, name)]."""
-    lines = ask("powershell", "-NoProfile", "-Command", PARTS).splitlines()
-    return [(int(x), int(y), name) for x, y, name in (line.split("|", 2) for line in lines if line.count("|") >= 2)]
+def has_icon():
+    """Windows keeps a list of the programs that had an icon beside the clock."""
+    return "StreamDL.exe" in ask("reg", "query", r"HKCU\Control Panel\NotifyIconSettings", "/s", "/v", "ExecutablePath")
 
 
 def tray():
     """Closed while something downloads, the app goes on beside the clock, tells of the end, and ends by itself."""
-    parts = bar()
-    print("  the bar:", parts)
-    more = next((p for p in parts if "hidden icons" in p[2].lower()), None)
-    clock = next((p for p in parts if p[2].startswith("Clock")), None)
-    if clock and any("do not disturb" in p[2].lower() for p in parts):
-        mouse(*clock[:2])
+    # Places in the bar at the bottom, as it is on a GitHub runner; what is there is only looked at in the pictures.
+    more, clock = (SCREEN[2] - 218, SCREEN[3] - 24), (SCREEN[2] - 77, SCREEN[3] - 24)
+    # Notifications are off there: the button above the calendar.
+    for at in (clock, (SCREEN[2] - 42, SCREEN[3] - 380)):
+        mouse(*at)
         click()
         time.sleep(2)
-        mouse(SCREEN[2] - 42, SCREEN[3] - 380)  # its button above the calendar, on the small screen of a GitHub runner
-        click()
-        time.sleep(1)
-        shot("tray-0-disturb")
-        key("escape")
+    shot("tray-0-disturb")
+    key("escape")
     start("tray", "", "detail/series/fake%3Ashow1")
     until("the window comes", 20, lambda: main_window() is not None)
     time.sleep(5)
@@ -325,23 +313,21 @@ def tray():
     time.sleep(1)
     if not until("the app goes on without a window", 1, processes):
         return
-    if more:
-        mouse(*more[:2])
-        click()
-        time.sleep(1)
+    until("its icon is beside the clock", 10, has_icon)
+    mouse(*more)
+    click()
+    time.sleep(1)
     shot("tray-3-icon")
-    until("its icon is beside the clock", 20, lambda: any("StreamDL" in p[2] for p in bar()))
     begun = time.monotonic()
     for number in range(90):
         if not processes():
             break
         shot(f"tray-4-{number:02}")
         time.sleep(1)
-    if clock:  # The list of notifications.
-        mouse(*clock[:2])
-        click()
-        time.sleep(2)
-        shot("tray-5-list")
+    mouse(*clock)  # The list of notifications.
+    click()
+    time.sleep(2)
+    shot("tray-5-list")
     print(f"  the app ended {time.monotonic() - begun:.0f} s after that")
     if processes():
         failed.append("the app does not end after the download")
