@@ -35,5 +35,8 @@ interface DownloadFolder {
     fun open(): String?
 }
 
-/** A downloaded video: a plain path, or an address in a folder the user picked. */
-fun isDownloadedFile(url: String): Boolean = url.startsWith("/") || url.startsWith("content://")
+/** A downloaded video: a plain path (on Windows "C:\\..." or "\\\\server\\..."), or an address in a folder the user picked. */
+fun isDownloadedFile(url: String): Boolean =
+    url.startsWith("/") || url.startsWith("content://") || url.startsWith("\\\\") || WINDOWS_PATH.containsMatchIn(url)
+
+private val WINDOWS_PATH = Regex("^[A-Za-z]:[\\\\/]")

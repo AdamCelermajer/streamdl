@@ -15,32 +15,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.live.LiveSigns
-import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.live.Reconnects
+import dev.streamdl.app.live.STALLED_MS
 import dev.streamdl.app.live.isLive
 import dev.streamdl.app.live.isStaleAfterPause
 import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.common.LogoTile
 import dev.streamdl.app.ui.common.windowDp
-import platform.MediaPlayer.MPMediaItemPropertyArtist
-import platform.MediaPlayer.MPMediaItemPropertyTitle
-import platform.MediaPlayer.MPNowPlayingInfoCenter
-import platform.MediaPlayer.MPNowPlayingInfoPropertyIsLiveStream
-import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
-import platform.MediaPlayer.MPRemoteCommand
-import platform.MediaPlayer.MPRemoteCommandCenter
-import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
-import platform.UIKit.UIApplication
 
 internal const val LIVE_LOST = "The live stream broke off."
 
 /**
- * What is live in the iOS player, and sound without a picture. VLC does not say either: a
- * stream that has played for a few seconds and still has no length has none (the rules are the
- * shared ones, live/LiveRules.kt). A film is never touched by any of this. Main thread only.
+ * What is live in a [PlaybackSession], and sound without a picture. The engine does not say
+ * either: a stream that has played for a few seconds and still has no length has none (the rules
+ * are the shared ones, live/LiveRules.kt). A film is never touched by any of this. Main thread only.
  */
-internal class IosLive {
+internal class LivePlayback(
+    /** [PlaybackEngine.saysOldState] */
+    private val saysOldState: Boolean,
+    private val clock: () -> Long = ::monotonicMillis,
+    /** [live] and [sound] are known now. */
+    private val onDecided: (live: Boolean, sound: Boolean) -> Unit,
+) {
     var live by mutableStateOf(false)
         private set
 
@@ -64,8 +61,8 @@ internal class IosLive {
     private var lost = false
 
     /** Every tick while it plays. */
-    fun playing(request: PlayRequest, durationMs: Long, hasPicture: () -> Boolean) {
-        val now = monotonicMillis()
+    fun playing(kind: String, durationMs: Long, hasPicture: () -> Boolean) {
+        val now = clock()
         openedAt = null
         reconnecting = false
         reconnects.playing(now)
@@ -73,15 +70,13 @@ internal class IosLive {
         if (decided || ++ticks < DECIDE_TICKS) return
         decided = true
         sound = !hasPicture()
-        live = durationMs <= 0 && isLive(request.kind, LiveSigns(endless = true, audioOnly = sound))
-        LiveTitles.shared.saw(request.metaId, live = live, sound = sound)
-        // Nobody has to look at it.
-        if (sound) UIApplication.sharedApplication.idleTimerDisabled = false
+        live = durationMs <= 0 && isLive(kind, LiveSigns(endless = true, audioOnly = sound))
+        onDecided(live, sound)
     }
 
-    /** VLC says "ended" or "error". False: it was tried for long enough. */
+    /** The engine says "ended" or "error". False: it was tried for long enough. */
     fun brokeOff(): Boolean {
-        val now = monotonicMillis()
+        val now = clock()
         if (pausedAt != null) {
             // Nobody waits for it.
             lost = true
@@ -90,7 +85,7 @@ internal class IosLive {
             return true
         }
         // Still said of the connection before: VLC keeps it until the new one is there.
-        openedAt?.let { if (now - it < OLD_STATE_MS) return true }
+        openedAt?.let { if (saysOldState && now - it < OLD_STATE_MS) return true }
         if (openAt != null) return true
         openedAt = null
         val wait = reconnects.next(now) ?: return false.also { reconnecting = false }
@@ -99,9 +94,21 @@ internal class IosLive {
         return true
     }
 
+    private var stuckSince: Long? = null
+
+    /** Every tick, [waits]: [PlaybackEngine.waitsForMore]. True: for so long that it has to be opened anew. */
+    fun isStuck(waits: Boolean): Boolean {
+        val now = clock()
+        val since = stuckSince.takeIf { waits && live && pausedAt == null }
+        stuckSince = if (waits) since ?: now else null
+        if (since == null || now - since < STALLED_MS) return false
+        stuckSince = null
+        return true
+    }
+
     /** Every tick: whether it is time to open the stream anew. */
     fun opensNow(): Boolean {
-        val now = monotonicMillis()
+        val now = clock()
         if (now < (openAt ?: return false)) return false
         openAt = null
         openedAt = now
@@ -109,17 +116,17 @@ internal class IosLive {
     }
 
     fun paused() {
-        pausedAt = monotonicMillis()
+        pausedAt = clock()
     }
 
     /** Played again after a while: what is in memory is over by now, so it is opened anew. */
     fun resumesAnew(): Boolean {
         val since = pausedAt ?: return false
         pausedAt = null
-        if (!live || !(lost || isStaleAfterPause(playlist = false, pausedMs = monotonicMillis() - since))) return false
+        if (!live || !(lost || isStaleAfterPause(playlist = false, pausedMs = clock() - since))) return false
         lost = false
         reconnecting = true
-        openAt = monotonicMillis()
+        openAt = clock()
         return true
     }
 
@@ -134,48 +141,13 @@ internal class IosLive {
     }
 
     private companion object {
-        /** 5 s of the 4 a second: VLC finds the tracks and the length one after the other. */
+        /** 5 s of the 4 a second: the engine finds the tracks and the length one after the other. */
         const val DECIDE_TICKS = 20
         const val OLD_STATE_MS = 5_000L
     }
 }
 
-/** The lock screen and the headset for sound that goes on there: its name, play and pause. */
-internal class IosNowPlaying(private val request: PlayRequest, private val live: Boolean, private val onPlay: () -> Unit, private val onPause: () -> Unit) {
-    private val center = MPRemoteCommandCenter.sharedCommandCenter()
-    private val targets = ArrayList<Pair<MPRemoteCommand, Any>>()
-
-    init {
-        listen(center.playCommand, onPlay)
-        listen(center.pauseCommand, onPause)
-        show(playing = true)
-    }
-
-    private fun listen(command: MPRemoteCommand, action: () -> Unit) {
-        val target = command.addTargetWithHandler { _ ->
-            action()
-            MPRemoteCommandHandlerStatusSuccess
-        }
-        targets += command to target
-    }
-
-    fun show(playing: Boolean) {
-        val info = HashMap<Any?, Any>()
-        info[MPMediaItemPropertyTitle] = request.subtitle ?: request.title
-        if (request.subtitle != null) info[MPMediaItemPropertyArtist] = request.title
-        info[MPNowPlayingInfoPropertyIsLiveStream] = live
-        info[MPNowPlayingInfoPropertyPlaybackRate] = if (playing) 1.0 else 0.0
-        MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = info
-    }
-
-    fun close() {
-        targets.forEach { (command, target) -> command.removeTarget(target) }
-        targets.clear()
-        MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = null
-    }
-}
-
-/** Under the spinner and the buttons in the middle. (Those stay: Back is the only way out here.) */
+/** Under the spinner and the buttons in the middle. (Those stay: Back is the only way out on an iPhone.) */
 @Composable
 internal fun BoxScope.ReconnectingText() =
     Text("Reconnecting", Modifier.align(BiasAlignment(0f, 0.35f)), color = Color.White, style = MaterialTheme.typography.bodyMedium)

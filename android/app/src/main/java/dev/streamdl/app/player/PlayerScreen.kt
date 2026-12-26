@@ -8,11 +8,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.LinearProgressIndicator
-import dev.streamdl.app.ui.theme.Palette
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -206,16 +201,6 @@ internal fun keepControlsClear(playerView: View, side: Int) {
         )
     }
     controller.setPadding(side, 0, side, 0)
-}
-
-/** How near the first picture is. */
-@Composable
-private fun StartBar(progress: Float) {
-    val shown by animateFloatAsState(progress, tween(900, easing = LinearEasing), label = "start")
-    LinearProgressIndicator(
-        progress = { shown }, color = Palette.Amber, trackColor = Color.White.copy(alpha = 0.2f), drawStopIndicator = {},
-        modifier = Modifier.padding(bottom = 14.dp).width(220.dp).height(4.dp),
-    )
 }
 
 /** Back, the title and, in a series, "Next episode" ([onNext]). Lies on the controller's own dark scrim. */
