@@ -387,7 +387,7 @@ mod unit {
     fn names_in_the_staging_folder() {
         let name = |p: &str| staged_name(&pick::TorrentFile { path: p.into(), len: 1, padding: false });
         assert_eq!(name("Show/S01E02: The \"One\".MKV"), "S01E02 The One.mkv");
-        assert_eq!(name(&format!("{}.mp4", "x".repeat(300))), format!("{}.mp4", "x".repeat(120)));
+        assert_eq!(name(&format!("{}.mp4", "x".repeat(300))), format!("{}.mp4", "x".repeat(crate::offline::paths::MAX_NAME_BYTES)));
         assert_eq!(name("video"), "video");
     }
 }
