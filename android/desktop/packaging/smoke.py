@@ -3,47 +3,14 @@
 
 Fails when a library does not load, the window does not come, the start-up cache is not taken or the app writes an error.
 """
-import os, re, subprocess, sys, tempfile, time, zipfile
+import os, re, subprocess, sys, time, zipfile
 from pathlib import Path
+from machine import memory, processes, screenshot, start, stop, system, windows, work
 
-system, out = sys.argv[1], Path(sys.argv[2])
+out = Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
 dist = Path(__file__).resolve().parent.parent / "build/dist"
-work = Path(tempfile.mkdtemp())
 failed = []
-windows = system.startswith("windows")
-
-
-def powershell(command):
-    return subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True).stdout
-
-
-def screenshot(name):
-    file = out / f"{name}.png"
-    if not windows:
-        subprocess.run(["screencapture", "-x", file])
-    else:
-        powershell("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $s=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;"
-            "$b=New-Object System.Drawing.Bitmap $s.Width,$s.Height; [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size);"
-            f"$b.Save('{file}')")
-
-
-def processes():
-    """The app's (on Windows the launcher starts itself once more, and that one is the app)."""
-    if windows:
-        found = powershell("(Get-Process StreamDL -ErrorAction SilentlyContinue).Id")
-    else:
-        found = subprocess.run(["pgrep", "-f", "Contents/MacOS/StreamDL"], capture_output=True, text=True).stdout
-    return found.split()
-
-
-def memory():
-    if windows:
-        return powershell("$p=Get-Process StreamDL | Sort-Object WorkingSet64 | Select-Object -Last 1;"
-            "'{0} MB private, {1} MB working set' -f [int]($p.PrivateMemorySize64/1MB),[int]($p.WorkingSet64/1MB)").strip()
-    text = subprocess.run(["footprint", *processes()], capture_output=True, text=True).stdout
-    found = re.search(r"Footprint: (.+?) \(", text)
-    return found[1] if found else "?"
 
 
 def options_of(name, options):
@@ -70,22 +37,12 @@ def check(launcher, name):
 
 def window(launcher, name, options, *args, seconds=10):
     """Does the window come? With a picture of it."""
-    log = out / f"{name}.txt"
-    env = dict(os.environ, JAVA_TOOL_OPTIONS=options_of(name, options))
-    if windows:
-        with open(log, "wb") as file:
-            subprocess.Popen([str(launcher), *args], env=env, stdout=file, stderr=subprocess.STDOUT)
-    else:  # As Finder opens it.
-        subprocess.run(["open", "-n", "-a", launcher.parent.parent.parent, "--env", "JAVA_TOOL_OPTIONS=" + env["JAVA_TOOL_OPTIONS"],
-            "--stdout", log, "--stderr", log, "--args", *args], check=True)
+    start(launcher, out / f"{name}.txt", options_of(name, options), *args)
     time.sleep(seconds)
     runs = processes()
     print(f"{name}: memory {memory() if runs else 'none'}")
-    screenshot(name)
-    if windows:
-        subprocess.run(["taskkill", "/F", "/IM", "StreamDL.exe"], capture_output=True)
-    else:
-        subprocess.run(["pkill", "-9", "-f", "Contents/MacOS/StreamDL"])
+    screenshot(out / f"{name}.png")
+    stop()
     time.sleep(1)
     text = written(name)
     if not runs or "TIME window" not in text:
@@ -121,6 +78,8 @@ name, launcher = next(iter(apps.items()))
 window(launcher, f"{name}-real", "", seconds=20)
 # What the start-up cache brings.
 window(launcher, f"{name}-no-cache", "-Dstreamdl.fake=true -XX:AOTMode=off", "home")
+if subprocess.run([sys.executable, Path(__file__).with_name("play.py"), system, launcher, out]).returncode != 0:
+    failed.append("playing a video: see above")
 
 if windows:
     menu = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/StreamDL.lnk"
