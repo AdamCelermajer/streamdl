@@ -1,5 +1,11 @@
 package dev.streamdl.app.ui
 
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.RailWidth
+import dev.streamdl.app.ui.desk.arrowKeysMoveFocus
+import dev.streamdl.app.ui.desk.OnDeskKey
+import dev.streamdl.app.ui.desk.DeskKeys
+import androidx.compose.foundation.layout.width
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -203,9 +209,10 @@ fun StreamDlRoot(startRoute: String? = null) {
             val barWidth = maxWidth
             val showRail = wide && (topLevel || !lowWindow)
 
-            Row(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().arrowKeysMoveFocus()) {
                 if (showRail) {
-                    NavigationRail(containerColor = Palette.Night) {
+                    val desk = LocalDesk.current != null
+                    NavigationRail(if (desk) Modifier.width(RailWidth) else Modifier, containerColor = Palette.Night) {
                         Spacer(Modifier.size(8.dp))
                         Tab.entries.forEach { tab ->
                             NavigationRailItem(
@@ -268,6 +275,10 @@ fun StreamDlRoot(startRoute: String? = null) {
                             }
                             val back: (NavBackStackEntry) -> () -> Unit = { from ->
                                 { if (from.isFront()) nav.popBackStack() }
+                            }
+                            OnDeskKey(DeskKeys.search) {
+                                // These two have a search of their own.
+                                if (nav.currentDestination?.route !in listOf(Routes.SEARCH, Routes.ADDONS)) nav.navigate(Routes.SEARCH) { launchSingleTop = true }
                             }
                             val signIn = { nav.navigate(Routes.SIGN_IN) { launchSingleTop = true } }
                             NavHost(

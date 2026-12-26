@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.common
 
+import dev.streamdl.app.ui.desk.posterWidth
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -81,7 +82,8 @@ fun BlankPosterRow() {
         }
         // Cut off at the edge of the page, as the row is.
         Row(Modifier.fillMaxWidth().wrapContentWidth(Alignment.Start, unbounded = true).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            repeat((windowDp().width / 126 + 1).coerceAtMost(12)) { Column(Modifier.width(116.dp)) { BlankPoster() } }
+            val poster = posterWidth()
+            repeat((windowDp().width / (poster.value.toInt() + 10) + 1).coerceAtMost(12)) { Column(Modifier.width(poster)) { BlankPoster() } }
         }
     }
 }

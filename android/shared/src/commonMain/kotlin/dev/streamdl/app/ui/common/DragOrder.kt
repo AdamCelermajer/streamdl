@@ -1,8 +1,19 @@
 package dev.streamdl.app.ui.common
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -93,7 +104,7 @@ class DragOrder internal constructor(private val list: LazyListState, private va
         // Not laid out yet since the last change: the places are those from before.
         if (from < 0 || rows.zipWithNext().any { (a, b) -> a.first > b.first }) return
         val to = rows.filter { (index, middle) -> (index > from && top + size > middle) || (index < from && top < middle) }
-            .maxByOrNull { (index, _) -> kotlin.math.abs(index - from) }?.first ?: return
+            .maxByOrNull { (index, _) -> abs(index - from) }?.first ?: return
         // Else the list keeps its first row in sight, and scrolls along when that is the one that moves.
         list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
         order = now.toMutableList().apply { add(to, removeAt(from)) }
@@ -178,20 +189,38 @@ fun LazyItemScope.DragPlace(drag: DragOrder, key: String, content: @Composable (
     Box(moves.fillMaxWidth(), contentAlignment = Alignment.Center) { content() }
 }
 
-/** Held for a moment, the row can be dragged. After `clickable`: letting go is no tap then. */
+/**
+ * Held for a moment, the row can be dragged; with a mouse at once, as soon as it is moved with the
+ * button down. After `clickable`: letting go is no tap then.
+ */
 fun Modifier.dragHandle(drag: DragOrder, key: String): Modifier = pointerInput(drag, key) {
     try {
-        detectDragGesturesAfterLongPress(
-            onDragStart = { drag.take(key) },
-            onDragEnd = { drag.drop(key) },
-            onDragCancel = { drag.drop(key) },
-            onDrag = { change, by ->
-                change.consume()
-                drag.drag(key, by.y)
-            },
-        )
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val start = (if (down.type == PointerType.Mouse) awaitMouseDrag(down) else awaitLongPressOrCancellation(down.id)) ?: return@awaitEachGesture
+            drag.take(key)
+            val moved = drag(start.id) {
+                drag.drag(key, it.positionChange().y)
+                it.consume()
+            }
+            if (moved) currentEvent.changes.forEach { if (it.changedToUp()) it.consume() }
+            drag.drop(key)
+        }
     } finally {
         // The row went away under the finger.
         drag.drop(key)
     }
 }
+
+/** Until the mouse was moved up or down with its button held. Null: it was let go before. */
+private suspend fun AwaitPointerEventScope.awaitMouseDrag(down: PointerInputChange): PointerInputChange? {
+    if (!currentEvent.buttons.isPrimaryPressed) return null
+    while (true) {
+        val now = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return null
+        if (!now.pressed || now.isConsumed) return null
+        if (abs(now.position.y - down.position.y) > MOUSE_SLOP.toPx()) return now.also { it.consume() }
+    }
+}
+
+/** Less is a click with a hand that is not quite still. */
+private val MOUSE_SLOP = 4.dp
