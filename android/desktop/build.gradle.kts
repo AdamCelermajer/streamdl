@@ -42,7 +42,7 @@ kotlin {
             kotlin.exclude("**/PlayerMenus.android.kt", "**/Window.android.kt")
             resources.srcDir("../app/src/main/assets")
             dependencies {
-                implementation(compose.desktop.currentOs)
+                implementation(compose.desktop.currentOs) { exclude("org.jetbrains.compose.material", "material") }
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
                 implementation("io.coil-kt.coil3:coil-network-okhttp:$coilVersion")
                 implementation("net.java.dev.jna:jna:5.19.1")

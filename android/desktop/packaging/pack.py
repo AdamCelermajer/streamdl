@@ -124,6 +124,6 @@ elif windows:
         for file in sorted(app.rglob("*")):
             out.write(file, file.relative_to(app.parent))
     inno = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
-    run(inno, f"/DVersion={version}", f"/DApp={app}", f"/O{dist}", f"/F{base.name}-setup", packaging / "StreamDL.iss")
+    run(inno, "/Qp", f"/DVersion={version}", f"/DApp={app}", f"/O{dist}", f"/F{base.name}-setup", packaging / "StreamDL.iss")
 for file in sorted(dist.glob("StreamDL-*")):
     print(f"{file.stat().st_size / 1e6:8.1f} MB  {file.name}")

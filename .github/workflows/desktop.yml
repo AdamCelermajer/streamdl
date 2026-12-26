@@ -114,31 +114,6 @@ jobs:
           # They are packed already.
           compression-level: 0
           retention-days: 14
-      - name: TLS (temporary)
-        timeout-minutes: 5
-        continue-on-error: true
-        run: |
-          cat > "$RUNNER_TEMP/tls.py" <<'PY'
-          import ctypes, glob, sys
-          lib = ctypes.CDLL([f for f in glob.glob("android/desktop/natives/*/*") if "mpv" in f][0])
-          lib.mpv_create.restype = ctypes.c_void_p; lib.mpv_wait_event.restype = ctypes.POINTER(ctypes.c_int); lib.mpv_error_string.restype = ctypes.c_char_p
-          lib.mpv_wait_event.argtypes = [ctypes.c_void_p, ctypes.c_double]
-          for verify in (None, b"yes"):
-              for url in (b"https://github.com/robots.txt", b"https://self-signed.badssl.com/", b"https://expired.badssl.com/", b"https://wrong.host.badssl.com/"):
-                  m = ctypes.c_void_p(lib.mpv_create())
-                  for k, v in ((b"vo", b"null"), (b"ao", b"null"), (b"terminal", b"yes"), (b"msg-level", b"all=warn")): lib.mpv_set_option_string(m, k, v)
-                  if verify: print("set", lib.mpv_set_option_string(m, b"tls-verify", verify))
-                  lib.mpv_initialize(m)
-                  lib.mpv_command(m, (ctypes.c_char_p * 3)(b"loadfile", url, None))
-                  while True:
-                      e = lib.mpv_wait_event(m, 30.0)
-                      if e[0] in (0, 7):
-                          end = ctypes.cast(ctypes.cast(ctypes.addressof(e.contents) + 16, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_int)) if e[0] == 7 else None
-                          print("verify", verify, url, "event", e[0], end and (end[0], lib.mpv_error_string(end[1]))); break
-                  sys.stdout.flush()
-                  lib.mpv_terminate_destroy(m)
-          PY
-          python3 "$RUNNER_TEMP/tls.py"
       # As a user gets it: from the installer or the disk image.
       - name: The finished app starts
         timeout-minutes: 10
