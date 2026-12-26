@@ -8,21 +8,37 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  keychain:
+  app:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-15]
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Login keychain items and a changed program
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with: { cache-read-only: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: android/desktop/natives
+          key: check-natives-1
+      - name: Tools and libmpv
         run: |
-          security default-keychain; security list-keychains; id
-          security create-keychain -p x check.keychain; security default-keychain -s check.keychain; security unlock-keychain -p x check.keychain; security set-keychain-settings check.keychain
-          cd "$RUNNER_TEMP"
-          for v in one two; do clang -w -DVERSION="\"$v\"" -framework Security -framework CoreFoundation -o $v "$GITHUB_WORKSPACE/tools/mac-check/keychain.c"; codesign -f -s - $v; done
-          for m in own any; do ./one add $m; ./one read $m; ./two read $m; ./two update $m; ./two read $m;  ./one read $m; done
-          security dump-keychain -a check.keychain | grep -v '^ *0x0000000[0-689]' | head -150
-          for m in own any; do ./two delete $m;  ./two read $m; done
+          (brew install -q ffmpeg cliclick >/dev/null 2>&1 || brew install ffmpeg cliclick) &
+          if [ ! -f android/desktop/natives/macos-arm64/libmpv.dylib ]; then
+            git fetch -q --depth 1 origin desktop-packaging; git checkout -q FETCH_HEAD -- android/desktop/packaging; bash android/desktop/packaging/natives.sh macos-arm64
+          fi
+          wait
+      - name: The app
+        run: cd android; sed -i '' 's|"terminal" to "no",|"terminal" to "no", "log-file" to (System.getenv("RUNNER_TEMP") + "/out/mpv.txt"), "msg-level" to "all=v",|' desktop/src/main/kotlin/dev/streamdl/app/desktop/player/Mpv.kt; bash ./gradlew -p desktop --console=plain -q appJars
+      - name: Run it
+        timeout-minutes: 8
+        run: bash tools/mac-check/run.sh tools/mac-check/steps.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: { name: "out-${{ matrix.os }}", path: "${{ runner.temp }}/out", retention-days: 1 }
