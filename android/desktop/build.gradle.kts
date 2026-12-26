@@ -1,7 +1,6 @@
-import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-
 // StreamDL for Windows and macOS: the shared screens in a window, with mpv as the player.
-// Needs two libraries in `natives` (or -Pnatives=<folder>): the Rust bridge and libmpv.
+// Needs two libraries in natives/<system> (windows-x64, macos-arm64, macos-x64): the Rust bridge, and libmpv from
+// packaging/natives.sh. -Pnatives=<folder>: another folder, for `run`.
 plugins {
     kotlin("multiplatform") version "2.5.0"
     id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
@@ -10,7 +9,9 @@ plugins {
 
 val composeVersion = "1.13.0"
 val coilVersion = "3.7.0"
-val natives = providers.gradleProperty("natives").orElse(layout.projectDirectory.dir("natives").asFile.path)
+val natives = providers.gradleProperty("natives")
+// Android's version.
+val appVersion = Regex("versionName = \"(.+)\"").find(file("../app/build.gradle.kts").readText())!!.groupValues[1]
 
 kotlin {
     jvm()
@@ -53,11 +54,17 @@ kotlin {
 
 compose.desktop.application {
     mainClass = "dev.streamdl.app.desktop.MainKt"
-    jvmArgs("-Dstreamdl.natives=${natives.get()}", "-Xmx512m", "--enable-native-access=ALL-UNNAMED")
+    jvmArgs("-Xmx512m", "--enable-native-access=ALL-UNNAMED")
+    natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }
     nativeDistributions {
-        targetFormats(TargetFormat.Msi, TargetFormat.Dmg)
         packageName = "StreamDL"
-        packageVersion = "1.0.0"
+        packageVersion = appVersion
+        appResourcesRootDir = layout.projectDirectory.dir("natives")
+        macOS {
+            bundleID = "io.github.adamcelermajer.streamdl"
+            // A version of macOS apps may not begin with 0 when jpackage makes them.
+            packageVersion = if (appVersion.startsWith("0.")) "1.0.0" else appVersion
+        }
     }
 }
 

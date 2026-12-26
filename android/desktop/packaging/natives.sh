@@ -1,0 +1,55 @@
+#!/bin/bash
+# Fetches libmpv for the desktop app into natives/<system>: natives.sh windows-x64 | macos-arm64 | macos-x64
+# Every download is a fixed version, checked by its sha256.
+#
+# Windows: the library of mpv's own release (its LGPL build: without x264 and x265, which only encode).
+# macOS:   MPVKit's static libraries (LGPL build, macOS 12 and newer), linked here into one libmpv.dylib
+#          that needs nothing but what comes with the system.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+SYSTEM=$1; OUT=natives/$SYSTEM; WORK=build/natives/$SYSTEM
+mkdir -p "$OUT/licenses" "$WORK"
+
+fetch() { # <address> <sha256>: the file, in $WORK
+    local file; file="$WORK/$(basename "$1")"
+    [ -f "$file" ] || curl -fsSL --retry 5 --retry-all-errors -o "$file" "$1"
+    echo "$2  $file" | { sha256sum -c - 2>/dev/null || shasum -a 256 -c -; } >/dev/null || { rm -f "$file"; echo "wrong checksum: $1" >&2; exit 1; }
+}
+
+case $SYSTEM in
+windows-x64)
+    fetch https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip \
+        8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce
+    unzip -qo "$WORK"/libmpv-*.zip libmpv-2.dll LICENSE.LGPL -d "$WORK"
+    cp "$WORK/libmpv-2.dll" "$OUT/"
+    cp "$WORK/LICENSE.LGPL" "$OUT/licenses/mpv-LGPL.txt"
+    ;;
+macos-arm64 | macos-x64)
+    ARCH=${SYSTEM#macos-}; [ "$ARCH" = x64 ] && ARCH=x86_64
+    while read -r address sum; do
+        fetch "https://github.com/mpvkit/$address.xcframework.zip" "$sum"
+        unzip -qo "$WORK/$(basename "$address").xcframework.zip" -d "$WORK"
+    done < packaging/mpvkit.txt
+    ARGS=()
+    for kit in "$WORK"/*.xcframework; do
+        slice=$(ls -d "$kit"/macos-*)
+        lib=$(find "$slice" -type f \( -name '*.a' -o -path "*/Versions/*/$(basename "$kit" .xcframework)" -o -path "*.framework/$(basename "$kit" .xcframework)" \) | head -1)
+        thin="$WORK/$(basename "$kit" .xcframework).a"
+        lipo "$lib" -thin "$ARCH" -output "$thin" 2>/dev/null || cp "$lib" "$thin"
+        # All of mpv: nothing in here asks for it. Of the others only what mpv needs.
+        case $(basename "$kit") in Libmpv.*) ARGS+=("-Wl,-force_load,$thin") ;; *) ARGS+=("$thin") ;; esac
+    done
+    FRAMEWORKS=(AVFoundation AppKit AudioToolbox AudioUnit Carbon Cocoa CoreAudio CoreFoundation CoreGraphics CoreMedia CoreServices CoreText CoreVideo
+        Foundation IOKit IOSurface MediaPlayer Metal OpenGL QuartzCore Security SystemConfiguration UniformTypeIdentifiers VideoToolbox)
+    # shellcheck disable=SC2068
+    xcrun clang -arch "$ARCH" -mmacosx-version-min=12.0 -dynamiclib -o "$OUT/libmpv.dylib" -install_name @rpath/libmpv.dylib \
+        -Wl,-exported_symbol,'_mpv_*' -Wl,-dead_strip -Wl,-x "${ARGS[@]}" ${FRAMEWORKS[@]/#/-framework } \
+        -L"$(xcrun --show-sdk-path)/usr/lib/swift" -L/usr/lib/swift \
+        -lbz2 -liconv -lexpat -lresolv -lxml2 -lz -lc++
+    otool -L "$OUT/libmpv.dylib"
+    # Only the system's own libraries.
+    ! otool -L "$OUT/libmpv.dylib" | tail -n +3 | grep -vE '^\s+(/usr/lib/|/System/Library/)'
+    ;;
+*) echo "unknown system: $SYSTEM" >&2; exit 1 ;;
+esac
+ls -la "$OUT"
