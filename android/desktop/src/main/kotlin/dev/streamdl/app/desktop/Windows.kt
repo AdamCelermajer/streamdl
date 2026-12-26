@@ -8,8 +8,11 @@ import com.sun.jna.platform.win32.Guid.GUID
 import com.sun.jna.platform.win32.KnownFolders
 import com.sun.jna.platform.win32.Ole32
 import com.sun.jna.platform.win32.Shell32Util
+import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WTypes
+import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinNT.HRESULT
+import com.sun.jna.platform.win32.WinUser
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.StdCallLibrary
@@ -50,6 +53,17 @@ internal object Windows {
     /** The process [id] may put its window in front of the others. */
     fun letComeForward(id: Long) {
         runCatching { user.AllowSetForegroundWindow(id.toInt()) }
+    }
+
+    /** The title bar and the edges of [window]. (Java leaves them on a window that is full screen.) */
+    fun setFrame(window: java.awt.Window, there: Boolean) {
+        if (!window.isDisplayable) return
+        val handle = WinDef.HWND(Native.getWindowPointer(window))
+        val frame = WinUser.WS_CAPTION or WinUser.WS_THICKFRAME
+        val style = User32.INSTANCE.GetWindowLong(handle, WinUser.GWL_STYLE)
+        User32.INSTANCE.SetWindowLong(handle, WinUser.GWL_STYLE, if (there) style or frame else style and frame.inv())
+        val rest = WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE or WinUser.SWP_NOZORDER or WinUser.SWP_NOACTIVATE
+        User32.INSTANCE.SetWindowPos(handle, null, 0, 0, 0, 0, rest or WinUser.SWP_FRAMECHANGED)
     }
 
     private const val CONTINUOUS = 0x80000000.toInt()

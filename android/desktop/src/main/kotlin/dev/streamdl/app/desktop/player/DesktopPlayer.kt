@@ -7,6 +7,7 @@ import androidx.compose.ui.window.WindowState
 import dev.streamdl.app.desktop.Os
 import dev.streamdl.app.desktop.DesktopPlatform
 import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.desktop.Windows
 import dev.streamdl.app.desktop.mac.MacApp
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayRequest
@@ -31,6 +32,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Component
 import java.awt.Frame
+import java.awt.Window
 import java.awt.KeyEventDispatcher
 import java.awt.KeyboardFocusManager
 import java.awt.event.ComponentAdapter
@@ -64,7 +66,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     private val surface = videoSurface()
     val mpv = Mpv(onWindow = if (surface.asksForMpvWindow) surface::onMpvWindow else null)
     val episodes = PlayerEpisodes(request, { MpvEngine(mpv, DesktopHost.languages(), scope) }, DesktopHost, scope, ::leave)
-    val fullScreen = FullScreen(windowState)
+    val fullScreen = FullScreen(windowState, window)
     private val controls = ControlsWindow(this, surface, window, scope)
     val session: PlaybackSession get() = episodes.session
 
@@ -269,18 +271,22 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     }
 }
 
-internal class FullScreen(private val state: WindowState) {
+internal class FullScreen(private val state: WindowState, private val window: Window) {
     private var before = state.placement
     val on get() = state.placement == WindowPlacement.Fullscreen
 
     fun toggle() {
         if (on) return leave()
         before = state.placement
-        if (Os.current == Os.MAC) MacApp.toggleFullScreen() else state.placement = WindowPlacement.Fullscreen
+        if (Os.current == Os.MAC) return MacApp.toggleFullScreen()
+        if (Os.current == Os.WINDOWS) Windows.setFrame(window, false)
+        state.placement = WindowPlacement.Fullscreen
     }
 
     fun leave() {
         if (!on) return
-        if (Os.current == Os.MAC) MacApp.toggleFullScreen() else state.placement = before
+        if (Os.current == Os.MAC) return MacApp.toggleFullScreen()
+        if (Os.current == Os.WINDOWS) Windows.setFrame(window, true)
+        state.placement = before
     }
 }

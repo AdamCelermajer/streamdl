@@ -146,6 +146,10 @@ def place():
 
 
 def full():
+    """The whole screen, and nothing of a frame."""
+    if windows:
+        window, inside = main_window(), wintypes.RECT()
+        return bool(window) and user.GetClientRect(window[1], ctypes.byref(inside)) and inside.right >= SCREEN[2] and inside.bottom >= SCREEN[3]
     left, top, width, height = place()
     return width >= SCREEN[2] and height >= SCREEN[3]
 
@@ -240,6 +244,7 @@ def player():
 
 
 def states(text):
+    print("\n".join(line for line in text.splitlines() if line.startswith("GPU")))
     said = [line for line in text.splitlines() if line.startswith("VIDEO")]
     print("\n".join(said[:1] + said[-2:]))
     if len(said) < 3 or "codec=hevc" not in said[-1] or "yuv420p10" not in said[-1] and "p010" not in said[-1]:
@@ -248,11 +253,14 @@ def states(text):
         failed.append("the video is not decoded by the graphics chip")
 
 
+def close_window():
+    user.PostMessageW(main_window()[1], 0x0112, 0xF060, 0)  # WM_SYSCOMMAND, SC_CLOSE: what the button sends
+
+
 def close(what, seconds=12):
     """The window's own close button (Windows), or Cmd+Q."""
     if windows:
-        window = main_window()
-        user.PostMessageW(window[1], 0x0112, 0xF060, 0)  # WM_SYSCOMMAND, SC_CLOSE: what the button sends
+        close_window()
     else:
         ask("osascript", "-e", 'tell application "System Events" to keystroke "q" using command down')
     return until(what, seconds, lambda: not processes())
@@ -268,33 +276,53 @@ def clean(name):
         failed.append(f"{name}: {file.name}")
 
 
+PARTS = """Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $a=[System.Windows.Automation.AutomationElement]
+$c=[System.Windows.Automation.PropertyCondition]; foreach ($n in 'Shell_TrayWnd','TopLevelWindowForOverflowXamlIsland') {
+$t=$a::RootElement.FindFirst('Children',(New-Object $c($a::ClassNameProperty,$n)))
+if ($t) { $t.FindAll('Descendants',[System.Windows.Automation.Condition]::TrueCondition) | % { $r=$_.Current.BoundingRectangle
+if ($_.Current.Name -and -not $r.IsEmpty) { '{0}|{1}|{2}' -f [int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2),($_.Current.Name -replace '\\s+',' ') } } } }"""
+
+
+def bar():
+    """What lies in the bar at the bottom, and among the hidden icons when those are open: [(x, y, name)]."""
+    lines = ask("powershell", "-NoProfile", "-Command", PARTS).splitlines()
+    return [(int(x), int(y), name) for x, y, name in (line.split("|", 2) for line in lines if line.count("|") >= 2)]
+
+
 def tray():
     """Closed while something downloads, the app goes on beside the clock, tells of the end, and ends by itself."""
+    parts = bar()
+    print("  the bar:", parts)
+    more = next((p for p in parts if "hidden icons" in p[2].lower()), None)
+    clock = next((p for p in parts if p[2].startswith("Clock")), None)
     start("tray", "", "detail/series/fake%3Ashow1")
     until("the window comes", 20, lambda: main_window() is not None)
     time.sleep(5)
     left, top, width, height = place()
     shot("tray-1-page")
-    mouse(left + width - 44, top + 134)
-    click()
-    time.sleep(6)
+    # Two episodes, one after the other.
+    for y in (134, 134 + 116):
+        mouse(left + width - 44, top + y)
+        time.sleep(0.2)
+        click()
+        time.sleep(4)
     shot("tray-2-downloads")
-    window = main_window()
-    user.PostMessageW(window[1], 0x0112, 0xF060, 0)
+    close_window()
     until("the window goes", 5, lambda: main_window() is None)
     time.sleep(1)
     if not until("the app goes on without a window", 1, processes):
         return
-    # (The key Windows+B and Enter: the icons that are not shown.)
-    for code, up in ((0x5B, 0), (0x42, 0), (0x42, 2), (0x5B, 2)):
-        user.keybd_event(code, 0, up, 0)
-    time.sleep(0.5)
-    for up in (0, 2):
-        user.keybd_event(0x0D, 0x1C, up, 0)
-    time.sleep(1.5)
+    if more:
+        mouse(*more[:2])
+        click()
+        time.sleep(1)
     shot("tray-3-icon")
+    until("its icon is beside the clock", 20, lambda: any("StreamDL" in p[2] for p in bar()))
+    if clock:  # The list of notifications.
+        mouse(*clock[:2])
+        click()
     begun = time.monotonic()
-    for number in range(60):
+    for number in range(90):
         if not processes():
             break
         shot(f"tray-4-{number:02}")
