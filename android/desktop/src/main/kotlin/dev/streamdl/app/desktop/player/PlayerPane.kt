@@ -97,7 +97,7 @@ private fun Over(surface: VideoSurface, owner: ComposeWindow, content: @Composab
         fun follow() {
             if (!below.isShowing || below.width <= 0) return
             val place = Rectangle(below.locationOnScreen, below.size)
-            if (dialog.bounds != place) dialog.bounds = place
+            if (dialog.bounds != place && !(surface.placesControls && dialog.isVisible)) dialog.bounds = place
             if (!dialog.isVisible) {
                 dialog.isVisible = true
                 dialog.toFront()

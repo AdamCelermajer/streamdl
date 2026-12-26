@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -118,7 +119,7 @@ internal fun PlayerControls(video: Playback?, state: MpvState, mpv: Mpv?, fullSc
     Box(
         Modifier.fillMaxSize().background(if (state.started) Glass else Color.Black)
             .pointerHoverIcon(if (shown) PointerIcon.Default else NoCursor)
-            .onPreviewKeyEvent { it.type == KeyEventType.KeyDown && (!it.isMetaPressed || it.key == Key.F) && onKey(it.key) }
+            .onPreviewKeyEvent { it.type == KeyEventType.KeyDown && (!it.isMetaPressed || it.key == Key.F && !it.isCtrlPressed) && onKey(it.key) }
             .focusRequester(focus).focusable()
             .pointerInput(Unit) {
                 awaitPointerEventScope {

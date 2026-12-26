@@ -2,6 +2,7 @@ package dev.streamdl.app.desktop.mac
 
 import com.sun.jna.Callback
 import com.sun.jna.Function
+import com.sun.jna.Memory
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Platform
 import com.sun.jna.Pointer
@@ -55,4 +56,29 @@ internal object Cocoa {
         waiting += work
         process.getFunction("dispatch_async_f").invokeVoid(arrayOf(process.getGlobalVariableAddress("_dispatch_main_q"), null, next))
     }
+
+    // ---- what happens to a window ------------------------------------------------------------
+
+    private fun interface Notified : Callback {
+        fun invoke(center: Pointer?, observer: Pointer?, name: Pointer?, of: Pointer?, info: Pointer?)
+    }
+
+    /** Calls [work] at once, on the main thread, when one of [notifications] comes from [of]. To be made and closed on the main thread. */
+    class Observer(of: Pointer, vararg notifications: String, work: () -> Unit) : AutoCloseable {
+        // (Kept here: the system knows only its address.)
+        private val callback = Notified { _, _, _, _, _ -> runCatching(work) }
+        private val center = process.getFunction("CFNotificationCenterGetLocalCenter").invokePointer(emptyArray())
+        private val self = Memory(1)
+
+        init {
+            for (name in notifications) {
+                val text = pointer(type("NSString"), "stringWithUTF8String:", name)
+                process.getFunction("CFNotificationCenterAddObserver").invokeVoid(arrayOf(center, self, callback, text, of, DELIVER_IMMEDIATELY))
+            }
+        }
+
+        override fun close() = process.getFunction("CFNotificationCenterRemoveEveryObserver").invokeVoid(arrayOf(center, self))
+    }
+
+    private const val DELIVER_IMMEDIATELY = 4L
 }

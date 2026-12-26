@@ -28,11 +28,17 @@ import javax.swing.SwingUtilities
 internal class MpvWindowSurface : VideoSurface {
     override val component: Component = JPanel().apply { background = Color.BLACK }
 
+    override val placesControls get() = true
+
+    // The window's thread of Java.
     private var controls: ComposeDialog? = null
     private var owner: ComposeWindow? = null
 
-    // Touched only on the main thread. mpv's window is kept alive (`retain`) while it is here.
+    // The main thread. Each window is kept alive (`retain`) while it is here.
+    private var app: Pointer? = null
     private var video: Pointer? = null
+    private var dialog: Pointer? = null
+    private var changes: Cocoa.Observer? = null
     private var closed = false
 
     init {
@@ -64,44 +70,56 @@ internal class MpvWindowSurface : VideoSurface {
     override fun controls(over: ComposeDialog, owner: ComposeWindow) {
         controls = over
         this.owner = owner
-        val moved = object : ComponentAdapter() {
-            override fun componentShown(e: ComponentEvent) = arrange()
-            override fun componentMoved(e: ComponentEvent) = arrange()
-            override fun componentResized(e: ComponentEvent) = arrange()
+        over.addComponentListener(object : ComponentAdapter() {
+            override fun componentShown(e: ComponentEvent) = lookAgain()
 
-            // (Else mpv's window can get the keys.)
             override fun componentHidden(e: ComponentEvent) {
-                if (owner.isActiveApp()) owner.toFront()
-                arrange()
+                // (Else mpv's window can get the keys.)
+                if (KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow != null) owner.toFront()
+                lookAgain()
             }
-        }
-        over.addComponentListener(moved)
-        component.addComponentListener(moved)
-        arrange()
+        })
+        component.addComponentListener(object : ComponentAdapter() {
+            override fun componentResized(e: ComponentEvent) = lookAgain()
+        })
+        lookAgain()
     }
-
-    private fun ComposeWindow.isActiveApp() = isShowing && KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow != null
 
     override fun onMpvWindow(handle: Long) {
-        val window = Pointer(handle)
-        Cocoa.pointer(window, "retain")
+        val window = Pointer(handle).retained()
         Cocoa.onMain {
-            if (closed) return@onMain Cocoa.send(window, "release")
-            video?.let { Cocoa.send(it, "release") }
+            video?.release()
             video = window
+            if (closed) letGo() else arrange()
         }
-        SwingUtilities.invokeLater(::arrange)
     }
 
-    /** Ties the windows together where that is not so (yet, or any more: a window that is hidden lets go of the others). */
+    private fun lookAgain() {
+        val app = owner?.takeIf { it.isShowing }?.windowHandle?.let { Pointer(it).retained() } ?: return
+        val dialog = controls?.takeIf { it.isShowing }?.windowHandle?.let { Pointer(it).retained() }
+        Cocoa.onMain {
+            this.app?.release()
+            this.dialog?.release()
+            this.app = app
+            this.dialog = dialog
+            if (closed) return@onMain letGo()
+            // Told while it happens: at the edge of a window that is made larger nothing lags behind.
+            if (changes == null) changes = Cocoa.Observer(app, "NSWindowDidResizeNotification", "NSWindowDidEnterFullScreenNotification", "NSWindowDidExitFullScreenNotification", "NSWindowDidDeminiaturizeNotification", work = ::arrange)
+            arrange()
+        }
+    }
+
+    /** Puts the windows on each other and ties them where that is not so (yet, or any more: a window that is hidden lets go of the others). */
     private fun arrange() {
-        val app = owner?.takeIf { it.isShowing }?.windowHandle?.let(::Pointer) ?: return
-        val dialog = controls?.takeIf { it.isShowing }?.windowHandle?.let(::Pointer)
-        Cocoa.onMain { if (!closed) tie(app, dialog) }
-    }
+        val app = app?.takeIf { Cocoa.flag(it, "isVisible") && !Cocoa.flag(it, "isMiniaturized") } ?: return
+        // The app's content, in the coordinates of the screen (from the bottom left).
+        val place = Cocoa.rect(app, "frame")
+        val content = Cocoa.rect(Cocoa.pointer(app, "contentView")!!, "frame")
+        place.x += content.x
+        place.y += content.y
+        place.width = content.width
+        place.height = content.height
 
-    private fun tie(app: Pointer, dialog: Pointer?) {
-        if (!Cocoa.flag(app, "isVisible") || Cocoa.flag(app, "isMiniaturized")) return
         val video = video
         if (video != null) {
             val isNew = Cocoa.pointer(video, "parentWindow") != app
@@ -109,22 +127,15 @@ internal class MpvWindowSurface : VideoSurface {
                 Cocoa.send(video, "setStyleMask:", BORDERLESS)
                 Cocoa.send(video, "setHasShadow:", 0)
                 Cocoa.send(video, "setCollectionBehavior:", IN_FULL_SCREEN or NOT_BY_ITSELF)
-            }
-            // The app's content, in the coordinates of the screen (from the bottom left).
-            val place = Cocoa.rect(app, "frame")
-            val content = Cocoa.rect(Cocoa.pointer(app, "contentView")!!, "frame")
-            place.x += content.x
-            place.y += content.y
-            place.width = content.width
-            place.height = content.height
-            Cocoa.send(video, "setFrame:display:", place, 1)
-            if (isNew) {
                 Cocoa.send(video, "setLevel:", Cocoa.long(app, "level"))
-                // A child moves with its window, also to the space of its own that a full screen has.
-                Cocoa.send(app, "addChildWindow:ordered:", video, ABOVE)
             }
+            Cocoa.send(video, "setFrame:display:", place, 1)
+            // A child moves with its window, also to the space of its own that a full screen has.
+            if (isNew) Cocoa.send(app, "addChildWindow:ordered:", video, ABOVE)
         }
-        if (dialog == null || !Cocoa.flag(dialog, "isVisible")) return
+
+        val dialog = dialog?.takeIf { Cocoa.flag(it, "isVisible") } ?: return
+        Cocoa.send(dialog, "setFrame:display:", place, 1)
         // (Else a click where they are transparent goes through them.)
         Cocoa.send(dialog, "setIgnoresMouseEvents:", 0)
         val under = video ?: app
@@ -141,14 +152,26 @@ internal class MpvWindowSurface : VideoSurface {
         owner = null
         Cocoa.onMain {
             closed = true
-            val window = video ?: return@onMain
-            video = null
-            // (mpv closes it when it has stopped.)
-            Cocoa.pointer(window, "parentWindow")?.let { Cocoa.send(it, "removeChildWindow:", window) }
-            Cocoa.send(window, "orderOut:", null)
-            Cocoa.send(window, "release")
+            letGo()
         }
     }
+
+    private fun letGo() {
+        changes?.close()
+        // (mpv closes it when it has stopped.)
+        video?.let { window ->
+            Cocoa.pointer(window, "parentWindow")?.let { Cocoa.send(it, "removeChildWindow:", window) }
+            Cocoa.send(window, "orderOut:", null)
+        }
+        for (window in listOf(video, dialog, app)) window?.release()
+        changes = null
+        video = null
+        dialog = null
+        app = null
+    }
+
+    private fun Pointer.retained(): Pointer = also { Cocoa.pointer(it, "retain") }
+    private fun Pointer.release() = Cocoa.send(this, "release")
 
     /** AppKit's NSWindow.OrderingMode, StyleMask and CollectionBehavior. */
     private companion object {
