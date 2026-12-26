@@ -16,7 +16,7 @@ class LibraryFolderTest {
     private val own = File(here, "data/Downloads")
 
     /** Another drive than [here], where this system has one. */
-    private val other = File("/dev/shm").takeIf { it.canWrite() && Files.getFileStore(it.toPath()) != Files.getFileStore(here.toPath()) }?.let { createTempDirectory(it.toPath(), "streamdl").toFile() }
+    private val other = File("/dev/shm").takeIf { Os.current == Os.LINUX && it.canWrite() && Files.getFileStore(it.toPath()) != Files.getFileStore(here.toPath()) }?.let { createTempDirectory(it.toPath(), "streamdl").toFile() }
 
     @AfterTest
     fun clean() {
