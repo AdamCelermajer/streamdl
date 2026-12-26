@@ -78,6 +78,15 @@ compose.desktop.application {
             bundleID = "io.github.adamcelermajer.streamdl"
             minimumSystemVersion = "12.0"
             appCategory = "public.app-category.entertainment"
+            infoPlist {
+                extraKeysRawXml = """
+                    <key>CFBundleURLTypes</key>
+                    <array><dict>
+                        <key>CFBundleURLName</key><string>Addon links</string>
+                        <key>CFBundleURLSchemes</key><array><string>stremio</string></array>
+                    </dict></array>
+                """
+            }
             // A version of macOS apps may not begin with 0 when jpackage makes them.
             packageVersion = if (appVersion.startsWith("0.")) "1.0.0" else appVersion
         }

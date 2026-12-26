@@ -23,7 +23,8 @@ WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
-CloseApplications=yes
+CloseApplications=force
+ChangesAssociations=yes
 RestartApplications=no
 
 [Tasks]
@@ -43,3 +44,38 @@ Name: "{autodesktop}\StreamDL"; Filename: "{app}\StreamDL.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\StreamDL.exe"; Description: "{cm:LaunchProgram,StreamDL}"; Flags: nowait postinstall skipifsilent
+
+; stremio:// links (the "Install" buttons of addon pages): in Windows' list of default apps, and used at once when no other
+; app has them yet.
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\StreamDL.link"; ValueType: string; ValueData: "StreamDL"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\StreamDL.link\DefaultIcon"; ValueType: string; ValueData: "{app}\StreamDL.exe,0"
+Root: HKCU; Subkey: "Software\Classes\StreamDL.link\shell\open\command"; ValueType: string; ValueData: """{app}\StreamDL.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\StreamDL"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\StreamDL\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "StreamDL"
+Root: HKCU; Subkey: "Software\StreamDL\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "StreamDL"
+Root: HKCU; Subkey: "Software\StreamDL\Capabilities\URLAssociations"; ValueType: string; ValueName: "stremio"; ValueData: "StreamDL.link"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "StreamDL"; ValueData: "Software\StreamDL\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\stremio"; ValueType: string; ValueData: "URL:stremio"; Check: LinksAreFree
+Root: HKCU; Subkey: "Software\Classes\stremio"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: LinksAreFree
+Root: HKCU; Subkey: "Software\Classes\stremio\shell\open\command"; ValueType: string; ValueData: """{app}\StreamDL.exe"" ""%1"""; Check: LinksAreFree
+
+[Code]
+function LinksAreOurs: Boolean;
+var
+  Command: String;
+begin
+  Result := RegQueryStringValue(HKCU, 'Software\Classes\stremio\shell\open\command', '', Command)
+    and (Pos(Lowercase(ExpandConstant('{app}')), Lowercase(Command)) > 0);
+end;
+
+function LinksAreFree: Boolean;
+begin
+  Result := LinksAreOurs or not RegKeyExists(HKCR, 'stremio\shell\open\command');
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if (Step = usUninstall) and LinksAreOurs then
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\stremio');
+end;

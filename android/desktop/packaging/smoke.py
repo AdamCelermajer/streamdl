@@ -96,13 +96,16 @@ if system.startswith("windows"):
     menu = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/StreamDL.lnk"
     if not menu.exists():
         failed.append("no entry in the start menu")
+    link = ["reg", "query", r"HKCU\Software\Classes\stremio\shell\open\command", "/ve"]
+    if str(launcher) not in subprocess.run(link, capture_output=True, text=True).stdout:
+        failed.append("stremio links do not open it")
     subprocess.run([installed / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
     for _ in range(20):
         if not installed.exists():
             break
         time.sleep(1)
     left = [str(p) for p in installed.rglob("*")] if installed.exists() else []
-    if left or menu.exists():
+    if left or menu.exists() or subprocess.run(link, capture_output=True).returncode == 0:
         failed.append(f"the uninstaller leaves {left[:10]}")
 
 print("\n".join(failed) or "all well")
