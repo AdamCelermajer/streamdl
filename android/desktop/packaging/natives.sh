@@ -1,5 +1,5 @@
 #!/bin/bash
-# Fetches libmpv for the desktop app into natives/<system>: natives.sh windows-x64 | macos-arm64 | macos-x64
+# Puts libmpv for the desktop app into natives/<system>: natives.sh windows-x64 | macos-arm64 | macos-x64
 # Every download is a fixed version, checked by its sha256.
 #
 # Windows: the library of mpv's own release (its LGPL build: without x264 and x265, which only encode).
@@ -7,8 +7,10 @@
 #          that needs nothing but what comes with the system.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-SYSTEM=$1; OUT=natives/$SYSTEM; WORK=build/natives/$SYSTEM
-mkdir -p "$OUT/licenses" "$WORK"
+SYSTEM=$1; OUT=build/libmpv/$SYSTEM; WORK=build/libmpv-parts/$SYSTEM
+finish() { mkdir -p "natives/$SYSTEM"; cp -R "$OUT/." "natives/$SYSTEM/"; ls -la "natives/$SYSTEM"; exit 0; }
+[ ! -f "$OUT.complete" ] || finish
+rm -rf "$OUT"; mkdir -p "$OUT/licenses" "$WORK"
 
 fetch() { # <address> <sha256>: the file, in $WORK
     local file; file="$WORK/$(basename "$1")"
@@ -44,7 +46,7 @@ macos-arm64 | macos-x64)
     # shellcheck disable=SC2068
     xcrun clang -arch "$ARCH" -mmacosx-version-min=12.0 -dynamiclib -o "$OUT/libmpv.dylib" -install_name @rpath/libmpv.dylib \
         -Wl,-exported_symbol,'_mpv_*' -Wl,-dead_strip -Wl,-x "${ARGS[@]}" ${FRAMEWORKS[@]/#/-framework } \
-        -L"$(xcrun --show-sdk-path)/usr/lib/swift" -L/usr/lib/swift \
+        -L"$(xcrun --show-sdk-path)/usr/lib/swift" -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/macosx" \
         -lbz2 -liconv -lexpat -lresolv -lxml2 -lz -lc++
     otool -L "$OUT/libmpv.dylib"
     # Only the system's own libraries.
@@ -52,4 +54,5 @@ macos-arm64 | macos-x64)
     ;;
 *) echo "unknown system: $SYSTEM" >&2; exit 1 ;;
 esac
-ls -la "$OUT"
+touch "$OUT.complete"
+finish

@@ -42,6 +42,7 @@ jobs:
         with:
           workspaces: rust -> target
           key: ${{ env.RUST_PROFILE }}
+          cache-on-failure: true
       - name: The Rust bridge
         working-directory: rust
         run: |
@@ -50,7 +51,7 @@ jobs:
           cp "target/$RUST_PROFILE/${{ matrix.library }}" "../android/desktop/natives/${{ matrix.system }}/"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: android/desktop/build/natives
+          path: android/desktop/build/libmpv
           key: libmpv-${{ matrix.system }}-${{ hashFiles('android/desktop/packaging/natives.sh', 'android/desktop/packaging/mpvkit.txt') }}
       - name: libmpv
         timeout-minutes: 15

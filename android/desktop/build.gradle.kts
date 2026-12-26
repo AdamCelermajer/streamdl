@@ -60,7 +60,11 @@ compose.desktop.application {
         packageName = "StreamDL"
         packageVersion = appVersion
         appResourcesRootDir = layout.projectDirectory.dir("natives")
+        windows {
+            iconFile = file("packaging/StreamDL.ico")
+        }
         macOS {
+            iconFile = file("packaging/StreamDL.icns")
             bundleID = "io.github.adamcelermajer.streamdl"
             // A version of macOS apps may not begin with 0 when jpackage makes them.
             packageVersion = if (appVersion.startsWith("0.")) "1.0.0" else appVersion
