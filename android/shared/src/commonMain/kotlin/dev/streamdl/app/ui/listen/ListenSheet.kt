@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.listen
 
+import dev.streamdl.app.ui.desk.Sheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,13 +21,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,12 +70,7 @@ private val SPEEDS = listOf(1f, 1.25f, 1.5f, 2f)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ListenSheet(now: ListenState, listening: Listening, onClose: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Night,
-        contentColor = Palette.Text,
-    ) { ListenContent(now, listening, onClose) }
+    Sheet(onClose = onClose) { ListenContent(now, listening, onClose) }
 }
 
 @Composable
