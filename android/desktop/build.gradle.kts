@@ -48,6 +48,10 @@ kotlin {
                 implementation("net.java.dev.jna:jna-platform:5.19.1")
             }
         }
+        jvmTest {
+            kotlin.srcDir("src/test/kotlin")
+            dependencies { implementation(kotlin("test")) }
+        }
     }
 }
 

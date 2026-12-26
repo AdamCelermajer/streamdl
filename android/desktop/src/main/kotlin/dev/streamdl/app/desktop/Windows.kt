@@ -1,0 +1,164 @@
+package dev.streamdl.app.desktop
+
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.sun.jna.WString
+import com.sun.jna.platform.win32.COM.Unknown
+import com.sun.jna.platform.win32.Guid.GUID
+import com.sun.jna.platform.win32.KnownFolders
+import com.sun.jna.platform.win32.Ole32
+import com.sun.jna.platform.win32.Shell32Util
+import com.sun.jna.platform.win32.WTypes
+import com.sun.jna.platform.win32.WinNT.HRESULT
+import com.sun.jna.ptr.IntByReference
+import com.sun.jna.ptr.PointerByReference
+import com.sun.jna.win32.StdCallLibrary
+import com.sun.jna.win32.W32APIOptions
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import kotlin.concurrent.thread
+
+/** What is asked of Windows itself. Only called there. */
+internal object Windows {
+    @Suppress("FunctionName")
+    internal interface Kernel : StdCallLibrary {
+        fun SetThreadExecutionState(flags: Int): Int
+    }
+
+    @Suppress("FunctionName")
+    internal interface User : StdCallLibrary {
+        fun AllowSetForegroundWindow(process: Int): Boolean
+    }
+
+    @Suppress("FunctionName")
+    internal interface Shell : StdCallLibrary {
+        fun SHCreateItemFromParsingName(path: WString, context: Pointer?, wanted: GUID.ByReference, item: PointerByReference): HRESULT
+        fun ILCreateFromPathW(path: WString): Pointer?
+        fun ILFree(item: Pointer)
+        fun SHOpenFolderAndSelectItems(folder: Pointer, count: Int, items: Pointer?, flags: Int): HRESULT
+    }
+
+    private val kernel by lazy { Native.load("kernel32", Kernel::class.java, W32APIOptions.DEFAULT_OPTIONS) }
+    private val user by lazy { Native.load("user32", User::class.java, W32APIOptions.DEFAULT_OPTIONS) }
+    private val shell by lazy { Native.load("shell32", Shell::class.java, W32APIOptions.DEFAULT_OPTIONS) }
+
+    /** The user's Downloads folder, which can be on another drive. Null: it cannot be told. */
+    fun downloads(): File? = runCatching { Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_Downloads) }.getOrNull()?.takeIf { it.isNotBlank() }?.let(::File)
+
+    /** The process [id] may put its window in front of the others. */
+    fun letComeForward(id: Long) {
+        runCatching { user.AllowSetForegroundWindow(id.toInt()) }
+    }
+
+    private const val CONTINUOUS = 0x80000000.toInt()
+    private const val SYSTEM_REQUIRED = 1
+    private const val DISPLAY_REQUIRED = 2
+
+    /** Holds for the calling thread, until it asks again or ends. */
+    fun stayAwake(system: Boolean, screen: Boolean) {
+        kernel.SetThreadExecutionState(CONTINUOUS or (if (system || screen) SYSTEM_REQUIRED else 0) or (if (screen) DISPLAY_REQUIRED else 0))
+    }
+
+    /** Opens the folder of [file] in Explorer, with the file marked. */
+    fun showInFolder(file: File): Unit = withCom {
+        val item = shell.ILCreateFromPathW(WString(file.path)) ?: throw IOException("not found")
+        try {
+            check(shell.SHOpenFolderAndSelectItems(item, 0, null, 0))
+        } finally {
+            shell.ILFree(item)
+        }
+    }
+
+    /** The system's dialog for choosing a folder, over the window [owner]. Null: nothing was chosen. Blocking. */
+    fun pickFolder(owner: Pointer?, start: File?): File? = withCom {
+        val dialog = FileDialog(create(OPEN_DIALOG, FILE_OPEN_DIALOG))
+        try {
+            dialog.set(PICK_FOLDERS or FORCE_FILE_SYSTEM)
+            start?.takeIf { it.isDirectory }?.let { folder ->
+                val at = PointerByReference()
+                if (shell.SHCreateItemFromParsingName(WString(folder.path), null, GUID.ByReference(SHELL_ITEM), at).toInt() == 0) {
+                    ShellItem(at.value).run {
+                        dialog.startAt(this)
+                        Release()
+                    }
+                }
+            }
+            dialog.show(owner)?.let(::File)
+        } finally {
+            dialog.Release()
+        }
+    }
+
+    private val OPEN_DIALOG = GUID("{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}")
+    private val FILE_OPEN_DIALOG = GUID("{D57C7288-D4AD-4768-BE02-9D969532D960}")
+    private val SHELL_ITEM = GUID("{43826D1E-E718-42EE-BC55-A1E261C37BFE}")
+    private const val PICK_FOLDERS = 0x20
+    private const val FORCE_FILE_SYSTEM = 0x40
+    private const val CANCELLED = 0x800704C7.toInt()
+
+    private fun create(what: GUID, wanted: GUID): Pointer {
+        val made = PointerByReference()
+        check(Ole32.INSTANCE.CoCreateInstance(what, null, WTypes.CLSCTX_INPROC_SERVER, wanted, made))
+        return made.value
+    }
+
+    private fun check(result: HRESULT) {
+        if (result.toInt() < 0) throw IOException("Windows says 0x${result.toInt().toUInt().toString(16)}")
+    }
+
+    /** IFileOpenDialog. The numbers: the place of a function in its table (ShObjIdl_core.h). */
+    private class FileDialog(at: Pointer) : Unknown(at) {
+        private fun call(function: Int, vararg args: Any?): HRESULT =
+            _invokeNativeObject(function, arrayOf(pointer, *args), HRESULT::class.java) as HRESULT
+
+        fun set(more: Int) {
+            val now = IntByReference()
+            check(call(10, now))
+            check(call(9, now.value or more))
+        }
+
+        fun startAt(folder: ShellItem) {
+            call(12, folder.pointer)
+        }
+
+        fun show(owner: Pointer?): String? {
+            val result = call(3, owner)
+            if (result.toInt() == CANCELLED) return null
+            check(result)
+            val chosen = PointerByReference()
+            check(call(20, chosen))
+            return ShellItem(chosen.value).run { path().also { Release() } }
+        }
+    }
+
+    /** IShellItem. */
+    private class ShellItem(at: Pointer) : Unknown(at) {
+        fun path(): String {
+            val name = PointerByReference()
+            check(_invokeNativeObject(5, arrayOf(pointer, 0x80058000.toInt(), name), HRESULT::class.java) as HRESULT)
+            return name.value.getWideString(0).also { Ole32.INSTANCE.CoTaskMemFree(name.value) }
+        }
+    }
+
+    /** [work] on a thread that may show such dialogs, and waits for it. */
+    private fun <T> withCom(work: () -> T): T {
+        val result = CompletableFuture<T>()
+        thread(name = "windows-shell", isDaemon = true) {
+            Ole32.INSTANCE.CoInitializeEx(null, Ole32.COINIT_APARTMENTTHREADED or Ole32.COINIT_DISABLE_OLE1DDE)
+            try {
+                result.complete(work())
+            } catch (e: Throwable) {
+                result.completeExceptionally(e)
+            } finally {
+                Ole32.INSTANCE.CoUninitialize()
+            }
+        }
+        return try {
+            result.get()
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+}
