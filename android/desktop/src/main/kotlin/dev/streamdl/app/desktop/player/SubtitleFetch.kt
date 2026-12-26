@@ -40,7 +40,7 @@ internal object SubtitleFetch {
                 val from = if (zipped) GzipSource(source).buffer() else source
                 while (from.read(bytes, 64 * 1024) != -1L) if (bytes.size > MAX_BYTES) return@use null
                 val folder = Folders.cache.resolve("subtitles").apply { mkdirs() }
-                File.createTempFile("s", ".sub", folder).apply { writeBytes(bytes.readByteArray()) }
+                File.createTempFile("subtitles", ".sub", folder).apply { writeBytes(bytes.readByteArray()) }
             }
         }
     } catch (e: IOException) {
