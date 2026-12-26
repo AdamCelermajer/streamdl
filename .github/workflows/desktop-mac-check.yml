@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [macos-15, macos-26]
     env:
       MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
@@ -35,7 +35,7 @@ jobs:
           fi
           wait
       - name: The app
-        run: cd android; sed -i '' 's|"terminal" to "no",|"terminal" to "no", "log-file" to (System.getenv("RUNNER_TEMP") + "/out/mpv.txt"), "msg-level" to "all=v",|' desktop/src/main/kotlin/dev/streamdl/app/desktop/player/Mpv.kt; bash ./gradlew -p desktop --console=plain -q appJars
+        run: cd android; sed -i '' 's|"terminal" to "no",|"terminal" to "no", "log-file" to (System.getenv("RUNNER_TEMP") + "/out/mpv.txt"), "msg-level" to "all=v", *(System.getenv("MPV_OPTS") ?: "").split(" ").filter { it.isNotEmpty() }.map { it.substringBefore("=") to it.substringAfter("=") }.toTypedArray(),|' desktop/src/main/kotlin/dev/streamdl/app/desktop/player/Mpv.kt; bash ./gradlew -p desktop --console=plain -q appJars
       - name: Run it
         timeout-minutes: 8
         run: bash tools/mac-check/run.sh "$PWD/tools/mac-check/steps.sh"
