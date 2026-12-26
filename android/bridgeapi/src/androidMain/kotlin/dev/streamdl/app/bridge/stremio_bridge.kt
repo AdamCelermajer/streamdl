@@ -894,6 +894,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_addons(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_arrange_addons(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_calendar(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_cancel_download(
@@ -1103,6 +1105,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_addons(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_arrange_addons(`ptr`: Long,`transportUrls`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_calendar(`ptr`: Long,`refresh`: Byte,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_cancel_download(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1415,6 +1419,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_addons() and 0xFFFF) != 52708) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_arrange_addons() and 0xFFFF) != 12633) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_calendar() and 0xFFFF) != 30113) {
@@ -2207,6 +2214,35 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     )
     }
     
+
+    
+    /**
+     * Puts the installed addons with these `Addon.transport_url`s in this order. They share the
+     * places they have now; addons that are not named stay where they are. Everything that asks
+     * the addons goes by this order (streams, home rows, search, subtitles).
+     * Errors: `Network`, `Auth` (the account did not take it: the order is as it was).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `arrangeAddons`(`transportUrls`: List<kotlin.String>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_arrange_addons(
+                uniffiHandle,
+                
+        FfiConverterSequenceString.lower(`transportUrls`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**

@@ -46,6 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,11 +60,15 @@ import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.common.DragOrder
+import dev.streamdl.app.ui.common.DragPlace
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.RowMenuButton
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.Tag
+import dev.streamdl.app.ui.common.dragHandle
+import dev.streamdl.app.ui.common.rememberDragOrder
 import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.common.retryOnReconnect
 import dev.streamdl.app.ui.common.windowDp
@@ -144,6 +151,9 @@ fun BrowseAddonsScreen(
         if (address) emptyList() else findAddons(state.addons, query, filter).filter { installedAs(it, installed)?.transportUrl !in before }
     }
     val listState = rememberLazyListState()
+    // Held, a row can be dragged. Not in search results: those have an order of their own.
+    val drag = rememberDragOrder(listState, own.map { OWN + it.transportUrl }) { keys -> addons.arrange(keys.map { it.removePrefix(OWN) }) }
+    val ownRows = drag.order?.let { order -> arranged(own, order) { OWN + it.transportUrl } } ?: own
     // Another search or filter: from the top.
     var place by rememberSaveable(stateSaver = QuerySaver) { mutableStateOf("$query|$filterName") }
     LaunchedEffect(query, filterName) {
@@ -169,7 +179,17 @@ fun BrowseAddonsScreen(
                 if (isAddonAddress(query)) item(key = "address") { AddressCard(query, busy, addons) { query = "" } }
                 if (own.isNotEmpty()) {
                     item(key = "installed") { Heading("Installed") }
-                    items(own, key = { "own:${it.transportUrl}" }, contentType = { "own" }) { InstalledRow(it, busy, addons) }
+                    items(ownRows, key = { OWN + it.transportUrl }, contentType = { "own" }) { addon ->
+                        DragPlace(drag, OWN + addon.transportUrl) {
+                            InstalledRow(addon, busy, addons, drag.takeIf { query.isBlank() && own.size > 1 }) { by ->
+                                val urls = own.map { it.transportUrl }
+                                val from = urls.indexOf(addon.transportUrl)
+                                val to = (from + by).takeIf { from >= 0 && it in urls.indices } ?: return@InstalledRow false
+                                addons.arrange(urls.toMutableList().apply { add(to, removeAt(from)) })
+                                true
+                            }
+                        }
+                    }
                 }
                 if (address) return@LazyColumn
                 val (official, community) = shown.partition { it.official }
@@ -218,12 +238,28 @@ private fun AddressCard(query: String, busy: Set<String>, addons: AddonsViewMode
     }
 }
 
-/** One of the installed addons. A tap opens its sheet. */
+/** The keys of the installed addons' rows: an addon can be in the public list below too. */
+private const val OWN = "own:"
+
+/**
+ * One of the installed addons. A tap opens its sheet; held, it can be dragged to another place.
+ * [move]: the same without a finger on the screen (screen readers), by one place; false: it is at the end.
+ */
 @Composable
-private fun InstalledRow(addon: Addon, busy: Set<String>, vm: AddonsViewModel, browser: UriHandler = LocalUriHandler.current) {
+private fun InstalledRow(
+    addon: Addon, busy: Set<String>, vm: AddonsViewModel, drag: DragOrder?,
+    browser: UriHandler = LocalUriHandler.current, move: (Int) -> Boolean,
+) {
+    val held = drag?.held == OWN + addon.transportUrl
     Row(
-        Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Palette.Night)
+        Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.medium).background(if (held) Palette.Slate else Palette.Night)
             .clickable(onClickLabel = "Show the addon") { vm.show(addon.transportUrl, addon.host, addon) }
+            .then(
+                if (drag == null) Modifier
+                else Modifier.dragHandle(drag, OWN + addon.transportUrl).semantics {
+                    customActions = listOf(CustomAccessibilityAction("Move up") { move(-1) }, CustomAccessibilityAction("Move down") { move(1) })
+                },
+            )
             .heightIn(min = 60.dp).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

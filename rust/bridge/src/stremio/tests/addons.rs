@@ -249,6 +249,43 @@ fn an_addon_is_replaced_in_its_place() {
 }
 
 #[test]
+fn addons_are_put_in_another_order_and_stay_in_it() {
+    let list: Vec<Descriptor> = ["a", "b", "c", "d"].iter().map(|n| descriptor(n, &format!("https://{n}.example/manifest.json"), *n == "a")).collect();
+    let order = |names: &str| -> String {
+        let urls: Vec<String> = names.chars().map(|n| format!("https://{n}.example/manifest.json")).collect();
+        arranged(&list, &urls).iter().map(|d| d.manifest.id.as_str()).collect()
+    };
+    assert_eq!(order("dcba"), "dcba");
+    // Only some are named: they change places with each other. Unknown and repeated ones count for nothing.
+    assert_eq!(order("da"), "dbca");
+    assert_eq!(order("xcbc"), "acbd");
+    assert_eq!(order(""), "abcd");
+
+    let _home = home_lock();
+    let s = stremio();
+    let site = Site::new();
+    let before = installed_urls();
+    let urls: Vec<String> = ["one", "two", "three"].iter().map(|n| site.put(&format!("/{n}/manifest.json"), manifest(&format!("test.{n}"), n, "1.0.0", "{}"))).collect();
+    for url in &urls {
+        runtime().block_on(s.install_addon(url.clone())).expect("install");
+    }
+    // The last one to the very front, before those that cannot be removed.
+    let mut wanted = vec![urls[2].clone()];
+    wanted.extend(before.iter().cloned());
+    wanted.extend([urls[1].clone(), urls[0].clone()]);
+    runtime().block_on(s.arrange_addons(wanted.clone())).expect("arrange");
+    assert_eq!(installed_urls(), wanted);
+    // It is stored.
+    let file = data_root().join("files").join("stremio").join("profile.json");
+    let places = || -> Option<Vec<usize>> { let text = stored_text(&file)?; [&urls[2], &urls[1], &urls[0]].iter().map(|u| text.find(u.as_str())).collect() };
+    wait_until("the stored order", Duration::from_secs(5), || places().is_some_and(|p| p.is_sorted()));
+    for url in urls {
+        runtime().block_on(s.remove_addon(url)).expect("remove");
+    }
+    assert_eq!(installed_urls(), before);
+}
+
+#[test]
 fn an_offer_names_the_copies_that_can_be_replaced() {
     let list = [descriptor("x", "https://p.example/manifest.json", true), descriptor("x", "https://a.example/1/manifest.json", false), descriptor("y", "https://a.example/2/manifest.json", false)];
     let new = offer(&descriptor("x", "https://a.example/3/manifest.json", false), &list);

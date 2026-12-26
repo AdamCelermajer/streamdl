@@ -44,6 +44,18 @@ class AddonRulesTest {
     }
 
     @Test
+    fun addonsArePutInAnotherOrder() {
+        fun of(items: String, order: String) = arranged(items.toList(), order.map { "$it" }) { "$it" }.joinToString("")
+        assertEquals("cab", of("abc", "cab"))
+        // Only some of them were in sight, or one came in meanwhile: the others keep their places.
+        assertEquals("dbca", of("abcd", "da"))
+        assertEquals("bax", of("abx", "ba"))
+        // One was removed meanwhile.
+        assertEquals("cb", of("bc", "cab"))
+        assertEquals("abc", of("abc", ""))
+    }
+
+    @Test
     fun anAddonIsSummedUpInKnownWords() {
         assertEquals("Streams, Catalogs\u00A0\u00A0·\u00A0\u00A0Movies", list[0].summary())
         assertEquals("Catalogs, Details\u00A0\u00A0·\u00A0\u00A0Anime", list[2].summary())

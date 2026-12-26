@@ -65,6 +65,10 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
     /** The installed addon whose page was opened by [configure] last. */
     private var configured: Addon? = null
 
+    /** The order the user has just given the addons, until the core has it: their addresses. */
+    private var wanted: List<String>? = null
+    private var arranging: Job? = null
+
     init {
         viewModelScope.launch {
             val core = runCatching { CoreProvider.await() }.getOrNull() ?: return@launch
@@ -77,7 +81,7 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
         try {
             val core = CoreProvider.await()
             val addons = withContext(ioDispatcher) { core.addons().distinctBy { it.transportUrl } }
-            _installed.value = addons
+            _installed.value = wanted?.let { order -> arranged(addons, order) { it.transportUrl } } ?: addons
             viewModelScope.launch { HomeNetwork.askOnce(addons.map { it.transportUrl }) }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
@@ -229,6 +233,32 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             say("${addon.name} was not removed: ${t.userMessage()}")
+        }
+    }
+
+    /** Puts the addons with these addresses in this order, in the places they have between them. */
+    fun arrange(urls: List<String>) {
+        val after = arranged(_installed.value, urls) { it.transportUrl }
+        if (after == _installed.value) return
+        _installed.value = after
+        wanted = after.map { it.transportUrl }
+        // Moved again before the account has answered: the last order counts.
+        if (arranging?.isActive == true) return
+        arranging = viewModelScope.launch {
+            while (true) {
+                val order = wanted ?: break
+                val problem = try {
+                    CoreProvider.await().arrangeAddons(order)
+                    null
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    t.userMessage()
+                }
+                if (wanted !== order) continue
+                wanted = null
+                if (problem != null) say("The order was not saved: $problem")
+            }
+            reload()
         }
     }
 

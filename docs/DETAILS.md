@@ -21,7 +21,8 @@
   progress, on Stremio's own page in the browser (also with Facebook or Apple) or with email and
   password in the app. Without an account the app uses the default addons.
 - **Addons**: install from Stremio's public list (search, filter), from the Install button of a
-  web page (`stremio://` links) or by manifest URL; configure in the browser, remove.
+  web page (`stremio://` links) or by manifest URL; configure in the browser, remove; hold one
+  to drag it to another place (streams, home rows and search follow that order).
 - **Streams**: a sheet with the streams of every addon, with size and seeders; with several
   addons, a button for each shows its streams alone. Tap a row to play it; each row also has its own Download button. Offline, each addon offers Retry.
 - **Player**: AndroidX Media3 (ExoPlayer) with FFmpeg decoders for what the device cannot decode

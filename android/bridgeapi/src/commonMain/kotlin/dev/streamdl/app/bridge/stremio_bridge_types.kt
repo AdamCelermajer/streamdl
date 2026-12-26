@@ -208,6 +208,14 @@ public interface BridgeInterface {
     fun `addons`(): List<Addon>
     
     /**
+     * Puts the installed addons with these `Addon.transport_url`s in this order. They share the
+     * places they have now; addons that are not named stay where they are. Everything that asks
+     * the addons goes by this order (streams, home rows, search, subtitles).
+     * Errors: `Network`, `Auth` (the account did not take it: the order is as it was).
+     */
+    suspend fun `arrangeAddons`(`transportUrls`: List<kotlin.String>)
+    
+    /**
      * The episodes of the library's series by date, oldest first: from a month ago to a year
      * ahead. Asks the addons (Stremio's calendar) when the last answer is older than three
      * hours, when the library has other titles now, or with `refresh`; when they cannot be

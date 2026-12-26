@@ -293,6 +293,16 @@ class FakeCore : StreamCore {
         }
     }
 
+    override suspend fun arrangeAddons(transportUrls: List<String>) {
+        delay(300)
+        synchronized(lock) {
+            val named = transportUrls.mapNotNull { url -> installed.firstOrNull { it.transportUrl == url } }
+            val places = installed.indices.filter { installed[it] in named }
+            places.zip(named).forEach { (place, addon) -> installed[place] = addon }
+        }
+        flow.tryEmit(CoreEvent.AddonsChanged)
+    }
+
     override suspend fun removeAddon(transportUrl: String) {
         synchronized(lock) {
             val addon = installed.firstOrNull { it.transportUrl == transportUrl } ?: throw CoreException.NotFound("No such addon")

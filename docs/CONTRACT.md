@@ -188,6 +188,7 @@ answer of Stremio's, so only the 15 min end the waiting.
 addons() -> [Addon]
 install_addon(url: String) async -> Addon      // manifest URL or stremio:// link. InvalidInput, Network
 replace_addon(url, old_transport_url: String) async -> Addon   // in its place. As install_addon; NotFound, InvalidInput (protected)
+arrange_addons(transport_urls: [String]) async // these in this order, in the places they have between them; the rest stays. Network, Auth
 remove_addon(transport_url: String) async      // NotFound, InvalidInput (protected)
 check_addon(url: String) async -> AddonOffer   // looks, installs nothing. InvalidInput, Network
 addon_collection(refresh: bool) async -> [Addon]   // Stremio's public list, official first. Network
@@ -758,7 +759,7 @@ aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (the one rustls links
 `runtime().block_on`), need no network, and are called once per process.
 
 - **stremio** (`stremio/mod.rs`, `pub struct Stremio`): `login`, `logout`, `user`, `sync`,
-  `addons`, `install_addon`, `replace_addon`, `remove_addon`, `check_addon`, `addon_collection`, `home`, `discover_catalogs`, `discover`,
+  `addons`, `install_addon`, `replace_addon`, `arrange_addons`, `remove_addon`, `check_addon`, `addon_collection`, `home`, `discover_catalogs`, `discover`,
   `request_search(request_id, ..)`, `cancel_search`,
   `meta`, `request_streams(request_id, ..)`, `cancel_streams`, `library`, `continue_watching`,
   `add_to_library`, `remove_from_library`, `report_progress`, `resume_position`, `mark_watched`,

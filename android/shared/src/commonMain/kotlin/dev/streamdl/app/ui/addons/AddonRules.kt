@@ -68,6 +68,17 @@ fun findAddons(addons: List<Addon>, query: String, provides: Provides?): List<Ad
     return named + others
 }
 
+/**
+ * [items] with those named in [order] in that order. They share the places they have now; the
+ * rest (what a filter hides, what came in meanwhile) stays where it is.
+ */
+fun <T> arranged(items: List<T>, order: List<String>, key: (T) -> String): List<T> {
+    val named = order.distinct().mapNotNull { name -> items.firstOrNull { key(it) == name } }
+    val names = named.map(key).toSet()
+    val next = named.iterator()
+    return items.map { if (key(it) in names && next.hasNext()) next.next() else it }
+}
+
 /** What was typed or pasted into the search is (also) an addon's address: then it can be installed from there. */
 fun isAddonAddress(query: String): Boolean = query.isNotBlank() && addonUrlProblem(query) == null
 

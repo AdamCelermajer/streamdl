@@ -240,6 +240,15 @@ impl Bridge {
         on_runtime(async move { s.addon_collection(refresh).await }).await
     }
 
+    /// Puts the installed addons with these `Addon.transport_url`s in this order. They share the
+    /// places they have now; addons that are not named stay where they are. Everything that asks
+    /// the addons goes by this order (streams, home rows, search, subtitles).
+    /// Errors: `Network`, `Auth` (the account did not take it: the order is as it was).
+    pub async fn arrange_addons(&self, transport_urls: Vec<String>) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.arrange_addons(transport_urls).await }).await
+    }
+
     /// Removes the addon with this `Addon.transport_url`.
     /// Errors: `NotFound`, `InvalidInput` (a protected addon).
     pub async fn remove_addon(&self, transport_url: String) -> Result<(), CoreError> {

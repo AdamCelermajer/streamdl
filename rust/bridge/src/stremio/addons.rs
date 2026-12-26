@@ -448,6 +448,32 @@ impl Stremio {
         Ok(map::addon(&descriptor))
     }
 
+    /// Puts the installed addons at `transport_urls` in this order; the others keep their places.
+    /// Logged in: only if the account takes it, as for `install_addon`. Emits AddonsChanged.
+    pub async fn arrange_addons(&self, transport_urls: Vec<String>) -> CoreResult<()> {
+        self.refuse_offline_change()?;
+        // From here to the account's answer: nothing else changes the addon list.
+        let _one_at_a_time = self.addon_change.lock().await;
+        // First: a pull that unlocks the addons can also change the list looked at below.
+        self.unlock_addons().await;
+        let before = self.installed();
+        let after = arranged(&before, &transport_urls);
+        let Some(any) = before.iter().find(|a| !a.flags.protected).filter(|_| after != before) else { return Ok(()) };
+        self.refuse_offline_change()?;
+        self.refuse_locked_change(any).await?;
+        let logged_in = self.user().is_some();
+        let mut rx = self.core.subscribe();
+        if !self.core.restore_addons(&before, after) {
+            return Err(CoreError::internal("Your addons have just changed. Try again."));
+        }
+        self.ctx.emit(CoreEvent::AddonsChanged);
+        if logged_in {
+            self.core.action(ActionCtx::PushAddonsToAPI);
+            self.pushed_or_put_back(&mut rx, before).await?;
+        }
+        Ok(())
+    }
+
     /// Stremio's public addons to install from (official ones first): the list its own apps show,
     /// which its Cinemeta addon serves. Kept in memory for a while; `refresh` asks again.
     pub async fn addon_collection(&self, refresh: bool) -> CoreResult<Vec<Addon>> {
@@ -511,7 +537,7 @@ impl Stremio {
         match locked {
             Some(None) => Ok(()),
             Some(Some(e)) => Err(e),
-            None => Err(CoreError::internal("The addon could not be replaced")),
+            None => Err(CoreError::internal("Your addons could not be changed")),
         }
     }
 
@@ -525,6 +551,22 @@ impl Stremio {
         let host = shown_host(&Url::parse(&old.addon_url).ok()?);
         addons.iter().find(|a| shown_host(&a.transport_url) == host && addon_name(a) == old.addon_name).map(|a| a.transport_url.clone())
     }
+}
+
+/// `addons` with those at `urls` in that order, in the places these have now.
+pub(super) fn arranged(addons: &[Descriptor], urls: &[String]) -> Vec<Descriptor> {
+    let mut named: Vec<&Descriptor> = Vec::new();
+    for url in urls {
+        if let Some(addon) = addons.iter().find(|a| a.transport_url.as_str() == url) {
+            if !named.iter().any(|n| n.transport_url == addon.transport_url) {
+                named.push(addon);
+            }
+        }
+    }
+    let is_named: Vec<bool> = addons.iter().map(|a| named.iter().any(|n| n.transport_url == a.transport_url)).collect();
+    // An address that is there twice has one name for two places: the second one stays.
+    let mut next = named.into_iter();
+    addons.iter().zip(is_named).map(|(a, named)| if named { next.next().unwrap_or(a) } else { a }.clone()).collect()
 }
 
 /// `addons` with `new` in the place of `old_url`. When the address of `new` is there already, that

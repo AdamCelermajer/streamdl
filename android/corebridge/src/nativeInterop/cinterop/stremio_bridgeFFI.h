@@ -379,6 +379,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_addon_collection(uint64_t ptr, i
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_addons(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_ARRANGE_ADDONS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_ARRANGE_ADDONS
+uint64_t uniffi_stremio_bridge_fn_method_bridge_arrange_addons(uint64_t ptr, RustBuffer transport_urls
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CALENDAR
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CALENDAR
 uint64_t uniffi_stremio_bridge_fn_method_bridge_calendar(uint64_t ptr, int8_t refresh
@@ -1113,6 +1118,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_addon_collection(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_ADDONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_ADDONS
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_addons(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_ARRANGE_ADDONS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_ARRANGE_ADDONS
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_arrange_addons(void
     
 );
 #endif

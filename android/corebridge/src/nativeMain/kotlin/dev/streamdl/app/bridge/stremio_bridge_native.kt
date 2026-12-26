@@ -24,6 +24,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_add_to_library(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_add_to_library().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_addon_collection(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_addon_collection().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_addons(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_addons().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_arrange_addons(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_arrange_addons().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_calendar(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_calendar().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_cancel_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_cancel_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_cancel_search(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_cancel_search().toInt()
@@ -130,6 +131,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_add_to_library(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_add_to_library(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_addon_collection(p0: Long, p1: Byte): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_addon_collection(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_addons(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_addons(p0.toULong(), p1)
+    fun uniffi_stremio_bridge_fn_method_bridge_arrange_addons(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_arrange_addons(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_calendar(p0: Long, p1: Byte): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_calendar(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_cancel_download(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_cancel_download(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_cancel_search(p0: Long, p1: Long, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_cancel_search(p0.toULong(), p1, p2)
@@ -302,6 +304,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_addons() and 0xFFFF) != 52708) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_arrange_addons() and 0xFFFF) != 12633) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_calendar() and 0xFFFF) != 30113) {
@@ -765,6 +770,34 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     )
     }
     
+
+    
+    /**
+     * Puts the installed addons with these `Addon.transport_url`s in this order. They share the
+     * places they have now; addons that are not named stay where they are. Everything that asks
+     * the addons goes by this order (streams, home rows, search, subtitles).
+     * Errors: `Network`, `Auth` (the account did not take it: the order is as it was).
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `arrangeAddons`(`transportUrls`: List<kotlin.String>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_arrange_addons(
+                uniffiHandle,
+                
+        FfiConverterSequenceString.lower(`transportUrls`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**
