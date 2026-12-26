@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.streams
 
+import dev.streamdl.app.ui.desk.press
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -120,9 +121,9 @@ internal fun DownloadArrow(
             }
             is ArrowState.Paused -> {
                 Ring(arrow.progress, Palette.TextDim, mark)
-                Icon(Icons.Rounded.Pause, contentDescription = "Paused, tap to resume", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Pause, contentDescription = "Paused, ${press()} to resume", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
             }
-            is ArrowState.Failed -> Icon(Icons.Rounded.Refresh, contentDescription = "Failed, tap to retry", tint = Palette.Rose, modifier = Modifier.size(20.dp))
+            is ArrowState.Failed -> Icon(Icons.Rounded.Refresh, contentDescription = "Failed, ${press()} to retry", tint = Palette.Rose, modifier = Modifier.size(20.dp))
             is ArrowState.Done -> Icon(Icons.Rounded.DownloadDone, contentDescription = "Downloaded", tint = Palette.Mint, modifier = Modifier.size(22.dp))
         }
     }

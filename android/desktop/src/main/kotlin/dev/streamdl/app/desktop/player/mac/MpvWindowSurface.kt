@@ -113,7 +113,7 @@ internal class MpvWindowSurface : VideoSurface {
             this.dialog = dialog
             if (closed) return@onMain letGo()
             // Told while it happens: at the edge of a window that is made larger nothing lags behind.
-            if (changes == null) changes = Cocoa.Observer(app, "NSWindowDidResizeNotification", "NSWindowDidEnterFullScreenNotification", "NSWindowDidExitFullScreenNotification", "NSWindowDidDeminiaturizeNotification", work = ::arrange)
+            if (changes == null) changes = Cocoa.Observer(app, "NSWindowDidResizeNotification", "NSWindowDidEnterFullScreenNotification", "NSWindowDidExitFullScreenNotification", "NSWindowDidDeminiaturizeNotification") { arrange() }
             arrange()
         }
     }

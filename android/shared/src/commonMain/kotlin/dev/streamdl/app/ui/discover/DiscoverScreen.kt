@@ -1,5 +1,10 @@
 package dev.streamdl.app.ui.discover
 
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.posterCells
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.OnDeskKey
+import dev.streamdl.app.ui.desk.DeskKeys
 import dev.streamdl.app.ui.common.rememberPulse
 import dev.streamdl.app.ui.common.pulse
 import dev.streamdl.app.ui.common.loading
@@ -17,8 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -43,7 +46,6 @@ import androidx.compose.runtime.remember
 import dev.streamdl.app.ui.common.retryOnReconnect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import dev.streamdl.app.ui.common.windowDp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -264,6 +266,7 @@ fun DiscoverScreen(
         retry = vm::retry,
     )
 
+    OnDeskKey(DeskKeys.refresh) { vm.retry() }
     val asking = state.loading || (state.items.isEmpty() && state.error != null && reconnecting)
     val light = rememberPulse(moving = asking || !state.ready)
     // Another catalog: from its top, also when the last one was scrolled far down.
@@ -281,8 +284,8 @@ fun DiscoverScreen(
             state.catalog == null && state.error != null -> MessageBox(Icons.Rounded.CloudOff, "Could not load the catalogs", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
             state.catalog == null -> MessageBox(Icons.Rounded.Extension, "No catalogs", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
             else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(108.dp),
-                modifier = Modifier.fillMaxSize(),
+                columns = posterCells(),
+                modifier = Modifier.fillMaxSize().scrolls(gridState),
                 state = gridState,
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -348,7 +351,7 @@ private fun BlankCatalog(light: State<Float>) {
             }
         }
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(108.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp),
+            columns = posterCells(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp), userScrollEnabled = false,
         ) {
             items(BLANKS) { Column { BlankPoster() } }
@@ -362,7 +365,7 @@ private fun Filters(state: DiscoverState, vm: DiscoverViewModel, rowPadding: Pad
     val colors = amberChip()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (state.kinds.size > 1) {
-            LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SideRow(contentPadding = rowPadding, spacing = 8.dp) {
                 items(state.kinds, key = { it }) { kind ->
                     FilterChip(selected = kind == state.kind, onClick = { vm.selectKind(kind) }, label = { Text(Kinds.label(kind)) }, colors = colors)
                 }
@@ -374,7 +377,7 @@ private fun Filters(state: DiscoverState, vm: DiscoverViewModel, rowPadding: Pad
         val catalogs = state.catalogsOfKind
         if (catalogs.size > 1) key("catalogs:${state.kind}") {
             val labels = remember(catalogs) { chipLabels(catalogs) }
-            LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SideRow(contentPadding = rowPadding, spacing = 8.dp) {
                 items(catalogs, key = { it.key() }) { catalog ->
                     FilterChip(
                         selected = catalog.key() == state.catalog?.key(),
@@ -387,7 +390,7 @@ private fun Filters(state: DiscoverState, vm: DiscoverViewModel, rowPadding: Pad
         }
         val genres = state.catalog?.genres.orEmpty().distinct()
         if (genres.isNotEmpty()) key("genres:${state.catalog?.key()}") {
-            LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SideRow(contentPadding = rowPadding, spacing = 8.dp) {
                 items(genres, key = { it }) { genre ->
                     FilterChip(selected = genre == state.genre, onClick = { vm.selectGenre(genre) }, label = { Text(genre) }, colors = colors)
                 }

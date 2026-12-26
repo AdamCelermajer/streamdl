@@ -1,6 +1,8 @@
 package dev.streamdl.app.desktop
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -40,7 +42,8 @@ fun main(args: Array<String>) {
                     platform.playing.compareAndSet(request, null)
                 }
             }
-            StreamDlRoot(args.firstOrNull())
+            val playing by platform.playing.collectAsState()
+            AtTheDesk(window, keys = playing == null) { StreamDlRoot(args.firstOrNull()) }
         }
     }
     // A video that was open to the last.

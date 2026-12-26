@@ -1,5 +1,7 @@
 package dev.streamdl.app.ui.theme
 
+import dev.streamdl.app.ui.desk.DeskLights
+import dev.streamdl.app.ui.desk.LocalDesk
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -100,5 +102,5 @@ private val AppShapes = Shapes(
 
 @Composable
 fun StreamDlTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Colors, typography = Type, shapes = AppShapes, content = content)
+    MaterialTheme(colorScheme = Colors, typography = Type, shapes = AppShapes) { if (LocalDesk.current == null) content() else DeskLights(content) }
 }

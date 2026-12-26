@@ -74,10 +74,13 @@ internal object Cocoa {
         fun invoke(center: Pointer?, observer: Pointer?, name: Pointer?, of: Pointer?, info: Pointer?)
     }
 
-    /** Calls [work] at once, on the main thread, when one of [notifications] comes from [of]. To be made and closed on the main thread. */
-    class Observer(of: Pointer, vararg notifications: String, work: () -> Unit) : AutoCloseable {
+    /**
+     * Calls [work] at once, on the main thread, when one of [notifications] comes from the window [of] (null: from any), with
+     * that window. To be made and closed on the main thread.
+     */
+    class Observer(of: Pointer?, vararg notifications: String, work: (Pointer) -> Unit) : AutoCloseable {
         // (Kept here: the system knows only its address.)
-        private val callback = Notified { _, _, _, _, _ -> runCatching(work) }
+        private val callback = Notified { _, _, _, window, _ -> runCatching { work(window!!) } }
         private val center = process.getFunction("CFNotificationCenterGetLocalCenter").invokePointer(emptyArray())
         private val self = Memory(1)
 

@@ -29,7 +29,18 @@ internal object MacApp {
             desktop.setQuitHandler { _, _ -> quit() }
             desktop.setDefaultMenuBar(menuBar())
             KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(::onKey)
+            Cocoa.onMain(::keepSize)
         }
+    }
+
+    // (Kept for good: the system knows only their addresses.)
+    private val sizes = mutableListOf<Cocoa.Observer>()
+
+    /** A window is as large after the full screen as it was before. (Java's come back as large as the screen.) */
+    private fun keepSize() {
+        var before: Cocoa.Rect.ByValue? = null
+        sizes += Cocoa.Observer(null, "NSWindowWillEnterFullScreenNotification") { before = Cocoa.rect(it, "frame") }
+        sizes += Cocoa.Observer(null, "NSWindowDidExitFullScreenNotification") { window -> before?.let { Cocoa.send(window, "setFrame:display:", it, 1) } }
     }
 
     /** The full screen of macOS itself, in or out. */
