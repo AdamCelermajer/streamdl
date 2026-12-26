@@ -1,5 +1,8 @@
 package dev.streamdl.app.ui.common
 
+import dev.streamdl.app.ui.desk.rightClick
+import dev.streamdl.app.ui.desk.atMouse
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -27,12 +30,26 @@ class RowAction(val label: String, val danger: Boolean = false, val run: () -> U
 
 /** The small menus of the app, all of one shape. */
 @Composable
-fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    // Nothing is made for it until it is opened: every row of a long list has one. Then it stays, to close smoothly.
+    var used by remember { mutableStateOf(false) }
+    if (expanded && !used) used = true
+    if (!used) return
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.medium, containerColor = Palette.SlateHigh, content = content)
+}
 
 /** A small menu, opened by a long press on a row (and by [RowMenuButton]). No [actions]: there is none. */
 class RowMenu internal constructor(open: MutableState<Boolean>, internal val actions: List<RowAction>) {
     internal var open by open
+
+    /** Where the mouse asked for it, in the window. */
+    internal var mouse by mutableStateOf<Offset?>(null)
+
+    internal fun open(mouse: Offset? = null) {
+        this.mouse = mouse
+        open = true
+    }
+
     val hasActions: Boolean get() = actions.isNotEmpty()
 }
 
@@ -43,29 +60,31 @@ fun rememberRowMenu(actions: List<RowAction>): RowMenu {
     return remember(actions) { RowMenu(open, actions) }
 }
 
-/** `clickable`, and a long press opens [menu]. */
+/** `clickable`, and a long press or the mouse's right button opens [menu]. */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.clickableWithMenu(menu: RowMenu, enabled: Boolean = true, onClickLabel: String? = null, role: Role? = null, onClick: () -> Unit): Modifier =
     combinedClickable(
         enabled = enabled, onClickLabel = onClickLabel, role = role,
         onLongClickLabel = menu.actions.singleOrNull()?.label ?: if (menu.actions.isEmpty()) null else "More",
-        onLongClick = if (menu.actions.isEmpty()) null else ({ menu.open = true }),
+        onLongClick = if (menu.actions.isEmpty()) null else ({ menu.open() }),
         onClick = onClick,
-    )
+    ).then(if (menu.actions.isEmpty()) Modifier else Modifier.rightClick { menu.open(it) })
 
 /** Put into the row: the menu opens at it. */
 @Composable
 fun RowMenuPopup(menu: RowMenu) {
     if (menu.actions.isEmpty()) return
-    Menu(expanded = menu.open, onDismiss = { menu.open = false }) {
-        menu.actions.forEach { action ->
-            DropdownMenuItem(
-                text = { Text(action.label, color = if (action.danger) Palette.Rose else Palette.Text) },
-                onClick = {
-                    menu.open = false
-                    action.run()
-                },
-            )
+    Box(Modifier.atMouse(menu.mouse)) {
+        Menu(expanded = menu.open, onDismiss = { menu.open = false }) {
+            menu.actions.forEach { action ->
+                DropdownMenuItem(
+                    text = { Text(action.label, color = if (action.danger) Palette.Rose else Palette.Text) },
+                    onClick = {
+                        menu.open = false
+                        action.run()
+                    },
+                )
+            }
         }
     }
 }
@@ -74,7 +93,7 @@ fun RowMenuPopup(menu: RowMenu) {
 @Composable
 fun RowMenuButton(menu: RowMenu, name: String) {
     Box {
-        IconButton(onClick = { menu.open = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More for $name", tint = Palette.TextDim) }
+        IconButton(onClick = { menu.open() }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More for $name", tint = Palette.TextDim) }
         RowMenuPopup(menu)
     }
 }

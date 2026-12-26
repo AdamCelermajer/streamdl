@@ -27,6 +27,7 @@ kotlin {
                 implementation("org.jetbrains.compose.material3:material3:$composeVersion")
                 implementation("org.jetbrains.compose.material3:material3-window-size-class:$composeVersion")
                 implementation("org.jetbrains.androidx.navigation:navigation-compose:2.10.0")
+                implementation("org.jetbrains.androidx.navigationevent:navigationevent-compose:1.1.0")
                 implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
                 implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
                 implementation("io.coil-kt.coil3:coil-compose:$coilVersion")
@@ -54,6 +55,10 @@ kotlin {
             dependencies { implementation(kotlin("test")) }
         }
     }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("../compose-stability.conf"))
 }
 
 compose.desktop.application {

@@ -1,5 +1,9 @@
 package dev.streamdl.app.ui.settings
 
+import dev.streamdl.app.ui.desk.sideRoom
+import dev.streamdl.app.ui.desk.scrolls
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,9 +51,12 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     var account by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Settings")
+        // The cards are in the middle: the page's name stands above them, not at the window's edge.
+        ScreenHeader("Settings", Modifier.padding(horizontal = (sideRoom(640.dp) - 4.dp).coerceAtLeast(0.dp)))
+        val list = rememberLazyListState()
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().scrolls(list),
+            state = list,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

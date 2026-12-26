@@ -1,13 +1,12 @@
 package dev.streamdl.app.ui.library
 
+import dev.streamdl.app.ui.desk.SideRow
 import androidx.compose.foundation.layout.size
 import dev.streamdl.app.ui.icons.ArrowDropDown
 import dev.streamdl.app.player.amberChip
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import dev.streamdl.app.ui.common.Menu
 import androidx.compose.material3.DropdownMenuItem
@@ -21,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -102,7 +100,7 @@ fun LibraryFilterBar(filter: LibraryFilter, kinds: List<String>, onChange: (Libr
     val colors = amberChip()
     Column {
         SectionLabel("All titles") { SortMenu(filter.sort, onSelect = { onChange(filter.copy(sort = it)) }) }
-        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SideRow(spacing = 8.dp) {
             if (kinds.size > 1) {
                 item(key = "all") { FilterChip(selected = filter.kind == null, onClick = { onChange(filter.copy(kind = null)) }, label = { Text("All") }, colors = colors) }
                 items(kinds, key = { "k:$it" }) { kind ->

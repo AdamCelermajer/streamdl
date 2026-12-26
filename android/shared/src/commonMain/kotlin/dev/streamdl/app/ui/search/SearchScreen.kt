@@ -1,6 +1,13 @@
 package dev.streamdl.app.ui.search
 
-import androidx.compose.foundation.layout.Arrangement
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.posterWidth
+import dev.streamdl.app.ui.desk.rowWidth
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.OnDeskKey
+import dev.streamdl.app.ui.desk.DeskKeys
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
@@ -224,6 +230,8 @@ fun SearchScreen(
     }
     LaunchedEffect(Unit) { if (state.query.isEmpty() && linked.isNullOrEmpty()) runCatching { focus.requestFocus() } }
 
+    OnDeskKey(DeskKeys.search) { runCatching { focus.requestFocus() } }
+
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
@@ -248,7 +256,7 @@ fun SearchScreen(
                     recentVm.remember(state.query)
                     focusManager.clearFocus()
                 }),
-                modifier = Modifier.weight(1f).focusRequester(focus),
+                modifier = Modifier.weight(1f, fill = LocalDesk.current == null).widthIn(max = 720.dp).fillMaxWidth().focusRequester(focus),
             )
         }
         when {
@@ -256,12 +264,14 @@ fun SearchScreen(
                 // A new query starts at the top; rows of the same query come in place. What both have stays as it is.
                 val list = rememberLazyListState()
                 LaunchedEffect(state.resultQuery) { list.scrollToItem(0) }
-                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                val posters = posterWidth()
+                val wides = rowWidth(200.dp)
+                LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
                         SectionLabel(row.title)
-                        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SideRow(pictures = if (row.items.firstOrNull()?.posterShape == PosterShape.LANDSCAPE) wides * 9 / 16 else posters * 1.5f) {
                             items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
-                                PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) 200.dp else 116.dp, onClick = {
+                                PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) wides else posters, onClick = {
                                     TitleCache.tapped(item)
                                     recentVm.remember(state.resultQuery)
                                     onOpen(item.kind, item.id)

@@ -1,5 +1,17 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.ui.desk.isWideDesk
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.OnDeskKey
+import dev.streamdl.app.ui.desk.DeskKeys
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.rightClick
+import dev.streamdl.app.ui.desk.rowWidth
+import dev.streamdl.app.ui.desk.posterWidth
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.fillMaxHeight
+import dev.streamdl.app.ui.common.Artwork
 import kotlin.time.Instant
 import dev.streamdl.app.ui.episodes.releaseDay
 import dev.streamdl.app.ui.episodes.DeviceOffset
@@ -36,7 +48,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.streamdl.app.ui.icons.Icons
@@ -91,7 +102,6 @@ import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.Video
 import dev.streamdl.app.core.CoreProvider
-import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.HomeNetwork
@@ -696,9 +706,11 @@ fun DetailScreen(
             // One moment for all rows: what is out does not change while the page is looked at.
             val now = remember(meta.id) { Clock.System.now() }
             val notOut = remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
+            // Room for two things beside each other: what the title is about, and its episodes.
+            val wide = isWideDesk()
+            val about: LazyListScope.() -> Unit = {
                 item(key = "hero", contentType = "hero") {
-                    Hero(meta, state.backdrop, waiting = !ready, onBack, state.channel, vm::backdropFailed)
+                    if (wide) WideHead(meta, state.channel) else Hero(meta, state.backdrop, waiting = !ready, onBack, state.channel, vm::backdropFailed)
                 }
                 if (fromDevice) {
                     item(key = "saved", contentType = "saved") {
@@ -809,21 +821,24 @@ fun DetailScreen(
                 item(key = "about", contentType = "about") {
                     if (ready || !meta.description.isNullOrBlank()) About(meta) else BlankAbout(Modifier.pulse(light))
                 }
-                if (!ready && kind == "series") item(key = "blank", contentType = "blank") { BlankEpisodes(Modifier.pulse(light)) }
-                if (state.seasons.size > 1 || (state.seasons.size == 1 && state.episodes.isNotEmpty())) {
-                    item(key = "seasons", contentType = "seasons") {
-                        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                            items(state.seasons, key = { it }) { season ->
-                                FilterChip(
-                                    selected = season == state.season,
-                                    onClick = { vm.selectSeason(season) },
-                                    label = { Text(if (season == 0) "Specials" else "Season $season") },
-                                    colors = amberChip(),
-                                )
-                            }
-                        }
+            }
+            val hasSeasons = state.seasons.size > 1 || (state.seasons.size == 1 && state.episodes.isNotEmpty())
+            val seasons = @Composable { place: Modifier ->
+                SideRow(place, spacing = 8.dp) {
+                    items(state.seasons, key = { it }) { season ->
+                        FilterChip(
+                            selected = season == state.season,
+                            onClick = { vm.selectSeason(season) },
+                            label = { Text(if (season == 0) "Specials" else "Season $season") },
+                            colors = amberChip(),
+                        )
                     }
                 }
+            }
+            val episodes: LazyListScope.() -> Unit = {
+                if (!ready && kind == "series") item(key = "blank", contentType = "blank") { BlankEpisodes(Modifier.pulse(light)) }
+                // Beside the rest of the page they stay above the list.
+                if (hasSeasons && !wide) item(key = "seasons", contentType = "seasons") { seasons(Modifier.padding(top = 8.dp)) }
                 items(state.episodes, key = { it.id }, contentType = { "episode" }) { video ->
                     val file = offlineFiles[offlineKey(meta.id, video.id)]
                     EpisodeRow(
@@ -838,7 +853,7 @@ fun DetailScreen(
                             if (file != null && (fromDevice || !online)) PlayerLauncher.play(offlineRequest(targetOf(meta, video), file))
                             else streams.open(targetOf(meta, video))
                         },
-                        watchedCheck = if (fromDevice) null else ({ WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, { videos, watched -> vm.setWatched(videos, watched, app::say) }) }),
+                        watchedCheck = if (fromDevice) null else ({ row -> WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, row, { videos, watched -> vm.setWatched(videos, watched, app::say) }) }),
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({
                             val item = queueByVideo[video.id]
@@ -849,6 +864,15 @@ fun DetailScreen(
                             }
                         }),
                     )
+                }
+            }
+            OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true) }
+            if (wide) {
+                WidePage(meta, state.backdrop, waiting = !ready, onBack, state.channel, vm::backdropFailed, beside = isSeries || (!ready && kind == "series"), about, list, seasons.takeIf { hasSeasons }, episodes)
+            } else {
+                LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
+                    about()
+                    episodes()
                 }
             }
             // The page does not run into the clock when it is scrolled.
@@ -909,6 +933,51 @@ private fun BlankEpisodes(modifier: Modifier = Modifier) = Column(modifier.paddi
     }
 }
 
+/**
+ * The page in a computer's wide window: the picture behind all of it, what the title is about at the
+ * left, and [beside] it the episodes in a list of their own.
+ */
+@Composable
+private fun WidePage(
+    meta: MetaDetail, backdrop: String?, waiting: Boolean, onBack: () -> Unit, channel: Boolean, onBackdropFailed: () -> Unit,
+    beside: Boolean, about: LazyListScope.() -> Unit, list: LazyListState,
+    seasons: (@Composable (Modifier) -> Unit)?, episodes: LazyListScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(0.72f)) {
+            WidePicture(
+                meta.kind, backdrop, meta.poster ?: meta.logo, meta.name, Modifier.fillMaxSize(), logo = channel || Kinds.hasLogo(meta.kind),
+                soft = true, waiting = waiting, onFailed = onBackdropFailed,
+            )
+            // Dark where there is text on it.
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.35f), 0.3f to Palette.Ink.copy(alpha = 0.45f), 1f to Palette.Ink)))
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Palette.Ink.copy(alpha = 0.75f), 0.7f to Color.Transparent)))
+        }
+        Row(Modifier.fillMaxSize()) {
+            val left = rememberLazyListState()
+            LazyColumn(
+                (if (beside) Modifier.weight(0.42f) else Modifier.widthIn(max = 760.dp)).fillMaxHeight().scrolls(left),
+                state = left, contentPadding = PaddingValues(top = 64.dp, bottom = 32.dp), content = about,
+            )
+            if (beside) Column(Modifier.weight(0.58f).fillMaxHeight().background(Palette.Ink.copy(alpha = 0.72f))) {
+                if (seasons != null) seasons(Modifier.padding(top = 8.dp, bottom = 4.dp))
+                LazyColumn(Modifier.fillMaxSize().clipToBounds().scrolls(list), state = list, contentPadding = PaddingValues(top = if (seasons == null) 8.dp else 0.dp, bottom = 32.dp), content = episodes)
+            }
+        }
+        OverPicture(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.padding(8.dp), onBack)
+        TitleMenu(meta, Modifier.align(Alignment.TopStart).padding(start = 56.dp, top = 8.dp))
+    }
+}
+
+/** The cover, the name and the facts, in place of the [Hero]. */
+@Composable
+private fun WideHead(meta: MetaDetail, channel: Boolean) {
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.Bottom) {
+        if (meta.poster != null && !channel && !Kinds.hasLogo(meta.kind)) Artwork(meta.poster, meta.name, Modifier.width(posterWidth()).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { NameAndFacts(meta, channel, lines = 4) }
+    }
+}
+
 /** At most 280 dp, and less than half of a low window (a phone on its side), so the description and the buttons are not pushed off the screen. */
 @Composable
 private fun heroHeight(): Dp = (windowDp().height * 0.45f).dp.coerceIn(170.dp, 280.dp)
@@ -933,15 +1002,20 @@ private fun Hero(meta: MetaDetail, backdrop: String?, waiting: Boolean, onBack: 
         OverPicture(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.statusBarsPadding().padding(4.dp), onBack)
         TitleMenu(meta, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(4.dp))
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Text(meta.name, style = MaterialTheme.typography.headlineMedium, maxLines = if (low) 2 else 3, overflow = TextOverflow.Ellipsis)
-            val facts = if (channel) "" else listOfNotNull(
-                meta.releaseInfo ?: meta.year?.toString(),
-                meta.runtime,
-                meta.imdbRating?.takeIf { it.isNotBlank() }?.let { "IMDb $it" },
-            ).joinToString("  ·  ")
-            if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
+            NameAndFacts(meta, channel, lines = if (low) 2 else 3)
         }
     }
+}
+
+@Composable
+private fun NameAndFacts(meta: MetaDetail, channel: Boolean, lines: Int) {
+    Text(meta.name, style = MaterialTheme.typography.headlineMedium, maxLines = lines, overflow = TextOverflow.Ellipsis)
+    val facts = if (channel) "" else listOfNotNull(
+        meta.releaseInfo ?: meta.year?.toString(),
+        meta.runtime,
+        meta.imdbRating?.takeIf { it.isNotBlank() }?.let { "IMDb $it" },
+    ).joinToString("  ·  ")
+    if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
 }
 
 @Composable
@@ -953,13 +1027,15 @@ private fun About(meta: MetaDetail) {
         }
         val description = meta.description
         if (!description.isNullOrBlank()) {
+            var cut by rememberSaveable(description) { mutableStateOf(false) }
             Text(
                 description,
                 style = MaterialTheme.typography.bodyMedium,
                 color = Palette.TextDim,
                 maxLines = if (expanded) Int.MAX_VALUE else 4,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable { expanded = !expanded },
+                onTextLayout = { if (!expanded) cut = it.hasVisualOverflow },
+                modifier = Modifier.clickable(enabled = cut) { expanded = !expanded },
             )
         }
         if (meta.cast.isNotEmpty()) {
@@ -991,15 +1067,16 @@ private fun EpisodeRow(
     queued: DownloadItem?,
     offline: OfflineFile?,
     onClick: () -> Unit,
-    watchedCheck: (@Composable () -> Unit)?,
+    watchedCheck: (@Composable (MarkAsk) -> Unit)?,
     picking: Boolean,
     onDownload: (() -> Unit)?,
 ) {
+    val marks = remember { MarkAsk() }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).rightClick { marks.ask(it) }.padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
+        Box(Modifier.width(rowWidth(128.dp)).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
             val number = video.episode?.toString().orEmpty()
             EpisodeArtwork(video.thumbnail, showPicture, number, Modifier.fillMaxSize(), number = number)
             if (video.progress > 0f && !video.watched) ThinProgress(video.progress, Modifier.align(Alignment.BottomCenter))
@@ -1026,7 +1103,7 @@ private fun EpisodeRow(
                     enabled = true, onClick = onDownload, icon = Icons.Rounded.Download, outlined = false,
                 )
             }
-            if (!notOut || video.watched) watchedCheck?.invoke()
+            if (!notOut || video.watched) watchedCheck?.invoke(marks)
         }
     }
 }

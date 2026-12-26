@@ -1,5 +1,7 @@
 package dev.streamdl.app.ui.account
 
+import dev.streamdl.app.ui.desk.Sheet
+import dev.streamdl.app.ui.desk.LocalDesk
 import androidx.compose.material3.OutlinedButton
 import dev.streamdl.app.ui.common.TextScale
 import androidx.compose.foundation.background
@@ -25,10 +27,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -241,11 +241,7 @@ internal fun initialOf(email: String): String = email.firstOrNull { it.isLetterO
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Night,
-    ) {
+    Sheet(onClose = onDismiss) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -287,7 +283,7 @@ private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Uni
             title = { Text("Sign out?") },
             text = {
                 Text(
-                    "Your downloads stay on this device.",
+                    "Your downloads stay on this ${if (LocalDesk.current == null) "device" else "computer"}.",
                 )
             },
             confirmButton = {

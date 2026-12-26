@@ -1,5 +1,10 @@
 package dev.streamdl.app.ui.common
 
+import dev.streamdl.app.ui.desk.rememberPartLight
+import dev.streamdl.app.ui.desk.lightsUp
+import dev.streamdl.app.ui.desk.PartLight
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.clickable
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
@@ -227,9 +232,9 @@ private fun TileCaption(name: String?, year: Int?, room: Boolean = false) {
 
 /** A title's tile with what is under it. The name is there once: under the picture, or in its place. */
 @Composable
-private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, progress: Float? = null) {
+private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, light: PartLight, progress: Float? = null) {
     var failed by remember(source) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).clip(MaterialTheme.shapes.small)) {
+    Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).clip(MaterialTheme.shapes.small).lightsUp(light)) {
         if (asText || failed) TextTile(name, Modifier.fillMaxSize(), backdrop = source.takeIf { !failed }, icon = kindIcon(kind).takeIf { it != Icons.Rounded.Movie })
         else TitlePicture(kind, source, name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
         if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
@@ -239,9 +244,10 @@ private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, sou
 
 @Composable
 fun PosterCard(item: MetaPreview, width: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.width(width).clickable(onClick = onClick)) {
+    val light = rememberPartLight()
+    Column(modifier.width(width).clickable(light, onClick)) {
         val asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }
-        Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText)
+        Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText, light)
     }
 }
 
@@ -251,7 +257,8 @@ fun PosterTile(
     source: String?, name: String, shape: PosterShape, onClick: () -> Unit, modifier: Modifier = Modifier,
     progress: Float? = null, year: Int? = null, asFile: Boolean = false, kind: String = "",
 ) {
-    Column(modifier.clickable(onClick = onClick)) { Tile(name, year, kind, shape, source, asText = asFile || source.isNullOrBlank(), progress) }
+    val light = rememberPartLight()
+    Column(modifier.clickable(light, onClick)) { Tile(name, year, kind, shape, source, asText = asFile || source.isNullOrBlank(), light, progress) }
 }
 
 /** A flat progress line (no animation, cheap in lists). */
@@ -334,6 +341,7 @@ private fun CompactMessage(icon: ImageVector, title: String, modifier: Modifier,
  */
 @Composable
 fun Modifier.takesClearedFocus(): Modifier {
+    if (LocalDesk.current != null) return this
     val input = LocalInputModeManager.current
     return focusProperties { canFocus = input.inputMode == InputMode.Touch }.focusTarget()
 }

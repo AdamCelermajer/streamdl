@@ -1,5 +1,8 @@
 package dev.streamdl.app.ui.addons
 
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.Sheet
+import dev.streamdl.app.ui.desk.closeRoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,12 +23,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -55,19 +56,14 @@ fun AddonSheet(app: AppViewModel, vm: AddonsViewModel) {
     val sheet by vm.sheet.collectAsStateWithLifecycle()
     val state = sheet ?: return
     val user by app.user.collectAsStateWithLifecycle()
-    ModalBottomSheet(
-        onDismissRequest = vm::close,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Night,
-        contentColor = Palette.Text,
-    ) {
+    Sheet(onClose = vm::close) {
         // The buttons stay in sight under a long text. Not in a low window (a phone on its side):
         // there they are at its end, or nothing of the text would be left.
         val pinned = windowDp().height >= 480
         val scroll = rememberScrollState()
         Column(Modifier.fillMaxWidth().then(if (pinned) Modifier else Modifier.verticalScroll(scroll)).navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
             Column(
-                Modifier.fillMaxWidth().then(if (pinned) Modifier.weight(1f, fill = false).verticalScroll(scroll) else Modifier),
+                Modifier.fillMaxWidth().then(if (pinned) Modifier.weight(1f, fill = false).scrolls(scroll).verticalScroll(scroll) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val addon = state.addon
@@ -210,7 +206,7 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(vertical = 14.dp).size(20.dp))
             } else {
                 if (state.canRetry) Button(onClick = vm::retry) { Text("Try again") }
-                TextButton(onClick = vm::close) { Text("Close") }
+                Close(vm::close)
             }
             SheetChoice.Install -> {
                 install("Install", false, true)
@@ -222,7 +218,7 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
             }
             SheetChoice.ConfigureFirst -> {
                 configure(true)
-                TextButton(onClick = vm::close) { Text("Close") }
+                Close(vm::close)
             }
             is SheetChoice.ReplaceOrAdd -> {
                 if (choice.replaceFirst) install("Replace", true, true)
@@ -232,7 +228,7 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
             SheetChoice.Installed -> {
                 configure(true)
                 if (addon?.`protected` == false) TextButton(onClick = { vm.askRemove(addon) }, enabled = idle) { Text("Remove", color = Palette.Rose) }
-                TextButton(onClick = vm::close) { Text("Close") }
+                Close(vm::close)
             }
         }
     }
@@ -245,4 +241,10 @@ fun AddonPicture(addon: Addon, size: Int) {
         addon.logo, addon.name.take(1), Modifier.size(size.dp).clip(MaterialTheme.shapes.small),
         contentScale = ContentScale.Fit, imagePadding = (size / 13).dp,
     )
+}
+
+/** Not where the sheet has a cross of its own. */
+@Composable
+private fun Close(onClose: () -> Unit) {
+    if (closeRoom() == 0.dp) TextButton(onClick = onClose) { Text("Close") }
 }

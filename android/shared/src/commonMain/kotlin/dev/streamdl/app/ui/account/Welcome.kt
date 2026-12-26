@@ -1,5 +1,7 @@
 package dev.streamdl.app.ui.account
 
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.hasFocusFirst
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.animation.AnimatedContent
@@ -309,7 +311,10 @@ fun SignInScreen(app: AppViewModel, onBack: () -> Unit, onDone: () -> Unit, onGu
             Step.Welcome -> onBack()
         }
     }
-    if (step != Step.Welcome && (step != Step.Ways || onGuest != null)) MenuBackHandler(onBack = back)
+    if (step != Step.Welcome && (step != Step.Ways || onGuest != null)) {
+        MenuBackHandler(onBack = back)
+        LocalDesk.current?.OnBack(back)
+    }
     Scene(waiting = step is Step.Browser, onBack = if (step == Step.Welcome) null else back) {
         // The picture gives way as the words grow, in the same movement.
         AnimatedContent(
@@ -354,6 +359,7 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
         Field(
             "Email", email, { onEmail(it); vm.clearError() }, wrong = state.error != null, enabled = !state.busy, type = ContentType.EmailAddress + ContentType.Username,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+            modifier = Modifier.hasFocusFirst(),
         )
         Spacer(Modifier.height(10.dp))
         Field(
@@ -383,7 +389,7 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
 @Composable
 private fun Field(
     label: String, value: String, onValue: (String) -> Unit, wrong: Boolean, enabled: Boolean, type: ContentType, keyboard: KeyboardOptions,
-    actions: KeyboardActions = KeyboardActions.Default, look: VisualTransformation = VisualTransformation.None, trailing: (@Composable () -> Unit)? = null,
+    actions: KeyboardActions = KeyboardActions.Default, look: VisualTransformation = VisualTransformation.None, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null,
 ) {
     val touch = remember { MutableInteractionSource() }
     val focused by touch.collectIsFocusedAsState()
@@ -395,7 +401,7 @@ private fun Field(
             focusedContainerColor = Palette.Slate, unfocusedContainerColor = Palette.Slate, disabledContainerColor = Palette.Slate,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
         ),
-        modifier = Modifier.fillMaxWidth().border(1.5.dp, if (focused) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).semantics { contentType = type },
+        modifier = modifier.fillMaxWidth().border(1.5.dp, if (focused) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).semantics { contentType = type },
     )
 }
 
