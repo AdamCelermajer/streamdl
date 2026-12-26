@@ -20,7 +20,7 @@ internal object Watch {
                     val main = java.awt.Window.getWindows().firstNotNullOfOrNull { it as? androidx.compose.ui.awt.ComposeWindow }
                     if (seen == null && main?.isShowing == true) {
                         val window = com.sun.jna.Pointer(main.windowHandle)
-                        seen = listOf("WillEnterFullScreen", "DidEnterFullScreen", "WillExitFullScreen", "DidExitFullScreen", "DidMiniaturize", "DidDeminiaturize", "WillClose").map { n -> Cocoa.Observer(window, "NSWindow${n}Notification") { println("NOTE $n state ${main.extendedState}") } }
+                        seen = listOf("WillEnterFullScreen", "DidEnterFullScreen", "WillExitFullScreen", "DidExitFullScreen", "DidMiniaturize", "DidResize", "DidDeminiaturize", "WillClose").map { n -> Cocoa.Observer(window, "NSWindow${n}Notification") { val r = Cocoa.rect(window, "frame"); println("NOTE $n ${r.x},${r.y} ${r.width}x${r.height} zoomed ${Cocoa.flag(window, "isZoomed")}") } }
                     }
                     val toggle = java.io.File(System.getenv("RUNNER_TEMP"), "toggle")
                     if (toggle.delete()) Cocoa.send(com.sun.jna.Pointer(main!!.windowHandle), "toggleFullScreen:", null)
