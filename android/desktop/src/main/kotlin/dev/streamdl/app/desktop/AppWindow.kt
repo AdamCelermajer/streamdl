@@ -163,9 +163,14 @@ internal object AppWindow {
     /** Keeps where the window is. (Not the full screen of a video, and not the size of a maximised window.) */
     private suspend fun keepPlace(state: WindowState, settings: KeyValueStore) {
         var bounds = WindowPlace.read(settings).bounds
+        // What the system made of the place it was given (some take a few pixels off each time): not the user's doing.
+        var given: Triple<WindowPlacement, WindowPosition, DpSize>? = null
         snapshotFlow { Triple(state.placement, state.position, state.size).takeUnless { state.isMinimized || state.placement == WindowPlacement.Fullscreen } }.collectLatest { now ->
             val (placement, position, size) = now ?: return@collectLatest
             delay(SETTLED_MS)
+            if (given == null) given = now
+            if (now == given) return@collectLatest
+            given = Triple(WindowPlacement.Fullscreen, position, size) // (from here on every place counts)
             if (placement == WindowPlacement.Floating && position is WindowPosition.Absolute) {
                 bounds = Rectangle(position.x.value.toInt(), position.y.value.toInt(), size.width.value.toInt(), size.height.value.toInt())
             }
