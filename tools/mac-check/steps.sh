@@ -16,9 +16,9 @@ key "set value of attribute \"AXMinimized\" of $W to false"; sleep 2;  shot 12-a
 note escape-in-full; key 'keystroke "f"'; sleep 4; cliclick m:500,300 m:520,310; sleep 0.5; cliclick c:22,30;  sleep 4; shot 15-closed-by-button
 note close; key 'keystroke "w" using command down'; sleep 3; ps -p $APP && { echo "still there"; kill -9 $APP; }
 grep "NOTE\|---\|KEYS" "$OUT/log1.txt" | tail -80
+N=20; JOPT="-Dstreamdl.play=$PWD/clip.mkv $M;target-colorspace-hint=yes"; app; sleep 9; shot 20-sdr-hint; grep VIDEO "$OUT/log$N.txt" | tail -1; grep -E "Colorspace|HDR:" "$OUT/mpv.txt" | tail -3; kill $APP; sleep 1
 n=2
 try() { N=$n; n=$((n+1)); app; sleep 10; echo "#### $1: $(grep -c "first picture" "$OUT/log$N.txt")"; if kill -0 $APP 2>/dev/null; then shot 2$N-hdr; grep VIDEO "$OUT/log$N.txt" | tail -2;  grep -E "Metal layer|HDR|Colorspace|Picked" "$OUT/mpv.txt" | grep -v VK_COLOR | tail -8; kill $APP; sleep 1; else tail -5 "$OUT/mpv.txt"; fi 2>&1; }
 JOPT="-Dstreamdl.play=$PWD/hdr.mkv $M;tone-mapping=clip;gamut-mapping-mode=clip"; try "sdr"
 JOPT="$JOPT;target-colorspace-hint=yes"; try "hint"
-for u in expired self-signed wrong.host; do for o in no yes; do N=$n; n=$((n+1)); JOPT="-Dstreamdl.play=https://$u.badssl.com/ $M;tls-verify=$o"; app; sleep 7; kill $APP; echo "$u tls-verify $o"; grep -iE "tls|certif|recogn|failed to open|http:" "$OUT/mpv.txt" | tail -3; done; done
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null

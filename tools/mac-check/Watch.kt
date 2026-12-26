@@ -20,7 +20,7 @@ internal object Watch {
                     val main = java.awt.Window.getWindows().firstNotNullOfOrNull { it as? androidx.compose.ui.awt.ComposeWindow }
                     if (seen == null && main?.isShowing == true) {
                         val window = com.sun.jna.Pointer(main.windowHandle)
-                        seen = listOf("WillEnterFullScreen", "DidEnterFullScreen", "WillExitFullScreen", "DidExitFullScreen", "DidMiniaturize", "DidResize", "DidDeminiaturize", "WillClose").map { n -> Cocoa.Observer(window, "NSWindow${n}Notification") { val r = Cocoa.rect(window, "frame"); println("NOTE $n ${r.x},${r.y} ${r.width}x${r.height} zoomed ${Cocoa.flag(window, "isZoomed")}"); if (r.height == 677.0 || r.height == 684.0) println(Cocoa.pointer(Cocoa.pointer(Cocoa.type("NSThread"), "callStackSymbols")!!, "description")!!.let { Cocoa.pointer(it, "UTF8String")!!.getString(0) }.lines().filter { "libffi" !in it && "jna" !in it && "libjvm" !in it }.joinToString("\n").take(6000)) } }
+                        seen = listOf("WillEnterFullScreen", "DidEnterFullScreen", "WillExitFullScreen", "DidExitFullScreen", "DidMiniaturize", "DidResize", "DidDeminiaturize", "WillClose").map { n -> Cocoa.Observer(window, "NSWindow${n}Notification") { val r = Cocoa.rect(window, "frame"); println("NOTE $n ${r.x},${r.y} ${r.width}x${r.height} zoomed ${Cocoa.flag(window, "isZoomed")}") } }
                     }
                     val toggle = java.io.File(System.getenv("RUNNER_TEMP"), "toggle")
                     if (toggle.delete()) Cocoa.send(com.sun.jna.Pointer(main!!.windowHandle), "toggleFullScreen:", null)
