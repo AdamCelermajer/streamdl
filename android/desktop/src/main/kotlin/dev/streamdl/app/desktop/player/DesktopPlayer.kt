@@ -76,6 +76,10 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         window.layeredPane.addComponentListener(sized)
         fill()
         surface.whenReady { handle -> mpv.drawInto(handle, surface.mpvOptions) }
+        surface.beforeItGoes {
+            mpv.close()
+            runBlocking { withTimeoutOrNull(1000) { mpv.gone() } }
+        }
         // Their state stays, and they are there again at once; but nothing in them moves or is drawn.
         screens.isVisible = false
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keys)
@@ -213,13 +217,6 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         }
     }
 
-    /** The window is about to go, too. */
-    private fun cutOff() {
-        close()
-        leave()
-        runBlocking { withTimeoutOrNull(1000) { mpv.gone() } }
-    }
-
     companion object {
         private const val TICK_MS = 250L
         private const val STEP_MS = 10_000L
@@ -234,13 +231,20 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         /** mpv of the player before is still being stopped. */
         private var ending: Job? = null
 
-        /** Plays [request] in [window]; returns when the player was closed. Cancelled, it closes it. */
-        suspend fun play(request: PlayRequest, window: ComposeWindow, windowState: WindowState) {
+        /** Plays [request] in [window]; returns when the player was closed: by the user, or because [until] returned. */
+        suspend fun play(request: PlayRequest, window: ComposeWindow, windowState: WindowState, until: suspend () -> Unit) = coroutineScope {
             val player = DesktopPlayer(request, window, windowState)
             try {
+                val other = launch {
+                    until()
+                    player.close()
+                }
                 player.closed.await()
+                other.cancel()
             } finally {
-                if (!player.closed.isCompleted) player.cutOff()
+                // (Cancelled: the window is going away.)
+                player.close()
+                player.leave()
             }
         }
 

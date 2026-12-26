@@ -12,8 +12,8 @@ import androidx.compose.ui.window.rememberWindowState
 import dev.streamdl.app.desktop.player.DesktopPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.StreamDlRoot
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Color
@@ -35,8 +35,8 @@ fun main(args: Array<String>) {
                 Times.mark("window")
             }
             LaunchedEffect(Unit) {
-                platform.playing.filterNotNull().collectLatest { request ->
-                    DesktopPlayer.play(request, window, state)
+                platform.playing.filterNotNull().collect { request ->
+                    DesktopPlayer.play(request, window, state, until = { platform.playing.first { it !== request } })
                     platform.playing.compareAndSet(request, null)
                 }
             }

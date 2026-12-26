@@ -45,6 +45,9 @@ internal interface VideoSurface {
     /** The window of the controls was shown or hidden. */
     fun controlsShown(shown: Boolean) = Unit
 
+    /** What mpv draws into is about to be destroyed, for instance with the app's window: [stop] returns when it has let go. */
+    fun beforeItGoes(stop: () -> Unit) = Unit
+
     /** The player is going away, and mpv with it (it is still being stopped). */
     fun close() = Unit
 }
@@ -55,6 +58,7 @@ internal fun videoSurface(): VideoSurface = CanvasSurface()
 /** A window of its own inside the app's: Windows and X11 give one to every AWT canvas. */
 private class CanvasSurface : VideoSurface {
     private var ready: ((Long) -> Unit)? = null
+    private var stop: () -> Unit = {}
 
     override val component = object : Canvas() {
         init {
@@ -65,6 +69,11 @@ private class CanvasSurface : VideoSurface {
         override fun addNotify() {
             super.addNotify()
             check()
+        }
+
+        override fun removeNotify() {
+            stop()
+            super.removeNotify()
         }
     }
 
@@ -92,6 +101,10 @@ private class CanvasSurface : VideoSurface {
         companion object {
             val instance: WindowInput by lazy { Native.load("user32", WindowInput::class.java) }
         }
+    }
+
+    override fun beforeItGoes(stop: () -> Unit) {
+        this.stop = stop
     }
 
     override fun close() {
