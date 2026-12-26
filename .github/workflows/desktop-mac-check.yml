@@ -1,0 +1,28 @@
+name: Desktop on macOS (check)
+on:
+  push:
+    branches: [desktop-mac]
+concurrency:
+  group: desktop-mac-check
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  keychain:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Login keychain items and a changed program
+        run: |
+          security default-keychain; security list-keychains; id
+          security create-keychain -p x check.keychain; security default-keychain -s check.keychain; security unlock-keychain -p x check.keychain; security set-keychain-settings check.keychain
+          cd "$RUNNER_TEMP"
+          for v in one two; do clang -w -DVERSION="\"$v\"" -framework Security -framework CoreFoundation -o $v "$GITHUB_WORKSPACE/tools/mac-check/keychain.c"; codesign -f -s - $v; done
+          for m in own any; do ./one add $m; ./one read $m; ./two read $m; ./two update $m; ./two read $m;  ./one read $m; done
+          security dump-keychain -a check.keychain | grep -v '^ *0x0000000[0-689]' | head -150
+          for m in own any; do ./two delete $m;  ./two read $m; done
