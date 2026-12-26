@@ -1,0 +1,703 @@
+package dev.streamdl.app.player
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.streamdl.app.bridge.CoreException
+import dev.streamdl.app.bridge.PlayableStream
+import dev.streamdl.app.bridge.PlaybackEvent
+import dev.streamdl.app.bridge.ProgressReport
+import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.SubtitleTrack
+import dev.streamdl.app.bridge.TorrentStatus
+import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.ioDispatcher
+import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.live.LiveTitles
+import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.isDownloadedFile
+import dev.streamdl.app.platform.monotonicMillis
+import dev.streamdl.app.torrents.StartProgress
+import dev.streamdl.app.torrents.Torrents
+import dev.streamdl.app.torrents.askTorrentStatus
+import dev.streamdl.app.torrents.isTorrentAddress
+import dev.streamdl.app.torrents.releaseTorrent
+import dev.streamdl.app.torrents.torrentErrorMessage
+import dev.streamdl.app.torrents.torrentStatusText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What a player shows; its [PlaybackSession] writes it on the main thread. */
+internal class PlayerUi {
+    /** Nothing to see yet, or a live stream is opened anew. */
+    var waiting by mutableStateOf(true)
+
+    /** The video has stopped to load more. */
+    var buffering by mutableStateOf(false)
+
+    /** Under the spinner: "Connected to 12 people, 2.4 MB/s". */
+    var loadingText by mutableStateOf<String?>(null)
+
+    /** The bar with it while [waiting]: how near the first picture is. Null: no bar. */
+    var loadingProgress by mutableStateOf<Float?>(null)
+
+    var error by mutableStateOf<String?>(null)
+    var canRetry by mutableStateOf(true)
+    var controls by mutableStateOf(true)
+
+    /** The video is over, and the next episode or a question about it comes: nothing to control. */
+    var over by mutableStateOf(false)
+    var playing by mutableStateOf(false)
+    var positionMs by mutableStateOf(0L)
+    var durationMs by mutableStateOf(0L)
+    var menu by mutableStateOf<PlayerMenu?>(null)
+    var menuContent by mutableStateOf(PlayerMenuContent())
+
+    var lastTouch by mutableStateOf(0L)
+
+    /** What a finger that slides over the video changes right now. */
+    var swipe by mutableStateOf<Swipe?>(null)
+}
+
+/** What a [PlaybackSession] asks the core for, and tells it ([CoreSessionSource]). */
+internal interface SessionSource {
+    suspend fun resumePosition(metaId: String, videoId: String): Long
+    suspend fun open(stream: StreamItem): PlayableStream
+
+    /** The same stream with a link of now. */
+    suspend fun fresh(stream: StreamItem): StreamItem
+
+    /** [url] is not played any more. */
+    fun giveBack(url: String, finished: Boolean)
+    fun remember(stream: StreamItem)
+    suspend fun savedSubtitles(metaId: String, videoId: String): List<SubtitleTrack>
+
+    /** What the subtitle addons have, on its way or there already. Null: nothing can be asked. */
+    fun addonSubtitles(kind: String, videoId: String): Deferred<List<SubtitleTrack>>?
+    fun report(report: ProgressReport)
+
+    /** What [metaId] turned out to be. */
+    fun saw(metaId: String, live: Boolean, sound: Boolean)
+    fun isOnline(): Boolean
+
+    /** The app itself fetches [stream]. */
+    fun fetches(stream: StreamItem): Boolean
+    suspend fun torrentStatus(stream: StreamItem): TorrentStatus?
+}
+
+internal object CoreSessionSource : SessionSource {
+    override suspend fun resumePosition(metaId: String, videoId: String) = withContext(ioDispatcher) { CoreProvider.get().resumePosition(metaId, videoId) }
+    override suspend fun open(stream: StreamItem) = CoreProvider.await().openStream(stream)
+    override suspend fun fresh(stream: StreamItem) = withContext(ioDispatcher) { CoreProvider.get().freshStream(stream) }
+    override fun giveBack(url: String, finished: Boolean) = releaseTorrent(url, finished)
+    override fun remember(stream: StreamItem) {
+        // (Not a player's scope: it is noted also when that closes right now.)
+        CoroutineScope(SupervisorJob() + ioDispatcher).launch { runCatching { CoreProvider.get().rememberStream(stream) } }
+    }
+
+    override suspend fun savedSubtitles(metaId: String, videoId: String) = withContext(ioDispatcher) { CoreProvider.get().savedSubtitles(metaId, videoId) }
+    override fun addonSubtitles(kind: String, videoId: String) = AddonSubtitles.request(kind, videoId)
+    override fun report(report: ProgressReport) = PlaybackReports.send(report)
+    override fun saw(metaId: String, live: Boolean, sound: Boolean) = LiveTitles.shared.saw(metaId, live = live, sound = sound)
+    override fun isOnline() = Platform.current.isOnline()
+    override fun fetches(stream: StreamItem) = Torrents.gate.fetches(stream)
+    override suspend fun torrentStatus(stream: StreamItem) = askTorrentStatus(CoreProvider.await(), stream)
+}
+
+/** The device around a player. Main thread only. */
+internal interface PlayerHost {
+    /** The user's languages as 2-letter codes ("en", "pl"), the most wanted first. */
+    fun languages(): List<String>
+    fun fileExists(path: String): Boolean
+
+    /** The player can be seen: a film that gets ready while it cannot does not start. */
+    fun onScreen(): Boolean
+
+    /** The screen does not go dark by itself. */
+    fun keepScreenOn(on: Boolean)
+
+    /** Sound without a picture plays now: the system shows what it is, with play and pause. Null: not here. */
+    fun nowPlaying(request: PlayRequest, live: Boolean, onPlay: () -> Unit, onPause: () -> Unit): NowPlaying? = null
+}
+
+internal interface NowPlaying {
+    fun show(playing: Boolean)
+    fun close()
+}
+
+/**
+ * The playback of one request: Android's PlayerActivity rules on a [PlaybackEngine]. [carried]: what
+ * was chosen in the episode before; [follows]: that one played here just now. [onOver] is asked
+ * at the end: true = the player stays open. Main thread only.
+ */
+internal class PlaybackSession(
+    var request: PlayRequest,
+    val engine: PlaybackEngine,
+    private val host: PlayerHost,
+    private val carried: PlayerChoices,
+    private val follows: Boolean,
+    private val onChapters: (List<Chapter>) -> Unit,
+    val onOver: () -> Boolean,
+    val onClose: () -> Unit,
+    private val source: SessionSource = CoreSessionSource,
+    val prefs: PlayerPrefs = PlayerPrefs(Platform.current.settings("player")),
+    private val clock: () -> Long = ::monotonicMillis,
+) {
+    val ui = PlayerUi()
+    var started = false
+        private set
+    var ended = false
+        private set
+
+    /** [close] ran: the player is going away. */
+    var closed = false
+        private set
+    var failed = false
+        private set
+    private var remembered = false
+    private var resumeChecked = false
+    private var resumedAtMs = 0L
+    private var resumeKnown = false
+    var lastPositionMs = 0L
+        private set
+    var lastDurationMs = 0L
+        private set
+    var speed = carried.speed
+        private set
+
+    /** Live, or without a picture: other rules. */
+    val live = LivePlayback(engine.saysOldState, clock) { live, sound ->
+        source.saw(request.metaId, live, sound)
+        // Nobody has to look at it.
+        if (sound) host.keepScreenOn(false)
+    }
+    private var nowPlaying: NowPlaying? = null
+    private var nowPlayingAsked = false
+
+    /** Counts how often a video was opened here: subtitles that arrive late belong to one of them. */
+    private var opening = 0
+    val localFile get() = isDownloadedFile(request.url)
+
+    /** Opens the video. Its subtitle files are added afterwards ([attachSubtitles]): it does not wait for them. */
+    suspend fun load(startMs: Long?) {
+        opening++
+        subtitleChosen = false
+        ui.error = null
+        ui.waiting = true
+        failed = false
+        if (request.unresolved && !getLink()) return
+        // (Only a download is a file: an addon cannot name one on the device.)
+        if (if (localFile) request.stream != null else !isWebLink(request.url)) {
+            fail(NOT_PLAYED)
+            return
+        }
+        if (localFile && !host.fileExists(request.url)) {
+            fail("This file is no longer on the device.", canRetry = false)
+            return
+        }
+        // On their way while the saved position is read (most often they are there already).
+        source.addonSubtitles(request.kind, request.videoId)
+        val refused = engine.refuses(sanitizeHeaders(request.headers))
+        if (refused != null) {
+            fail(refused, canRetry = false)
+            return
+        }
+        val resumeMs = startMs ?: runCatching { source.resumePosition(request.metaId, request.videoId) }.getOrDefault(0L)
+        resumedAtMs = resumeMs.coerceAtLeast(0)
+        resumeKnown = true
+        if (closed) return
+        openLink(resumedAtMs)
+        if (speed != 1f) engine.setRate(speed)
+    }
+
+    /** The player opened before there was a link ([opensAtOnce]). False: there is none, or the player was closed. */
+    private suspend fun getLink(): Boolean {
+        val stream = request.stream ?: return false
+        try {
+            val playable = source.open(stream)
+            request = request.copy(url = playable.url, headers = playable.headers)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            fail(if (!source.isOnline()) OFFLINE else t.userMessage())
+            return false
+        }
+        if (closed) giveBack(finished = false)
+        return !closed
+    }
+
+    private fun openLink(startMs: Long) {
+        loaded = LoadedPart(startMs)
+        engine.open(EngineVideo(request.url, localFile, sanitizeHeaders(request.headers), startMs, prefs.subtitleStyle, prefs.subtitleLanguage))
+    }
+
+    private fun giveBack(finished: Boolean) = source.giveBack(request.url, finished)
+
+    /**
+     * Adds the subtitle files of the video that [load] has just opened: those saved with a
+     * download or sent with the stream at once, the addons' when they are there (the engine takes
+     * them while it plays). One in the language chosen last is shown, unless the user has picked a track meanwhile.
+     */
+    suspend fun attachSubtitles() {
+        val mine = opening
+        fun gone() = closed || failed || ended || opening != mine
+        if (gone()) return
+        val saved = savedSubtitles()
+        if (gone()) return
+        val chosen = prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }
+        val savedFirst = saved.firstOrNull { chosen != null && languageCode(it.lang) == chosen }
+        saved.forEach { track -> engine.addSubtitle(track.file(local = true), track === savedFirst) }
+        // Those that came with the stream are there already.
+        val own = request.stream?.subtitles.orEmpty()
+        val ofStream = remoteSubtitles(own, perLanguage = MAX_FILES)
+        val ownShown = savedFirst == null && !subtitleChosen && ofStream.any { it.second }
+        ofStream.forEach { (track, select) -> engine.addSubtitle(track.file(local = false), select && ownShown) }
+        val asked = source.addonSubtitles(request.kind, request.videoId)?.await().orEmpty()
+        if (gone()) return
+        val known = own.map { it.url }.toSet()
+        val undecided = savedFirst == null && !ownShown && !subtitleChosen
+        remoteSubtitles(asked.filter { it.url !in known }, perLanguage = 2).forEach { (track, select) -> engine.addSubtitle(track.file(local = false), select && undecided) }
+    }
+
+    private fun SubtitleTrack.file(local: Boolean) = SubtitleFile(url, local, lang, label, addonName)
+
+    /** A line of the subtitle menu was tapped since the video was opened. */
+    private var subtitleChosen = false
+
+    /** The subtitle files saved with the download that is played. */
+    private suspend fun savedSubtitles(): List<SubtitleTrack> {
+        if (!localFile) return emptyList()
+        return try {
+            source.savedSubtitles(request.metaId, request.videoId)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            emptyList()
+        }
+    }
+
+    /** The languages of subtitles, the most wanted first: the one chosen last, the user's, then English. */
+    private fun subtitleLanguages(): List<String> = listOfNotNull(prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }) + host.languages() + "en"
+
+    /**
+     * The subtitle files that came with the stream or from the subtitle addons, as on
+     * Android: at most [perLanguage] in a language and [MAX_FILES] in all, the preferred languages
+     * first; the first file in the language chosen last is to be shown at once.
+     */
+    private fun remoteSubtitles(tracks: List<SubtitleTrack>, perLanguage: Int): List<Pair<SubtitleTrack, Boolean>> {
+        val chosen = prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }
+        val preferred = subtitleLanguages()
+        val counts = HashMap<String, Int>()
+        val seen = HashSet<String>()
+        val kept = tracks.filter { t ->
+            if (!isWebLink(t.url) || !seen.add(t.url)) return@filter false
+            val lang = languageCode(t.lang)
+            val n = counts[lang] ?: 0
+            counts[lang] = n + 1
+            n < perLanguage
+        }.sortedBy { t -> preferred.indexOf(languageCode(t.lang)).let { if (it < 0) Int.MAX_VALUE else it } }.take(MAX_FILES)
+        var selected = false
+        return kept.map { t ->
+            val select = !selected && chosen != null && languageCode(t.lang) == chosen
+            if (select) selected = true
+            t to select
+        }
+    }
+
+    /** Called about 4 times a second. */
+    fun tick() {
+        if (failed || ended || closed) return
+        val state = engine.state()
+        val position = engine.positionMs()
+        val duration = engine.durationMs()
+        if (duration > 0) lastDurationMs = duration
+        if (position > 0) lastPositionMs = position
+        ui.positionMs = lastPositionMs
+        ui.durationMs = lastDurationMs
+        val playing = engine.isPlaying()
+        ui.playing = playing
+        ui.buffering = engine.waitsForMore()
+        if (isPlaceholder()) return
+        if (playing) live.playing(request.kind, lastDurationMs, engine::hasPicture)
+        // It got ready after the app was left: it does not play where nobody sees it.
+        if (playing && ui.waiting && Kinds.isFilm(request.kind) && !host.onScreen()) engine.pause()
+        if (live.sound && !nowPlayingAsked) {
+            nowPlayingAsked = true
+            nowPlaying = host.nowPlaying(request, live.live, onPlay = { if (!engine.isPlaying()) togglePlay() }, onPause = { if (engine.isPlaying()) togglePlay() })
+        }
+        if (live.opensNow()) {
+            engine.stop()
+            openLink(0)
+            return
+        }
+        if (live.isStuck(ui.buffering)) {
+            reopensLive()
+            return
+        }
+        // MobileVLCKit 3's state is the last event it saw: a video that plays often reads
+        // "ES added" or "buffering", and the end of a file often reads "stopped", not "ended"
+        // (seen on CI: the spinner stayed up over a playing video). So what the player does
+        // counts too: playing is playing, and stopped at the end of a video that was playing is
+        // its end. A "stopped" elsewhere (a video opened again) is left alone.
+        stoppedTicks = if (state == EngineState.STOPPED && !playing) stoppedTicks + 1 else 0
+        when (state) {
+            EngineState.ENDED -> onEnded()
+            EngineState.ERROR -> onError()
+            EngineState.PAUSED -> ui.waiting = live.reconnecting
+            EngineState.STOPPED -> if (started && (stoppedTicks >= 2 && atTheEnd() || stoppedTicks >= 8 && live.live)) onEnded()
+            else -> if (state == EngineState.PLAYING || playing) onPlaying()
+        }
+        if (started && choosingTicks > 0) chooseAsBefore()
+        if (started && chapterTicks > 0) lookForChapters()
+    }
+
+    /**
+     * An addon's clip ("your file is being downloaded") in the place of the video. Played, its end
+     * would count as the end of the film: a message is shown instead, and nothing is reported.
+     */
+    private fun isPlaceholder(): Boolean {
+        val stream = request.stream ?: return false
+        // (A torrent's own file is none, however small: its addon may have named the size of the whole torrent.)
+        if (started || isTorrentAddress(request.url)) return false
+        val size = engine.fileSize() ?: return false
+        val path = request.url.substringBefore('?').substringBefore('#')
+        if (isManifest(path, null) || !isPlaceholderClip(path.substringAfterLast('/'), size, stream.sizeBytes)) return false
+        fail("The video is not ready yet. Try again in a few minutes.")
+        return true
+    }
+
+    /** The engine knows the chapters soon after it has opened the file: they are asked for during the first 5 s. */
+    private var chapterTicks = 20
+
+    private fun lookForChapters() {
+        chapterTicks--
+        val found = engine.chapters()
+        if (found.isEmpty()) return
+        chapterTicks = 0
+        onChapters(found)
+    }
+
+    /** The tracks chosen by hand, in this episode or the one before. */
+    private var audio = carried.audio
+    private var subtitle = carried.subtitle
+
+    /** The engine finds the tracks one after the other: they are looked through for the first 3 s. */
+    private var choosingTicks = if (follows || carried != PlayerChoices()) 12 else 0
+
+    private fun chooseAsBefore() {
+        choosingTicks--
+        audio?.let { wanted ->
+            val tracks = engine.audioTracks().filter { it.id >= 0 }
+            val choices = tracks.map { it.choice }
+            // Another one in its language only when the very same one does not turn up.
+            val at = sameTrack(wanted, choices) ?: if (choosingTicks == 0) similarTrack(wanted, choices) else null
+            at?.let { tracks[it].id }?.takeIf { it != engine.currentAudio() }?.let(engine::selectAudio)
+        }
+        if (subtitleChosen) return
+        if (prefs.subtitleLanguage == "") {
+            // Turned off: not on again by a track the file shows by itself.
+            if (follows && engine.currentSubtitle() >= 0) engine.selectSubtitle(-1)
+            return
+        }
+        subtitle?.let { wanted ->
+            val tracks = engine.subtitleTracks()
+            val at = sameTrack(wanted, tracks.map { it.choice }) ?: return
+            subtitleChosen = true
+            engine.selectSubtitle(tracks[at].id)
+        }
+    }
+
+    fun choices() = PlayerChoices(speed, audio, subtitle)
+
+    private var stoppedTicks = 0
+
+    private fun atTheEnd(): Boolean =
+        lastDurationMs > 0 && lastPositionMs > 0 && lastPositionMs >= lastDurationMs - endTolerance(lastDurationMs)
+
+    private fun onPlaying() {
+        if (restartIfResumedAtTheEnd()) return
+        ui.waiting = false
+        if (!started) {
+            started = true
+            report(PlaybackEvent.STARTED)
+        }
+        // (Not what is live: without a length that takes a few seconds to know.)
+        if (!remembered && !live.live && (lastDurationMs > 0 || live.decided)) {
+            remembered = true
+            request.stream?.let(source::remember)
+        }
+    }
+
+    /** The saved position is past the end of this file (another cut): start at the beginning. */
+    private fun restartIfResumedAtTheEnd(): Boolean {
+        if (resumeChecked || lastDurationMs <= 0) return false
+        resumeChecked = true
+        if (resumedAtMs <= 0 || resumedAtMs < lastDurationMs - endTolerance(lastDurationMs)) return false
+        engine.seekTo(0)
+        return true
+    }
+
+    private fun onEnded() {
+        if (reopensLive()) return
+        if (!started) {
+            fail(NOT_PLAYED)
+            return
+        }
+        val reachedEnd = if (lastDurationMs > 0) atTheEnd() else lastPositionMs >= 60_000
+        if (reachedEnd) {
+            over()
+        } else {
+            fail(if (isTorrentAddress(request.url)) torrentErrorMessage(started = true) else "Playback stopped before the end.")
+        }
+    }
+
+    private fun over() {
+        ended = true
+        report(PlaybackEvent.ENDED)
+        ui.playing = false
+        ui.menu = null
+        ui.over = true
+        // A question nobody answers does not keep the screen on.
+        host.keepScreenOn(false)
+        if (!onOver()) close(reportStop = false)
+    }
+
+    /** A live stream has no end: it broke off, and is opened anew for a while. True: dealt with. */
+    private fun reopensLive(): Boolean {
+        if (!live.live) return false
+        if (live.brokeOff()) ui.waiting = live.reconnecting else fail(LIVE_LOST)
+        return true
+    }
+
+    private fun onError() {
+        if (reopensLive()) return
+        if (started && failedAtTheEnd(lastPositionMs, lastDurationMs)) {
+            over()
+            return
+        }
+        fail(
+            if (!source.isOnline() && !localFile) {
+                OFFLINE
+            } else if (isTorrentAddress(request.url)) {
+                torrentErrorMessage(started)
+            } else if (started) {
+                "Playback stopped: the server no longer answers."
+            } else {
+                NOT_PLAYED
+            },
+        )
+    }
+
+    fun fail(message: String, canRetry: Boolean = !localFile) {
+        if (failed) return
+        failed = true
+        if (started) report(PlaybackEvent.STOPPED)
+        engine.pause()
+        nowPlaying?.show(playing = false)
+        ui.waiting = false
+        ui.canRetry = canRetry
+        ui.error = message
+    }
+
+    /** "Try again": a fresh link for the stream (the old one can have expired), from where it stopped. */
+    suspend fun retry() {
+        live.reset()
+        val startMs = lastPositionMs.takeIf { started && it > 0 }
+        ui.error = null
+        ui.waiting = true
+        val stream = request.stream
+        if (stream != null) {
+            try {
+                val fresh = source.fresh(stream)
+                val playable = source.open(fresh)
+                if (closed) {
+                    source.giveBack(playable.url, finished = false)
+                    return
+                }
+                if (playable.url != request.url) giveBack(finished = false)
+                request = request.copy(url = playable.url, headers = playable.headers, stream = fresh)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                ui.waiting = false
+                ui.error = when {
+                    !source.isOnline() -> OFFLINE
+                    t is CoreException -> t.userMessage()
+                    else -> "The stream could not be opened again."
+                }
+                return
+            }
+        }
+        engine.stop()
+        started = startMs != null
+        resumeChecked = startMs != null
+        load(startMs)
+        attachSubtitles()
+    }
+
+    fun togglePlay() {
+        if (engine.isPlaying()) {
+            engine.pause()
+            live.paused()
+            nowPlaying?.show(playing = false)
+            if (started) report(PlaybackEvent.PAUSED)
+        } else {
+            nowPlaying?.show(playing = true)
+            if (live.resumesAnew()) ui.waiting = true else engine.play()
+        }
+    }
+
+    /** The place counts at once, also while it is paused: closing now keeps it. */
+    fun seekTo(ms: Long) {
+        val target = ms.coerceAtLeast(0)
+        engine.seekTo(target)
+        lastPositionMs = target
+        ui.positionMs = target
+        loaded.jumped(target, torrent)
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val target = (engine.positionMs() + deltaMs).coerceAtLeast(0)
+        seekTo(if (lastDurationMs > 0) target.coerceAtMost(lastDurationMs - 1000) else target)
+    }
+
+    fun menuContent(menu: PlayerMenu): PlayerMenuContent = when (menu) {
+        PlayerMenu.SUBTITLES -> {
+            val current = engine.currentSubtitle()
+            PlayerMenuContent(subtitles = listOf(MenuChoice(-1, "Off", null, current < 0)) + subtitleLines(engine.subtitleTracks(), current))
+        }
+        PlayerMenu.SETTINGS -> {
+            val current = engine.currentAudio()
+            PlayerMenuContent(
+                audio = engine.audioTracks().filter { it.id >= 0 }.map { MenuChoice(it.id, it.name, it.detail, it.id == current) },
+                speeds = SPEEDS,
+                speed = speed,
+            )
+        }
+    }
+
+    /** By language and where they come from, the wanted languages first; as they are where the engine knows names only. */
+    private fun subtitleLines(tracks: List<PlayerTrack>, current: Int): List<MenuChoice> {
+        val infos = tracks.mapNotNull { it.info }
+        if (infos.size < tracks.size) return tracks.map { MenuChoice(it.id, it.name, it.detail, it.id == current) }
+        return subtitleMenu(infos, subtitleLanguages()).map { line -> tracks[line.index].let { MenuChoice(it.id, line.title, line.detail, it.id == current) } }
+    }
+
+    fun chooseAudio(id: Int) {
+        choosingTicks = 0
+        engine.selectAudio(id)
+        audio = engine.audioTracks().firstOrNull { it.id == id }?.choice
+    }
+
+    fun chooseSubtitle(id: Int) {
+        subtitleChosen = true
+        engine.selectSubtitle(id)
+        // An addon's file is just "Track 3" to VLC: that says nothing about the next episode.
+        subtitle = engine.subtitleTracks().firstOrNull { it.id == id }?.choice?.takeIf { it.language != null }
+        // The language is remembered when the track says it.
+        if (id < 0) prefs.subtitleLanguage = "" else subtitle?.language?.let { prefs.subtitleLanguage = it }
+    }
+
+    fun chooseSpeed(value: Float) {
+        speed = value
+        engine.setRate(value)
+    }
+
+    /** A new subtitle style. VLC takes it when the video is opened, so it is opened again there. */
+    suspend fun setSubtitleStyle(style: SubtitleStyle) {
+        if (style == prefs.subtitleStyle) return
+        prefs.subtitleStyle = style
+        if (engine.setSubtitleStyle(style) || failed || !started) return
+        val at = engine.positionMs()
+        val wasPlaying = engine.isPlaying()
+        engine.stop()
+        resumeChecked = true
+        load(at)
+        if (!wasPlaying) engine.pause()
+        attachSubtitles()
+    }
+
+    // ---- A torrent the app fetches itself ----------------------------------------------------
+
+    private var torrent: TorrentStatus? = null
+    private var loaded = LoadedPart(0)
+
+    /**
+     * Says how a torrent goes while the video waits for it, and how much of it is there while the
+     * seek bar is on screen ([shown]). Returns at once for anything else.
+     */
+    suspend fun followTorrent(shown: () -> Boolean) {
+        val stream = request.stream?.takeIf { isTorrentAddress(request.url) || request.unresolved && source.fetches(it) } ?: return
+        val progress = StartProgress()
+        while (!closed && !ended) {
+            val waits = (ui.waiting || ui.buffering) && !failed
+            if (waits || shown()) torrent = source.torrentStatus(stream)
+            if (resumeKnown) progress.resumes = resumedAtMs > 0
+            ui.loadingText = if (waits) torrentStatusText(torrent) else null
+            ui.loadingProgress = if (ui.waiting && !failed) progress.next(torrent) else null
+            // (Often while the seek bar is there: after a jump the last answer counts from the old place.)
+            delay(if (waits && !shown()) 1_000L else 250L)
+        }
+    }
+
+    /** How far the video is loaded, of what the engine has in memory ([bufferedMs]) and what lies on the device beyond it. */
+    fun loadedUntil(bufferedMs: Long): Long = loaded.until(bufferedMs, lastDurationMs, torrent)
+
+    // ------------------------------------------------------------------------------------------
+
+    fun report(event: PlaybackEvent) {
+        val r = request
+        if (lastDurationMs <= 0) return // nothing known yet: a saved position is not overwritten with 0
+        source.report(
+            ProgressReport(
+                kind = r.kind,
+                metaId = r.metaId,
+                videoId = r.videoId,
+                name = r.title,
+                poster = r.poster,
+                season = r.season,
+                episode = r.episode,
+                positionMs = if (event == PlaybackEvent.ENDED) lastDurationMs else lastPositionMs.coerceIn(0, lastDurationMs),
+                durationMs = lastDurationMs,
+                event = event,
+            ),
+        )
+    }
+
+    fun close(reportStop: Boolean = true) {
+        if (closed) return
+        closed = true
+        nowPlaying?.close()
+        if (reportStop && started && !ended && !failed) report(PlaybackEvent.STOPPED)
+        engine.dispose()
+        giveBack(finished = ended)
+        onClose()
+    }
+
+    /** The next episode takes over: as [close], but the player stays. [finished]: near enough to the end to be watched. */
+    fun leave(finished: Boolean) {
+        if (closed) return
+        closed = true
+        nowPlaying?.close()
+        if (started && !ended && !failed) report(if (finished) PlaybackEvent.ENDED else PlaybackEvent.STOPPED)
+        engine.dispose()
+        giveBack(finished = ended || finished)
+    }
+
+    fun otherStreams() {
+        PlayerLauncher.requestOtherStreams(request)
+        close()
+    }
+
+    companion object {
+        const val OFFLINE = "You are offline."
+        const val NOT_PLAYED = "This stream could not be played."
+        private const val MAX_FILES = 12
+        val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+    }
+}
+
+private fun isWebLink(url: String): Boolean = url.substringBefore(':', "").lowercase().let { it == "http" || it == "https" }

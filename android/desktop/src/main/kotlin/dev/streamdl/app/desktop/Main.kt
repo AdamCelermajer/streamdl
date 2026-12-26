@@ -1,21 +1,20 @@
 package dev.streamdl.app.desktop
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowState
-import dev.streamdl.app.desktop.player.PlayerPane
-import dev.streamdl.app.desktop.player.Playback
+import dev.streamdl.app.desktop.mac.MacApp
+import dev.streamdl.app.desktop.player.DesktopPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.StreamDlRoot
 import dev.streamdl.app.ui.addons.AppLinks
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Color
@@ -26,6 +25,7 @@ import kotlin.system.exitProcess
 /** [args]: a `stremio://` link the browser hands over, or (tests) the page to start on. */
 fun main(args: Array<String>) {
     if (Check.wanted) Check.libraries()
+    if (Os.current == Os.MAC) MacApp.setUp(AppWindow::quit)
     CrashLog.install()
     val argument = args.firstOrNull()
     val link = argument?.takeIf(::isAppLink)
@@ -45,12 +45,17 @@ fun main(args: Array<String>) {
     val end = Ending {
         one.close()
         // The place in a video that was open to the last.
-        runBlocking { withTimeoutOrNull(1500) { Playback.reported() } }
+        runBlocking { withTimeoutOrNull(1500) { DesktopPlayer.finish() } }
         platform.closeCore()
     }
     // Also when the user signs out, or the system ends the app.
     Runtime.getRuntime().addShutdownHook(thread(start = false) { end.once() })
     AppWindow.run(platform) { state -> Content(platform, state, argument.takeIf { link == null }) }
+    // Whatever may hang now: no process stays behind without a window.
+    thread(isDaemon = true) {
+        Thread.sleep(10_000)
+        Runtime.getRuntime().halt(1)
+    }
     end.once()
     exitProcess(0)
 }
@@ -65,12 +70,15 @@ private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowSta
         Times.mark("window")
         JarDates.repair()
     }
-    val playing by platform.playing.collectAsState()
-    Box(Modifier.fillMaxSize()) {
-        val shown = Check.page(AppWindow::quit) ?: page
-        key(shown) { AtTheDesk(window, keys = playing == null) { StreamDlRoot(shown) } }
-        playing?.let { request -> key(request) { PlayerPane(request, window, state, onClose = { platform.playing.compareAndSet(request, null) }) } }
+    LaunchedEffect(Unit) {
+        platform.playing.filterNotNull().collect { request ->
+            DesktopPlayer.play(request, window, state, until = { platform.playing.first { it !== request } })
+            platform.playing.compareAndSet(request, null)
+        }
     }
+    val playing by platform.playing.collectAsState()
+    val shown = Check.page(AppWindow::quit) ?: page
+    key(shown) { AtTheDesk(window, keys = playing == null) { StreamDlRoot(shown) } }
 }
 
 /** The only links the app takes. (They are never logged: an addon's address can hold the user's keys.) */

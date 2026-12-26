@@ -464,7 +464,7 @@ sidestore.io if a step differs.
   takes the subtitle size when a video opens, so a new size opens the video again at the same
   position. **No picture-in-picture:** VLCKit 3 has no PiP API (VLCKit 4 has one, but it is
   still alpha).
-- **Live streams and radio** (`IosLive.kt`): opened again when they break off; sound goes on with
+- **Live streams and radio** (`LivePlayback.kt`): opened again when they break off; sound goes on with
   the screen locked while the player is open. No bar while the app shows something else, and no
   names of songs yet.
 - **Contract:** `CoreEvent::TransferReady` carries a `Transfer` record, which is also what

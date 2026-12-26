@@ -1,5 +1,6 @@
 package dev.streamdl.app.player
 
+import platform.Foundation.NSURL
 import platform.UIKit.UIView
 
 /**
@@ -79,13 +80,63 @@ interface VideoEngineFactory {
     fun create(): VideoEngine
 }
 
-/** VLCMediaPlayerState values ([VideoEngine.state]). */
-internal object EngineState {
-    const val STOPPED = 0
-    const val OPENING = 1
-    const val BUFFERING = 2
-    const val ENDED = 3
-    const val ERROR = 4
-    const val PLAYING = 5
-    const val PAUSED = 6
+/** [VideoEngine] for a [PlaybackSession]: what VLC needs to be told, and what it cannot do. */
+internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
+    val view: UIView get() = vlc.view
+
+    /**
+     * VLC sends only a User-Agent and a Referer: a stream that needs more (a cookie, a token
+     * header) would fail, or worse, play something else. Said plainly instead.
+     */
+    override fun refuses(headers: List<Pair<String, String>>): String? =
+        "The iPhone player cannot open this stream.".takeIf { headers.any { (k, _) -> !k.equals("user-agent", true) && !k.equals("referer", true) } }
+
+    override fun open(video: EngineVideo) = vlc.open(
+        if (video.local) fileLink(video.url) ?: video.url else video.url,
+        video.headers.firstOrNull { it.first.equals("user-agent", true) }?.second,
+        video.headers.firstOrNull { it.first.equals("referer", true) }?.second,
+        video.startMs,
+        (video.style.size.scale * 100).toInt(),
+    )
+
+    override fun addSubtitle(file: SubtitleFile, select: Boolean) {
+        (if (file.local) fileLink(file.url) else file.url)?.let { vlc.addSubtitle(it, select) }
+    }
+
+    private fun fileLink(path: String): String? = NSURL.fileURLWithPath(path).absoluteString
+
+    override fun play() = vlc.play()
+    override fun pause() = vlc.pause()
+    override fun stop() = vlc.stop()
+    override fun dispose() = vlc.dispose()
+    override fun seekTo(ms: Long) = vlc.seekTo(ms)
+    override fun positionMs() = vlc.positionMs()
+    override fun durationMs() = vlc.durationMs()
+
+    /** VLCMediaPlayerState values. */
+    override fun state(): EngineState = when (vlc.state()) {
+        0 -> EngineState.STOPPED
+        1 -> EngineState.OPENING
+        2 -> EngineState.BUFFERING
+        3 -> EngineState.ENDED
+        4 -> EngineState.ERROR
+        5 -> EngineState.PLAYING
+        6 -> EngineState.PAUSED
+        else -> EngineState.OTHER
+    }
+
+    override fun isPlaying() = vlc.isPlaying()
+    override fun hasPicture() = vlc.hasPicture()
+    override fun setRate(rate: Float) = vlc.setRate(rate)
+    override fun audioTracks() = vlc.audioTracks().map { PlayerTrack(it.id, it.name) }
+    override fun currentAudio() = vlc.currentAudio()
+    override fun selectAudio(id: Int) = vlc.selectAudio(id)
+    override fun subtitleTracks() = vlc.subtitleTracks().map { PlayerTrack(it.id, it.name) }
+    override fun currentSubtitle() = vlc.currentSubtitle()
+    override fun selectSubtitle(id: Int) = vlc.selectSubtitle(id)
+
+    /** VLC takes the size when the video is opened, and draws no box behind the text. */
+    override fun setSubtitleStyle(style: SubtitleStyle) = false
+    override fun chapters() = vlc.chapters().map { Chapter(it.startMs, it.name) }
+    override val saysOldState: Boolean get() = true
 }
