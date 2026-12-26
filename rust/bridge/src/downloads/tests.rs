@@ -357,6 +357,30 @@ fn a_download_goes_on_after_an_orderly_stop() {
     d.shutdown();
 }
 
+/// The app ended while the finished file was being copied to the library's drive: at the next start
+/// it goes there, also with no network and with a link that is dead by now.
+#[test]
+fn a_finished_file_goes_on_into_the_library_at_the_next_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx_with(tmp.path(), false, Some(vec![7u8; 32]));
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let movie = snapshot("tt9", "movie", "Local Movie", Some(2020), None, None);
+    let id = start(&d, stream(StreamSource::Url { url: "http://127.0.0.1:9/movie.mkv".into() }, None), movie).unwrap();
+    d.shutdown();
+    let staging = paths::staging_dir(&ctx.downloads_dir, &id);
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("movie.mkv"), &*test_content(1024 * 1024)).unwrap();
+    offline.db().set_bytes(&id, 1000, Some(1024 * 1024)).unwrap();
+
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    wait_for("the move into the library", 10, || d.list().is_empty());
+    let file = ctx.downloads_dir.join("Movies").join("Local Movie (2020)").join("Local Movie (2020).mkv");
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 1024 * 1024);
+    assert!(!staging.exists() && offline.db().queue().unwrap().is_empty());
+    d.shutdown();
+}
+
 /// Local server: download, pause/resume, cancel, and the queue after a restart.
 #[test]
 fn local_download_pause_cancel_and_restart() {

@@ -225,6 +225,18 @@ impl Entry {
             Phase::Active | Phase::Finalizing => (RowState::Queued, None),
         }
     }
+
+    /// `len`: the size of its finished file.
+    fn finalize_job(&self, len: u64) -> FinalizeJob {
+        FinalizeJob {
+            id: self.id.clone(),
+            meta: self.meta.clone(),
+            mid: self.mid,
+            size_hint: expected_size(&self.stream, len),
+            filename: self.stream.filename.clone(),
+            group: self.stream.binge_group.clone(),
+        }
+    }
 }
 
 pub(super) struct State {
@@ -463,7 +475,7 @@ impl Downloads {
             #[cfg(test)]
             looks: Default::default(),
         });
-        me.restore(rows);
+        let whole = me.restore(rows);
         me.remove_orphans(&staging);
         let weak = me.me.clone();
         me.torrents.set_queue(move || weak.upgrade().and_then(|me| me.torrent_hashes()));
@@ -471,6 +483,9 @@ impl Downloads {
         rt.spawn(async move { while log_rx.recv().await.is_some() {} });
         me.manager.clone().start();
         rt.spawn(me.clone().supervise());
+        for job in whole {
+            rt.spawn(me.clone().finalize_task(job));
+        }
         Ok(me)
     }
 
@@ -548,7 +563,9 @@ impl Downloads {
     /// Puts the saved queue back (before the Manager runs): queued ones start again, paused
     /// ones stay paused, failed ones stay failed. With no network (`BridgeConfig.online`) the
     /// queued ones only wait: `activate` pauses their items before the Manager runs.
-    fn restore(&self, rows: Vec<Row>) {
+    /// Returns those that are whole already.
+    fn restore(&self, rows: Vec<Row>) -> Vec<FinalizeJob> {
+        let mut whole = Vec::new();
         // The streams are in memory now: plain ones of an older version that could not be
         // encrypted (no storage key) leave the file.
         self.offline.db().forget_plain_streams();
@@ -591,6 +608,16 @@ impl Downloads {
                 // Not an attempt that fails: turning torrents on would then start it.
                 RowState::Paused if stored::is_torrent(&e.stream) && self.torrents_off().is_some() => e.phase = Phase::Paused,
                 state => {
+                    // The app ended while the finished file was on its way into the library (a
+                    // copy to another drive takes minutes): its link need not work any more.
+                    let file = finished_file(&self.staging(&e.id)).filter(|_| state != RowState::Paused && self.external.is_none());
+                    if let Some(len) = file.and_then(|f| std::fs::metadata(f).ok()).map(|m| m.len()).filter(|len| e.live.total == Some(*len)) {
+                        e.live.downloaded = len;
+                        e.phase = Phase::Finalizing;
+                        whole.push(e.finalize_job(len));
+                        st.entries.push(e);
+                        continue;
+                    }
                     self.enqueue(&mut e);
                     if state == RowState::Paused && matches!(e.phase, Phase::Active) {
                         e.phase = Phase::Paused;
@@ -603,6 +630,7 @@ impl Downloads {
             }
             st.entries.push(e);
         }
+        whole
     }
 
     /// Staging folders of downloads that are no longer in the queue (cancelled or finished
@@ -1301,14 +1329,7 @@ impl Downloads {
                         e.samples.clear();
                         e.live.speed = 0;
                         e.live.note = None;
-                        finished.push(FinalizeJob {
-                            id: e.id.clone(),
-                            meta: e.meta.clone(),
-                            mid: e.mid,
-                            size_hint: expected_size(&e.stream, v.progress.size().unwrap_or(received)),
-                            filename: e.stream.filename.clone(),
-                            group: e.stream.binge_group.clone(),
-                        });
+                        finished.push(e.finalize_job(v.progress.size().unwrap_or(received)));
                         changed = true;
                         continue;
                     }

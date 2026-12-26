@@ -296,3 +296,31 @@ impl Drop for Have {
         let _ = self.flush(false);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A film of 60 GB whose last bytes are written first: the disk does not fill it with zeros
+    /// up to there, and every byte has its place, also past 4 GB.
+    #[test]
+    fn a_big_file_takes_only_what_has_arrived() {
+        const END: u64 = 60_000_000_000;
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path().to_path_buf());
+        let handle = Handle(store.clone());
+        let places = [END - 4096, (1 << 32) - 100, (1 << 32) + 5000, 0];
+        for (i, at) in places.into_iter().enumerate() {
+            handle.pwrite_all(0, at, &[i as u8 + 1; 4096]).unwrap();
+        }
+        for (i, at) in places.into_iter().enumerate() {
+            let mut back = [0u8; 4096];
+            handle.pread_exact(0, at, &mut back).unwrap();
+            assert_eq!(back, [i as u8 + 1; 4096], "at {at}");
+        }
+        let path = store.path(0);
+        let md = std::fs::metadata(&path).unwrap();
+        assert_eq!(md.len(), END);
+        assert!(fastdl::platform::allocated(&path, &md) < 10_000_000);
+    }
+}
