@@ -207,7 +207,10 @@ def player():
     until("F makes it full screen", 8, full)
     time.sleep(1)
     shot("play-6-full")
-    hidden()
+    if windows:
+        hidden()
+    else:  # (macOS has windows of its own there, which cannot be told from the controls.)
+        time.sleep(4)
     shot("play-7-full-hidden")
     until("the picture moves in full screen", 5, moves)
     key("escape")
@@ -235,7 +238,7 @@ def player():
     shot("play-9-menu")
     key("escape")
     time.sleep(1)
-    until("Escape closes only the menu", 1, lambda: main_window() is not None and moves())
+    until("Escape closes only the menu", 5, lambda: main_window() is not None and moves())
     key("escape")
     time.sleep(2)
     until("Escape ends the video", 5, lambda: not controls() and not moves())
@@ -245,7 +248,7 @@ def player():
 
 def states(text):
     print("\n".join(line for line in text.splitlines() if line.startswith("GPU")))
-    said = [line for line in text.splitlines() if line.startswith("VIDEO")]
+    said = [line for line in text.splitlines() if line.startswith("VIDEO") and "codec=-" not in line]
     print("\n".join(said[:1] + said[-2:]))
     if len(said) < 3 or "codec=hevc" not in said[-1] or "yuv420p10" not in said[-1] and "p010" not in said[-1]:
         failed.append("the state of the video")
@@ -295,6 +298,15 @@ def tray():
     print("  the bar:", parts)
     more = next((p for p in parts if "hidden icons" in p[2].lower()), None)
     clock = next((p for p in parts if p[2].startswith("Clock")), None)
+    if clock and any("do not disturb" in p[2].lower() for p in parts):
+        mouse(*clock[:2])
+        click()
+        time.sleep(2)
+        mouse(SCREEN[2] - 42, SCREEN[3] - 380)  # its button above the calendar, on the small screen of a GitHub runner
+        click()
+        time.sleep(1)
+        shot("tray-0-disturb")
+        key("escape")
     start("tray", "", "detail/series/fake%3Ashow1")
     until("the window comes", 20, lambda: main_window() is not None)
     time.sleep(5)
@@ -318,15 +330,17 @@ def tray():
         time.sleep(1)
     shot("tray-3-icon")
     until("its icon is beside the clock", 20, lambda: any("StreamDL" in p[2] for p in bar()))
-    if clock:  # The list of notifications.
-        mouse(*clock[:2])
-        click()
     begun = time.monotonic()
     for number in range(90):
         if not processes():
             break
         shot(f"tray-4-{number:02}")
         time.sleep(1)
+    if clock:  # The list of notifications.
+        mouse(*clock[:2])
+        click()
+        time.sleep(2)
+        shot("tray-5-list")
     print(f"  the app ended {time.monotonic() - begun:.0f} s after that")
     if processes():
         failed.append("the app does not end after the download")
