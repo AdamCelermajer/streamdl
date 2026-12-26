@@ -51,6 +51,15 @@ internal object Cocoa {
         for (question in listOf("canBecomeKeyWindow", "canBecomeMainWindow")) process.getFunction("class_replaceMethod").invokePointer(arrayOf(kind, selector(question), no, "c@:"))
     }
 
+    /** For good, and all windows of its kind: one without a frame may lie where the menu bar can be. (mpv's own rule moves it down.) */
+    fun staysInPlace(window: Pointer) {
+        val question = "constrainFrameRect:toScreen:"
+        val find = process.getFunction(if (Platform.isIntel()) "class_getMethodImplementation_stret" else "class_getMethodImplementation")
+        val usual = find.invokePointer(arrayOf(type("NSWindow"), selector(question)))
+        val rect = "{CGRect={CGPoint=dd}{CGSize=dd}}"
+        process.getFunction("class_replaceMethod").invokePointer(arrayOf(process.getFunction("object_getClass").invokePointer(arrayOf(window)), selector(question), usual, "$rect@:$rect@"))
+    }
+
     fun type(name: String): Pointer = process.getFunction("objc_getClass").invokePointer(arrayOf(name))
 
     // ---- the main thread ---------------------------------------------------------------------

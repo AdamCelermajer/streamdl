@@ -207,6 +207,7 @@ def player():
     until("F makes it full screen", 8, full)
     time.sleep(1)
     shot("play-6-full")
+    print("  windows:", shown_windows())
     if windows:
         hidden()
     else:  # (macOS has windows of its own there, which cannot be told from the controls.)

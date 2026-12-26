@@ -1,0 +1,41 @@
+name: Desktop player check
+on:
+  push:
+    branches: ["desktop-packaging"]
+concurrency:
+  group: desktop-try
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: macos-arm64, runner: macos-26 }
+          - { system: macos-x64, runner: macos-26-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env: { MACOSX_DEPLOYMENT_TARGET: "12.0" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: android/desktop/natives/${{ matrix.system }}/libstremio_bridge.dylib
+          key: bridge-${{ matrix.system }}-${{ hashFiles('rust/**') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: android/desktop/build/libmpv
+          key: libmpv-${{ matrix.system }}-${{ hashFiles('android/desktop/packaging/natives.sh', 'android/desktop/packaging/mpvkit.txt') }}
+      - run: android/desktop/packaging/natives.sh ${{ matrix.system }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with: { cache-read-only: false }
+      - run: cd android; bash ./gradlew -p desktop --console=plain -q createDistributable
+      - run: python3 android/desktop/packaging/play.py ${{ matrix.system }} "$PWD/android/desktop/build/compose/binaries/main/app/StreamDL.app/Contents/MacOS/StreamDL" "$RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with: { name: "try-${{ matrix.system }}", path: "${{ runner.temp }}/smoke", retention-days: 1 }

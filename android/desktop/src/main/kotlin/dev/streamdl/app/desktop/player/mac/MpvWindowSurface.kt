@@ -134,6 +134,7 @@ internal class MpvWindowSurface : VideoSurface {
             val isNew = Cocoa.pointer(video, "parentWindow") != app
             if (isNew) {
                 Cocoa.neverTakesKeys(video)
+                Cocoa.staysInPlace(video)
                 Cocoa.send(video, "setStyleMask:", BORDERLESS)
                 Cocoa.send(video, "setIgnoresMouseEvents:", 1)
                 Cocoa.send(video, "setHasShadow:", 0)
