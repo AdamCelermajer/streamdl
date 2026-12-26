@@ -1,5 +1,7 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.ui.desk.atMouse
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -67,22 +69,33 @@ fun markChoices(videos: List<Video>, video: Video, now: Instant): List<MarkChoic
     return out
 }
 
+/** The mouse's right button anywhere on an episode opens the choices of its check. */
+class MarkAsk {
+    internal var ask: (Offset?) -> Unit = {}
+}
+
 /**
  * An episode's check. A tap marks it or takes the mark off; when episodes before it are not
  * watched the tap asks how far. A long press always shows the choices.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun WatchedCheck(video: Video, all: () -> List<Video>, onMark: (List<Video>, Boolean) -> Unit) {
+fun WatchedCheck(video: Video, all: () -> List<Video>, row: MarkAsk? = null, onMark: (List<Video>, Boolean) -> Unit) {
     var choices by remember { mutableStateOf(emptyList<MarkChoice>()) }
+    var mouse by remember { mutableStateOf<Offset?>(null) }
+    val ask = { at: Offset? ->
+        mouse = at
+        choices = markChoices(all(), video, Clock.System.now())
+    }
+    if (row != null) row.ask = ask
     Box {
         Box(
             Modifier.size(48.dp).clip(CircleShape).combinedClickable(
                 role = Role.Button,
                 onLongClickLabel = "More choices",
-                onLongClick = { choices = markChoices(all(), video, Clock.System.now()) },
+                onLongClick = { ask(null) },
                 onClick = {
-                    if (!video.watched && missedBefore(all(), video, Clock.System.now()).isNotEmpty()) choices = markChoices(all(), video, Clock.System.now())
+                    if (!video.watched && missedBefore(all(), video, Clock.System.now()).isNotEmpty()) ask(null)
                     else onMark(listOf(video), !video.watched)
                 },
             ),
@@ -97,15 +110,17 @@ fun WatchedCheck(video: Video, all: () -> List<Video>, onMark: (List<Video>, Boo
         // The lines stay while the menu closes.
         var shown by remember { mutableStateOf(choices) }
         if (choices.isNotEmpty()) shown = choices
-        Menu(expanded = choices.isNotEmpty(), onDismiss = { choices = emptyList() }) {
-            shown.forEach { choice ->
-                DropdownMenuItem(
-                    text = { Text(choice.label) },
-                    onClick = {
-                        choices = emptyList()
-                        onMark(choice.videos, choice.watched)
-                    },
-                )
+        Box(Modifier.atMouse(mouse)) {
+            Menu(expanded = choices.isNotEmpty(), onDismiss = { choices = emptyList() }) {
+                shown.forEach { choice ->
+                    DropdownMenuItem(
+                        text = { Text(choice.label) },
+                        onClick = {
+                            choices = emptyList()
+                            onMark(choice.videos, choice.watched)
+                        },
+                    )
+                }
             }
         }
     }
