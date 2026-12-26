@@ -140,6 +140,17 @@ internal class Mpv(
     fun selectAudio(id: Int) = set("aid", id.toString())
     fun selectSubtitle(id: Int) = set("sid", if (id < 0) "no" else id.toString())
     fun addSubtitle(path: String, title: String, language: String) = command("sub-add", path, "select", title, language)
+
+    /** Whether the video can be seen, as far as that is known: only then dropped pictures mean something. */
+    fun setInSight(inSight: Boolean) {
+        quality.inSight = inSight
+    }
+
+    /** Its place on the screen changes: some pictures will be dropped for that. */
+    fun disturbed() {
+        quality.disturbed = true
+    }
+
     fun setAll(options: Map<String, String>) = options.forEach(::set)
 
     override fun close() {

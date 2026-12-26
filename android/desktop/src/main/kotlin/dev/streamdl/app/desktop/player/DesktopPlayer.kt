@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Component
+import java.awt.Frame
 import java.awt.KeyEventDispatcher
 import java.awt.KeyboardFocusManager
 import java.awt.event.ComponentAdapter
@@ -68,7 +69,10 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     private val screens: Component = window.contentPane
     private val keys = KeyEventDispatcher(::onKey)
     private val sized = object : ComponentAdapter() {
-        override fun componentResized(e: ComponentEvent) = fill()
+        override fun componentResized(e: ComponentEvent) {
+            mpv.disturbed()
+            fill()
+        }
     }
 
     init {
@@ -92,6 +96,8 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
                 delay(TICK_MS)
                 episodes.tick()
                 controls.tick()
+                // (Another program in front can lie over it, or not: nobody says which.)
+                mpv.setInSight(window.isActive && window.extendedState and Frame.ICONIFIED == 0)
             }
         }
     }
