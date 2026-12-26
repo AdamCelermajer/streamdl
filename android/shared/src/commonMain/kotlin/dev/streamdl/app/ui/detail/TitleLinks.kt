@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -76,10 +77,12 @@ internal fun OverPicture(icon: ImageVector, spoken: String, modifier: Modifier =
 }
 
 /** At the top right of the page, like Back at the left. Nothing when there is no page to open or send. */
+@Suppress("DEPRECATION") // LocalClipboard takes no plain text on every platform.
 @Composable
 internal fun TitleMenu(meta: MetaDetail, modifier: Modifier = Modifier) {
     val imdb = meta.imdbUrl
-    val share = meta.shareUrl?.takeIf { Platform.current.canShare }
+    val share = meta.shareUrl
+    val clipboard = LocalClipboardManager.current
     if (imdb == null && share == null) return
     val uriHandler = LocalUriHandler.current
     var open by remember { mutableStateOf(false) }
@@ -93,9 +96,10 @@ internal fun TitleMenu(meta: MetaDetail, modifier: Modifier = Modifier) {
                 })
             }
             if (share != null) {
-                DropdownMenuItem(text = { Text("Share") }, onClick = {
+                val send = Platform.current.canShare
+                DropdownMenuItem(text = { Text(if (send) "Share" else "Copy link") }, onClick = {
                     open = false
-                    Platform.current.share(shareText(meta.name, meta.year, share))
+                    if (send) Platform.current.share(shareText(meta.name, meta.year, share)) else clipboard.setText(AnnotatedString(share))
                 })
             }
         }
