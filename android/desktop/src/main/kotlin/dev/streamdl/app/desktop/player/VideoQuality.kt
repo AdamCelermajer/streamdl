@@ -6,7 +6,7 @@ import dev.streamdl.app.platform.Platform
 /**
  * How much the graphics card has to do for each picture. A strong one gets mpv's own good
  * settings; one that shares the processor's memory gets the cheap ones for large videos, where
- * nobody sees the difference; and when pictures are dropped it goes a step down, and remembers.
+ * nobody sees the difference; and when pictures are dropped it goes a step down.
  * On the thread of [Mpv].
  */
 internal class VideoQuality(private val property: (String) -> String?, private val set: (Map<String, String>) -> Unit) {
@@ -47,7 +47,8 @@ internal class VideoQuality(private val property: (String) -> String?, private v
         if (bad < 2 || step == Step.LEAST) return
         bad = 0
         go(Step.entries[step.ordinal + 1])
-        settings.putString(KEY, step.name)
+        // (The last step can be seen, and something else on the computer may have been the reason: not for the next video.)
+        if (step == Step.CHEAP) settings.putString(KEY, step.name)
     }
 
     private fun count(name: String) = property(name)?.toLongOrNull() ?: 0
