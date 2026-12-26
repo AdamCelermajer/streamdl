@@ -28,8 +28,8 @@ internal class StepRule(val start: Step, private val weakest: Step = Step.LEAST)
     private var goodSince = 0L
     private var triedAgain = false
 
-    /** [total]: pictures dropped so far; [steady]: it plays, and it is in sight. True: [step] is another one now. */
-    fun look(nowMs: Long, total: Long, steady: Boolean): Boolean {
+    /** [total]: pictures dropped so far (asked for only when it matters); [steady]: it plays, and it is in sight. True: [step] is another one now. */
+    fun look(nowMs: Long, steady: Boolean, total: () -> Long): Boolean {
         val gap = nowMs - lastLook
         lastLook = nowMs
         if (!steady) {
@@ -41,15 +41,11 @@ internal class StepRule(val start: Step, private val weakest: Step = Step.LEAST)
             settle(nowMs)
             return false
         }
-        if (nowMs - since < SETTLE_MS) {
-            from = nowMs
-            dropped = total
-            return false
-        }
-        if (nowMs - from < WINDOW_MS) return false
-        val more = total - dropped
+        if (nowMs - since < SETTLE_MS || nowMs - from < WINDOW_MS && from > since) return false
+        val now = total()
+        val more = if (from > since) now - dropped else 0
         from = nowMs
-        dropped = total
+        dropped = now
         if (more > 0) goodSince = nowMs
         bad = if (more > MANY) bad + 1 else 0
         if (bad >= BAD_WINDOWS && step < weakest) {
@@ -121,9 +117,7 @@ internal class VideoQuality(private val property: (String) -> String?, private v
         if (Times.on && playing && ++looks % SAY_EVERY == 0) say()
         val steady = playing && inSight && !disturbed
         disturbed = false
-        // (Both are cheap to ask for, but it is still not done for nothing.)
-        val total = if (steady) count("frame-drop-count") + count("decoder-frame-drop-count") else 0
-        if (!rule.look(System.nanoTime() / 1_000_000, total, steady)) return
+        if (!rule.look(System.nanoTime() / 1_000_000, steady) { count("frame-drop-count") + count("decoder-frame-drop-count") }) return
         go(rule.step)
         // Large videos start there the next time.
         if (rule.isSure && rule.step == Step.CHEAP) settings.putString(KEY, rule.step.name)

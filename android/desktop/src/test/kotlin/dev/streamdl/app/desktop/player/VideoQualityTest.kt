@@ -17,7 +17,7 @@ class VideoQualityTest {
             repeat(seconds * 4) { i ->
                 now += 250
                 if (i % 4 == 3) dropped += perSecond
-                rule.look(now, dropped, steady)
+                rule.look(now, steady) { dropped }
             }
         }
     }
