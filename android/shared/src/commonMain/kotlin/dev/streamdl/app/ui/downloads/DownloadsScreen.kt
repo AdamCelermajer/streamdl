@@ -1,5 +1,8 @@
 package dev.streamdl.app.ui.downloads
 
+import dev.streamdl.app.ui.desk.sideRoom
+import dev.streamdl.app.ui.desk.ListWidth
+import dev.streamdl.app.ui.desk.scrolls
 import androidx.compose.ui.platform.LocalDensity
 import dev.streamdl.app.ui.icons.FolderOpen
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -131,7 +134,9 @@ fun DownloadsScreen(
     val folderNow = folder?.now?.collectAsStateWithLifecycle()?.value
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Downloads") {
+        val list = rememberLazyListState()
+        val side = sideRoom(ListWidth)
+        ScreenHeader("Downloads", Modifier.padding(horizontal = side)) {
             if (hasOffline && !editing && folderNow?.canOpen == true) IconButton(onClick = { app.changeFolder { it.open() } }) { Icon(Icons.Rounded.FolderOpen, contentDescription = "Open folder", tint = Palette.TextDim) }
             if (hasOffline) TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
         }
@@ -139,7 +144,7 @@ fun DownloadsScreen(
             LoadingBox()
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = side, end = side, bottom = 24.dp)) {
             val stats = storage
             if (stats != null) {
                 item(key = "storage", contentType = "storage") { StorageBar(stats, online) }
@@ -447,7 +452,8 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
         // The name is large at the top of the page: up here only when that has been scrolled away.
         val list = rememberLazyListState()
         val far = with(LocalDensity.current) { 40.dp.toPx() }
-        ScreenHeader(show?.name.orEmpty(), onBack = onBack, titleAlpha = {
+        val side = sideRoom(ListWidth)
+        ScreenHeader(show?.name.orEmpty(), Modifier.padding(horizontal = side), onBack = onBack, titleAlpha = {
             if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / far - 1f).coerceIn(0f, 1f)
         }) {
             if (show != null) {
@@ -458,7 +464,7 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
             LoadingBox()
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = side, end = side, bottom = 24.dp)) {
             item(key = "summary", contentType = "summary") { ShowSummary(show, onOpen = { onOpenTitle(show.kind, show.metaId) }) }
             if (editing) {
                 item(key = "deleteAll", contentType = "deleteAll") {

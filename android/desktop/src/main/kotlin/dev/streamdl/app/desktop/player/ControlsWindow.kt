@@ -16,6 +16,7 @@ import java.awt.Container
 import java.awt.Cursor
 import java.awt.Dialog
 import java.awt.KeyboardFocusManager
+import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.Toolkit
@@ -74,6 +75,8 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         override fun mouseDragged(e: MouseEvent) = at(e.locationOnScreen)
         override fun mousePressed(e: MouseEvent) {
             touched()
+            // (The one that goes back.)
+            if (e.button == 4) return player.close()
             // (Over the controls the picture is what none of them has taken.)
             if (e.component === picture && e.button == MouseEvent.BUTTON1) player.onClick()
         }
@@ -126,6 +129,8 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         val session = player.session
         val ui = session.ui
         val rests = ui.playing && !ui.waiting && ui.error == null && !session.live.sound
+        // (A sound has no picture they could be in the way of.)
+        if (session.live.sound) shown = true
         if (shown && rests && openMenu == null && !held && monotonicMillis() - touchedAt > SHOWN_MS) shown = false
         player.mpv.watched = shown
         // What shows without the bars.
@@ -140,6 +145,7 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         isThere = wanted
         if (wanted) return follow()
         picture.cursor = NONE
+        last = MouseInfo.getPointerInfo()?.location
         scope.launch {
             delay(FADE_MS)
             if (isThere) return@launch

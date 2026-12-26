@@ -1,5 +1,15 @@
 package dev.streamdl.app.ui.home
 
+import dev.streamdl.app.ui.desk.RefreshBox
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.posterWidth
+import dev.streamdl.app.ui.desk.rowWidth
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.rightClick
+import dev.streamdl.app.ui.desk.atMouse
+import dev.streamdl.app.ui.desk.handOverLink
+import androidx.compose.ui.geometry.Offset
 import dev.streamdl.app.ui.common.rememberPulse
 import dev.streamdl.app.ui.common.pulse
 import dev.streamdl.app.ui.common.loading
@@ -43,7 +53,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.streamdl.app.ui.icons.Icons
@@ -56,7 +65,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -327,6 +335,8 @@ fun HomeScreen(
     // list would keep its place as a number of pixels into the first row in view, which in the
     // new shape can be the middle of a row of posters with its heading above the screen. Each
     // list item starts with its heading: the first one in view is put at the top instead.
+    val posters = posterWidth()
+    val wides = rowWidth(200.dp)
     val window = windowDp()
     val windowShape = "${window.width}x${window.height}"
     var shapeLaidOut by rememberSaveable { mutableStateOf(windowShape) }
@@ -353,7 +363,7 @@ fun HomeScreen(
             return@Column
         }
         // Pulling down syncs the account and loads the catalogs again, also from an empty or failed screen.
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
+        RefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
             when {
                 state.error != null && state.rows.isEmpty() -> {
                     if (!online) {
@@ -369,7 +379,7 @@ fun HomeScreen(
                     Icons.Rounded.Extension, "Nothing to show yet",
                     actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) },
                 )
-                else -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+                else -> LazyColumn(Modifier.fillMaxSize().scrolls(listState), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                     val featured = state.featured
                     if (featured != null) {
                         item(key = "featured", contentType = "featured") {
@@ -390,11 +400,11 @@ fun HomeScreen(
                             val query = row.discover
                             if (query != null) TextButton(onClick = { onSeeAll(query) }) { Text("See all") }
                         }
-                        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SideRow(pictures = if (row.items.firstOrNull()?.posterShape == PosterShape.LANDSCAPE) wides * 9 / 16 else posters * 1.5f) {
                             items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
                                 PosterCard(
                                     item,
-                                    width = if (item.posterShape == PosterShape.LANDSCAPE) 200.dp else 116.dp,
+                                    width = if (item.posterShape == PosterShape.LANDSCAPE) wides else posters,
                                     onClick = {
                                         TitleCache.tapped(item)
                                         onOpen(item.kind, item.id)
@@ -429,6 +439,7 @@ private fun featuredHeight(): Dp {
     val window = windowDp()
     return when {
         window.height < 480 -> 168.dp
+        LocalDesk.current != null && window.width >= 600 -> (window.height * 0.36f).coerceIn(260f, 440f).dp
         window.width >= 600 -> 260.dp
         else -> 210.dp
     }
@@ -467,7 +478,7 @@ private fun Featured(item: MetaPreview, onClick: () -> Unit) {
             .fillMaxWidth()
             .heightIn(min = featuredHeight())
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick).handOverLink(),
     ) {
         WidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink.copy(alpha = 0.9f)))))
@@ -496,10 +507,11 @@ fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> 
             rowState.scrollToItem(0)
         }
     }
-    LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val width = rowWidth(132.dp)
+    SideRow(state = rowState, pictures = width * 1.5f) {
         items(items, key = { it.id }, contentType = { "continue" }) { item ->
             ContinueCard(
-                item,
+                item, width,
                 onOpen = {
                     TitleCache.tapped(item)
                     onOpen(item.kind, item.id)
@@ -516,18 +528,23 @@ fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> 
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() -> Unit)?) {
+private fun ContinueCard(item: LibraryItem, width: Dp, onOpen: () -> Unit, onRemove: (() -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
+    var mouse by remember { mutableStateOf<Offset?>(null) }
+    val open = { at: Offset? ->
+        mouse = at
+        menu = true
+    }
     val left = remainingText(item)
-    Column(Modifier.width(132.dp)) {
+    Column(Modifier.width(width)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small)
                 .combinedClickable(
                     onClickLabel = "Play ${item.name}",
                     onLongClickLabel = if (onRemove != null) "More options" else null,
-                    onLongClick = if (onRemove != null) ({ menu = true }) else null,
+                    onLongClick = if (onRemove != null) ({ open(null) }) else null,
                     onClick = onOpen,
-                ),
+                ).then(if (onRemove != null) Modifier.rightClick(open) else Modifier).handOverLink(),
         ) {
             Artwork(item.poster, item.name, Modifier.fillMaxSize(), showTitle = false)
             // A play badge: the tap continues the title.
@@ -554,18 +571,20 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
                     val over = 8.dp.roundToPx()
                     layout(button.width - 2 * over, button.height - over) { button.place(-over, -over) }
                 }) {
-                    IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { open(null) }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "More options for ${item.name}", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                     }
-                    Menu(expanded = menu, onDismiss = { menu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Remove from Continue watching") },
-                            leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onRemove()
-                            },
-                        )
+                    Box(Modifier.atMouse(mouse)) {
+                        Menu(expanded = menu, onDismiss = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Remove from Continue watching") },
+                                leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
+                                onClick = {
+                                    menu = false
+                                    onRemove()
+                                },
+                            )
+                        }
                     }
                 }
             }

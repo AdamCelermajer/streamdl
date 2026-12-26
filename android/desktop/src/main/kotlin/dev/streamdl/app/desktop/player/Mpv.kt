@@ -60,7 +60,7 @@ internal class Mpv(
     var positionMs = 0L
         private set
 
-    /** Loaded up to here; asked for only while [watched]. */
+    /** Loaded up to here; asked for only while [watched], or while it waits for more. */
     @Volatile
     var loadedMs = 0L
         private set
@@ -165,6 +165,9 @@ internal class Mpv(
 
         /** Sent to another place, and not there yet. */
         var jumping = false
+
+        /** What mpv calls its duration is one. */
+        var hasLength = false
     }
 
     private var file = OpenFile(0)
@@ -235,6 +238,7 @@ internal class Mpv(
             LibMpv.EVENT_FILE_LOADED -> {
                 file.error = false
                 changed { it.copy(loaded = true, fileSize = property("file-size")?.toLongOrNull()) }
+                lasts(double("duration") ?: 0.0)
                 quality.opened(now.value.tracks)
             }
             LibMpv.EVENT_PLAYBACK_RESTART -> {
@@ -255,6 +259,14 @@ internal class Mpv(
         }
     }
 
+    /** A live stream has a duration for mpv, too: as much of it as has come so far, and it grows. That is none. */
+    private fun lasts(seconds: Double) {
+        if (file.begun && !file.hasLength && seconds > 0) {
+            file.hasLength = property("seekable") == "yes" && property("partially-seekable") != "yes" || seconds > (double("demuxer-cache-time") ?: 0.0) + 2
+        }
+        changed { it.copy(durationMs = if (file.hasLength) (seconds * 1000).toLong() else 0) }
+    }
+
     private var ownWindow = 0L
 
     private fun findWindow() {
@@ -273,7 +285,7 @@ internal class Mpv(
             Watched.STARVED -> changed { it.copy(starved = yes) }
             Watched.SEEKING -> changed { it.copy(seeking = yes) }
             Watched.ENDED -> changed { it.copy(ended = yes && it.started) }
-            Watched.DURATION -> changed { it.copy(durationMs = if (file.begun) (number() * 1000).toLong().coerceAtLeast(0) else 0) }
+            Watched.DURATION -> lasts(number())
             Watched.VOLUME -> changed { it.copy(volume = Math.round(number()).toInt()) }
             Watched.MUTED -> changed { it.copy(muted = yes) }
             // (A list of addresses can have gone on to the next one: it failed when nothing is left.)
@@ -288,7 +300,7 @@ internal class Mpv(
         val state = now.value
         if (!state.started) return
         if (!file.jumping) double("time-pos")?.let { positionMs = (it * 1000).toLong().coerceAtLeast(0) }
-        if (watched) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
+        if (watched || state.starved || state.seeking) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
         quality.look(playing = !state.paused && !state.seeking && !state.starved && !state.ended)
     }
 
@@ -364,6 +376,8 @@ internal class Mpv(
             "keep-open" to "yes", "idle" to "yes", "force-window" to "yes", "audio-display" to "no",
             // To the picture at hand; the exact moment is asked for where it matters.
             "hr-seek" to "no",
+            // Without a loudspeaker the picture is still there.
+            "audio-fallback-to-null" to "yes",
             "audio-client-name" to "StreamDL",
         )
 

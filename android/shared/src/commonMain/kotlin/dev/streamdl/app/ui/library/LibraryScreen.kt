@@ -1,12 +1,15 @@
 package dev.streamdl.app.ui.library
 
+import dev.streamdl.app.ui.desk.RefreshBox
+import dev.streamdl.app.ui.desk.posterCells
+import dev.streamdl.app.ui.desk.scrolls
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -16,7 +19,6 @@ import dev.streamdl.app.ui.icons.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -147,6 +149,7 @@ fun LibraryScreen(
     val filter = remember(chosen, kinds) { chosen.within(kinds) }
     val shown = remember(state.items, filter) { filter.of(state.items) }
 
+    val gridState = rememberLazyGridState()
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Library")
         if (state.loading) {
@@ -154,7 +157,7 @@ fun LibraryScreen(
             return@Column
         }
         // Pulling down brings the library and watch progress of the account up to date.
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
+        RefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
             when {
                 state.error != null && state.items.isEmpty() && state.continueWatching.isEmpty() -> {
                     PullableMessage(Icons.Rounded.CloudOff, "Could not load your library", detail = state.error, actionLabel = "Try again", onAction = vm::reload)
@@ -170,8 +173,9 @@ fun LibraryScreen(
                     }
                 }
                 else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(108.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    columns = posterCells(),
+                    modifier = Modifier.fillMaxSize().scrolls(gridState),
+                    state = gridState,
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),

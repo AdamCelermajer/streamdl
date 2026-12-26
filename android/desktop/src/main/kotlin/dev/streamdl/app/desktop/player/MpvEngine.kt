@@ -1,5 +1,6 @@
 package dev.streamdl.app.desktop.player
 
+import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.player.Chapter
 import dev.streamdl.app.player.EngineState
 import dev.streamdl.app.player.EngineVideo
@@ -38,6 +39,8 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         options["aid"] = "auto"
         options += styled(video.style)
         rate = 1f
+        loadedAt = 0
+        torrent = isTorrentAddress(video.url)
         fun open(url: String, headers: List<Pair<String, String>>) {
             this.video = mpv.open(url, headers, video.startMs, options + ("speed" to rate.toString()))
         }
@@ -76,13 +79,27 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         showWanted()
         val now = now
         return when {
-            now.failed || now.missing -> EngineState.ERROR
+            now.failed || now.missing || isStuck() -> EngineState.ERROR
             now.ended -> EngineState.ENDED
             !now.started -> EngineState.OPENING
             now.paused -> EngineState.PAUSED
             now.starved || now.seeking -> EngineState.BUFFERING
             else -> EngineState.PLAYING
         }
+    }
+
+    private var torrent = false
+    private var loaded = 0L
+    private var loadedAt = 0L
+
+    /** mpv asks a server that has gone silent again and again, for ever. (A torrent may be slow, and shows what it does.) */
+    private fun isStuck(): Boolean {
+        val more = mpv.loadedMs
+        if (torrent || !waitsForMore() || more != loaded || loadedAt == 0L) {
+            loaded = more
+            loadedAt = monotonicMillis()
+        }
+        return monotonicMillis() - loadedAt > STUCK_MS
     }
 
     override fun isPlaying(): Boolean = now.let { it.started && !it.paused && !it.ended && !it.failed }
@@ -192,6 +209,9 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     private companion object {
         const val OFFERED = 1000
         const val STEP_MS = 65_000L
+
+        /** Long enough for one that is asked a second time. */
+        const val STUCK_MS = 45_000L
 
         /** A file on the disk is read as it is played: next to nothing is kept of it. */
         val FILE = mapOf(
