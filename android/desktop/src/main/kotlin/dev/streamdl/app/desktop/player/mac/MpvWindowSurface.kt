@@ -192,8 +192,8 @@ internal class MpvWindowSurface : VideoSurface {
         app = null
     }
 
-    private fun Pointer.retained(): Pointer = also { Cocoa.pointer(it, "retain") }
-    private fun Pointer.release() = Cocoa.send(this, "release")
+    private fun Pointer.retained(): Pointer = Cocoa.retain(this)
+    private fun Pointer.release() = Cocoa.release(this)
 
     /** AppKit's NSWindow.OrderingMode, StyleMask and CollectionBehavior. */
     private companion object {

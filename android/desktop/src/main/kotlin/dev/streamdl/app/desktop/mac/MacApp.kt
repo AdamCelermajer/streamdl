@@ -2,9 +2,11 @@ package dev.streamdl.app.desktop.mac
 
 import androidx.compose.ui.awt.ComposeWindow
 import com.sun.jna.Pointer
+import dev.streamdl.app.desktop.WindowPlace
 import java.awt.Desktop
 import java.awt.EventQueue
 import java.awt.KeyboardFocusManager
+import java.awt.Rectangle
 import java.awt.Window
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
@@ -39,8 +41,33 @@ internal object MacApp {
     /** A window is as large after the full screen as it was before. (Java's come back as large as the screen.) */
     private fun keepSize() {
         var before: Cocoa.Rect.ByValue? = null
-        sizes += Cocoa.Observer(null, "NSWindowWillEnterFullScreenNotification") { before = Cocoa.rect(it, "frame") }
-        sizes += Cocoa.Observer(null, "NSWindowDidExitFullScreenNotification") { window -> before?.let { Cocoa.send(window, "setFrame:display:", it, 1) } }
+        var there = emptyList<Rectangle>()
+        sizes += Cocoa.Observer(null, "NSWindowWillEnterFullScreenNotification") {
+            before = Cocoa.rect(it, "frame")
+            there = screens()
+        }
+        sizes += Cocoa.Observer(null, "NSWindowDidExitFullScreenNotification") { window ->
+            val frame = before ?: return@Observer
+            // The screen it was on can be gone by now.
+            screens().takeIf { it != there }?.let { left -> move(frame, left) }
+            Cocoa.send(window, "setFrame:display:", frame, 1)
+        }
+    }
+
+    /** The screens there are; the first is the one with the menu bar. (On macOS up is more, in a [Rectangle] down is: all are turned over.) */
+    private fun screens(): List<Rectangle> {
+        val all = Cocoa.pointer(Cocoa.type("NSScreen"), "screens") ?: return emptyList()
+        return List(Cocoa.long(all, "count").toInt()) { i -> turned(Cocoa.rect(Cocoa.pointer(all, "objectAtIndex:", i.toLong())!!, "frame")) }
+    }
+
+    internal fun turned(rect: Cocoa.Rect) = Rectangle(rect.x.toInt(), -(rect.y + rect.height).toInt(), rect.width.toInt(), rect.height.toInt())
+
+    internal fun move(frame: Cocoa.Rect, screens: List<Rectangle>) {
+        val to = WindowPlace.onScreen(turned(frame), screens)
+        frame.x = to.x.toDouble()
+        frame.y = -(to.y + to.height).toDouble()
+        frame.width = to.width.toDouble()
+        frame.height = to.height.toDouble()
     }
 
     /** The full screen of macOS itself, in or out. */
@@ -49,7 +76,11 @@ internal object MacApp {
     /** What the title bar's buttons do. (Java's own way to minimize never returns when the window is as large as the screen.) */
     private fun tell(what: String) {
         val window = window()?.takeIf { it.isShowing }?.windowHandle ?: return
-        Cocoa.onMain { Cocoa.send(Pointer(window), what, null) }
+        val kept = Cocoa.retain(Pointer(window))
+        Cocoa.onMain {
+            Cocoa.send(kept, what, null)
+            Cocoa.release(kept)
+        }
     }
 
     private class Entry(val name: String, val key: KeyStroke, val action: () -> Unit)
