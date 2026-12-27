@@ -129,6 +129,13 @@ begin
   Result := ExpandConstant('{app}\StreamDL.before\');
 end;
 
+{ With its list, which is not in the list itself. }
+function BringBack: Boolean;
+begin
+  Result := MoveBefore(Aside, ExpandConstant('{app}\'));
+  CopyFile(Aside + 'files.txt', ExpandConstant(Files), False);
+end;
+
 { The version before waits beside the new one until that is whole, and comes back when it is not. }
 procedure PutAside;
 begin
@@ -137,7 +144,7 @@ begin
   if FileExists(Aside + 'files.txt') then
   begin
     Before.LoadFromFile(Aside + 'files.txt');
-    MoveBefore(Aside, ExpandConstant('{app}\'));
+    BringBack;
   end;
   Before.Clear;
   if not FileExists(ExpandConstant(Files)) then Exit;
@@ -163,9 +170,7 @@ var
   Code: Integer;
 begin
   if not Done and (Before <> nil) and (Before.Count > 0) then
-  begin
-    if MoveBefore(Aside, ExpandConstant('{app}\')) then DelTree(Aside, True, True, True);
-  end;
+    if BringBack then DelTree(Aside, True, True, True);
   if (Reopen <> '') and FileExists(Reopen) then
     Exec(Reopen, '', ExtractFileDir(Reopen), SW_SHOWNORMAL, ewNoWait, Code);
 end;
