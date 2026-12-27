@@ -1,6 +1,7 @@
 package dev.streamdl.app.data
 
 import dev.streamdl.app.platform.connectForPictures
+import dev.streamdl.app.ui.common.loadFirstPictures
 import dev.streamdl.app.ui.theme.Palette
 import android.app.Activity
 import android.app.Application
@@ -48,6 +49,18 @@ object AppStartup {
     /** True while one of the app's activities is visible. */
     val isAppVisible: Boolean get() = startedCount > 0
 
+    private var firstPictures = false
+
+    /** Home begins with the rows of the last time: their pictures come along, and the servers of the next ones are connected to. */
+    private suspend fun firstPictures(app: Application) {
+        firstPictures = true
+        if (Platform.current.isTv || !Connectivity.isOnline(app)) return
+        val rows = runCatching { CoreProvider.await().savedHome() }.getOrNull().orEmpty().map { it.row }
+        val screen = app.resources.displayMetrics
+        loadFirstPictures(app, rows, screen.widthPixels, screen.density)
+        connectForPictures(rows.take(3).mapNotNull { it.items.firstOrNull()?.poster })
+    }
+
     fun init(app: Application) {
         appContext = app
         // The shared UI's platform, and the core: created on first use with
@@ -66,7 +79,7 @@ object AppStartup {
                 // Background work cannot always be started from the background: catch up now.
                 if (startedCount == 1) {
                     DownloadWork.ensureRunning(activity)
-                    appScope.launch(Dispatchers.IO) { connectForPictures() }
+                    appScope.launch(Dispatchers.IO) { if (firstPictures) connectForPictures() else firstPictures(app) }
                 }
             }
 

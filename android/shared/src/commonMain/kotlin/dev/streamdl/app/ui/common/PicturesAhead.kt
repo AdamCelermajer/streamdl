@@ -16,8 +16,13 @@ import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
+import dev.streamdl.app.bridge.CatalogRow
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.ui.desk.posterDp
+import dev.streamdl.app.ui.home.featuredOf
 import kotlinx.coroutines.withContext
 
 // Pictures that are fetched before they are looked at.
@@ -72,4 +77,17 @@ private fun expectPictures(context: PlatformContext, poster: String?, background
     if (!poster.isNullOrBlank()) loader.enqueue(softRequest(context, poster))
     val small = background?.let(::smallOf) ?: return
     if (!isInMemory(context, background)) loader.enqueue(ImageRequest.Builder(context).data(small).build())
+}
+
+/** The pictures Home begins with, for a screen [width] pixels wide: they are made while its rows are laid out. */
+suspend fun loadFirstPictures(context: PlatformContext, rows: List<CatalogRow>, width: Int, density: Float) {
+    val loader = SingletonImageLoader.get(context)
+    fun load(source: String?, width: Int, height: Int) {
+        if (source != null) loader.enqueue(ImageRequest.Builder(context).data(source).size(width, height).scale(Scale.FILL).precision(Precision.INEXACT).build())
+    }
+    val wide = featuredOf(rows, null)?.background
+    // (The large one would hold up the posters.)
+    load(wide?.let(::smallOf)?.takeUnless { isOnDevice(context, wide) } ?: wide, width, width * 9 / 16)
+    val poster = (posterDp(desk = false, window = 0) * density).toInt()
+    rows.take(2).forEach { row -> row.items.take(4).forEach { load(it.poster, poster, poster * 3 / 2) } }
 }
