@@ -99,6 +99,9 @@ interface AppPlatform {
     /** The user can choose where finished downloads go. Null: not on this platform. */
     val downloadFolder: DownloadFolder? get() = null
 
+    /** The app brings itself up to date. Null: not on this platform. */
+    val updates: Updates? get() = null
+
     /** Licence notes of the libraries this platform ships, for Settings -> About. Null: none shown. */
     val licenceNotice: String? get() = null
 

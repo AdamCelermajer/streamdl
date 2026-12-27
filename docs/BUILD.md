@@ -291,6 +291,11 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                
   (needs git and svn). Attach the files to the release, or keep them at a release of their own that its notes link to; they
   stay the same until `sources.txt` changes.
 - Nothing is signed with a certificate: Windows (SmartScreen) and macOS (Privacy & Security, "Open Anyway") ask at the first start.
+- **Updates:** the app on Windows and macOS looks for `desktop.json` at the newest release and takes what it names, when the
+  signature (Ed25519) fits the key in `Updater.kt`. So for each release, by hand: put the installer and both disk images in a
+  folder, `python3 desktop/packaging/update.py <folder> <key file>`, and attach them to the release together with `desktop.json`
+  and `desktop.json.sig`, the two last. The key stays on one computer, with a copy in a safe place, and never goes to GitHub: with it
+  lost, nobody gets an update by themselves any more. A release without the two files offers no update.
 - The version is Android's (`versionName`), the icons come from `docs/icon`.
 - `.github/workflows/desktop.yml` does all of this for branches `desktop-**` and by hand.
 
