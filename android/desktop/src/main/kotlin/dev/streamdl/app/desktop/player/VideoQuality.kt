@@ -109,7 +109,7 @@ internal class VideoQuality(private val settings: KeyValueStore, private val pro
     /**
      * To fit the colours of an HDR film to an ordinary screen is most of the work of a weak card, and
      * the same for every picture: it is looked up in a table that mpv's own calculation filled
-     * (packaging/hdr.sh). "": there is none for this film and screen.
+     * (packaging/hdr.py). "": there is none for this film and screen.
      */
     private fun tableFor(of: (String) -> String?): String = when {
         of("video-params/gamma") != "pq" || screen(of("video-target-params/gamma")) !in ORDINARY -> ""
@@ -123,12 +123,13 @@ internal class VideoQuality(private val settings: KeyValueStore, private val pro
     /** The screen's way with brightness; before the first picture, what it was the last time. */
     private fun screen(now: String?): String? = now?.also { settings.putString(SCREEN, it) } ?: settings.getString(SCREEN)
 
-    private fun tableFile(name: String): String {
+    /** mpv reads it from the disk. (One that is full: then it is calculated.) */
+    private fun tableFile(name: String): String = runCatching {
         val file = Folders.cache.resolve("hdr/$name.cube")
         file.parentFile.mkdirs()
         GZIPInputStream(javaClass.getResourceAsStream("/hdr/$name.cube.gz")!!).use { from -> file.outputStream().use(from::copyTo) }
-        return file.path
-    }
+        file.path
+    }.getOrDefault("")
 
     private fun count(name: String) = property(name)?.toLongOrNull() ?: 0
 
