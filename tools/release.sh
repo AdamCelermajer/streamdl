@@ -1,9 +1,10 @@
 #!/bin/bash
-# A release, from the APK to the moment it is public. Run it in a clean checkout of the commit that is released.
+# A release, from the tag to the moment it is public. Run it in a clean checkout of the commit that is released.
 #
-#   tools/release.sh check   <apk> <notes.md>   changes nothing: versions, APK, notes, commit
-#   tools/release.sh start   <apk> <notes.md>   makes the draft of the release with the APK, then the tag: GitHub builds the rest
-#   tools/release.sh finish  <key.pem>          when that is done: fetches all files, checks them, signs desktop.json, adds it
+#   tools/release.sh check   <notes.md>         changes nothing: versions, notes, commit
+#   tools/release.sh start   <notes.md>         makes the draft of the release, then the tag: GitHub builds everything
+#   tools/release.sh sign    <signing.properties>   when Android is built (minutes): fetches the APKs, signs them here, adds them
+#   tools/release.sh finish  <key.pem>          when all is built: fetches all files, checks them, signs desktop.json, adds it
 #   tools/release.sh publish                    checks all once more, asks, and makes the draft public
 #
 # Nobody sees the release before "publish"; "releases/latest" stays the version before until then. To give a draft up:
@@ -19,7 +20,7 @@ REPO=AdamCelermajer/streamdl
 APP=io.github.adamcelermajer.streamdl
 # The certificate of every version so far: phones take no update with another one.
 CERTIFICATE=6b75ac561dca9cef5a0d42c346381275f1ae575c9a66ef0f2041cb0c9d9affa6
-WORKFLOWS=(ios.yml desktop.yml)
+WORKFLOWS=(android.yml ios.yml desktop.yml)
 
 fail() { echo "STOP: $*" >&2; exit 1; }
 ok() { echo "  ok  $*"; }
@@ -33,7 +34,8 @@ CODE=$(code_in < $GRADLE)
 TAG=v$VERSION
 COMMIT=$(git rev-parse HEAD)
 FOLDER=dist/$TAG
-APK=StreamDL-$VERSION.apk
+# (With the processor in both names: Obtainium takes the one that fits by it.)
+APKS=("StreamDL-$VERSION-arm64-v8a.apk" "StreamDL-$VERSION-armeabi-v7a.apk")
 BUILT=("StreamDL-ios-$VERSION.ipa" "StreamDL-$VERSION-windows-x64-setup.exe" "StreamDL-$VERSION-windows-x64.zip"
     "StreamDL-$VERSION-macos-arm64.dmg" "StreamDL-$VERSION-macos-x64.dmg")
 SIGNED=(desktop.json desktop.json.sig)
@@ -42,7 +44,8 @@ SIGNED=(desktop.json desktop.json.sig)
 
 # What each file is for, in the order of the page: name|device|file type|what to know.
 FILES=(
-    "$APK|Android phone or tablet|APK|Android 8 or newer. For updates, add this repository to Obtainium."
+    "${APKS[0]}|Android phone or tablet|APK|Android 8 or newer. For updates, add this repository to Obtainium."
+    "${APKS[1]}|Television or old phone (32-bit)|APK|Android 8 or newer. Many TV boxes run only this one."
     "StreamDL-ios-$VERSION.ipa|iPhone or iPad|IPA|iOS 16 or newer. Installs with SideStore, [step by step](https://github.com/$REPO/blob/master/docs/IOS_INSTALL.md). No torrents."
     "StreamDL-$VERSION-windows-x64-setup.exe|Windows|installer|Windows 10 or newer."
     "StreamDL-$VERSION-windows-x64.zip|Windows, without installing|ZIP|Unpack it and start StreamDL."
@@ -88,16 +91,33 @@ check_commit() {
     ok "version $VERSION ($CODE) after $before ($code), commit ${COMMIT:0:7} on master"
 }
 
-check_apk() { # <file>
+check_apk() { # <file> <processor>
     local tools about signed
     tools=$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)
     about=$("$tools/aapt2" dump badging "$1")
     grep -q "^package: name='$APP' versionCode='$CODE' versionName='$VERSION'" <<< "$about" || fail "not this version: $(head -1 <<< "$about")"
     ! grep -q '^application-debuggable' <<< "$about" || fail "the APK is a debug build"
+    grep -qxF "native-code: '$2'" <<< "$about" || fail "the APK is not (only) for $2: $(grep '^native-code' <<< "$about")"
     signed=$("$tools/apksigner" -J-enable-native-access=ALL-UNNAMED verify --print-certs "$1") || fail "the signature of the APK could not be verified"
     [ "$(sed -n 's/.*certificate SHA-256 digest: //p' <<< "$signed" | sort -u)" = "$CERTIFICATE" ] || fail "the APK is signed with another key"
-    ok "the APK: $APP $VERSION ($CODE), signed with the usual key"
+    ok "the APK for $2: $APP $VERSION ($CODE), signed with the usual key"
 }
+
+check_apks() { check_apk "$FOLDER/${APKS[0]}" arm64-v8a; check_apk "$FOLDER/${APKS[1]}" armeabi-v7a; }
+
+# The unsigned APK, signed as Gradle would do it. The passwords go neither to a command line nor to the output.
+sign_apk() ( # <unsigned> <signed> <signing.properties>
+    properties=$3
+    key() { sed -n "s/^[[:space:]]*$1[[:space:]]*[=:][[:space:]]*//p" "$properties" | tr -d '\r' | sed 's/\\\(.\)/\1/g'; }
+    store=$(key storeFile); [[ $store = /* ]] || store=android/app/$store
+    [ -f "$store" ] || fail "$3 names no key that is there"
+    STORE_PASSWORD=$(key storePassword) KEY_PASSWORD=$(key keyPassword)
+    export STORE_PASSWORD KEY_PASSWORD
+    tools=$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)
+    "$tools/zipalign" -c -P 16 4 "$1" || fail "$1 is not aligned"
+    "$tools/apksigner" -J-enable-native-access=ALL-UNNAMED sign --ks "$store" --ks-key-alias "$(key keyAlias)" \
+        --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --v4-signing-enabled false --out "$2" "$1"
+)
 
 check_notes() { # <text>
     local words=${RELEASE_WORDS:?a file with the words that must not be in the notes} found status=0
@@ -146,7 +166,7 @@ check_same() { # <names>
 # whoever may write to it.)
 check_made() {
     local workflow job sums= name
-    for workflow in "${WORKFLOWS[@]}"; do
+    for workflow in ios.yml desktop.yml; do
         job=$(gh run list -R $REPO --workflow "$workflow" --branch "$TAG" --commit "$COMMIT" --event push --limit 1 --json databaseId --jq '.[].databaseId')
         job=$(gh run view "$job" -R $REPO --json jobs --jq '.jobs[] | select(.name | endswith(" into the release")) | .databaseId')
         sums+=$(gh api "repos/$REPO/actions/jobs/$job/logs" | tr -d '\r' | sed -nE 's|^[^ ]+ ([0-9a-f]{64})  (.*/)?([^/]+)$|\1  \3|p')$'\n'
@@ -211,30 +231,43 @@ PYTHON
 
 # ---- Steps ---------------------------------------------------------------------------------------
 
-check() { # <apk> <notes>
-    [ $# = 2 ] && [ -f "$1" ] && [ -f "$2" ] || fail "which APK, and which notes?"
+check() { # <notes>
+    [ $# = 1 ] && [ -f "$1" ] || fail "which notes?"
     check_commit
-    check_apk "$1"
-    check_notes "$(cat "$2")"
+    check_notes "$(cat "$1")"
 }
 
 start() {
     check "$@"
     [ -z "$(git ls-remote origin "refs/tags/$TAG")" ] || fail "the tag $TAG is there already"
     mkdir -p "$FOLDER"
-    [ "$1" -ef "$FOLDER/$APK" ] || cp "$1" "$FOLDER/$APK"
-    page "$2" > "$FOLDER/page.md"
+    page "$1" > "$FOLDER/page.md"
     if [ "$(gh release view "$TAG" -R $REPO --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
         gh release edit "$TAG" -R $REPO --target "$COMMIT" --title "StreamDL $VERSION" --notes-file "$FOLDER/page.md" >/dev/null
-        gh release upload "$TAG" -R $REPO "$FOLDER/$APK" --clobber
     else
-        gh release create "$TAG" -R $REPO --draft --target "$COMMIT" --title "StreamDL $VERSION" --notes-file "$FOLDER/page.md" "$FOLDER/$APK" >/dev/null
+        gh release create "$TAG" -R $REPO --draft --target "$COMMIT" --title "StreamDL $VERSION" --notes-file "$FOLDER/page.md" >/dev/null
     fi
     ok "the draft"
     # Only now: the builds add their files to the draft.
     git push -q origin "$COMMIT:refs/tags/$TAG"
     ok "the tag"
-    echo "GitHub builds the rest now. Then: tools/release.sh finish <key.pem>"
+    echo "GitHub builds now. In some minutes: tools/release.sh sign <signing.properties>, then finish <key.pem>"
+}
+
+sign() { # <signing.properties>
+    [ -f "${1:-}" ] || fail "which signing.properties?"
+    check_draft
+    local run made name
+    run=$(gh run list -R $REPO --workflow android.yml --branch "$TAG" --commit "$COMMIT" --event push --status success --limit 1 --json databaseId --jq '.[].databaseId')
+    [ -n "$run" ] || fail "GitHub has not built Android (yet)"
+    mkdir -p "$FOLDER"
+    made=$(mktemp -d)
+    gh run download "$run" -R $REPO -n StreamDL-android-unsigned -D "$made"
+    for name in "${APKS[@]}"; do sign_apk "$made/${name%.apk}-unsigned.apk" "$FOLDER/$name" "$1"; done
+    rm -r "$made"
+    check_apks
+    gh release upload "$TAG" -R $REPO "${APKS[@]/#/$FOLDER/}" --clobber
+    check_same "${APKS[@]}"
 }
 
 finish() { # <key>
@@ -242,21 +275,21 @@ finish() { # <key>
     check_draft
     check_runs
     mkdir -p "$FOLDER"
-    # Side by side; one that does not come, or is not whole, is found by check_same. The APK stays the one that was checked.
+    # Side by side; one that does not come, or is not whole, is found by check_same. The APKs stay those that were signed here.
     local file
-    [ -f "$FOLDER/$APK" ] || gh release download "$TAG" -R $REPO -D "$FOLDER" -p "$APK"
+    for file in "${APKS[@]}"; do [ -f "$FOLDER/$file" ] || gh release download "$TAG" -R $REPO -D "$FOLDER" -p "$file"; done
     for file in "${BUILT[@]}"; do gh release download "$TAG" -R $REPO -D "$FOLDER" -p "$file" --clobber & done
     wait
     # A list from an earlier try goes: it may describe other files.
     for file in "${SIGNED[@]}"; do gh release delete-asset "$TAG" "$file" -R $REPO --yes 2>/dev/null || true; done
-    check_apk "$FOLDER/$APK"
-    check_same "$APK" "${BUILT[@]}"
+    check_apks
+    check_same "${APKS[@]}" "${BUILT[@]}"
     check_made "${BUILT[@]}"
     check_built
     python3 android/desktop/packaging/update.py "$FOLDER" "$1" >/dev/null
     check_signed
     gh release upload "$TAG" -R $REPO "${SIGNED[@]/#/$FOLDER/}"
-    check_same "$APK" "${BUILT[@]}" "${SIGNED[@]}"
+    check_same "${APKS[@]}" "${BUILT[@]}" "${SIGNED[@]}"
     name_files
     echo "All is there, and nobody sees it yet: $(gh release view "$TAG" -R $REPO --json url --jq .url)"
     echo "To make it public: tools/release.sh publish"
@@ -266,8 +299,8 @@ publish() {
     check_draft
     check_commit
     check_runs
-    check_same "$APK" "${BUILT[@]}" "${SIGNED[@]}"
-    check_apk "$FOLDER/$APK"
+    check_same "${APKS[@]}" "${BUILT[@]}" "${SIGNED[@]}"
+    check_apks
     check_made "${BUILT[@]}"
     check_built
     check_signed
@@ -291,6 +324,6 @@ publish() {
 }
 
 case ${1:-} in
-check | start | finish | publish) "$@" ;;
+check | start | sign | finish | publish) "$@" ;;
 *) sed -n '2,/^set /p' "$0" | sed '$d;s/^# \{0,1\}//'; exit 1 ;;
 esac
