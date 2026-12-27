@@ -15,6 +15,7 @@ internal interface LibMpv : Library {
     fun mpv_create(): Pointer?
     fun mpv_initialize(mpv: Pointer): Int
     fun mpv_set_option_string(mpv: Pointer, name: String, value: String): Int
+    fun mpv_stream_cb_add_ro(mpv: Pointer, protocol: String, data: Pointer?, open: Pointer): Int
     fun mpv_command_async(mpv: Pointer, id: Long, args: Array<String?>): Int
     fun mpv_observe_property(mpv: Pointer, id: Long, name: String, format: Int): Int
     fun mpv_get_property(mpv: Pointer, name: String, format: Int, value: Pointer): Int

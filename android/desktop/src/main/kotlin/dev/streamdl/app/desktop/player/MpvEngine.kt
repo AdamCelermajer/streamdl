@@ -44,22 +44,34 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         fun open(url: String, headers: List<Pair<String, String>>) {
             this.video = mpv.open(url, headers, video.startMs, options + ("speed" to rate.toString()))
         }
+        fun openByItself() {
+            if (video.local || video.headers.none { isSecretHeader(it.first) }) return open(video.url, video.headers)
+            this.video = 0
+            mpv.stop()
+            checking = scope.launch { SecretHeaders.check(video.url, video.headers).let { open(it.url, it.headers) } }
+        }
         checking?.cancel()
-        if (video.local || video.headers.none { isSecretHeader(it.first) }) return open(video.url, video.headers)
-        this.video = 0
-        mpv.stop()
-        checking = scope.launch { SecretHeaders.check(video.url, video.headers).let { open(it.url, it.headers) } }
+        FilmBytes.stop(film)
+        film = if (video.local) 0 else FilmBytes.open(video.url, video.headers)
+        this.openByItself = ::openByItself
+        if (film == 0L) openByItself() else open(FilmBytes.address(film), emptyList())
     }
 
     private var checking: Job? = null
+    private var film = 0L
+    private var openByItself: (() -> Unit)? = null
     private var rate = 1f
 
     override fun play() = whileOpen { mpv.setPaused(false) }
     override fun pause() = whileOpen { mpv.setPaused(true) }
-    override fun stop() = whileOpen { mpv.stop() }
+    override fun stop() = whileOpen {
+        FilmBytes.stop(film)
+        mpv.stop()
+    }
 
     override fun dispose() {
         if (disposed) return
+        FilmBytes.stop(film)
         mpv.stop()
         disposed = true
         checking?.cancel()
@@ -77,6 +89,10 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
 
     override fun state(): EngineState {
         showWanted()
+        if (now.failed && FilmBytes.isPlaylist(film)) {
+            film = 0
+            openByItself?.invoke()
+        }
         val now = now
         return when {
             now.failed || now.missing != null || isStuck() -> EngineState.ERROR
