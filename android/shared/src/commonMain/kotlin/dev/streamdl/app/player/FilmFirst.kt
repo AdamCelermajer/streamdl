@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
  * reserve is under a third of what it was. Then it has the whole line until it is over or was paused
  * for a while. [always]: from its start. One for each player, main thread only.
  */
-internal class FilmFirst(
+class FilmFirst(
     private val always: Boolean,
     private val clock: () -> Long = ::monotonicMillis,
     private val tell: (Playing) -> Unit = PlayingNow::tell,
