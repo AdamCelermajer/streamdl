@@ -15,7 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,7 +73,7 @@ internal fun DownloadArrow(
     modifier: Modifier = Modifier,
     /** Said after "Download [spoken]" when the arrow is not [enabled]. */
     whyNot: String? = null,
-    icon: ImageVector = Icons.Rounded.ArrowDownward,
+    icon: Painter = rememberVectorPainter(Icons.Rounded.ArrowDownward),
     /** A circle around the arrow; without it only the icon (the arrow of every row of a list). */
     outlined: Boolean = true,
 ) {

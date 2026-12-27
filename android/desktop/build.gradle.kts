@@ -63,8 +63,10 @@ composeCompiler {
 
 compose.desktop.application {
     mainClass = "dev.streamdl.app.desktop.MainKt"
-    // (Without -Xms Java takes a 64th of the computer's memory at once, and the screens need less.)
-    jvmArgs("-Xms64m", "-Xmx512m", "-XX:+UseG1GC", "--enable-native-access=ALL-UNNAMED")
+    // The screens need about 20 MB of Java's memory: the simple collector is as quick with that, and takes about 30 MB less for itself.
+    // (Without -Xms Java takes a 64th of the computer's memory at once; without MetaspaceSize it stops twice to clean up while the
+    // first pages are opened.)
+    jvmArgs("-Xms32m", "-Xmx512m", "-XX:+UseSerialGC", "-XX:MetaspaceSize=64m", "--enable-native-access=ALL-UNNAMED")
     // JNA's own library lies there in the finished app (packaging/pack.py).
     jvmArgs("-Djna.boot.library.path=\$APPDIR/resources")
     natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }
