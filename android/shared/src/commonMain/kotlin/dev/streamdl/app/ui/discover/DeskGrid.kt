@@ -83,6 +83,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.coerceAtLeast
@@ -179,6 +180,7 @@ internal fun <T> PosterGrid(
     modifier: Modifier = Modifier, below: LazyGridScope.() -> Unit = {}, poster: @Composable (item: T, ring: () -> Color?, onClick: () -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val least = posterLeast(windowDp().width)
     val input = LocalInputModeManager.current
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
@@ -187,7 +189,7 @@ internal fun <T> PosterGrid(
     val all by rememberUpdatedState(items)
     val click by rememberUpdatedState(onClick)
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(posterLeast(windowDp().width).dp),
+        columns = remember(least) { Alike(least.dp) },
         modifier = modifier.fillMaxSize().onKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown || !focused || event.isAltPressed || event.isCtrlPressed || event.isMetaPressed || event.isShiftPressed) return@onKeyEvent false
             val to = when (event.key) {
@@ -203,6 +205,8 @@ internal fun <T> PosterGrid(
                 else -> return@onKeyEvent false
             }
             val next = step(place.index.coerceAtMost(items.lastIndex), items.size, state.layoutInfo.maxSpan, to) ?: return@onKeyEvent false
+            // After a click the ring would not be seen.
+            input.requestInputMode(InputMode.Keyboard)
             place.go(next)
             scope.launch { state.bringIn(next) }
             true
@@ -231,6 +235,14 @@ internal fun <T> PosterGrid(
             poster(item, ring, onPoster)
         }
         below()
+    }
+}
+
+/** As many columns as there is room for, all of the very same width: the names under them stand on one line. */
+private class Alike(private val least: Dp) : GridCells {
+    override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
+        val count = ((availableSize + spacing) / (least.roundToPx() + spacing)).coerceAtLeast(1)
+        return List(count) { (availableSize - spacing * (count - 1)) / count }
     }
 }
 
@@ -363,7 +375,7 @@ private fun Picks(picks: List<Pick>, onDismiss: () -> Unit) {
                 }.semantics { selected = pick.chosen }.padding(start = 10.dp, end = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(pick.text, style = DeskText.Body, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(pick.text, style = DeskText.Body, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 5.dp))
                 Box(Modifier.size(16.dp)) { if (pick.chosen) Icon(Icons.Rounded.Check, contentDescription = null, tint = Palette.Amber) }
             }
         }

@@ -238,14 +238,15 @@ internal fun DeskDiscover(
         state.catalog == null && state.ready && state.error == null ->
             return MessageBox(Icons.Rounded.Extension, "No catalogs", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
     }
+    val nothing = !asking && state.ready && state.items.isEmpty()
     Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Lists(state, vm, Modifier.fillMaxWidth().padding(start = PageSide, end = PageSide, top = 8.dp, bottom = 12.dp))
             ScrolledLine(grid)
-            val failed = !asking && state.items.isEmpty() && state.error != null
+            val failed = nothing && state.error != null
             when {
                 failed -> MessageBox(Icons.Rounded.CloudOff, "Could not load this catalog", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
-                !asking && state.ready && state.items.isEmpty() -> MessageBox(Icons.Rounded.Extension, "Nothing here")
+                nothing -> MessageBox(Icons.Rounded.Extension, "Nothing here")
                 else -> {
                     // The next page is asked for two rows before the end of what is here.
                     LaunchedEffect(state.nextSkip, state.items.size, state.hasMore) {
@@ -280,7 +281,8 @@ internal fun DeskDiscover(
                 }
             }
         }
-        if (beside) {
+        // Without a title there is nothing to tell about.
+        if (beside && !nothing) {
             val now by chosen.state.collectAsStateWithLifecycle()
             About(app, chosen, now, onOpen = open, onOpenDownloads, Modifier.padding(top = 4.dp, end = 16.dp, bottom = 16.dp).width(320.dp).fillMaxHeight())
         }
