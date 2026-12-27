@@ -253,8 +253,7 @@ val copyRust = tasks.register<Sync>("copyRust") {
     dependsOn(buildRust, buildFilm)
     val libraries = rustAbis.map(::rustLibrary)
     doFirst { libraries.forEach { check(it.isFile) { "$it is not built" } } }
-    for (abi in rustAbis) from(rustLibrary(abi)) { into(abi) }
-    from(filmDir)
+    for (abi in rustAbis) from(listOf(rustLibrary(abi), filmDir.resolve("$abi/libstreamdl_film.so"))) { into(abi) }
     into(layout.projectDirectory.dir("src/main/jniLibs"))
 }
 

@@ -104,7 +104,9 @@ leaves the videos.
 - **Player**: AndroidX Media3 1.11.1 (`media3-exoplayer`, `-ui`, `-session`, `-hls`, `-dash`).
   The device's own decoders are used first; FFmpeg decoders from
   `io.github.anilbeesetti:nextlib-media3ext` take what the device cannot decode (AC-3, E-AC-3,
-  DTS, TrueHD sound, 10-bit H.264 and the like).
+  DTS, TrueHD sound, 10-bit H.264 and the like). For video FFmpeg only decodes: `android/app/src/main/cpp/film.cpp`
+  gives its pictures to the graphics chip, which makes the colours (HDR as well) and shows each one at its time. Where the
+  processor is too slow, the decoder leaves out what is seen least, step by step (`Pace.kt`).
 
 - **iOS**: the same screens and view models, shared as Compose Multiplatform
   (`android/shared`). The same Rust library, a static library linked into
@@ -179,6 +181,8 @@ below, which keep their own licence:
 - `rust/librqbit`, `rust/librqbit-sha1`, `rust/librqbit-trackers`: changed copies of parts of
   [librqbit](https://github.com/ikatson/rqbit) by Igor Katson, Apache-2.0
   ([licence](../rust/librqbit/LICENSE), [changes](../rust/librqbit/CHANGES.md)).
+
+- `android/app/src/main/cpp/ffmpeg`: headers of [FFmpeg](https://ffmpeg.org), LGPL-2.1 or later.
 
 Used, not copied: [stremio-core](https://github.com/Stremio/stremio-core) (MIT; the code taken from it is
 MIT too), AndroidX Media3 and Compose (Apache-2.0),
