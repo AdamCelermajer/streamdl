@@ -459,7 +459,6 @@ impl Torrents {
             // No door is opened: the app connects to others, nobody connects to it. (The directory
             // has a UDP port of its own, for questions and answers about who has what.)
             listen: None,
-            disable_local_service_discovery: true,
             connect: Some(librqbit::ConnectionOptions {
                 peer_opts: Some(PeerConnectionOptions { connect_timeout: Some(Duration::from_secs(4)), ..Default::default() }),
                 ..Default::default()

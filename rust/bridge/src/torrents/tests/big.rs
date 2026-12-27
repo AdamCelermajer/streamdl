@@ -100,8 +100,7 @@ fn seed() {
             SessionOptions {
                 dht: None,
                 disable_trackers: true,
-                disable_local_service_discovery: true,
-                listen: Some(ListenerOptions { mode: ListenerMode::TcpOnly, listen_addr: ([127, 0, 0, 1], 0).into(), ipv4_only: true, ..Default::default() }),
+                listen: Some(ListenerOptions { listen_addr: ([127, 0, 0, 1], 0).into(), ipv4_only: true, ..Default::default() }),
                 http_client: Some(fastdl::net::client_builder().build().unwrap()),
                 ..Default::default()
             },

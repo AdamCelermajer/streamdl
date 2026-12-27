@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use async_trait::async_trait;
 use librqbit::spawn_utils::BlockingSpawner;
-use librqbit::{CreateTorrentOptions, ListenerMode, ListenerOptions};
+use librqbit::{CreateTorrentOptions, ListenerOptions};
 
 use super::*;
 use crate::downloads::{Downloads, Refetch};
@@ -85,8 +85,7 @@ impl Seeder {
                 SessionOptions {
                     dht: None,
                     disable_trackers: true,
-                    disable_local_service_discovery: true,
-                    listen: Some(ListenerOptions { mode: ListenerMode::TcpOnly, listen_addr: ([127, 0, 0, 1], 0).into(), ipv4_only: true, ..Default::default() }),
+                    listen: Some(ListenerOptions { listen_addr: ([127, 0, 0, 1], 0).into(), ipv4_only: true, ..Default::default() }),
                     ratelimits: LimitsConfig { upload_bps: bps.and_then(NonZeroU32::new), download_bps: None },
                     http_client: Some(fastdl::net::client_builder().build().unwrap()),
                     ..Default::default()
@@ -501,7 +500,7 @@ fn the_last_port_is_taken() {
         dht.bootstrap_addrs = Some(vec![]);
         dht.persistence.as_mut().unwrap().dump_interval = Some(Duration::from_millis(50));
         let http_client = Some(fastdl::net::client_builder().build().unwrap());
-        let options = SessionOptions { dht: Some(dht), disable_local_service_discovery: true, http_client, ..Default::default() };
+        let options = SessionOptions { dht: Some(dht), http_client, ..Default::default() };
         Session::new_with_opts(tmp.path().to_path_buf(), options).await.map_err(|e| format!("{e:#}"))
     };
     block_on(async {

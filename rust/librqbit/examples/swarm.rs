@@ -287,7 +287,7 @@ async fn run(sc: &Scenario) -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let session = Session::new_with_opts(
         dir.path().to_owned(),
-        SessionOptions { dht: None, disable_trackers: true, disable_local_service_discovery: true, ..Default::default() },
+        SessionOptions { dht: None, disable_trackers: true, ..Default::default() },
     )
     .await?;
     let limit = std::env::var("PEERS").ok().and_then(|p| p.parse().ok());
@@ -403,7 +403,7 @@ async fn nobody() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let session = Session::new_with_opts(
         dir.path().to_owned(),
-        SessionOptions { dht: None, disable_trackers: true, disable_local_service_discovery: true, ..Default::default() },
+        SessionOptions { dht: None, disable_trackers: true, ..Default::default() },
     )
     .await?;
     println!("\nnobody: 140 addresses, none of them sends anything");

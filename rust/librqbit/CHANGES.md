@@ -58,8 +58,10 @@ the video took 9 to over 90 seconds.
 
 ## Left out
 
-The web API and its page, the command line's parts, PostgreSQL, UPnP media server, watched folders, the storage
-examples, and the test data they need. `rust/librqbit-sha1` takes the place of `librqbit-sha1-wrapper`: hashing in
+The web API and its page, the command line's parts, PostgreSQL, UPnP, watched folders, the storage
+examples, and the test data they need. Also what the app never turned on: uTP, SOCKS for peers, finding people in the
+own network, lists of blocked addresses, sessions kept in a file, and file names chosen by a pattern. That made the
+app's library 2.4 MB smaller (15%). `rust/librqbit-sha1` takes the place of `librqbit-sha1-wrapper`: hashing in
 Rust instead of OpenSSL or aws-lc.
 
 ## Tests and measurements

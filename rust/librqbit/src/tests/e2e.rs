@@ -10,8 +10,8 @@ use tokio::{
 use tracing::{Instrument, error, error_span, info};
 
 use crate::{
-    AddTorrentOptions, AddTorrentResponse, ConnectionOptions, ListenerMode, Session,
-    SessionOptions, SessionPersistenceConfig, create_torrent,
+    AddTorrentOptions, AddTorrentResponse, Session,
+    SessionOptions, create_torrent,
     listen::ListenerOptions,
     spawn_utils::BlockingSpawner,
     tests::test_util::{
@@ -22,15 +22,10 @@ use crate::{
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_e2e_download_tcp() {
-    _test_e2e_download_timeout_and_cleanups(ListenerMode::TcpOnly).await
+    _test_e2e_download_timeout_and_cleanups().await
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn test_e2e_download_utp() {
-    _test_e2e_download_timeout_and_cleanups(ListenerMode::UtpOnly).await
-}
-
-async fn _test_e2e_download_timeout_and_cleanups(mode: ListenerMode) {
+async fn _test_e2e_download_timeout_and_cleanups() {
     let timeout = std::env::var("E2E_TIMEOUT")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -39,7 +34,7 @@ async fn _test_e2e_download_timeout_and_cleanups(mode: ListenerMode) {
     let drop_checks = DropChecks::default();
     tokio::time::timeout(
         Duration::from_secs(timeout),
-        _test_e2e_download(mode, &drop_checks),
+        _test_e2e_download(&drop_checks),
     )
     .await
     .context("test_e2e_download timed out")
@@ -51,7 +46,7 @@ async fn _test_e2e_download_timeout_and_cleanups(mode: ListenerMode) {
     drop_checks.check().unwrap();
 }
 
-async fn _test_e2e_download(mode: ListenerMode, drop_checks: &DropChecks) {
+async fn _test_e2e_download(drop_checks: &DropChecks) {
     setup_test_logging();
     match crate::try_increase_nofile_limit() {
         Ok(limit) => info!(limit, "increased ulimit"),
@@ -108,12 +103,10 @@ async fn _test_e2e_download(mode: ListenerMode, drop_checks: &DropChecks) {
                         dht: None,
                         peer_id: Some(peer_id),
                         listen: Some(ListenerOptions {
-                            mode,
                             listen_addr: (Ipv4Addr::LOCALHOST, listen_port).into(),
                             ..Default::default()
                         }),
                         root_span: Some(error_span!(parent: None, "server", id = i)),
-                        disable_local_service_discovery: true,
                         ..Default::default()
                     },
                 )
@@ -205,29 +198,10 @@ async fn _test_e2e_download(mode: ListenerMode, drop_checks: &DropChecks) {
     for _ in 0..client_iters {
         let root = tempfile::TempDir::with_prefix("rqbit_e2e_client").unwrap();
         let outdir = root.path().join("out");
-        let session_persistence = root.path().join("session");
         let session = Session::new_with_opts(
             outdir.to_owned(),
             SessionOptions {
                 dht: None,
-                persistence: Some(SessionPersistenceConfig::Json {
-                    folder: Some(session_persistence),
-                }),
-                listen: if mode.utp_enabled() {
-                    Some(ListenerOptions {
-                        mode: ListenerMode::UtpOnly,
-                        listen_addr: ([127, 0, 0, 1], 15099).into(),
-                        ..Default::default()
-                    })
-                } else {
-                    None
-                },
-                connect: Some(ConnectionOptions {
-                    enable_tcp: mode.tcp_enabled(),
-                    ..Default::default()
-                }),
-                fastresume: true,
-                disable_local_service_discovery: true,
                 root_span: Some(error_span!("client")),
                 ..Default::default()
             },

@@ -4,27 +4,8 @@ use tokio::sync::AcquireError;
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
-    #[error("error connecting through proxy: {0:#}")]
-    SocksConnect(
-        #[from]
-        #[source]
-        tokio_socks::Error,
-    ),
     #[error("error connecting over TCP: {0:#}")]
     TcpConnect(#[source] librqbit_dualstack_sockets::Error),
-    #[error("error connecting over uTP: {0:#}")]
-    UtpConnect(#[source] librqbit_utp::Error),
-    #[error("can't connect, all connection methods disabled")]
-    ConnectDisabled,
-    #[error("error connecting: TCP={tcp:#} uTP={utp:#}")]
-    Connect {
-        tcp: librqbit_dualstack_sockets::Error,
-        utp: librqbit_utp::Error,
-    },
-    #[error("uTP disabled")]
-    UtpDisabled,
-    #[error("TCP connections disabled")]
-    TcpDisabled,
 
     #[error("wrong info hash")]
     WrongInfoHash,

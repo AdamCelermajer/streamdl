@@ -30,54 +30,40 @@ path = "src/lib.rs"
 anyhow = "1"
 arc-swap = "1.7"
 async-backtrace = { version = "0.2", optional = true }
-async-compression = { version = "0.4", features = ["tokio", "gzip"] }
-async-stream = "0.3"
 async-trait = "0.1"
 backon = "1.5"
-base64 = "0.23"
 bencode = { version = "9.1.0", default-features = false, package = "librqbit-bencode" }
 bitvec = "1"
 buffers = { version = "9.1.0", package = "librqbit-buffers" }
-byteorder = "1"
 bytes = "1"
 clone_to_owned = { version = "9.1.0", package = "librqbit-clone-to-owned" }
 dashmap = "6"
 dht = { version = "9.1.0", default-features = false, package = "librqbit-dht" }
 futures = "0.3"
 governor = "0.10"
-hex = "0.4"
-http = "1"
-intervaltree = "0.2"
 itertools = "0.15"
 librqbit-core = { version = "9.1.0", default-features = false, features = ["sha1-ring"] }
 librqbit-dualstack-sockets = "0.7"
-librqbit-lsd = { version = "9.1.0", default-features = false }
-librqbit-upnp = "9.1.0"
-librqbit-utp = { version = "0.7", features = ["export-metrics"] }
 lru = { version = "0.18", optional = true }
 parking_lot = "0.12"
 peer_binary_protocol = { version = "9.1.0", default-features = false, package = "librqbit-peer-protocol" }
 rand = "0.10"
-regex = "1"
 # No TLS feature here: the app gives the session its own client (SessionOptions::http_client).
-reqwest = { version = "0.13", default-features = false, features = ["json", "socks", "stream"] }
+# (`socks`: for a proxy that is set on the computer.)
+reqwest = { version = "0.13", default-features = false, features = ["json", "socks"] }
 rlimit = "0.11"
 serde = { version = "1", features = ["rc"] }
-serde_derive = "1"
 serde_json = "1"
 serde_with = "3"
 sha1w = { version = "9.1.0", default-features = false, features = ["sha1-ring"], package = "librqbit-sha1-wrapper" }
 size_format = "1"
-socket2 = "0.6"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "io-util"] }
-tokio-socks = "0.5"
 tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["io"] }
 tracing = "0.1"
 tracker_comms = { version = "9.1.0", default-features = false, package = "librqbit-tracker-comms" }
 url = { version = "2", default-features = false, features = ["serde"] }
-urlencoding = "2"
 walkdir = "2"
 
 [target.'cfg(windows)'.dependencies]
