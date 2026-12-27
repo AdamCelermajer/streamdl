@@ -299,7 +299,7 @@ class PlaybackSessionTest {
     @Test
     fun aDownloadThatIsGoneIsSaid() {
         val p = Player(request(url = "/d/film.mkv", stream = null)).open()
-        assertEquals("This file is no longer on the device.", p.ui.error)
+        assertEquals("This file was moved or deleted.", p.ui.error)
         assertFalse(p.ui.canRetry)
         val there = Player(request(url = "/d/film.mkv", stream = null), host = Host().apply { files = setOf("/d/film.mkv") }).open()
         assertTrue(there.engine.opened.single().local)

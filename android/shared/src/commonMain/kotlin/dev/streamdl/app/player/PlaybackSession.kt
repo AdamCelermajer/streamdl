@@ -198,7 +198,7 @@ internal class PlaybackSession(
             return
         }
         if (localFile && !host.fileExists(request.url)) {
-            fail("This file is no longer on the device.", canRetry = false)
+            fail("This file was moved or deleted.", canRetry = false)
             return
         }
         // On their way while the saved position is read (most often they are there already).

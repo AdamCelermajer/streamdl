@@ -90,7 +90,7 @@ final class ScreenshotTests: XCTestCase {
         save(XCUIScreen.main.screenshot(), name: "player-offline")
         let failure = app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@ OR label CONTAINS[c] %@",
-            "could not be played", "no longer on the device", "stopped before the end"))
+            "could not be played", "moved or deleted", "stopped before the end"))
         XCTAssertEqual(failure.count, 0, "the player shows an error for the downloaded file")
         XCTAssertEqual(app.state, .runningForeground, "the app is not running after playback started")
         // The 10 s clip plays to its end, and the player closes by itself: the Downloads tab is
