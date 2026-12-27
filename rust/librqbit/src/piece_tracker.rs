@@ -426,14 +426,22 @@ impl PieceTracker {
         s.written == s.chunks.len()
     }
 
-    /// How long the piece took.
-    pub fn piece_verified(&mut self, piece: ValidPieceIndex) -> Duration {
+    /// All of the piece is in the file, and nobody has given it up since.
+    pub fn is_written(&self, piece: ValidPieceIndex) -> bool {
+        self.started.get(&piece).is_some_and(|s| s.written == s.chunks.len())
+    }
+
+    /// How long the piece took. None: it was given up while its hash was checked, its file may be gone.
+    pub fn piece_verified(&mut self, piece: ValidPieceIndex) -> Option<Duration> {
+        if !self.is_written(piece) {
+            return None;
+        }
         self.chunks.mark_piece_downloaded(piece);
-        let Some(s) = self.started.remove(&piece) else { return Duration::ZERO };
+        let s = self.started.remove(&piece)?;
         for peer in &s.from {
             self.suspicion.remove(peer);
         }
-        s.since.elapsed()
+        Some(s.since.elapsed())
     }
 
     /// The hash is wrong: the piece is downloaded again. The peers to be disconnected: the one
@@ -623,6 +631,26 @@ mod tests {
         t.t.update_only_files(&files, &HashSet::from_iter([0])).unwrap();
         t.files = files;
         assert_eq!(t.ask(1, 8, &[], 50), Some((0, vec![0, 1, 2, 3])));
+    }
+
+    #[test]
+    fn a_piece_forgotten_while_it_is_checked_is_not_there() {
+        let mut t = tracker(2, true);
+        t.ask(1, 8, &[], 50);
+        for chunk in 0..4 {
+            t.come(1, 0, chunk);
+        }
+        let (p, files) = (t.piece(0), std::mem::take(&mut t.files));
+        assert!(t.t.is_written(p));
+        t.t.forget_files(&files, &HashSet::from_iter([0]));
+        // Its hash was right, but its file is gone now.
+        assert!(!t.t.is_written(p));
+        t.t.piece_verified(p);
+        assert!(!t.t.chunks().is_piece_have(p));
+        t.files = files;
+        assert_eq!(t.ask(1, 8, &[], 50), Some((0, vec![0, 1, 2, 3])));
+        t.t.piece_verified(p);
+        assert!(!t.t.chunks().is_piece_have(p));
     }
 
     #[test]

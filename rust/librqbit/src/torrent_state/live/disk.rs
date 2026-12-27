@@ -168,7 +168,12 @@ impl TorrentStateLive {
         };
         drop(blocks);
         for (piece, from) in complete {
-            if self.file_ops().check_piece(piece).with_context(|| format!("error checking piece={piece}"))? {
+            let checked = self.file_ops().check_piece(piece);
+            // (Its file was given up meanwhile, and may be gone.)
+            if !self.lock_read("is_written").pieces.as_ref().context("paused")?.is_written(piece) {
+                continue;
+            }
+            if checked.with_context(|| format!("error checking piece={piece}"))? {
                 self.on_piece_verified(piece, from)?;
             } else {
                 self.on_piece_failed(piece)?;
@@ -180,7 +185,7 @@ impl TorrentStateLive {
     /// `from`: who has sent the end of it.
     fn on_piece_verified(&self, piece: ValidPieceIndex, from: PeerHandle) -> anyhow::Result<()> {
         use std::sync::atomic::Ordering;
-        let took = self.lock_write("piece_verified").get_pieces_mut()?.piece_verified(piece);
+        let Some(took) = self.lock_write("piece_verified").get_pieces_mut()?.piece_verified(piece) else { return Ok(()) };
         let len = self.lengths.piece_length(piece) as u64;
         // (These two tell whether the torrent is finished, so with a stronger ordering.)
         self.stats.downloaded_and_checked_bytes.fetch_add(len, Ordering::Release);
