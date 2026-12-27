@@ -15,6 +15,8 @@ import dev.streamdl.app.player.PlaybackSession
 import dev.streamdl.app.player.PlayerEpisodes
 import dev.streamdl.app.player.PlayerHost
 import dev.streamdl.app.player.SubtitleStyle
+import dev.streamdl.app.player.isWebLink
+import dev.streamdl.app.player.sanitizeHeaders
 import dev.streamdl.app.ui.desk.DeskKeys
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -25,9 +27,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Component
 import java.awt.Frame
@@ -67,7 +71,19 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     val mpv = Mpv(onWindow = if (surface.asksForMpvWindow) surface::onMpvWindow else null)
     val episodes = PlayerEpisodes(request, { MpvEngine(mpv, DesktopHost.languages(), scope) }, DesktopHost, scope, ::leave)
     private val wasFull = fullScreen.on
+
+    init {
+        // First what takes time without this thread: mpv makes its window while the controls are being made.
+        VideoQuality.weakGraphics = isWeakGraphics(window)
+        surface.whenReady { handle -> if (handle == VideoSurface.NONE) mpv.cannotDraw() else mpv.drawInto(handle, surface.mpvOptions) }
+        fill()
+        window.layeredPane.add(surface.component, JLayeredPane.PALETTE_LAYER as Any)
+    }
+
     private val controls = ControlsWindow(this, surface, window, scope)
+
+    /** mpv was told what to play, or that takes longer. */
+    private val asked = CompletableDeferred<Unit>()
     val session: PlaybackSession get() = episodes.session
 
     private val screens: Component = window.contentPane
@@ -82,15 +98,11 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     private val minimized = WindowStateListener { mpv.setHidden(isMinimized) }
 
     init {
-        VideoQuality.weakGraphics = isWeakGraphics(window)
         mpv.setVolume(settings.getString(VOLUME)?.toIntOrNull() ?: 100)
         setFill(session.prefs.fillScreen)
-        window.layeredPane.add(surface.component, JLayeredPane.PALETTE_LAYER as Any)
         window.layeredPane.addComponentListener(sized)
         // (A window of mpv's own would get another size without a picture.)
         if (!surface.asksForMpvWindow) window.addWindowStateListener(minimized)
-        fill()
-        surface.whenReady { handle -> if (handle == VideoSurface.NONE) mpv.cannotDraw() else mpv.drawInto(handle, surface.mpvOptions) }
         surface.beforeItGoes {
             mpv.close()
             runBlocking { withTimeoutOrNull(1000) { mpv.gone() } }
@@ -98,12 +110,18 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         // Their state stays, and they are there again at once; but nothing in them moves or is drawn.
         DeskKeys.elsewhere = true
         screens.isVisible = false
-        appScope.launch { Memory.forgetPictures() }
+        // (That stops all of Java for a moment: not before the first picture.)
+        scope.launch {
+            mpv.state.first { it.started || it.failed || it.missing != null }
+            withContext(Dispatchers.Default) { Memory.forgetPictures() }
+        }
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keys)
         episodes.nextUp.start(request)
         scope.launch { snapshotFlow { episodes.session }.collectLatest(::play) }
         // At every change, and as often as somebody can see it; a picture alone needs next to nothing.
         scope.launch {
+            // (To draw the controls for the first time takes this thread longer than to tell mpv what to play.)
+            withTimeoutOrNull(ASKED_MS) { asked.await() }
             merge(mpv.state, snapshotFlow { controls.isShown() }).collectLatest {
                 while (true) {
                     tick()
@@ -127,6 +145,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         launch { session.followTorrent(controls::isShown) }
         session.load(null)
         Times.mark("video asked for")
+        asked.complete(Unit)
         session.attachSubtitles()
     }
 
@@ -242,6 +261,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         scope.cancel()
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keys)
         platform.paused.value = false
+        FilmBytes.forget()
         settings.putString(VOLUME, mpv.state.value.volume.toString())
         if (!wasFull) fullScreen.leave()
         screens.isVisible = true
@@ -262,6 +282,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     companion object {
         private const val TICK_MS = 250L
         private const val ALONE_MS = 1000L
+        private const val ASKED_MS = 60L
         private const val STEP_MS = 10_000L
         private const val DOUBLE_CLICK_MS = 250L
         private const val VOLUME = "volume"
@@ -276,6 +297,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
 
         /** Plays [request] in [window]; returns when the player was closed: by the user, or because [until] returned. */
         suspend fun play(request: PlayRequest, window: ComposeWindow, fullScreen: FullScreen, until: suspend () -> Unit) = coroutineScope {
+            if (isWebLink(request.url)) FilmBytes.ask(request.url, sanitizeHeaders(request.headers))
             val player = DesktopPlayer(request, window, fullScreen)
             try {
                 val other = launch {

@@ -37,8 +37,28 @@ internal object FilmBytes {
 
     fun address(film: Long) = "streamdl://$film"
 
+    private class Asked(val url: String, val headers: List<Pair<String, String>>, val film: Long)
+
+    private var asked: Asked? = null
+
+    /** The film will be opened in a moment ([open]): its server is asked for it while the player is being made. Window's thread. */
+    fun ask(url: String, headers: List<Pair<String, String>>) {
+        forget()
+        asked = Asked(url, headers, open(url, headers))
+    }
+
+    /** What was asked for and not opened is not needed. */
+    fun forget() {
+        asked?.let { stop(it.film) }
+        asked = null
+    }
+
     /** The number of the film at [url]; 0: mpv has to read it by itself, as it does playlists. */
     fun open(url: String, headers: List<Pair<String, String>>): Long {
+        asked?.takeIf { it.url == url && it.headers == headers }?.let {
+            asked = null
+            return it.film
+        }
         val path = url.toHttpUrlOrNull()?.encodedPath ?: return 0
         if (isManifest(path, null)) return 0
         return core?.streamdl_film(url, headers.joinToString("") { (name, value) -> "$name: $value\n" }) ?: 0

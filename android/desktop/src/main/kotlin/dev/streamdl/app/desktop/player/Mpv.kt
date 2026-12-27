@@ -508,3 +508,11 @@ internal class Mpv(
         val DEVELOPER: Map<String, String> = (System.getProperty("streamdl.vo")?.let { "vo=$it;" }.orEmpty() + System.getProperty("streamdl.mpv").orEmpty()).split(';').filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
     }
 }
+
+/** Reads the player from the disk, which the first video would wait for. (It is missing: that video says so.) */
+internal fun loadPlayer() {
+    runCatching {
+        LibMpv.instance
+        FilmBytes.opener
+    }
+}

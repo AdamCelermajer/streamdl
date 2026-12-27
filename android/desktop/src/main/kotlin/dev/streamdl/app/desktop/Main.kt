@@ -14,13 +14,17 @@ import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowState
 import dev.streamdl.app.desktop.mac.MacApp
 import dev.streamdl.app.desktop.player.DesktopPlayer
+import dev.streamdl.app.desktop.player.loadPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.StreamDlRoot
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.desk.UpdateBar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Dimension
 import kotlin.concurrent.thread
@@ -80,6 +84,8 @@ private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowSta
         Times.mark("window")
         JarDates.repair()
         platform.updates?.begin(platform.observeOnline())
+        delay(3000)
+        withContext(Dispatchers.IO) { loadPlayer() }
     }
     val fullScreen = remember(window) { FullScreen(state, window) }
     LaunchedEffect(Unit) {

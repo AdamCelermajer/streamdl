@@ -731,4 +731,4 @@ internal class PlaybackSession(
     }
 }
 
-private fun isWebLink(url: String): Boolean = url.substringBefore(':', "").lowercase().let { it == "http" || it == "https" }
+fun isWebLink(url: String): Boolean = url.substringBefore(':', "").lowercase().let { it == "http" || it == "https" }

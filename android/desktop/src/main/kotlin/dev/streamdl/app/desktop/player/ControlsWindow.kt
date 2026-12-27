@@ -146,7 +146,6 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
             one.addMouseMotionListener(mouse)
             one.addMouseWheelListener(mouse)
         }
-        there(true)
     }
 
     fun isShown() = shown
