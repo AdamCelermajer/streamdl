@@ -171,6 +171,19 @@ pub fn staging_dir(downloads_dir: &Path, download_id: &str) -> PathBuf {
     staging_root(downloads_dir).join(download_id)
 }
 
+/// The folder in a library on another drive that has a folder for each installation of the app, which
+/// is its `downloads_dir`. In an older version it was the `downloads_dir` of all of them.
+const SHARED: &str = ".unfinished";
+
+/// Where an older version kept unfinished downloads, of this and maybe of other installations.
+pub fn shared_before(downloads_dir: &Path) -> Option<&Path> {
+    downloads_dir.parent().filter(|p| is_shared(p))
+}
+
+pub fn is_shared(downloads_dir: &Path) -> bool {
+    downloads_dir.file_name().is_some_and(|n| n == SHARED)
+}
+
 /// What the built-in torrent engine has of the torrents it fetches (`crate::torrents`).
 pub fn torrents_root(downloads_dir: &Path) -> PathBuf {
     downloads_dir.join(".torrents")

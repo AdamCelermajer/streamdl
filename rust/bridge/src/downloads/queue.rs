@@ -47,6 +47,8 @@ const WAITING_WIFI: &str = "Waiting for Wi-Fi";
 const OTHER_STREAM: &str = "This video is already in the download queue";
 const KEPT_FOR_LATER: &str = "This video already has a download that cannot be opened right now: the app could not read its \
                               secure storage. Restart the app, then try again";
+/// The drive it is on is unplugged.
+const AWAY: &str = "The download folder cannot be used";
 const PLACEHOLDER: &str =
     "The video is not ready yet. Try again in a few minutes";
 /// A stream was of no use, and the next one is being connected to.
@@ -130,6 +132,8 @@ struct Entry {
     others: VecDeque<StreamItem>,
     /// How many streams of the list were of no use since it was last begun.
     tried: usize,
+    /// The downloads folder it was begun in, where it stays (`Downloads::folder_of`).
+    folder: PathBuf,
     /// Its item in the Manager, if it has one.
     mid: Option<ItemId>,
     phase: Phase,
@@ -166,13 +170,14 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(id: String, meta: MetaSnapshot, stream: StreamItem) -> Entry {
+    fn new(id: String, meta: MetaSnapshot, stream: StreamItem, folder: PathBuf) -> Entry {
         Entry {
             id,
             meta,
             stream,
             others: VecDeque::new(),
             tried: 0,
+            folder,
             mid: None,
             phase: Phase::Active,
             net_paused: false,
@@ -189,6 +194,11 @@ impl Entry {
             saved_at: None,
             samples: VecDeque::new(),
         }
+    }
+
+    /// Where it is kept while it is worked on.
+    fn staging(&self) -> PathBuf {
+        paths::staging_dir(&self.folder, &self.id)
     }
 
     fn state(&self) -> DownloadState {
@@ -221,6 +231,8 @@ impl Entry {
     fn row_state(&self) -> (RowState, Option<&str>) {
         match &self.phase {
             Phase::Paused => (RowState::Paused, None),
+            // (It goes on at the next start with the drive.)
+            Phase::Failed(m) if m == AWAY => (RowState::Queued, None),
             Phase::Failed(m) => (RowState::Failed, Some(m.as_str())),
             Phase::Active | Phase::Finalizing => (RowState::Queued, None),
         }
@@ -231,6 +243,7 @@ impl Entry {
         FinalizeJob {
             id: self.id.clone(),
             meta: self.meta.clone(),
+            staging: self.staging(),
             mid: self.mid,
             size_hint: expected_size(&self.stream, len),
             filename: self.stream.filename.clone(),
@@ -252,6 +265,7 @@ pub(super) struct State {
 struct FinalizeJob {
     id: String,
     meta: MetaSnapshot,
+    staging: PathBuf,
     mid: Option<ItemId>,
     /// The size and file name the addon named for the stream.
     size_hint: Option<i64>,
@@ -475,6 +489,7 @@ impl Downloads {
             #[cfg(test)]
             looks: Default::default(),
         });
+        me.take_over(&rows);
         let whole = me.restore(rows);
         me.remove_orphans(&staging);
         let weak = me.me.clone();
@@ -556,8 +571,54 @@ impl Downloads {
         }
     }
 
-    fn staging(&self, id: &str) -> PathBuf {
-        paths::staging_dir(&self.ctx.downloads_dir, id)
+    /// An older version had one folder for every installation that has its library on this drive:
+    /// what is this one's is taken from there (its downloads have ids of their own). The rest stays.
+    fn take_over(&self, rows: &[Row]) {
+        let own = &self.ctx.downloads_dir;
+        let Some(before) = paths::shared_before(own) else { return };
+        let take = |from: PathBuf, to: PathBuf| {
+            if from.is_dir() && !to.exists() {
+                let _ = to.parent().map(std::fs::create_dir_all);
+                if let Err(e) = fastdl::platform::rename(&from, &to) {
+                    log::warn!("taking over an unfinished download failed: {}", e.kind());
+                }
+            }
+        };
+        for row in rows {
+            take(paths::staging_dir(before, &row.id), paths::staging_dir(own, &row.id));
+            if let Some(hash) = stored::from_json(&row.stream_json).as_ref().and_then(torrent_hash) {
+                take(paths::torrents_root(before).join(&hash), paths::torrents_root(own).join(&hash));
+            }
+        }
+    }
+
+    /// The downloads folder a download of an earlier run is in. Not today's when it was begun in
+    /// another one the app still knows: on a drive that is unplugged now, or was then.
+    fn folder_of(&self, row: &Row) -> PathBuf {
+        let own = &self.ctx.downloads_dir;
+        let begun = row.folder.as_deref().filter(|f| self.ctx.config.library_roots.iter().any(|root| root == f));
+        match begun {
+            Some(folder) if !paths::staging_dir(own, &row.id).exists() => PathBuf::from(folder),
+            _ => own.clone(),
+        }
+    }
+
+    /// The drive with what there is of the download is unplugged: it waits, and is not begun anew
+    /// somewhere else.
+    fn is_away(&self, e: &Entry) -> bool {
+        e.folder != self.ctx.downloads_dir && !e.folder.is_dir()
+    }
+
+    /// From now on (it has nothing yet, or begins anew) the download is in today's folder.
+    fn begin_here(&self, e: &mut Entry) {
+        e.folder = self.ctx.downloads_dir.clone();
+        self.save_folder(e);
+    }
+
+    fn save_folder(&self, e: &Entry) {
+        if let Err(err) = self.offline.db().set_folder(&e.id, &e.folder.to_string_lossy()) {
+            log::warn!("saving the download queue failed: {err}");
+        }
     }
 
     /// Puts the saved queue back (before the Manager runs): queued ones start again, paused
@@ -588,7 +649,12 @@ impl Downloads {
                     log::warn!("saving the download queue failed: {err}");
                 }
             }
-            let mut e = Entry::new(row.id, row.meta, stream);
+            let folder = self.folder_of(&row);
+            let begun = row.folder.as_deref().map(Path::new) == Some(folder.as_path());
+            let mut e = Entry::new(row.id, row.meta, stream, folder);
+            if !begun {
+                self.save_folder(&e);
+            }
             e.others = stored::others_from_json(&row.stream_json).into();
             // How far it was: shown until its transfer runs again (a paused one: until resumed).
             e.live.downloaded = u64::try_from(row.downloaded_bytes).unwrap_or(0);
@@ -607,10 +673,12 @@ impl Downloads {
                 }
                 // Not an attempt that fails: turning torrents on would then start it.
                 RowState::Paused if stored::is_torrent(&e.stream) && self.torrents_off().is_some() => e.phase = Phase::Paused,
+                RowState::Queued if self.is_away(&e) => e.phase = Phase::Failed(AWAY.into()),
+                RowState::Paused if self.is_away(&e) => e.phase = Phase::Paused,
                 state => {
                     // The app ended while the finished file was on its way into the library (a
                     // copy to another drive takes minutes): its link need not work any more.
-                    let file = finished_file(&self.staging(&e.id)).filter(|_| state != RowState::Paused && self.external.is_none());
+                    let file = finished_file(&e.staging()).filter(|_| state != RowState::Paused && self.external.is_none());
                     if let Some(len) = file.and_then(|f| std::fs::metadata(f).ok()).map(|m| m.len()).filter(|len| e.live.total == Some(*len)) {
                         e.live.downloaded = len;
                         e.phase = Phase::Finalizing;
@@ -667,8 +735,12 @@ impl Downloads {
             e.phase = Phase::Failed("This stream cannot be downloaded".into());
             return;
         };
+        if self.is_away(e) {
+            e.phase = Phase::Failed(AWAY.into());
+            return;
+        }
         let torrent = stored::is_torrent(&e.stream);
-        let dir = self.staging(&e.id);
+        let dir = e.staging();
         if torrent && has_part(&dir) {
             self.start_over(e, &dir);
         }
@@ -893,10 +965,11 @@ impl Downloads {
                 self.offline.db().delete(&row.id)?;
             }
             let id = new_id(&meta);
-            std::fs::create_dir_all(self.staging(&id))
+            let mut e = Entry::new(id.clone(), meta.clone(), stream, self.ctx.downloads_dir.clone());
+            std::fs::create_dir_all(e.staging())
                 .map_err(|e| CoreError::storage(format!("cannot create the download folder: {e}")))?;
-            self.offline.db().insert_queued(&id, &meta, &json, &stream_key(&stream))?;
-            let mut e = Entry::new(id.clone(), meta.clone(), stream);
+            self.offline.db().insert_queued(&id, &meta, &json, &stream_key(&e.stream))?;
+            self.save_folder(&e);
             e.others = others;
             self.enqueue(&mut e);
             self.persist(&e);
@@ -934,8 +1007,9 @@ impl Downloads {
             subs::forget_stream(&self.offline.subs_dir(&e.id));
         }
         if stored::link_of(&e.stream) != stored::link_of(stream) {
-            let _ = std::fs::remove_dir_all(self.staging(&e.id));
+            let _ = std::fs::remove_dir_all(e.staging());
             self.discard_torrent(&e.stream);
+            self.begin_here(e);
             e.live.downloaded = 0;
             e.live.total = None;
             e.saved = (0, None);
@@ -965,7 +1039,7 @@ impl Downloads {
         if let Some(mid) = e.mid.take() {
             self.manager.remove(&[mid], false);
         }
-        let dir = self.staging(&e.id);
+        let dir = e.staging();
         self.start_over(e, &dir);
         let old = std::mem::replace(&mut e.stream, next);
         if torrent_hash(&old) != torrent_hash(&e.stream) {
@@ -1129,7 +1203,7 @@ impl Downloads {
         let _ = std::fs::remove_file(self.offline.thumb_path(&e.id));
         self.offline.remove_subtitles(&e.id);
         // A running download stops a moment later: its folder goes once the Manager let go.
-        let (manager, offline, dir, mid, meta) = (self.manager.clone(), self.offline.clone(), self.staging(&e.id), e.mid, e.meta);
+        let (manager, offline, dir, mid, meta) = (self.manager.clone(), self.offline.clone(), e.staging(), e.mid, e.meta);
         let ctx = self.ctx.clone();
         let (torrents, torrent) = (self.torrents.clone(), torrent_hash(&e.stream));
         runtime().spawn(async move {
@@ -1469,7 +1543,7 @@ impl Downloads {
                                 self.manager.remove(&[mid], false);
                             }
                             if msg == PLACEHOLDER {
-                                let dir = self.staging(&e.id);
+                                let dir = e.staging();
                                 self.start_over(e, &dir);
                                 self.next_or_fail(e, msg.clone());
                             } else {
@@ -1512,7 +1586,7 @@ impl Downloads {
     /// The blocking part of `finalize_task`: the finished file goes from its staging folder
     /// into the library layout and is recorded. If recording fails, the move is undone.
     fn finalize(&self, job: &FinalizeJob) -> Result<String, String> {
-        let dir = self.staging(&job.id);
+        let dir = job.staging.clone();
         let target = move_into_library(&self.offline, &dir, job, |target, size| {
             self.offline
                 .db()
@@ -1649,7 +1723,7 @@ mod unit {
     use crate::offline::tests::snapshot;
 
     fn job(id: &str) -> FinalizeJob {
-        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), mid: None, size_hint: None, filename: None, group: None }
+        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), staging: PathBuf::new(), mid: None, size_hint: None, filename: None, group: None }
     }
 
     /// A finished file is in the library only together with its record.

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::offline::db::RowState;
 use crate::offline::{paths, subs};
-use crate::offline::tests::{snapshot, test_ctx, test_ctx_full, test_ctx_with, Events};
+use crate::offline::tests::{snapshot, test_ctx, test_ctx_config, test_ctx_full, test_ctx_with, Events};
 
 /// A small, public, legal test file (Big Buck Bunny, 10 s, CC-BY, 991,017 bytes).
 const TEST_FILE: &str = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4";
@@ -354,6 +355,99 @@ fn a_download_goes_on_after_an_orderly_stop() {
     assert_eq!(std::fs::read(&file).unwrap(), *content);
     let again = server.live_bytes.load(SeqCst) - served;
     assert!(again < content.len() as u64 - 4 * 1024 * 1024, "{again} bytes were asked for again");
+    d.shutdown();
+}
+
+/// The computer's installations with a library on one drive have a folder there each. What they had in
+/// the one of before is taken by the installation it belongs to, and nothing else is touched.
+#[test]
+fn unfinished_downloads_of_other_installations_are_left_alone() {
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let shared = tmp.path().join("StreamDL/.unfinished");
+    let open = |name: &str, folder: &Path| {
+        let (ctx, _) = test_ctx_config(&tmp.path().join(name), |c| {
+            std::fs::create_dir_all(folder).unwrap();
+            c.downloads_dir = folder.to_string_lossy().into_owned();
+        });
+        let offline = Offline::open(ctx.clone()).unwrap();
+        (Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap(), offline)
+    };
+    let (d, _) = open("a", &shared);
+    let movie = snapshot("tt9", "movie", "Local Movie", Some(2020), None, None);
+    let id = start(&d, stream(StreamSource::Url { url: server.url("/live/movie.mkv") }, None), movie).unwrap();
+    wait_for("a good part to arrive", 30, || item_of(&d, &id).downloaded_bytes > 5 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    let other = shared.join(".staging/other/film.mkv.part");
+    let torrent = shared.join(".torrents").join("ab".repeat(20)).join("0");
+    for file in [&other, &torrent] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"a part").unwrap();
+    }
+
+    let (b, _) = open("b", &shared.join("b"));
+    assert!(b.list().is_empty() && paths::staging_dir(&shared, &id).is_dir());
+    let served = server.live_bytes.load(SeqCst);
+    let (d, offline) = open("a", &shared.join("a"));
+    wait_for("the download to finish", 60, || d.list().is_empty());
+    let again = server.live_bytes.load(SeqCst) - served;
+    assert!(again < content.len() as u64 - 4 * 1024 * 1024, "{again} bytes were asked for again");
+    assert_eq!(std::fs::read(offline.library().movies[0].file_path.as_str()).unwrap(), *content);
+    assert!(other.is_file() && torrent.is_file());
+    b.shutdown();
+    d.shutdown();
+}
+
+/// A download stays on the drive it was begun on: while that is unplugged it waits.
+#[test]
+fn a_download_waits_for_its_drive() {
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (drive, unplugged) = (tmp.path().join("drive"), tmp.path().join("unplugged"));
+    std::fs::create_dir_all(&drive).unwrap();
+    let open = |folder: Option<&Path>| {
+        let (ctx, _) = test_ctx_config(tmp.path(), |c| {
+            c.library_roots = vec![drive.to_string_lossy().into_owned(), c.downloads_dir.clone()];
+            c.downloads_dir = folder.map_or(c.downloads_dir.clone(), |f| f.to_string_lossy().into_owned());
+        });
+        let offline = Offline::open(ctx.clone()).unwrap();
+        (Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap(), offline, ctx)
+    };
+    let (d, ..) = open(Some(&drive));
+    let movie = snapshot("tt9", "movie", "Local Movie", Some(2020), None, None);
+    let id = start(&d, stream(StreamSource::Url { url: server.url("/live/movie.mkv") }, None), movie).unwrap();
+    wait_for("a good part to arrive", 30, || item_of(&d, &id).downloaded_bytes > 5 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    std::fs::rename(&drive, &unplugged).unwrap();
+    let served = server.live_bytes.load(SeqCst);
+
+    let (d, offline, ctx) = open(None);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Failed));
+    assert!(item_of(&d, &id).downloaded_bytes > 0);
+    d.retry(id.clone());
+    wait_for("the retry to end", 10, || state_of(&d, &id) == Some(DownloadState::Failed));
+    assert!(!paths::staging_dir(&ctx.downloads_dir, &id).exists() && !drive.exists());
+    assert_eq!((offline.db().queue().unwrap()[0].state, server.live_bytes.load(SeqCst)), (RowState::Queued, served));
+    // What is begun meanwhile goes elsewhere, and stays there.
+    let other = start(&d, stream(StreamSource::Url { url: server.url("/live/other.mkv") }, None), snapshot("tt8", "movie", "Other", None, None, None)).unwrap();
+    wait_for("a good part to arrive", 30, || item_of(&d, &other).downloaded_bytes > 5 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    let served = server.live_bytes.load(SeqCst);
+
+    std::fs::rename(&unplugged, &drive).unwrap();
+    let (d, offline, _) = open(Some(&drive));
+    wait_for("both to finish", 60, || d.list().is_empty());
+    let again = server.live_bytes.load(SeqCst) - served;
+    assert!(again < 2 * (content.len() as u64 - 4 * 1024 * 1024), "{again} bytes were asked for again");
+    for m in offline.library().movies {
+        assert_eq!(std::fs::read(&m.file_path).unwrap(), *content);
+    }
+    assert_eq!(offline.library().movies.len(), 2);
     d.shutdown();
 }
 

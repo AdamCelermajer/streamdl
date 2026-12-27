@@ -39,11 +39,13 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[derive(Clone)]
 pub(super) struct Folders {
     root: PathBuf,
+    /// Where torrents were kept before, on other drives: what was begun there stays there.
+    before: Vec<PathBuf>,
 }
 
 impl Folders {
-    pub fn new(root: PathBuf) -> Folders {
-        Folders { root }
+    pub fn new(root: PathBuf, before: Vec<PathBuf>) -> Folders {
+        Folders { root, before }
     }
 
     pub fn root(&self) -> &Path {
@@ -51,7 +53,9 @@ impl Folders {
     }
 
     pub fn of(&self, hash: &str) -> PathBuf {
-        self.root.join(hash)
+        let here = self.root.join(hash);
+        let there = || self.before.iter().map(|root| root.join(hash)).find(|dir| dir.is_dir());
+        if here.is_dir() { here } else { there().unwrap_or(here) }
     }
 
     /// The torrents that have a folder.

@@ -69,6 +69,8 @@ pub struct Row {
     /// file's size if it was known. Shown after a restart until the transfer runs again.
     pub downloaded_bytes: i64,
     pub total_bytes: Option<i64>,
+    /// Unfinished rows: the downloads folder it was begun in. None for rows of older versions.
+    pub folder: Option<String>,
     pub position_ms: i64,
     pub duration_ms: i64,
     pub watched: bool,
@@ -77,13 +79,13 @@ pub struct Row {
     pub completed_at: i64,
 }
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 /// Last streams kept (the oldest go first).
 const LAST_STREAMS_MAX: i64 = 500;
 
 const COLUMNS: &str = "id, meta_id, kind, video_id, name, year, poster_url, background, description, season, episode, \
      episode_title, episode_overview, episode_thumbnail, stream, state, error, refetched, file_path, size_bytes, \
-     position_ms, duration_ms, watched, created_at, completed_at, stream_key, downloaded_bytes, total_bytes";
+     position_ms, duration_ms, watched, created_at, completed_at, stream_key, downloaded_bytes, total_bytes, folder";
 
 fn db_err(e: rusqlite::Error) -> CoreError {
     CoreError::storage(format!("the downloads database failed: {e}"))
@@ -192,6 +194,15 @@ impl Db {
                 conn.execute_batch("ALTER TABLE downloads ADD COLUMN stream_group TEXT;").map_err(db_err)?;
             }
         }
+        if version < 5 {
+            // Version 5: the folder an unfinished download was begun in (`Row::folder`).
+            let has: i64 = conn
+                .query_row("SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = 'folder'", [], |r| r.get(0))
+                .map_err(db_err)?;
+            if has == 0 {
+                conn.execute_batch("ALTER TABLE downloads ADD COLUMN folder TEXT;").map_err(db_err)?;
+            }
+        }
         if version < SCHEMA_VERSION {
             conn.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(db_err)?;
         }
@@ -297,6 +308,7 @@ impl Db {
             stream_key: r.get::<_, Option<String>>(25)?.filter(|k| !k.is_empty()),
             downloaded_bytes: r.get(26)?,
             total_bytes: r.get(27)?,
+            folder: r.get(28)?,
         })
     }
 
@@ -377,6 +389,12 @@ impl Db {
                 params![id, downloaded, total],
             )
             .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// `Row::folder`.
+    pub fn set_folder(&self, id: &str, folder: &str) -> CoreResult<()> {
+        self.conn.execute("UPDATE downloads SET folder = ?2 WHERE id = ?1", params![id, folder]).map_err(db_err)?;
         Ok(())
     }
 
