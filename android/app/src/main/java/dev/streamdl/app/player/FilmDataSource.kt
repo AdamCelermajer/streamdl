@@ -15,6 +15,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.PlayerId
@@ -24,7 +25,7 @@ import java.io.IOException
 
 /**
  * The film at [uri] from the core ([FilmReader]); everything else, and a film the core does not read (its server is an unusual
- * one, or does not answer it), through [usual]. (Who listens to how much comes hears of the first only: a film has one quality.)
+ * one, or does not answer it), through [usual].
  */
 @OptIn(UnstableApi::class)
 internal class FilmDataSource(private val uri: Uri, private val reader: FilmReader, private val usual: DataSource) : BaseDataSource(/* isNetwork = */ true) {
@@ -35,6 +36,16 @@ internal class FilmDataSource(private val uri: Uri, private val reader: FilmRead
 
     /** The film is open here; if not, it is in [usual]. */
     private var here = false
+
+    init {
+        // Who listens hears of both. (A playlist can hide behind the link of a film: its quality goes by how fast it comes.)
+        usual.addTransferListener(object : TransferListener {
+            override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = transferInitializing(dataSpec)
+            override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = transferStarted(dataSpec)
+            override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) = this@FilmDataSource.bytesTransferred(bytesTransferred)
+            override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = transferEnded()
+        })
+    }
 
     override fun open(dataSpec: DataSpec): Long {
         film = if (dataSpec.uri == uri) told(dataSpec, HttpDataSource.HttpDataSourceException.TYPE_OPEN) { reader.open() } else 0
@@ -114,7 +125,8 @@ internal class FilmMemory(context: Context, private val reader: FilmReader) : Co
 }
 
 /**
- * How much Media3 loads ahead: [bytes] on the Java heap, or [FILM_BUFFER] of them where the core has the reserve ([film]).
+ * How much Media3 loads ahead: [bytes] on the Java heap, or [FILM_PLAYER_BYTES] of them (and what was played, [backBufferMs]) where
+ * the core has the reserve ([film]).
  * When the player stops, that is given back.
  */
 @OptIn(UnstableApi::class)
@@ -128,21 +140,23 @@ internal class FilmLoadControl(
     pool,
     // (The second of each pair is for a file on this device: Media3 would read on only when a second is left.)
     BUFFER_MS, BUFFER_MS, BUFFER_MS, BUFFER_MS, START_MS, START_MS, START_AGAIN_MS, START_AGAIN_MS,
-    C.LENGTH_UNSET, /* prioritizeTimeOverSizeThresholds = */ false, false,
+    if (film == null) bytes else C.LENGTH_UNSET, /* prioritizeTimeOverSizeThresholds = */ false, false,
     // From the key frame before it: the picture of a jump back is there without a request.
     backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0,
 ) {
     private val period = Timeline.Period()
+    private val little = minOf(bytes.toLong(), FILM_PLAYER_BYTES + if (backBufferMs > 0) BACK_BUFFER_MAX_BYTES else 0).toInt()
 
     override fun calculateTargetBufferBytes(parameters: LoadControl.Parameters, trackSelectionArray: Array<out ExoTrackSelection?>): Int =
-        if (film?.isRead == true) minOf(bytes, FILM_BUFFER) else bytes
+        if (film?.isRead == true) little else bytes
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
         val goesOn = super.shouldContinueLoading(parameters)
-        if (film?.isRead != true) return goesOn
-        if (parameters.playWhenReady) film.plays(parameters.timeline.getPeriodByUid(parameters.mediaPeriodId.periodUid, period).durationUs.coerceAtLeast(0) / 1e6)
-        // (Picture and sound can lie so far apart in the file that both do not fit.)
-        return goesOn || parameters.bufferedDurationUs < START_MS * 1000L && pool.totalBytesAllocated < bytes
+        if (film == null) return goesOn
+        if (film.isRead && parameters.playWhenReady) film.plays(parameters.timeline.getPeriodByUid(parameters.mediaPeriodId.periodUid, period).durationUs.coerceAtLeast(0) / 1e6)
+        // (Picture and sound can lie so far apart in the file that both do not fit. And once nothing loads, it plays with whatever is there.)
+        val needed = if (parameters.rebuffering) START_AGAIN_MS else START_MS
+        return goesOn || parameters.bufferedDurationUs < needed * 1000L && pool.totalBytesAllocated < bytes
     }
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
@@ -170,6 +184,5 @@ internal class FilmLoadControl(
         /** How much there must be to start, and to go on after it ran out: more, or a line that is just too slow stops it every few seconds. */
         const val START_MS = 1_000
         const val START_AGAIN_MS = 4_000
-        const val FILM_BUFFER = 32 * 1024 * 1024
     }
 }

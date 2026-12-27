@@ -16,6 +16,7 @@ internal open class FakeFilmCore(var answers: List<Int> = listOf(FilmCore.FILM),
     val closed = ArrayList<Long>()
     val rooms = ArrayList<Long>()
     val lengths = ArrayList<Double>()
+    var size: Long? = null
 
     /** What a read finds before the bytes. */
     val reads = ArrayDeque<Int>()
@@ -29,7 +30,7 @@ internal open class FakeFilmCore(var answers: List<Int> = listOf(FilmCore.FILM),
     }
 
     override fun answer(film: Long, ms: Int) = if (film in closed) FilmCore.CLOSED else answers[minOf(asked++, answers.size - 1)]
-    override fun length(film: Long) = bytes.size.toLong()
+    override fun length(film: Long) = size ?: bytes.size.toLong()
     override fun about(film: Long) = "http://there/film.mkv\nvideo/x-matroska"
 
     override fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int, ms: Int): Int {
@@ -124,6 +125,7 @@ class FilmReaderTest {
     @Test
     fun `memory is given back when it is short, when nobody looks, and at the end`() {
         val core = FakeFilmCore()
+        core.size = 60_000 * MIB
         var low = false
         var now = 0L
         val reader = reader(core, { low }, { now })
@@ -138,6 +140,7 @@ class FilmReaderTest {
         reader.plays(5400.0)
         reader.plays(5400.0)
         assertEquals(100 * MIB, core.rooms.last())
+        assertEquals(4, core.rooms.size)
         assertEquals(listOf(5400.0), core.lengths)
         reader.close()
         // Opened again it is asked for again, with no more than before.
@@ -148,5 +151,37 @@ class FilmReaderTest {
         reader.close(forGood = true)
         assertThrows(InterruptedIOException::class.java) { reader.open() }
         assertEquals(listOf(1L, 2L), core.closed)
+    }
+
+    @Test
+    fun `a film that is closed while it is opened goes no other way`() {
+        val core = object : FakeFilmCore(listOf(FilmCore.WAITS)) {
+            override fun answer(film: Long, ms: Int): Int = if (film in closed) FilmCore.CLOSED else FilmCore.WAITS
+        }
+        val reader = reader(core)
+        var ended: Throwable? = null
+        val opens = thread { ended = runCatching { reader.open() }.exceptionOrNull() }
+        Thread.sleep(50)
+        reader.close()
+        opens.join(1000)
+        assertTrue("$ended", ended is InterruptedIOException)
+        core.answers = listOf(FilmCore.FILM)
+        assertFalse(reader.isRead)
+    }
+
+    @Test
+    fun `the film before this one had its memory still`() {
+        val core = FakeFilmCore()
+        core.size = 60_000 * MIB
+        var free = 100 * MIB
+        val reader = FilmReader("http://here/film", emptyList(), core) { free }
+        reader.ask()
+        assertEquals(100 * MIB, core.rooms.last())
+        free = 200 * MIB
+        reader.plays(5400.0)
+        assertEquals(200 * MIB, core.rooms.last())
+        free = 300 * MIB
+        reader.plays(5400.0)
+        assertEquals(200 * MIB, core.rooms.last())
     }
 }

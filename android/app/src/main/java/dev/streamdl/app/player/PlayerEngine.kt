@@ -260,7 +260,7 @@ internal fun buildPlayer(
     return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders))
         .setMediaSourceFactory(mediaSources)
         .setTrackSelector(selector)
-        .setLoadControl(FilmLoadControl(bufferBytes, if (little || film != null) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }))
+        .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,

@@ -78,8 +78,9 @@ pub extern "system" fn Java_dev_streamdl_app_player_FilmBytes_answer(_: *mut JNI
     match film.answer(soon(ms)) {
         (Answer::Waiting, _) => WAITS,
         // (All or nothing: Media3's own way with such a server is as good.)
-        (Answer::Film, _) if film.jumps() => FILM,
+        (Answer::Film, _) if film.sends_parts() => FILM,
         (Answer::Film | Answer::NotForThis, _) => NOT_FOR_THIS,
+        (Answer::Failed, _) if self::film(number).is_none() => OVER,
         (Answer::Failed, problem) => number_of(problem),
     }
 }

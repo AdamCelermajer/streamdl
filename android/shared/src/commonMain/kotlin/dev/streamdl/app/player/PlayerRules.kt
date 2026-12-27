@@ -242,7 +242,7 @@ fun backBufferMs(sizeBytes: Long?, movie: Boolean, text: String): Int {
 private const val BACK_BUFFER_MS = 15_000
 
 /** A third of the player's buffer. */
-private const val BACK_BUFFER_MAX_BYTES = 48_000_000L
+const val BACK_BUFFER_MAX_BYTES = 48_000_000L
 private const val SHORT_MOVIE_SECS = 75 * 60L
 private const val SHORT_EPISODE_SECS = 20 * 60L
 private val SMALL_FORMAT = Regex("\\b(480|576|720|1080)p", RegexOption.IGNORE_CASE)
@@ -277,6 +277,24 @@ fun playerBufferBytes(heap: Long, memory: Long): Int =
  * [memory], and a third of what is [free] now. The rest is for the pictures, which take as much, and for the system.
  */
 fun filmRoomBytes(memory: Long, free: Long): Long = minOf(memory / 8, free / 3, 512 * MIB).coerceAtLeast(32 * MIB)
+
+/**
+ * How a film of [length] bytes and [secs] seconds uses the [room] it has: what is loaded ahead, and what was read and is kept.
+ * Ahead is at most what plays in a few minutes: who stops watching has not paid for the rest. What is kept is enough to go 10 s
+ * back from the picture, which is behind what the player has read ([FILM_PLAYER_BYTES]); where that is too much, a quarter.
+ * 0 seconds: not known yet.
+ */
+fun filmRoom(room: Long, length: Long, secs: Double): Pair<Long, Long> {
+    if (secs <= 0 || length <= 0) return room - room / 4 to room / 4
+    val rate = length / secs
+    val back = FILM_PLAYER_BYTES + (rate * BACK_BUFFER_MS / 1000).toLong()
+    val behind = if (back <= room / 2) back else room / 4
+    return minOf(room - behind, (rate * FILM_AHEAD_SECS).toLong().coerceAtLeast(24 * MIB)) to behind
+}
+
+/** What the player itself holds of a film that the core reads. */
+const val FILM_PLAYER_BYTES = 32L * 1024 * 1024
+private const val FILM_AHEAD_SECS = 180
 
 /** Under this the buffer has no room for what was played, or for languages nobody listens to. */
 const val LITTLE_BUFFER = 96 * 1024 * 1024

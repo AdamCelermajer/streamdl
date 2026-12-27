@@ -91,6 +91,7 @@ internal class FilmReader(
     private var leaves = false
     private var over = false
     private var limit = Long.MAX_VALUE
+    private var shrunk = false
     private var hidden = false
     private var secs = 0.0
     private var lookedAt = clock()
@@ -104,9 +105,10 @@ internal class FilmReader(
         if (film != 0L || leaves || over) return
         limit = minOf(limit, room())
         val lines = headers.joinToString("") { (name, value) -> "$name: $value\n" }
-        film = core.open(url.toByteArray(), lines.toByteArray(), limit - behind(limit), behind(limit))
-        leaves = film == 0L
         secs = 0.0
+        val (ahead, behind) = parts(limit)
+        film = core.open(url.toByteArray(), lines.toByteArray(), ahead, behind)
+        leaves = film == 0L
     }
 
     /** Waits for the film. 0: the core does not read this one, and is not asked again. */
@@ -123,7 +125,7 @@ internal class FilmReader(
                 FilmCore.WAITS -> checkInterrupted()
                 FilmCore.CLOSED -> throw InterruptedIOException()
                 else -> {
-                    leave()
+                    leave(film)
                     // It was waited for as long as it goes: nobody else will be answered now.
                     if (answer == FilmCore.SILENT) throw FilmLostException(silent = true)
                     return 0
@@ -157,14 +159,13 @@ internal class FilmReader(
 
     /** The player plays, and the film is [secs] long. */
     @Synchronized fun plays(secs: Double) {
-        if (hidden) {
-            hidden = false
-            setRoom()
-        }
-        if (secs != this.secs && film != 0L) {
-            this.secs = secs
-            core.lasts(film, secs)
-        }
+        if (film == 0L || !hidden && secs == this.secs) return
+        hidden = false
+        // (When it was asked for, the film before it may still have had its memory.)
+        if (this.secs == 0.0 && !shrunk) limit = maxOf(limit, room())
+        this.secs = secs
+        core.lasts(film, secs)
+        setRoom()
     }
 
     @Synchronized fun holds(secs: Double): Boolean = film == 0L || core.holds(film, secs)
@@ -173,6 +174,7 @@ internal class FilmReader(
     @Synchronized fun shrink() {
         if (film == 0L) return
         limit = maxOf(limit / 2, LITTLE)
+        shrunk = true
         setRoom()
     }
 
@@ -183,8 +185,9 @@ internal class FilmReader(
     }
 
     private fun setRoom() {
-        val most = if (hidden) minOf(limit, LITTLE) else limit
-        if (film != 0L) core.room(film, most - behind(most), behind(most))
+        if (film == 0L) return
+        val (ahead, behind) = parts(if (hidden) minOf(limit, LITTLE) else limit)
+        core.room(film, ahead, behind)
     }
 
     /** The player has stopped. [forGood]: it will not open anything any more. */
@@ -195,7 +198,9 @@ internal class FilmReader(
         film = 0
     }
 
-    @Synchronized private fun leave() {
+    @Synchronized private fun leave(film: Long) {
+        // (Closed meanwhile: that says nothing about the server.)
+        if (film != this.film) throw InterruptedIOException()
         leaves = true
         close()
     }
@@ -205,8 +210,7 @@ internal class FilmReader(
         if (Thread.interrupted()) throw InterruptedIOException()
     }
 
-    /** The player's own part lies before what was read last: a change of the language begins there again. */
-    private fun behind(room: Long) = room / 4
+    private fun parts(room: Long) = filmRoom(room, if (secs > 0) core.length(film) else 0, secs)
 
     private companion object {
         const val WAIT_MS = 25
