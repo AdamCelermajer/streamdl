@@ -61,8 +61,8 @@ class LibraryFilterTest {
     @Test
     fun saysWhatIsShown() {
         assertEquals("Everything", LibraryFilter().label())
-        assertEquals("Films", LibraryFilter(kind = "movie").label())
+        assertEquals("Movies", LibraryFilter(kind = "movie").label())
         assertEquals("Not watched", LibraryFilter(watched = false).label())
-        assertEquals("Films, watched", LibraryFilter(kind = "movie", watched = true).label())
+        assertEquals("Movies, watched", LibraryFilter(kind = "movie", watched = true).label())
     }
 }

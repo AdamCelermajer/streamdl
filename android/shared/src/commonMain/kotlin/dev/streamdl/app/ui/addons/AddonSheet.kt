@@ -1,6 +1,8 @@
 package dev.streamdl.app.ui.addons
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -37,6 +39,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.ui.AppViewModel
@@ -44,6 +47,7 @@ import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.common.Tag
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.desk.DeskButton
+import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.Sheet
 import dev.streamdl.app.ui.desk.closeRoom
@@ -256,6 +260,9 @@ private fun SheetButton(text: String, weight: Weight, enabled: Boolean = true, b
 /** An addon's picture, whole (they are often wide word marks), or its first letter. */
 @Composable
 fun AddonPicture(addon: Addon, size: Int) {
+    if (LocalDesk.current != null && addon.logo.isNullOrBlank()) return Box(Modifier.size(size.dp).clip(MaterialTheme.shapes.small).background(Palette.SlateHigh), contentAlignment = Alignment.Center) {
+        Text(addon.name.take(1).uppercase(), style = DeskText.Page.copy(fontSize = (size * 0.55f).sp, lineHeight = (size * 0.55f).sp), color = Palette.TextDim)
+    }
     Artwork(
         addon.logo, addon.name.take(1), Modifier.size(size.dp).clip(MaterialTheme.shapes.small),
         contentScale = ContentScale.Fit, imagePadding = (size / 13).dp,

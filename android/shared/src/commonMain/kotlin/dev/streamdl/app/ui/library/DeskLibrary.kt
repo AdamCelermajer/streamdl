@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.Routes
 import dev.streamdl.app.ui.common.MessageBox
@@ -27,7 +28,6 @@ import dev.streamdl.app.ui.discover.HeadSelect
 import dev.streamdl.app.ui.discover.PosterGrid
 import dev.streamdl.app.ui.discover.TitlePoster
 import dev.streamdl.app.ui.discover.blankPosters
-import dev.streamdl.app.ui.discover.kindName
 import dev.streamdl.app.ui.episodes.NewMark
 import dev.streamdl.app.ui.icons.Ph
 
@@ -38,8 +38,8 @@ internal fun LibraryFilter.label(): String {
     val marks = if (watched == null) null else if (watched) "Watched" else "Not watched"
     return when {
         kind == null -> marks ?: EVERYTHING
-        marks == null -> kindName(kind)
-        else -> "${kindName(kind)}, ${marks.replaceFirstChar { it.lowercase() }}"
+        marks == null -> Kinds.label(kind)
+        else -> "${Kinds.label(kind)}, ${marks.replaceFirstChar { it.lowercase() }}"
     }
 }
 
@@ -76,7 +76,7 @@ internal fun DeskLibrary(
                 HeadSelect(filter.label(), name = "Show") {
                     buildList {
                         add(MenuLine(EVERYTHING, chosen = filter.kind == null && filter.watched == null) { change(filter.copy(kind = null, watched = null)) })
-                        if (kinds.size > 1) kinds.forEach { kind -> add(MenuLine(kindName(kind), chosen = filter.kind == kind) { change(filter.copy(kind = kind)) }) }
+                        if (kinds.size > 1) kinds.forEach { kind -> add(MenuLine(Kinds.label(kind), chosen = filter.kind == kind) { change(filter.copy(kind = kind)) }) }
                         // With a type or without one; again takes it off.
                         for ((label, watched) in listOf("Not watched" to false, "Watched" to true)) {
                             add(MenuLine(label, chosen = filter.watched == watched, apart = !watched) { change(filter.copy(watched = if (filter.watched == watched) null else watched)) })

@@ -256,9 +256,9 @@ internal fun DeskDiscover(
 private fun Heads(state: DiscoverState, vm: DiscoverViewModel, end: Dp) {
     val catalog = state.catalog ?: return DeskHead(null, end = end)
     val one = state.kinds.size <= 1
-    DeskHead(kindName(catalog.kind).takeIf { one }, end = end) {
-        if (!one) Select(kindName(catalog.kind), Modifier.offset(x = (-12).dp).padding(end = 23.dp), name = "Type", style = DeskText.Page, gap = 14.dp) {
-            state.kinds.map { kind -> MenuLine(kindName(kind), chosen = kind == state.kind) { vm.selectKind(kind) } }
+    DeskHead(Kinds.label(catalog.kind).takeIf { one }, end = end) {
+        if (!one) Select(Kinds.label(catalog.kind), Modifier.offset(x = (-12).dp).padding(end = 23.dp), name = "Type", style = DeskText.Page, gap = 14.dp) {
+            state.kinds.map { kind -> MenuLine(Kinds.label(kind), chosen = kind == state.kind) { vm.selectKind(kind) } }
         }
         val catalogs = state.catalogsOfKind
         val labels = remember(catalogs) { chipLabels(catalogs) }

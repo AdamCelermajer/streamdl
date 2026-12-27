@@ -368,9 +368,6 @@ internal fun kindIcon(kind: String): ImageVector = when {
     else -> Ph.Film
 }
 
-/** A type of titles, as the computer's pages call it. */
-internal fun kindName(kind: String): String = if (kind == "movie") "Films" else Kinds.label(kind)
-
 /** What was scrolled away at the top goes softly into the page's colour, below a bar [bar] high. [part]: how much of that is to be seen. Only drawn. */
 @Composable
 internal fun Modifier.fadesAtTop(bar: Dp = 0.dp, part: Density.() -> Float): Modifier {
