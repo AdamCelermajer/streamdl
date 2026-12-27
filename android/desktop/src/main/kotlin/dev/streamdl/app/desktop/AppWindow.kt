@@ -93,6 +93,7 @@ internal object AppWindow {
             snapshotFlow { quitting to open }.combine(platform.downloads.busy) { (quitting, open), busy -> quitting || (!open && !busy) }.first { it }
             exitApplication()
         }
+        LaunchedEffect(Unit) { snapshotFlow { open && !state.isMinimized }.collect { platform.inSight.value = it } }
         if (withTray) {
             val busy by platform.downloads.busy.collectAsState()
             if (!open || (busy && state.isMinimized)) TrayIcon(platform, icon)

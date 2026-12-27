@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Frame
@@ -41,7 +42,8 @@ internal class DesktopPlatform : AppPlatform {
         Os.LINUX -> "Linux"
     }
 
-    private val online = MutableStateFlow(Network.connected())
+    // (Asked at once by [start]; whoever needs it before it is there waits for it.)
+    private val online by lazy { MutableStateFlow(Network.connected()) }
     override fun isOnline(): Boolean = online.value
     override fun observeOnline(): Flow<Boolean> = online
 
@@ -55,6 +57,9 @@ internal class DesktopPlatform : AppPlatform {
 
     /** What is played now; the window shows it. */
     val playing = MutableStateFlow<PlayRequest?>(null)
+
+    /** The window is open and not minimised. */
+    val inSight = MutableStateFlow(true)
 
     /** The player says when it is paused: then the screen may go dark. */
     val paused = MutableStateFlow(false)
@@ -126,9 +131,15 @@ internal class DesktopPlatform : AppPlatform {
     /** `-Dstreamdl.key=<64 hex digits>`: for tests on a system without a place for keys. */
     private val testKey = System.getProperty("streamdl.key")?.hexToByteArray()
 
+    /**
+     * Nobody tells when the network comes or goes. It is looked for often while something waits for it, seldom while it is
+     * there, and not at all while the window is out of sight and nothing goes on.
+     */
     private suspend fun watchNetwork(core: StreamCore) {
+        val needed = combine(inSight, downloads.active, playing) { inSight, downloading, video -> inSight || downloading || video != null }
         while (true) {
-            delay(3000)
+            delay(if (online.value && !downloads.active.value) 15_000 else 3_000)
+            needed.first { it }
             val now = Network.connected()
             if (now == online.value) continue
             online.value = now
@@ -141,6 +152,7 @@ internal class DesktopPlatform : AppPlatform {
         fun start(): DesktopPlatform {
             val platform = DesktopPlatform()
             Platform.current = platform
+            appScope.launch(Dispatchers.IO) { platform.isOnline() }
             CoreProvider.factory = platform::createCore
             appScope.launch { platform.downloads.active.collect(Awake::downloading) }
             appScope.launch { combine(platform.playing, platform.paused) { video, paused -> video != null && !paused }.collect(Awake::watching) }
