@@ -882,7 +882,7 @@ impl Offline {
             let Some(row) = self.db().get(&id)?.filter(|r| r.state == db::RowState::Completed) else { continue };
             let Some(from) = row.file_path.clone().filter(|p| self.is_there(p)) else { continue };
             let Some((old, old_rel)) = self.place_of(&from).filter(|(p, _)| !p.same_as(&library)) else { continue };
-            let ext = paths::extension_of(place::split(&old_rel).1).unwrap_or_default();
+            let ext = paths::pick_extension(place::split(&old_rel).1, None);
             let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref(), &|n| self.write_note(note, n)).map_err(CoreError::storage)?;
             let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
             // Deleted while it was copied: the copy goes too.

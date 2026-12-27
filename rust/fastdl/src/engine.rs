@@ -949,7 +949,7 @@ impl Paths {
     fn new(dir: &Path, name: &str) -> Paths {
         Paths {
             dir: dir.to_path_buf(),
-            target: dir.join(name),
+            target: dir.join(naming::finished(name)),
             part: dir.join(format!("{name}.part")),
             meta: dir.join(format!("{name}.part.meta")),
         }
@@ -1284,11 +1284,11 @@ async fn finish(
 
 fn move_into_place(ctx: &Ctx, paths: &Paths, name: &str) -> Result<String, Fail> {
     let dir = paths.dir.as_path();
-    let mut final_name = name.to_string();
+    let mut final_name = naming::finished(name);
     if paths.target.exists() {
         // Something else appeared under this name meanwhile: never overwrite it.
         let mut claimed = ctx.claimed.lock().unwrap();
-        let free = (1..10_000usize).map(|i| naming::with_index(name, i)).find(|n| {
+        let free = (1..10_000usize).map(|i| naming::with_index(&final_name, i)).find(|n| {
             let p = Paths::new(dir, n);
             !claimed.contains(&claim_key(dir, n)) && !p.target.exists() && !p.part.exists()
         });

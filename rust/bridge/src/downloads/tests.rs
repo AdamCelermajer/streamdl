@@ -451,6 +451,32 @@ fn a_download_waits_for_its_drive() {
     d.shutdown();
 }
 
+/// The server says what the file is called: no program gets into the library under a film's name.
+/// A part that an earlier version began under such a name is continued.
+#[test]
+fn a_file_named_like_a_program_is_a_video_in_the_library() {
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let movie = snapshot("tt9", "movie", "Local Movie", Some(2020), None, None);
+    let id = start(&d, stream(StreamSource::Url { url: server.url("/live/movie.exe") }, Some("movie.cmd")), movie).unwrap();
+    let part = paths::staging_dir(&ctx.downloads_dir, &id).join("movie.exe.part");
+    wait_for("a part under the server's name", 30, || part.is_file());
+    wait_for("the download to finish", 60, || d.list().is_empty());
+    assert!(offline.library().movies[0].file_path.ends_with("Local Movie (2020).mp4"), "{:?}", offline.library());
+    d.shutdown();
+
+    let (ctx, events) = test_ctx_full(&tmp.path().join("handed"), true, Some(vec![7u8; 32]), true);
+    let d = Downloads::with_refetch(ctx.clone(), Offline::open(ctx.clone()).unwrap(), fresh(None)).unwrap();
+    start(&d, url_stream(&server.url("/live/movie.exe")), snapshot("tt1", "movie", "Handed", None, None, None)).unwrap();
+    wait_for("the transfer", 10, || !transfers(&events).is_empty());
+    assert!(transfers(&events)[0].staging_path.ends_with("movie.exe.bin"));
+    d.shutdown();
+}
+
 /// The app ended while the finished file was being copied to the library's drive: at the next start
 /// it goes there, also with no network and with a link that is dead by now.
 #[test]

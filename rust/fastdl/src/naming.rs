@@ -6,6 +6,32 @@ use reqwest::Url;
 /// Longest name we create, in UTF-16 units. Leaves room for " (123)" and ".part.meta.tmp"
 /// within Windows' 255-unit limit for a single path component.
 const MAX_NAME: usize = 180;
+/// The same in bytes: elsewhere a name may have 255 of them, and one of these letters takes up to 3.
+const MAX_BYTES: usize = 240;
+
+/// The endings of videos and sound: a finished file has one of these, or `.bin`.
+const MEDIA: [&str; 96] = [
+    "mkv", "mk3d", "mka", "webm", "weba", "mp4", "m4v", "mp4v", "m4a", "m4b", "m4p", "mov", "qt", "3gp", "3gpp", "3g2", "3gp2", "f4v",
+    "f4a", "flv", "avi", "divx", "xvid", "wmv", "wma", "asf", "wtv", "ogg", "ogv", "oga", "ogm", "ogx", "opus", "spx", "mpg", "mpeg",
+    "mpe", "mpv", "m1v", "m2v", "m2p", "m4e", "mp1", "mp2", "mp3", "mpa", "mpga", "ts", "m2ts", "m2t", "mts", "tp", "trp",
+    "vob", "vro", "evo", "evob", "mod", "tod", "rec", "rm", "rmvb", "rv", "ra", "mxf", "gxf", "dv", "dif", "nut", "nsv", "amv", "y4m",
+    "ivf", "obu", "h264", "264", "avc", "h265", "265", "hevc", "vc1", "flac", "wav", "w64", "aif", "aiff", "aac", "ac3", "eac3", "ec3",
+    "dts", "ape", "wv", "tta", "caf", "amr",
+];
+
+/// `ending`: in lower case, without the dot.
+pub fn is_media(ending: &str) -> bool {
+    MEDIA.contains(&ending)
+}
+
+/// The name a finished file gets: the server or the addon names it, and what looks like a video must
+/// not be a program that a click starts. Any ending that is not a video's gets `.bin` behind it.
+pub fn finished(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((_, ending)) if ending != "bin" && !is_media(&ending.to_ascii_lowercase()) => format!("{name}.bin"),
+        _ => name.to_string(),
+    }
+}
 
 /// File name from a Content-Disposition header (RFC 6266), if it has one.
 /// `filename*` (RFC 5987, percent-encoded with a charset) wins over plain `filename`.
@@ -130,7 +156,7 @@ pub fn is_reserved(name: &str) -> bool {
 }
 
 fn limit_len(name: String) -> String {
-    if name.encode_utf16().count() <= MAX_NAME {
+    if name.encode_utf16().count() <= MAX_NAME && name.len() <= MAX_BYTES {
         return name;
     }
     let (stem, ext) = split_ext(&name);
@@ -138,7 +164,7 @@ fn limit_len(name: String) -> String {
     let mut out = String::new();
     let mut used = 0;
     for c in stem.chars() {
-        if used + c.len_utf16() > budget {
+        if used + c.len_utf16() > budget || out.len() + c.len_utf8() + ext.len() > MAX_BYTES {
             break;
         }
         out.push(c);
@@ -289,6 +315,18 @@ mod tests {
         let s = sanitize(&long);
         assert!(s.encode_utf16().count() <= MAX_NAME);
         assert!(s.ends_with(".rar"));
+        let s = sanitize(&format!("{}.mkv", "映".repeat(100)));
+        assert!(s.len() <= MAX_BYTES && s.starts_with("映映") && s.ends_with("映.mkv"));
+    }
+
+    #[test]
+    fn a_finished_file_is_no_program() {
+        for name in ["film.mkv", "Film.M2TS", "song.flac", "film.rmvb", "x.bin", "film", "a.exe.mkv"] {
+            assert_eq!(finished(name), name);
+        }
+        for name in ["evil.exe", "film.mkv.EXE", "film.cmd", "film.lnk", ".url", "a.hta", "page.html", "x.part", "x.iso", "Dr. No"] {
+            assert_eq!(finished(name), format!("{name}.bin"));
+        }
     }
 
     #[test]
