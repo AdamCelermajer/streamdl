@@ -78,6 +78,9 @@ name, launcher = next(iter(apps.items()))
 window(launcher, f"{name}-real", "", seconds=20)
 # What the start-up cache brings.
 window(launcher, f"{name}-no-cache", "-Dstreamdl.fake=true -XX:AOTMode=off", "home")
+player = next((launcher.parent if windows else launcher.parent.parent).glob("app/resources/libmpv*"))
+if subprocess.run([sys.executable, Path(__file__).with_name("formats.py"), system, player]).returncode != 0:
+    failed.append("the usual formats: see above")
 if subprocess.run([sys.executable, Path(__file__).with_name("play.py"), system, launcher, out]).returncode != 0:
     failed.append("playing a video: see above")
 

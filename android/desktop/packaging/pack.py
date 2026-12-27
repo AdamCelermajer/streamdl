@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns the app that Gradle's `createDistributable` made into what is given to people.
+"""Turns the app that Gradle's `createReleaseDistributable` made into what is given to people.
 
     pack.py windows-x64 | macos-arm64 | macos-x64 | linux-x64      (linux only to try it: no installer)
 
@@ -32,7 +32,7 @@ def size(path):
 shutil.rmtree(dist, ignore_errors=True)
 name = "StreamDL.app" if mac else "StreamDL"
 app = dist / "app" / name
-shutil.copytree(desktop / "build/compose/binaries/main/app" / name, app, symlinks=True)
+shutil.copytree(desktop / "build/compose/binaries/main-release/app" / name, app, symlinks=True)
 if mac:
     jars, launcher = app / "Contents/app", app / "Contents/MacOS/StreamDL"
 elif windows:
