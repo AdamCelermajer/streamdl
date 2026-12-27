@@ -129,6 +129,16 @@ impl Torrents {
     }
 }
 
+/// Says so to a copy when the download that waits for it is paused or cancelled.
+#[derive(Default)]
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, SeqCst);
+    }
+}
+
 /// The name a file gets in the staging folder: its own, made safe.
 fn staged_name(file: &pick::TorrentFile) -> String {
     let name = file.name();
@@ -293,12 +303,27 @@ impl TorrentEngine {
         tokio::task::spawn_blocking(move || store.sync(file)).await.map_err(|_| "Saving the video failed")?.map_err(failed)?;
         // The player reads this very file: it is moved when it is done with it. (Asked last, as
         // somebody can begin to watch it while it is written.)
-        while self.torrents.is_watched(&hash, file) {
-            tokio::time::sleep(LOOK).await;
-        }
-        // (No `await` from here on.)
+        let unwatched = async || {
+            while self.torrents.is_watched(&hash, file) {
+                tokio::time::sleep(LOOK).await;
+            }
+        };
+        unwatched().await;
+        // (No `await` between the last look and the end of the file's data here.)
         let name = staged_name(&ready.files[file]);
-        ready.store.move_out(file, &job.out_dir.join(&name)).map_err(failed)?;
+        let to = job.out_dir.join(&name);
+        match ready.store.move_out(file, &to) {
+            // The torrent is where another download of it began, on another drive than this one.
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                let (store, stop) = (ready.store.clone(), StopOnDrop::default());
+                let stopped = stop.0.clone();
+                let copied = tokio::task::spawn_blocking(move || store.copy_out(file, &to, &stopped)).await;
+                copied.map_err(|_| "Saving the video failed")?.map_err(failed)?;
+                unwatched().await;
+                let _ = ready.store.delete(file);
+            }
+            moved => moved.map_err(failed)?,
+        }
         let _ = ready.handle.forget_files(&HashSet::from([file]));
         drop(chosen);
         Ok(name)
