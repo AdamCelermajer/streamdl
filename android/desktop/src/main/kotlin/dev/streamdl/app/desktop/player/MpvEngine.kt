@@ -1,5 +1,6 @@
 package dev.streamdl.app.desktop.player
 
+import dev.streamdl.app.desktop.Memory
 import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.player.Chapter
 import dev.streamdl.app.player.EngineState
@@ -219,9 +220,12 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
             "access-references" to "no",
         )
 
-        /** 16 s of the largest films (100 Mbit/s) ahead, and a step or two back; what is not needed ahead goes to the part behind. */
+        /**
+         * 16 s of the largest films (100 Mbit/s) ahead, and a step or two back; what is not needed ahead goes to the part behind.
+         * Half of it where memory is short: there the rest of the computer would become slow.
+         */
         val NETWORK = mapOf(
-            "cache" to "yes", "demuxer-max-bytes" to "200MiB", "demuxer-max-back-bytes" to "64MiB",
+            "cache" to "yes", "demuxer-max-bytes" to if (Memory.isShort) "100MiB" else "200MiB", "demuxer-max-back-bytes" to if (Memory.isShort) "32MiB" else "64MiB",
             "access-references" to "yes",
         )
 
