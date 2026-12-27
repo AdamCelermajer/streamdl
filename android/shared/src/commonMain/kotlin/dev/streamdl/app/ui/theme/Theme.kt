@@ -74,6 +74,9 @@ private val Colors = darkColorScheme(
     inversePrimary = Palette.Amber,
 )
 
+/** A computer's screen is often dim or in a bright room: the edge of what can be clicked is easier to see. */
+private val DeskColors = Colors.copy(outlineVariant = Color(0xFF665B4F))
+
 private val Display = FontFamily.SansSerif
 
 private val Type = Typography().let { base ->
@@ -102,5 +105,6 @@ private val AppShapes = Shapes(
 
 @Composable
 fun StreamDlTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Colors, typography = Type, shapes = AppShapes) { if (LocalDesk.current == null) content() else DeskLights(content) }
+    val desk = LocalDesk.current != null
+    MaterialTheme(colorScheme = if (desk) DeskColors else Colors, typography = Type, shapes = AppShapes) { if (desk) DeskLights(content) else content() }
 }

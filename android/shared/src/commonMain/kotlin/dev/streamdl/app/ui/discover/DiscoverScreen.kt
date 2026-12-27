@@ -3,6 +3,7 @@ package dev.streamdl.app.ui.discover
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.posterCells
 import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.OnDeskKey
 import dev.streamdl.app.ui.desk.DeskKeys
 import dev.streamdl.app.ui.common.rememberPulse
@@ -78,7 +79,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private fun DiscoverCatalog.key() = "$addonUrl|$catalogId|$kind"
+internal fun DiscoverCatalog.key() = "$addonUrl|$catalogId|$kind"
 
 /**
  * What the chip of each catalog says, by [key]. `DiscoverCatalog.name` is meant to be ready to
@@ -86,7 +87,7 @@ private fun DiscoverCatalog.key() = "$addonUrl|$catalogId|$kind"
  * ("publicdomainmovies"). Then the addon's name stands in, as on Home ("Public Domain Movies"),
  * unless that would give two chips the same text.
  */
-private fun chipLabels(catalogs: List<DiscoverCatalog>): Map<String, String> {
+internal fun chipLabels(catalogs: List<DiscoverCatalog>): Map<String, String> {
     val labels = catalogs.associate { c ->
         c.key() to if (c.name.isBlank() || c.name == c.catalogId) c.addonName.ifBlank { c.name } else c.name
     }
@@ -184,11 +185,20 @@ class DiscoverViewModel : ViewModel() {
 
     fun selectGenre(genre: String) {
         val s = _state.value
-        val catalog = s.catalog ?: return
-        val next = if (s.genre == genre && !catalog.genreRequired) null else genre
-        if (next == s.genre) return
-        _state.update { it.copy(genre = next) }
+        showGenre(if (s.genre == genre && s.catalog?.genreRequired != true) null else genre)
+    }
+
+    /** Null: all of them. */
+    fun showGenre(genre: String?) {
+        val s = _state.value
+        if (s.catalog == null || genre == s.genre) return
+        _state.update { it.copy(genre = genre) }
         loadPage(reset = true)
+    }
+
+    /** Asks for all of it again. */
+    fun reload() {
+        if (_state.value.catalog == null) loadCatalogs() else loadPage(reset = true)
     }
 
     fun retry() {
@@ -235,6 +245,7 @@ fun DiscoverScreen(
     app: AppViewModel,
     onOpen: (kind: String, id: String) -> Unit,
     onSearch: () -> Unit,
+    onOpenDownloads: () -> Unit = {},
     vm: DiscoverViewModel = viewModel { DiscoverViewModel() },
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -266,11 +277,12 @@ fun DiscoverScreen(
         retry = vm::retry,
     )
 
-    OnDeskKey(DeskKeys.refresh) { vm.retry() }
+    OnDeskKey(DeskKeys.refresh) { vm.reload() }
     val asking = state.loading || (state.items.isEmpty() && state.error != null && reconnecting)
     val light = rememberPulse(moving = asking || !state.ready)
     // Another catalog: from its top, also when the last one was scrolled far down.
     LaunchedEffect(gridState, state.loading) { if (state.loading) gridState.scrollToItem(0) }
+    if (LocalDesk.current != null) return DeskDiscover(app, state, vm, gridState, asking, reconnecting, light, onOpen, onOpenDownloads)
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Discover") {

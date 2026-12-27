@@ -41,4 +41,30 @@ class WatchedMarksTest {
         assertEquals(listOf("Mark as watched: null:2", "Mark all up to here: null:1 null:2"), choices(videos, "null:2"))
         assertEquals(listOf("Mark as watched: null:1"), choices(videos, "null:1"))
     }
+
+    /** One menu for all rows: it belongs to the row it was asked at last. */
+    @Test
+    fun theMenuOfTheList() {
+        val videos = listOf(video(1, 1), video(1, 2), video(1, 3, true))
+        val marked = ArrayList<String>()
+        val menu = MarkMenu({ videos }) { list, watched -> marked += list.joinToString(" ") { it.id } + " $watched" }
+        // Nothing before it: marked at once.
+        menu.tap(videos[0])
+        assertEquals(listOf("1:1 true"), marked)
+        assertEquals(null, menu.videoId)
+        // One before it is not watched: asked.
+        menu.tap(videos[1])
+        assertEquals("1:2" to true, menu.videoId to menu.open)
+        menu.choose(menu.choices[1])
+        assertEquals(listOf("1:1 true", "1:1 1:2 true"), marked)
+        assertEquals(false, menu.open)
+        // Its lines are still there while it closes.
+        assertEquals(2, menu.choices.size)
+        menu.ask(videos[2])
+        // The row before goes away: that is not the one with the menu.
+        menu.gone("1:2")
+        assertEquals("1:3" to true, menu.videoId to menu.open)
+        menu.gone("1:3")
+        assertEquals(false, menu.open)
+    }
 }
