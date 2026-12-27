@@ -354,6 +354,7 @@ impl Film {
         s.places.iter_mut().for_each(|p| p.rest(ends, &mut s.warm));
         s.places.push(Place { start: at, pieces: VecDeque::new(), asked: at });
         self.ask(s, line);
+        self.moved.notify_all();
     }
 
     /// The next piece of the place in use.
@@ -398,7 +399,8 @@ impl Film {
 
     /// Loads one piece, however often the server has to be asked for it.
     async fn load(self: Arc<Self>, id: u64, line: usize, mut from: u64, mut end: u64, room: Arc<Notify>, before: Option<(u64, AbortHandle)>) {
-        let patience = self.lock().patience;
+        // (The one before it on this connection may only just have ended.)
+        let patience = self.lock().patience.max(Instant::now() + 2 * MOMENT);
         let free = tokio::time::timeout_at(patience.into(), self.lines[line].1.lock()).await.ok();
         let _one = match (free, before) {
             (Some(one), _) => one,
@@ -436,18 +438,21 @@ impl Film {
                         None => return,
                     }
                     self.lock().learn(|s| &mut s.delay, (begun - asked).as_secs_f64());
-                    let mut portion = from;
+                    let (mut portion, mut rests) = (from, 0);
                     while from < end {
                         if from - portion >= PORTION && self.lock().calm {
                             waited = true;
-                            tokio::time::sleep(REST).await;
+                            self.rest();
                             portion = from;
                         }
                         if self.is_full(id) {
                             waited = true;
-                            room.notified().await;
+                            // (After a while nothing more fits into the system's part, and nothing wakes this up.)
+                            rests += 1;
+                            if rests < 40 { self.rest() } else { room.notified().await }
                             continue;
                         }
+                        rests = 0;
                         let Ok(Ok(Some(part))) = tokio::time::timeout(SILENCE, answer.chunk()).await else { break };
                         from += self.arrived(id, part);
                         if from < end && self.is_late(id) {
@@ -603,6 +608,14 @@ impl Film {
         }
     }
 
+    /// The whole thread sleeps, unless the player needs something: asleep in the runtime, each packet would wake it up.
+    fn rest(&self) {
+        let s = self.lock();
+        if s.calm && !s.closed {
+            drop(self.moved.wait_timeout(s, REST));
+        }
+    }
+
     /// Returns how many bytes that were.
     fn arrived(&self, id: u64, mut part: bytes::Bytes) -> u64 {
         let n = part.len() as u64;
@@ -755,7 +768,8 @@ impl Bytes for Film {
             if let Some(place) = places.last_mut() {
                 n = place.take(at, into);
                 place.drop_before(at, warm);
-                if place.ahead(at + n as u64) < KEEP / 2 {
+                // (Once: each time would wake up the other thread.)
+                if place.ahead(at + n as u64) < KEEP / 2 && place.ahead(at) >= KEEP / 2 {
                     place.pieces.iter().for_each(|p| p.room.notify_one());
                 }
             }
@@ -764,7 +778,9 @@ impl Bytes for Film {
             if n > 0 {
                 return n as i64;
             }
-            s.calm = false;
+            if std::mem::take(&mut s.calm) {
+                self.moved.notify_all();
+            }
             s = self.wait(s);
         }
     }

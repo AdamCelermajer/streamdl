@@ -8,6 +8,7 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_void, CStr};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Where a film is read from. mpv reads and jumps in one thread and may cancel from another.
@@ -110,37 +111,52 @@ pub unsafe extern "C" fn streamdl_open(_: *mut c_void, uri: *const c_char, info:
         None => None,
     };
     let Some(film) = film.filter(|_| !info.is_null()) else { return LOADING_FAILED };
-    // (Boxed twice: a pointer to `dyn` is two words.)
     let seek = film.jumps().then_some(seek as extern "C" fn(*mut c_void, i64) -> i64);
-    info.write(Info { cookie: Box::into_raw(Box::new(film)).cast(), read, seek, size, close, cancel });
+    info.write(Info { cookie: opened(film), read, seek, size, close, cancel });
     0
 }
 
-fn film<'a>(cookie: *mut c_void) -> &'a dyn Bytes {
-    // SAFETY: made by `streamdl_open`, and mpv uses it only until `close`.
-    unsafe { &**cookie.cast::<Arc<dyn Bytes>>() }
+/// What mpv has open. It gets a number for each, not a pointer: it may still cancel for a moment what it has closed.
+static OPEN: Mutex<BTreeMap<usize, Arc<dyn Bytes>>> = Mutex::new(BTreeMap::new());
+
+fn open() -> MutexGuard<'static, BTreeMap<usize, Arc<dyn Bytes>>> {
+    OPEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn opened(film: Arc<dyn Bytes>) -> *mut c_void {
+    static LAST: AtomicUsize = AtomicUsize::new(0);
+    let number = LAST.fetch_add(1, Relaxed) + 1;
+    open().insert(number, film);
+    number as *mut c_void
+}
+
+fn film(cookie: *mut c_void) -> Option<Arc<dyn Bytes>> {
+    open().get(&(cookie as usize)).cloned()
 }
 
 extern "C" fn read(cookie: *mut c_void, into: *mut u8, max: u64) -> i64 {
     let max = usize::try_from(max).unwrap_or(0).min(1 << 30);
     // SAFETY: mpv's buffer of this size.
-    film(cookie).read(unsafe { std::slice::from_raw_parts_mut(into, max) })
+    film(cookie).map_or(-1, |film| film.read(unsafe { std::slice::from_raw_parts_mut(into, max) }))
 }
 
 extern "C" fn seek(cookie: *mut c_void, to: i64) -> i64 {
-    if u64::try_from(to).is_ok_and(|to| film(cookie).seek(to)) { to } else { UNSUPPORTED }
+    let can = u64::try_from(to).is_ok_and(|at| film(cookie).is_some_and(|film| film.seek(at)));
+    if can { to } else { UNSUPPORTED }
 }
 
 extern "C" fn size(cookie: *mut c_void) -> i64 {
-    film(cookie).len().and_then(|n| i64::try_from(n).ok()).unwrap_or(UNSUPPORTED)
+    film(cookie).and_then(|film| film.len()).and_then(|n| i64::try_from(n).ok()).unwrap_or(UNSUPPORTED)
 }
 
 extern "C" fn close(cookie: *mut c_void) {
-    film(cookie).cancel();
-    // SAFETY: the last use of it.
-    drop(unsafe { Box::from_raw(cookie.cast::<Arc<dyn Bytes>>()) });
+    cancel(cookie);
+    let film = open().remove(&(cookie as usize));
+    drop(film);
 }
 
 extern "C" fn cancel(cookie: *mut c_void) {
-    film(cookie).cancel();
+    if let Some(film) = film(cookie) {
+        film.cancel();
+    }
 }

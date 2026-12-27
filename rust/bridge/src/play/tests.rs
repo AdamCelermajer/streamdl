@@ -1,3 +1,4 @@
+use std::ffi::CString;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -5,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::http::Film;
-use super::Bytes;
+use super::{streamdl_film, streamdl_is_playlist, streamdl_open, streamdl_stop, Bytes, Info};
 
 const LEN: usize = 40_000_000;
 
@@ -245,4 +246,26 @@ fn it_can_be_closed_while_it_waits() {
     assert!(!film.is_film());
     assert_eq!(film.read(&mut [0; 10]), -1);
     assert!(begun.elapsed() < Duration::from_secs(5));
+}
+
+/// As mpv does it. What it cancels after it has closed it does no harm.
+#[test]
+fn it_is_closed_and_then_cancelled() {
+    let server = Server::new();
+    let url = CString::new(format!("{}/film", server.url)).unwrap();
+    let id = unsafe { streamdl_film(url.as_ptr(), std::ptr::null()) };
+    let address = CString::new(format!("streamdl://{id}")).unwrap();
+    let mut info = std::mem::MaybeUninit::<Info>::uninit();
+    assert_eq!(unsafe { streamdl_open(std::ptr::null_mut(), address.as_ptr(), info.as_mut_ptr()) }, 0);
+    let info = unsafe { info.assume_init() };
+    assert_eq!((info.size)(info.cookie), LEN as i64);
+    assert_eq!(info.seek.unwrap()(info.cookie, 1000), 1000);
+    let mut buffer = [0; 100];
+    let n = (info.read)(info.cookie, buffer.as_mut_ptr(), 100);
+    assert!(n > 0 && buffer[..n as usize].iter().enumerate().all(|(i, b)| *b == byte(1000 + i)));
+    (info.close)(info.cookie);
+    (info.cancel)(info.cookie);
+    assert_eq!((info.read)(info.cookie, buffer.as_mut_ptr(), 100), -1);
+    assert!(!streamdl_is_playlist(id));
+    streamdl_stop(id);
 }
