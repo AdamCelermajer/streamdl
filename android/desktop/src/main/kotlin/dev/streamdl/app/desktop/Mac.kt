@@ -3,7 +3,10 @@ package dev.streamdl.app.desktop
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.platform.mac.CoreFoundation.CFStringRef
+import com.sun.jna.platform.mac.SystemB
+import com.sun.jna.platform.unix.LibCAPI.size_t
 import com.sun.jna.ptr.IntByReference
+import com.sun.jna.ptr.LongByReference
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
@@ -17,6 +20,9 @@ internal object Mac {
         fun IOPMAssertionCreateWithName(type: CFStringRef, level: Int, name: CFStringRef, id: IntByReference): Int
         fun IOPMAssertionRelease(id: Int): Int
     }
+
+    /** The computer's memory, in bytes. */
+    fun memory(): Long = LongByReference().also { SystemB.INSTANCE.sysctlbyname("hw.memsize", it.pointer, size_t.ByReference(size_t(8)), null, size_t(0)) }.value
 
     private val power by lazy { Native.load("IOKit", PowerManagement::class.java) }
     private const val ON = 255

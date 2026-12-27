@@ -12,15 +12,14 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.fillMaxHeight
 import dev.streamdl.app.ui.common.Artwork
-import kotlin.time.Instant
-import dev.streamdl.app.ui.episodes.releaseDay
+import dev.streamdl.app.ui.episodes.EpisodeDate
+import dev.streamdl.app.ui.episodes.episodeDates
 import dev.streamdl.app.ui.episodes.DeviceOffset
 import dev.streamdl.app.ui.common.rememberPulse
 import dev.streamdl.app.ui.common.pulse
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.BlankLine
 import dev.streamdl.app.ui.common.Blank
-import dev.streamdl.app.player.releasedAt
 import dev.streamdl.app.player.amberChip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.clipToBounds
@@ -83,6 +82,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -138,6 +139,7 @@ import dev.streamdl.app.ui.episodes.nextToWatch
 import dev.streamdl.app.ui.episodes.notOutYet
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import dev.streamdl.app.core.ioDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -165,6 +167,8 @@ data class DetailState(
     val seasons: List<Int> = emptyList(),
     val season: Int? = null,
     val episodes: List<Video> = emptyList(),
+    /** When the videos of [meta] came or come out, by id. */
+    val dates: Map<String, EpisodeDate> = emptyMap(),
     val inLibrary: Boolean = false,
     val libraryBusy: Boolean = false,
     /** A movie is watched: `MetaDetail.watched`, or what the user marked here since the details were loaded. */
@@ -359,6 +363,9 @@ class DetailViewModel : ViewModel() {
     private suspend fun show(meta: MetaDetail, fromDevice: Boolean, newSeason: Boolean = false, place: LibraryItem? = null) {
         val movieId = (meta.defaultVideoId ?: meta.id).takeIf { meta.videos.size <= 1 }
         val channel = isChannel(meta)
+        val datesOf = { episodeDates(meta.videos, Clock.System.now(), DeviceOffset) }
+        // While there is a page to look at, its thread is left alone; the first time nothing is shown before they are there.
+        val dates = if (_state.value.meta == null) datesOf() else withContext(Dispatchers.Default) { datesOf() }
         _state.update { old ->
             val seasons = if (channel) emptyList() else meta.videos.mapNotNull { it.season }.distinct().sortedWith(compareBy({ it == 0 }, { it }))
             val resumeSeason = meta.videos.firstOrNull { it.id == meta.resumeVideoId }?.season
@@ -366,7 +373,7 @@ class DetailViewModel : ViewModel() {
             val season = old.season?.takeIf { it in seasons && !newSeason } ?: (resumeSeason ?: nextSeason)?.takeIf { it in seasons } ?: seasons.firstOrNull()
             old.copy(
                 loading = false, meta = meta, error = null, seasons = seasons, season = season,
-                episodes = episodesOf(meta, seasons, season, channel), inLibrary = meta.inLibrary, channel = channel,
+                episodes = episodesOf(meta, seasons, season, channel), dates = dates, inLibrary = meta.inLibrary, channel = channel,
                 movieWatched = movieId != null && (marks[movieId] ?: meta.watched),
                 fromDevice = fromDevice, backdrop = old.backdrop ?: meta.background,
                 resumeDurationMs = place?.takeIf { it.positionMs > 0 }?.durationMs ?: old.resumeDurationMs,
@@ -702,10 +709,10 @@ fun DetailScreen(
             // A channel that has its programme in the list of videos.
             val onNow = remember(meta, state.channel) { if (state.channel) meta.onNow(Clock.System.now()) else null }
             val list = rememberLazyListState()
+            val marks = remember(vm, app) { MarkMenu({ vm.state.value.meta?.videos.orEmpty() }) { videos, watched -> vm.setWatched(videos, watched, app::say) } }
+            val markIcons = rememberMarkIcons()
+            val arrowIcon = rememberVectorPainter(Icons.Rounded.Download)
             val light = rememberPulse(moving = !ready)
-            // One moment for all rows: what is out does not change while the page is looked at.
-            val now = remember(meta.id) { Clock.System.now() }
-            val notOut = remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
             // Room for two things beside each other: what the title is about, and its episodes.
             val wide = isWideDesk()
             val about: LazyListScope.() -> Unit = {
@@ -843,8 +850,7 @@ fun DetailScreen(
                     val file = offlineFiles[offlineKey(meta.id, video.id)]
                     EpisodeRow(
                         video = video,
-                        now = now,
-                        notOut = video.id in notOut,
+                        date = state.dates[video.id],
                         showPicture = meta.background ?: meta.poster,
                         queued = queueByVideo[video.id],
                         offline = file,
@@ -853,7 +859,9 @@ fun DetailScreen(
                             if (file != null && (fromDevice || !online)) PlayerLauncher.play(offlineRequest(targetOf(meta, video), file))
                             else streams.open(targetOf(meta, video))
                         },
-                        watchedCheck = if (fromDevice) null else ({ row -> WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, row, { videos, watched -> vm.setWatched(videos, watched, app::say) }) }),
+                        marks = marks.takeIf { !fromDevice },
+                        markIcons = markIcons,
+                        arrowIcon = arrowIcon,
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({
                             val item = queueByVideo[video.id]
@@ -1055,25 +1063,28 @@ private val EpisodeButtons = 100.dp
 /**
  * An episode: tap opens the streams. At the end the arrow downloads it (the app picks the
  * stream) and shows how far that is, and the check marks the episode watched or not. One that is
- * [notOut] has nothing to download or to mark yet.
+ * not out has nothing to download or to mark yet.
  */
 @Composable
 private fun EpisodeRow(
     video: Video,
-    now: Instant,
-    notOut: Boolean,
+    date: EpisodeDate?,
     /** For an episode without a picture of its own. */
     showPicture: String?,
     queued: DownloadItem?,
     offline: OfflineFile?,
     onClick: () -> Unit,
-    watchedCheck: (@Composable (MarkAsk) -> Unit)?,
+    /** Null: it cannot be marked. */
+    marks: MarkMenu?,
+    markIcons: MarkIcons,
+    arrowIcon: Painter,
     picking: Boolean,
     onDownload: (() -> Unit)?,
 ) {
-    val marks = remember { MarkAsk() }
+    val notOut = date?.notOut == true
+    val check = marks.takeIf { !notOut || video.watched }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).rightClick { marks.ask(it) }.padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).rightClick { check?.ask(video, it) }.padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.width(rowWidth(128.dp)).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
@@ -1086,8 +1097,7 @@ private fun EpisodeRow(
                 listOfNotNull(video.episode?.let { "$it." }, video.title).joinToString(" "),
                 style = MaterialTheme.typography.titleSmall, color = if (notOut) Palette.TextDim else Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            val day = remember(video.released, now) { releasedAt(video.released)?.let { (if (it > now) "Out " else "") + releaseDay(it, now, DeviceOffset) } } ?: if (notOut) "Not out yet" else null
-            if (day != null) Text(day, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+            if (date?.day != null) Text(date.day, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
             val overview = video.overview
             if (!overview.isNullOrBlank()) {
                 Text(overview, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1100,10 +1110,10 @@ private fun EpisodeRow(
                 DownloadArrow(
                     arrowState(queued, done = offline != null, starting = picking),
                     spoken = listOfNotNull(episodeCode(video.season, video.episode), video.title).joinToString(" "),
-                    enabled = true, onClick = onDownload, icon = Icons.Rounded.Download, outlined = false,
+                    enabled = true, onClick = onDownload, icon = arrowIcon, outlined = false,
                 )
             }
-            if (!notOut || video.watched) watchedCheck?.invoke(marks)
+            if (check != null) WatchedCheck(video, check, markIcons)
         }
     }
 }
