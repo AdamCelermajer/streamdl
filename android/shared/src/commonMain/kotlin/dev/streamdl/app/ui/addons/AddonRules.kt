@@ -79,6 +79,14 @@ fun <T> arranged(items: List<T>, order: List<String>, key: (T) -> String): List<
     return items.map { if (key(it) in names && next.hasNext()) next.next() else it }
 }
 
+/** [names] with [name] moved [by] places (less than 0: up). Null: there is no such place. */
+fun moved(names: List<String>, name: String, by: Int): List<String>? {
+    val from = names.indexOf(name)
+    val to = from + by
+    if (from < 0 || to !in names.indices) return null
+    return names.toMutableList().apply { add(to, removeAt(from)) }
+}
+
 /** What was typed or pasted into the search is (also) an addon's address: then it can be installed from there. */
 fun isAddonAddress(query: String): Boolean = query.isNotBlank() && addonUrlProblem(query) == null
 

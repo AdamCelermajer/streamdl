@@ -47,6 +47,10 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
     private val _installed = MutableStateFlow<List<Addon>>(emptyList())
     val installed: StateFlow<List<Addon>> = _installed
 
+    /** [installed] is what there is, not only empty because nobody has looked yet. */
+    private val _known = MutableStateFlow(false)
+    val known: StateFlow<Boolean> = _known
+
     private val _sheet = MutableStateFlow<AddonSheetState?>(null)
     val sheet: StateFlow<AddonSheetState?> = _sheet
 
@@ -82,6 +86,7 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
             val core = CoreProvider.await()
             val addons = withContext(ioDispatcher) { core.addons().distinctBy { it.transportUrl } }
             _installed.value = wanted?.let { order -> arranged(addons, order) { it.transportUrl } } ?: addons
+            _known.value = true
             viewModelScope.launch { HomeNetwork.askOnce(addons.map { it.transportUrl }) }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t

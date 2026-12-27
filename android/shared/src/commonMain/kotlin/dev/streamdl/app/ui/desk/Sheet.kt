@@ -3,6 +3,7 @@ package dev.streamdl.app.ui.desk
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,7 +85,7 @@ fun Sheet(onClose: () -> Unit, side: Boolean = false, content: @Composable Colum
                         }
                         .then(if (side) Modifier.widthIn(max = 540.dp).fillMaxWidth().fillMaxHeight() else Modifier.padding(24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = (windowDp().height * 0.86f).dp))
                         .pointerInput(Unit) { detectTapGestures { } },
-                    color = Palette.Night, contentColor = Palette.Text,
+                    color = Palette.Night, contentColor = Palette.Text, shadowElevation = 16.dp, border = BorderStroke(1.dp, Palette.Line),
                     shape = if (side) RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp) else MaterialTheme.shapes.large,
                 ) {
                     Box(propagateMinConstraints = true) {

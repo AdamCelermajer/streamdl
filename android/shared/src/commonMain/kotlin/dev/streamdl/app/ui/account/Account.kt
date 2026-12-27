@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.account
 
 import dev.streamdl.app.ui.desk.Sheet
+import dev.streamdl.app.ui.desk.closeRoom
 import dev.streamdl.app.ui.desk.LocalDesk
 import androidx.compose.material3.OutlinedButton
 import dev.streamdl.app.ui.common.TextScale
@@ -247,7 +248,7 @@ fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(end = closeRoom()), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(user, 52.dp)
                 Spacer(Modifier.width(14.dp))
                 Text(user.email, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -278,26 +279,25 @@ private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Uni
     if (state.synced) Text("Up to date.", style = MaterialTheme.typography.bodySmall, color = Palette.Mint)
     state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose) }
 
-    if (signingOut) {
-        AlertDialog(
-            onDismissRequest = { signingOut = false },
-            title = { Text("Sign out?") },
-            text = {
-                Text(
-                    "Your downloads stay on this ${if (LocalDesk.current == null) "device" else "computer"}.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    signingOut = false
-                    vm.logout {
-                        app.say("Signed out")
-                        onSignedOut()
-                    }
-                }) { Text("Sign out", color = Palette.Rose) }
-            },
-            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Stay signed in", color = Palette.TextDim) } },
-            containerColor = Palette.Slate,
-        )
-    }
+    if (signingOut) SignOutQuestion(app, vm, onClose = { signingOut = false }, onSignedOut)
+}
+
+@Composable
+internal fun SignOutQuestion(app: AppViewModel, vm: AccountViewModel, onClose: () -> Unit, onSignedOut: () -> Unit = {}) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Sign out?") },
+        text = { Text("Your downloads stay on this ${if (LocalDesk.current == null) "device" else "computer"}.") },
+        confirmButton = {
+            TextButton(onClick = {
+                onClose()
+                vm.logout {
+                    app.say("Signed out")
+                    onSignedOut()
+                }
+            }) { Text("Sign out", color = Palette.Rose) }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Stay signed in", color = Palette.TextDim) } },
+        containerColor = Palette.Slate,
+    )
 }

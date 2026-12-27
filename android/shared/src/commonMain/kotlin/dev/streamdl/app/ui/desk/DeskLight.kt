@@ -97,8 +97,8 @@ private class LightNode(private val interactions: InteractionSource, private val
         if (light.value > 0f) drawRect(Color.White, alpha = light.value)
         if (focuses.isEmpty() || currentValueOf(LocalInputModeManager).inputMode != InputMode.Keyboard) return
         val line = 2.dp.toPx()
-        // Small things are round or nearly so.
-        val round = corners?.toPx() ?: if (size.height <= 56.dp.toPx() && size.width < 560.dp.toPx()) size.minDimension / 2 else 10.dp.toPx()
+        // Small things are round or nearly so; a row is not, however narrow the window.
+        val round = corners?.toPx() ?: if (size.height <= 56.dp.toPx() && size.width <= size.height * 3.5f) size.minDimension / 2 else 10.dp.toPx()
         drawRoundRect(
             Palette.Amber, topLeft = Offset(line / 2, line / 2), size = Size(size.width - line, size.height - line),
             cornerRadius = CornerRadius(round - line / 2), style = Stroke(line),

@@ -1,12 +1,15 @@
 package dev.streamdl.app.ui.common
 
+import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.rightClick
 import dev.streamdl.app.ui.desk.atMouse
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -21,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.MoreVert
 import dev.streamdl.app.ui.theme.Palette
@@ -35,7 +39,13 @@ fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnSc
     var used by remember { mutableStateOf(false) }
     if (expanded && !used) used = true
     if (!used) return
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.medium, containerColor = Palette.SlateHigh, content = content)
+    val desk = LocalDesk.current != null
+    DropdownMenu(
+        expanded = expanded, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.medium, containerColor = Palette.SlateHigh, content = content,
+        // In a large window a long one stays small, and stands out from the dark page.
+        modifier = if (desk) Modifier.heightIn(max = 340.dp) else Modifier,
+        border = if (desk) BorderStroke(1.dp, Palette.Outline.copy(alpha = 0.45f)) else null,
+    )
 }
 
 /** A small menu, opened by a long press on a row (and by [RowMenuButton]). No [actions]: there is none. */
@@ -79,6 +89,7 @@ fun RowMenuPopup(menu: RowMenu) {
             menu.actions.forEach { action ->
                 DropdownMenuItem(
                     text = { Text(action.label, color = if (action.danger) Palette.Rose else Palette.Text) },
+                    modifier = if (LocalDesk.current == null) Modifier else Modifier.heightIn(max = 38.dp),
                     onClick = {
                         menu.open = false
                         action.run()

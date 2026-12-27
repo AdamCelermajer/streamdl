@@ -73,10 +73,9 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
             item(key = "downloads") {
                 Card("Downloads") {
                     Platform.current.downloadFolder?.let { FolderSettings(app, it, storage) }
-                    val gigabytes = { gb: Int -> if (gb == 0) "No limit" else "$gb\u00A0GB" }
-                    ChoiceRow("Largest episode", SmartPrefs.EPISODE_CHOICES, smart.episodeGb, gigabytes) { app.setSmartPrefs(smart.copy(episodeGb = it)) }
-                    ChoiceRow("Largest movie", SmartPrefs.MOVIE_CHOICES, smart.movieGb, gigabytes) { app.setSmartPrefs(smart.copy(movieGb = it)) }
-                    ChoiceRow("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, { if (it == 2160) "4K" else "${it}p" }) { app.setSmartPrefs(smart.copy(maxHeight = it)) }
+                    ChoiceRow("Largest episode", SmartPrefs.EPISODE_CHOICES, smart.episodeGb, ::sizeLabel) { app.setSmartPrefs(smart.copy(episodeGb = it)) }
+                    ChoiceRow("Largest movie", SmartPrefs.MOVIE_CHOICES, smart.movieGb, ::sizeLabel) { app.setSmartPrefs(smart.copy(movieGb = it)) }
+                    ChoiceRow("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, ::heightLabel) { app.setSmartPrefs(smart.copy(maxHeight = it)) }
                     val languages = remember { SmartPrefs.SUBTITLE_CHOICES.toMap() }
                     ChoiceRow("Subtitles", SmartPrefs.SUBTITLE_CHOICES.map { it.first }, smart.subtitles, { languages[it].orEmpty() }) { app.setSmartPrefs(smart.copy(subtitles = it)) }
                 }
@@ -129,6 +128,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     val current = user
     if (account && current != null) AccountSheet(app, current, onDismiss = { account = false })
 }
+
+internal fun sizeLabel(gb: Int): String = if (gb == 0) "No limit" else "$gb\u00A0GB"
+
+internal fun heightLabel(height: Int): String = if (height == 2160) "4K" else "${height}p"
 
 // Debug builds only: a small public test file, so the download path can be tried without an addon.
 private const val TEST_CLIP_URL = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4"

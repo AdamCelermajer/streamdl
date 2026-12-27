@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,7 +64,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -81,8 +79,8 @@ import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.Routes
+import dev.streamdl.app.ui.account.AccountCorner
 import dev.streamdl.app.ui.account.AppPicture
-import dev.streamdl.app.ui.account.Avatar
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.goTab
 import dev.streamdl.app.ui.icons.ArrowBack
@@ -149,7 +147,11 @@ internal fun DeskFrame(
         when {
             route == place.route -> app.tabReselected(place.route)
             !top && from == place.route && nav.popBackStack(place.route, inclusive = false) -> Unit
-            else -> nav.goTab(if (place == Place.Addons) Routes.addons(null) else place.route)
+            else -> {
+                // (It can come back with the page that was opened from it.)
+                from = place.route
+                nav.goTab(if (place == Place.Addons) Routes.addons(null) else place.route)
+            }
         }
     }
     CompositionLocalProvider(LocalTextStyle provides DeskText.Body, LocalContentColor provides Palette.Text) {
@@ -161,7 +163,6 @@ internal fun DeskFrame(
                     pages()
                     if (bars) TopBar(
                         app, onBack = if (nav.previousBackStackEntry != null) ({ nav.popBackStack() }) else null,
-                        onAccount = { if (route != Routes.SETTINGS) nav.goTab(Routes.SETTINGS) },
                         onSignIn = { nav.navigate(Routes.SIGN_IN) { launchSingleTop = true } },
                         modifier = Modifier.padding(start = SideWidth),
                     ) { room ->
@@ -235,7 +236,7 @@ private fun Modifier.ring(part: State<Int?>): Modifier = drawBehind {
 
 /** The bar at the top. It has no colour of its own: what is under it goes up to the window's edge. [onBack] null: there is no page before this one. */
 @Composable
-internal fun TopBar(app: AppViewModel, onBack: (() -> Unit)?, onAccount: () -> Unit, onSignIn: () -> Unit, modifier: Modifier = Modifier, search: @Composable (Modifier) -> Unit) {
+internal fun TopBar(app: AppViewModel, onBack: (() -> Unit)?, onSignIn: () -> Unit, modifier: Modifier = Modifier, search: @Composable (Modifier) -> Unit) {
     val desk = LocalDesk.current ?: return
     val narrow = windowDp().width <= 1000
     Row(
@@ -249,25 +250,7 @@ internal fun TopBar(app: AppViewModel, onBack: (() -> Unit)?, onAccount: () -> U
         Row(if (narrow) Modifier else Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             val full = desk.isFullScreen
             SquareButton(if (full) Icons.Rounded.FullScreenExit else Icons.Rounded.FullScreen, if (full) "Leave the full screen" else "Full screen") { desk.toggleFullScreen() }
-            Account(app, onAccount, onSignIn)
-        }
-    }
-}
-
-@Composable
-private fun Account(app: AppViewModel, onAccount: () -> Unit, onSignIn: () -> Unit) {
-    val user by app.user.collectAsStateWithLifecycle()
-    val known by app.userKnown.collectAsStateWithLifecycle()
-    val current = user
-    when {
-        !known -> Spacer(Modifier.size(30.dp))
-        current == null -> DeskButton("Sign in", Modifier.height(32.dp), onClick = onSignIn)
-        else -> {
-            val source = remember { MutableInteractionSource() }
-            Box(Modifier.press(15.dp, source = source, onClick = onAccount).semantics { contentDescription = "Signed in as ${current.email}" }) {
-                Avatar(current, 30.dp, back = Palette.AmberDeep, letter = Palette.Amber)
-                Hint(current.email, source)
-            }
+            AccountCorner(app, onSignIn)
         }
     }
 }

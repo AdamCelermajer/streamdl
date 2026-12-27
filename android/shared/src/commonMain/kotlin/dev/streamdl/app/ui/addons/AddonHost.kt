@@ -15,6 +15,7 @@ import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.Routes
+import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -39,9 +40,11 @@ fun AddonHost(app: AppViewModel, addons: AddonsViewModel, open: (String) -> Unit
         AppLinks.taken(text)
     }
     val browse by AppLinks.browse.collectAsStateWithLifecycle()
+    // On a computer the installed addons are one page, and those to install from another.
+    val desk = LocalDesk.current != null
     LaunchedEffect(browse) {
         val request = browse ?: return@LaunchedEffect
-        open(Routes.addons(request.provides?.name))
+        open(if (desk) Routes.addAddon(request.provides?.name) else Routes.addons(request.provides?.name))
         AppLinks.browse.value = null
     }
 

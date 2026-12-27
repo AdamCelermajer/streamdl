@@ -101,6 +101,8 @@ import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.ui.addons.AddonHost
 import dev.streamdl.app.ui.addons.AddonsViewModel
 import dev.streamdl.app.ui.addons.BrowseAddonsScreen
+import dev.streamdl.app.ui.addons.DeskAddAddon
+import dev.streamdl.app.ui.addons.DeskAddons
 import dev.streamdl.app.ui.addons.Provides
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.pictureLoader
@@ -115,6 +117,7 @@ import dev.streamdl.app.ui.home.HomeScreen
 import dev.streamdl.app.ui.library.LibraryScreen
 import dev.streamdl.app.ui.listen.belowListenBar
 import dev.streamdl.app.ui.search.SearchScreen
+import dev.streamdl.app.ui.settings.DeskSettings
 import dev.streamdl.app.ui.settings.SettingsScreen
 import dev.streamdl.app.ui.streams.TorrentQuestions
 import dev.streamdl.app.ui.theme.Palette
@@ -136,6 +139,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val SEARCH = "search"
     const val ADDONS = "addons?provides={provides}"
+    const val ADD_ADDON = "addons/add?provides={provides}"
     const val DETAIL = "detail/{kind}/{id}"
     const val OFFLINE_SHOW = "offline/{metaId}"
     const val NEW_EPISODES = "episodes"
@@ -143,6 +147,7 @@ object Routes {
     fun detail(kind: String, id: String) = "detail/${uriEncode(kind)}/${uriEncode(id)}"
     /** [provides]: the name of a [Provides], the filter the list opens with. */
     fun addons(provides: String?) = if (provides == null) "addons" else "addons?provides=$provides"
+    fun addAddon(provides: String?) = if (provides == null) "addons/add" else "addons/add?provides=$provides"
     fun offlineShow(metaId: String) = "offline/${uriEncode(metaId)}"
 }
 
@@ -340,7 +345,7 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
             )
         }
         page(Tab.Settings.route) {
-            SettingsScreen(app = app, addons = addons, onSignIn = signIn)
+            if (LocalDesk.current != null) DeskSettings(app, onSignIn = signIn) else SettingsScreen(app = app, addons = addons, onSignIn = signIn)
         }
         page(Routes.SEARCH) {
             if (search == null || recent == null) SearchScreen(onOpen = open(it), onBack = back(it))
@@ -357,12 +362,17 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
             )
         }
         page(Routes.ADDONS) { backStack ->
-            BrowseAddonsScreen(
+            if (LocalDesk.current != null) DeskAddons(addons, onAdd = { if (backStack.isFront()) nav.navigate(Routes.addAddon(null)) })
+            else BrowseAddonsScreen(
                 app = app,
                 addons = addons,
                 provides = Provides.of(backStack.arguments?.read { getStringOrNull("provides") }),
                 onBack = back(backStack),
             )
+        }
+        // (Only a computer has this page.)
+        page(Routes.ADD_ADDON) { backStack ->
+            DeskAddAddon(app, addons, Provides.of(backStack.arguments?.read { getStringOrNull("provides") }))
         }
         page(Routes.OFFLINE_SHOW) { backStack ->
             OfflineShowScreen(
