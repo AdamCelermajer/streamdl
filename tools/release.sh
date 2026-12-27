@@ -109,6 +109,21 @@ check_same() { # <names>
     [ -z "$more" ] || echo "      also in the draft, not checked: ${more//$'\n'/, }"
 }
 
+# They are what GitHub has built: its job that puts them into the draft says the sum of each. (The draft alone can be changed by
+# whoever may write to it.)
+check_made() {
+    local workflow job sums= name
+    for workflow in "${WORKFLOWS[@]}"; do
+        job=$(gh run list -R $REPO --workflow "$workflow" --branch "$TAG" --commit "$COMMIT" --event push --limit 1 --json databaseId --jq '.[].databaseId')
+        job=$(gh run view "$job" -R $REPO --json jobs --jq '.jobs[] | select(.name | endswith(" into the release")) | .databaseId')
+        sums+=$(gh api "repos/$REPO/actions/jobs/$job/logs" | tr -d '\r' | sed -nE 's|^[^ ]+ ([0-9a-f]{64})  (.*/)?([^/]+)$|\1  \3|p')$'\n'
+    done
+    for name in "$@"; do
+        grep -qxF "$(sha256sum < "$FOLDER/$name" | cut -c1-64)  $name" <<< "$sums" || fail "$name is not the file GitHub has built"
+    done
+    ok "$# files, as GitHub has built them"
+}
+
 check_built() {
     python3 -I - "$FOLDER" "$VERSION" "$COMMIT" <<'PYTHON'
 import plistlib, sys, zipfile
@@ -202,6 +217,7 @@ finish() { # <key>
     for file in "${SIGNED[@]}"; do gh release delete-asset "$TAG" "$file" -R $REPO --yes 2>/dev/null || true; done
     check_apk "$FOLDER/$APK"
     check_same "$APK" "${BUILT[@]}"
+    check_made "${BUILT[@]}"
     check_built
     python3 android/desktop/packaging/update.py "$FOLDER" "$1" >/dev/null
     check_signed
@@ -217,6 +233,7 @@ publish() {
     check_runs
     check_same "$APK" "${BUILT[@]}" "${SIGNED[@]}"
     check_apk "$FOLDER/$APK"
+    check_made "${BUILT[@]}"
     check_built
     check_signed
     # (The notes may have been changed on GitHub since.)
