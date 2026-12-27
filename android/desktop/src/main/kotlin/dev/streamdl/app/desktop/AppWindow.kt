@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import java.awt.Color
+import java.awt.Component
+import java.awt.Container
 import java.awt.Rectangle
 import java.awt.event.HierarchyEvent
 import java.awt.event.HierarchyListener
@@ -120,10 +122,8 @@ internal object AppWindow {
                 ) {
                     DisposableEffect(window) {
                         platform.window = window
-                        // No white window before the first picture.
-                        window.background = BACKGROUND
-                        window.rootPane.background = BACKGROUND
-                        window.layeredPane.background = BACKGROUND
+                        // No white window before the first picture, and no white edge while it changes its size.
+                        darken(window)
                         if (Os.current == Os.WINDOWS) whenThere(window) { Windows.darkenTitle(window, BACKGROUND) }
                         onDispose {
                             platform.window = null
@@ -172,6 +172,11 @@ internal object AppWindow {
             position = place.bounds?.run { WindowPosition(x.dp, y.dp) } ?: WindowPosition(Alignment.Center),
             size = place.bounds?.run { DpSize(width.dp, height.dp) } ?: DpSize(usual.width.dp, usual.height.dp),
         )
+    }
+
+    private fun darken(component: Component) {
+        component.background = BACKGROUND
+        (component as? Container)?.components?.forEach(::darken)
     }
 
     /** Runs [work] when the system knows [window], which is just before it is shown. */

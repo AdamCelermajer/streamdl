@@ -97,27 +97,38 @@ internal object Windows {
         // (No longer maximised either: Windows + Down would first make it small.)
         user.SetWindowLong(handle, WinUser.GWL_STYLE, before and (FRAME or WinUser.WS_MAXIMIZE).inv())
         moveTo(handle, screen.rcMonitor)
-        return {
-            if (window.isDisplayable) {
-                val now = user.GetWindowLong(handle, WinUser.GWL_STYLE)
-                val maximised = place.showCmd == WinUser.SW_SHOWMAXIMIZED
-                user.SetWindowLong(handle, WinUser.GWL_STYLE, (now or (before and FRAME)) and WinUser.WS_MAXIMIZE.inv())
-                if (now and WinUser.WS_MINIMIZE != 0) {
-                    // It stays minimised: this is for when it comes back.
-                    if (maximised) place.flags = RESTORE_TO_MAXIMISED
-                    place.showCmd = WinUser.SW_SHOWMINNOACTIVE
+        return { if (window.isDisplayable) uncoverScreen(handle, before, rect, place) }
+    }
+
+    private fun uncoverScreen(handle: WinDef.HWND, style: Int, rect: WinDef.RECT, place: WinUser.WINDOWPLACEMENT) {
+        val user = User32.INSTANCE
+        val now = user.GetWindowLong(handle, WinUser.GWL_STYLE)
+        val maximised = place.showCmd == WinUser.SW_SHOWMAXIMIZED
+        user.SetWindowLong(handle, WinUser.GWL_STYLE, (now or (style and FRAME)) and WinUser.WS_MAXIMIZE.inv())
+        when {
+            now and WinUser.WS_MINIMIZE != 0 -> {
+                // It stays minimised: this is for when it comes back.
+                if (maximised) place.flags = RESTORE_TO_MAXIMISED
+                place.showCmd = WinUser.SW_SHOWMINNOACTIVE
+                newFrame(handle)
+                user.SetWindowPlacement(handle, place)
+            }
+            maximised -> {
+                newFrame(handle)
+                // From the size of the screen: if it had its new size already, Windows would go on drawing the edge of a window
+                // that is not maximised. Its place comes last, for when it is no longer maximised: before, the window would be small first.
+                atOnce(handle) {
+                    user.ShowWindow(handle, WinUser.SW_SHOWMAXIMIZED)
                     user.SetWindowPlacement(handle, place)
-                    user.SetWindowPos(handle, null, 0, 0, 0, 0, STAY or WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE)
-                } else {
-                    moveTo(handle, rect)
-                    // It has the size already, so nothing is seen of this; last, the size it has when it is no longer maximised.
-                    if (maximised) atOnce(handle) {
-                        user.ShowWindow(handle, WinUser.SW_SHOWMAXIMIZED)
-                        user.SetWindowPlacement(handle, place)
-                    }
                 }
             }
+            else -> moveTo(handle, rect)
         }
+    }
+
+    /** The window has the edges of its new style. */
+    private fun newFrame(handle: WinDef.HWND) {
+        User32.INSTANCE.SetWindowPos(handle, null, 0, 0, 0, 0, STAY or WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE)
     }
 
     /** Without the movement Windows shows when a window is maximised. */
