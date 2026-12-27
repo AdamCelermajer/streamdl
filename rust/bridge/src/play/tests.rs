@@ -161,6 +161,22 @@ fn the_index_comes_with_the_start() {
     assert!(!seen.iter().any(|r| r.head.contains(&format!("range: bytes={}", LEN - 400_000))));
 }
 
+/// The player reads as far as the end of the first whole picture, then the index, and begins again at the start.
+#[test]
+fn the_start_is_not_loaded_twice() {
+    let server = Server::new();
+    let film = server.film("/film.mkv", "");
+    assert!(film.is_film());
+    check(&film, 0, 6_000_000);
+    check(&film, LEN - 400_000, 400_000);
+    check(&film, 3405, 6_000_000);
+    let start = |r: &Request| r.head.lines().filter_map(|l| l.strip_prefix("range: bytes=")?.split_once('-')?.0.parse::<usize>().ok()).any(|from| from < 1_000_000);
+    assert_eq!(server.seen.lock().unwrap().iter().filter(|r| start(r)).count(), 1);
+    // Later as little stays behind as ever.
+    check(&film, 6_003_405, 24_000_000);
+    assert!(film.kept() < 12_000_000, "{}", film.kept());
+}
+
 #[test]
 fn secrets_stay_with_their_server() {
     let (home, other) = (Server::new(), Server::new());

@@ -28,6 +28,8 @@ const PIECE_S: f64 = 0.2;
 const KEEP: u64 = 4 * MB;
 /// The player may come back to what it has just taken, by this much.
 const BEHIND: u64 = 2 * MB;
+/// To the very start of a film it does come back, when it has seen the first whole picture (of 8K one has 10 MB): that is kept until it is further than this.
+const START: u64 = 16 * MB;
 /// A piece nobody needs any more comes to its end when no more than this is missing: then its connection can be used again.
 const LET_END: u64 = MB;
 /// The player reads the start of a film, then looks elsewhere (its index): until it has read this much, only the first piece is loaded.
@@ -169,7 +171,7 @@ impl Place {
 
     /// The player is at `at`: what lies far behind goes.
     fn drop_before(&mut self, at: u64, warm: &mut [bool; 2]) {
-        let keep = at.saturating_sub(BEHIND);
+        let keep = if self.start == 0 && at <= START { 0 } else { at.saturating_sub(BEHIND) };
         while self.pieces.front().is_some_and(|p| p.end <= keep) {
             if let Some(p) = self.pieces.pop_front() {
                 let_go(&p, ends_soon, warm);
