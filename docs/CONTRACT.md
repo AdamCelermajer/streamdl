@@ -18,7 +18,8 @@ Kotlin UI (Compose)  ->  ViewModels (StateFlow)  ->  StreamCore (core/)  ->  Bri
 Rust: bridge/src/lib.rs (facade)  ->  stremio/ (stremio-core)   downloads/ (fastdl Manager)   offline/ (SQLite)
 ```
 
-- One Rust cdylib: `libstremio_bridge.so` (crate `bridge`, lib name `stremio_bridge`).
+- One Rust cdylib: `libstremio_bridge.so`, on Windows `stremio_bridge.dll`, on macOS `libstremio_bridge.dylib` (crate
+  `bridge`, lib name `stremio_bridge`).
 - One tokio runtime, owned by the bridge: `crate::ctx::runtime()`. Exported `async fn`s run
   their work on it via `crate::ctx::on_runtime(...)`. UniFFI's own tokio attribute is not used.
 - UniFFI has no cancellation: dropping a Kotlin coroutine does not stop the Rust work. Where
@@ -28,9 +29,9 @@ Rust: bridge/src/lib.rs (facade)  ->  stremio/ (stremio-core)   downloads/ (fast
 - Rust -> Kotlin: one callback interface, `EventListener.onEvent(CoreEvent)`, called from Rust
   runtime threads. `RustCore` turns it into `StreamCore.events: SharedFlow<CoreEvent>`.
 - One `Bridge` per process (stremio-core's `Env` is process-global). Kotlin gets it only through
-  `CoreProvider.get(context)`.
+  `CoreProvider`.
 - TLS/HTTP (decided once, for all Rust code): reqwest 0.13, HTTP/1.1 only, rustls + `ring` +
-  bundled Mozilla roots on Android, built by `fastdl::net::client_builder()`. Always start from
+  bundled Mozilla roots (Windows: its own TLS, SChannel, and its roots), built by `fastdl::net::client_builder()`. Always start from
   that builder (or use `ctx.http`); `reqwest::Client::builder()` directly would pick the
   platform verifier, which is not initialised on Android and fails at the first request.
   Do not enable reqwest's `http2` feature.
@@ -45,15 +46,16 @@ interface StreamCore : BridgeInterface {          // BridgeInterface = generated
 }
 // core/CoreProvider.kt
 object CoreProvider {
-    fun get(context: Context): StreamCore          // process singleton; blocks on first call (file IO): call off the main thread
-    suspend fun await(context: Context): StreamCore // same, on Dispatchers.IO
-    var storageKeySource: (Context) -> ByteArray?   // set in AppStartup.init to SecureStore::storageKey   (BridgeConfig.storageKey)
-    var onlineSource: (Context) -> Boolean          // ... to Connectivity::isOnline    (BridgeConfig.online)
+    var factory: (() -> StreamCore)?               // makes the core with its BridgeConfig; set at start-up, before the first get():
+                                                   // Android AppStartup.init, iOS IosPlatform.start, desktop DesktopPlatform.start
+    fun get(): StreamCore                          // process singleton; blocks on first call (file IO): call off the main thread
+    suspend fun await(): StreamCore                // same, off the main thread
 }
 ```
 
 - `BuildConfig.FAKE_CORE` (true when built with `-PskipRust`) selects `FakeCore`: in-memory
-  sample catalog, streams, a download that progresses, an offline library. No `.so` needed.
+  sample catalog, streams, a download that progresses, an offline library. No `.so` needed. On the desktop:
+  `-Dstreamdl.fake=true`.
 - Errors: every failing call throws `CoreException` (subclasses `Network`, `Auth`, `NotFound`,
   `InvalidInput`, `Storage`, `Unsupported`, `Internal`), each with
   `reason: String` (user-presentable). Use `Throwable.userMessage()` from `core/`.
@@ -78,8 +80,12 @@ object CoreProvider {
   `stream` column is cleared when the download finishes.
 - Plain files and rows of an older version are sealed at the first start. With no storage key
   (3.1) nothing of this is written: it lives in memory until the process ends.
-- All of it is app-private, and backup and device-to-device transfer are switched off
+- On Android all of it is app-private, and backup and device-to-device transfer are switched off
   (`allowBackup=false`, `res/xml/data_extraction_rules.xml`, `res/xml/backup_rules.xml`).
+- On the desktop (`Folders.kt`) it is in the user's own folders, which that user's other programs can read and a backup of
+  the computer contains: `%LOCALAPPDATA%\StreamDL\data` and `\cache`, `~/Library/Application Support/StreamDL` and
+  `~/Library/Caches/StreamDL`. Beside it are Kotlin's settings (`settings/*.properties`, plain, nothing secret), on Windows
+  the locked storage key (`key`, 3.1), and `errors.txt` (`CrashLog.kt`: kind of error and place in the code, no messages).
 
 ## 3. Exported API
 
@@ -91,21 +97,21 @@ images are URLs.
 
 ```
 fn bridge_version() -> String
-fn init_logging(verbose: bool)                         // Rust logs -> logcat tag "streamdl"
+fn init_logging(verbose: bool)                         // Rust logs -> logcat tag "streamdl"; desktop: none
 Bridge::new(config: BridgeConfig, listener: EventListener) -> Bridge   throws CoreError::Storage
 Bridge.with_folders(config, listener, folders: PickedFolders) -> Bridge   // the same, for an app whose user can pick a folder (3.11)
 Bridge.hello(name: String) async -> String             // self-test; also emits CoreEvent::Hello
 
-record BridgeConfig {
+record BridgeConfig {     // the comments: Android; the desktop's values are in DesktopPlatform.kt
   data_dir: String        // Context.filesDir: Stremio storage, SQLite
   cache_dir: String       // Context.cacheDir
   downloads_dir: String   // <getExternalFilesDir(null)>/Downloads: unfinished downloads, always
   app_version: String
   device_name: String
   online: bool            // Connectivity.isOnline when the bridge is created; set_online updates it
-  storage_key: bytes?     // exactly 32 bytes from SecureStore.storageKey; Rust keeps it in memory only
+  storage_key: bytes?     // exactly 32 bytes from SecureStore.storageKey (desktop: StorageKey.get); Rust keeps it in memory only
   external_transfers: bool    // iOS (3.13); default false
-  torrents: TorrentOptions?   // Android: as chosen in Settings (3.12); null (default): no torrents
+  torrents: TorrentOptions?   // Android, desktop: as chosen in Settings (3.12); null (default): no torrents
   metered: bool               // the network is a metered one (mobile data) when the bridge is created; default false
   library_dir: String?        // where finished downloads go: a plain path or a picked folder (content://...); null (default): downloads_dir
   library_roots: [String]     // the folders it was before; default []
@@ -123,7 +129,9 @@ an offline launch burned the downloads' retries).
 and addon URLs, the picked stream of an unfinished download, the last played streams). Rules,
 the same for every module:
 - All encryption goes through `Ctx::seal` / `Ctx::open` (5.1). No module has its own format.
-- No key (`null`, or not 32 bytes: the Keystore failed): `seal` returns None and the module
+- Where the key is: Android wraps it with the Keystore, iOS and macOS keep it in the Keychain, Windows has it in a file
+  locked with DPAPI for this user. One that is there and cannot be read is never replaced by a new one on the desktop.
+- No key (`null`, or not 32 bytes: the Keystore failed, or the user of a Mac did not allow it): `seal` returns None and the module
   does **not** write the secret; it keeps it in memory for this run. Plain text is never the
   fallback.
 - Data that does not open (a new key after a lost Keystore key, a damaged file) counts as
@@ -338,7 +346,7 @@ last_stream(meta_id, video_id: String) -> StreamItem?        // the stream last 
 
 enum StreamSource {
   Url { url: String }                                              // direct https: play/download as is
-  Torrent { info_hash: String, file_idx: i32?, trackers: [String] } // fetched by the app itself (Android)
+  Torrent { info_hash: String, file_idx: i32?, trackers: [String] } // fetched by the app itself (not on iOS)
   External { url: String }                                         // open in browser only
   Unsupported { reason: String }
 }
@@ -539,6 +547,8 @@ record DownloadBadge {
   foreground service (older). Keep it alive while `hasActiveDownloads()`; drive the progress
   notification from `DownloadsChanged`; stop when it turns false. The service must make sure the
   process-wide `Bridge` exists (`CoreProvider.get`) because the queue resumes in `Bridge::new`.
+  On the desktop downloads run in the app's own process: it goes on without a window while there are any (`DownloadWatch.kt`,
+  `AppWindow.kt`) and keeps the computer from sleeping (`Awake.kt`).
 
 ### 3.11 Offline library (no network needed)
 
@@ -577,8 +587,8 @@ record StorageStats { downloads_bytes, free_bytes, total_bytes: i64, downloads_d
     // elsewhere: finished downloads in another folder; moving: they are being moved now
 ```
 
-Files on disk, in the library folder (`library_dir`; on Android `Download/StreamDL` unless the user
-chose another one):
+Files on disk, in the library folder (`library_dir`; on Android `Download/StreamDL`, on the desktop `StreamDL` in the
+user's Downloads folder, unless the user chose another one):
 
 ```
 Shows/<Show (Year)>/poster.jpg, .streamdl.json
@@ -591,7 +601,10 @@ Movies/<Movie (Year)>/<Movie (Year)>.<ext>
 installation, or this one after they were moved or renamed, finds them again. It holds names,
 descriptions and sizes, never a link. Anybody can write there: it is read as untrusted input.
 
-`PickedFolders` (implemented by Kotlin) reads and writes in folders the user picked with the system's
+On the desktop every folder is a plain path. `downloads_dir` is then `data/Downloads`, or `.unfinished/<id>` in the library
+folder when that is on another drive (`LibraryFolder.unfinished`): a finished video is only renamed.
+
+`PickedFolders` (implemented by Kotlin on Android) reads and writes in folders the user picked with the system's
 picker; `file_path` is then a `content://` address, which the player opens like a path. A finished
 download that the library folder cannot take goes to `downloads_dir`. A copy that is being made, or a
 rename, is written down in `<data_dir>/copies`: if the app ended before the video was recorded, the
@@ -626,7 +639,7 @@ in `BridgeConfig.torrents` at the next start.
 
 ### 3.13 iOS: external transfers
 
-Android calls none of it (`external_transfers` defaults to false). With `BridgeConfig.external_transfers = true` (iOS) the queue drives
+Android and the desktop call none of it (`external_transfers` defaults to false). With `BridgeConfig.external_transfers = true` (iOS) the queue drives
 `ExternalEngine` instead: Rust resolves each download (the redirects one hop
 at a time with a 1-byte GET, the same-server header rule) and hands the final URL to the app,
 which moves the bytes in a background `URLSession`.
@@ -645,14 +658,15 @@ active_transfers() -> [Transfer]                 // after a relaunch: what Rust 
 - Resume after a pause emits a new `TransferReady` for the same `download_id`; the newest wins.
 - A 4xx on a direct link fails the item, and the queue asks the addon again (as on Android). 5xx and network errors retry the same link
   with a growing pause (5 s to 80 s), then fail after 5 tries without progress.
-- The HTTP client's user agent says `iOS` on iOS.
+- The HTTP client's user agent names the system: `Android`, `iOS`, `Windows` or `macOS`.
 - Host tests: `external_transfer_end_to_end`,
   `external_transfer_pause_resume_fail_and_cancel`,
   `external_transfer_follows_redirects_and_drops_headers_across_servers`.
 
 ## 4. Kotlin seams between ui and platform
 
-The platform code implements these, the screens call them:
+The screens see the platform through one interface, `AppPlatform` (`android/shared/.../platform/Platform.kt`), which
+`AndroidPlatform`, `IosPlatform` and `DesktopPlatform` implement. Behind it, on Android:
 
 ```kotlin
 // player/PlayerActivity.kt  [platform]
@@ -719,8 +733,12 @@ object Connectivity {
 }
 ```
 
-The screens call `DownloadWork.ensureRunning(context)` right after a successful
+The screens call `AppPlatform.ensureDownloadsRunning()` (Android: `DownloadWork.ensureRunning`) right after a successful
 `startDownload`/`resumeDownload`/`resumeAllDownloads`.
+
+On the desktop: `player/DesktopPlayer.kt` with `Mpv.kt` plays (the same rules for progress, position and headers, in the
+shared `PlaybackSession`), `StorageKey.kt` has the key, `Network.kt` the connectivity. It has no `Listening`, and no network
+counts as metered.
 
 ## 5. Rust-internal seams
 
@@ -746,7 +764,7 @@ pub fn is_sealed(data: &[u8]) -> bool;            // starts with SEAL_MAGIC (pla
 ```
 
 Sealed format 1: `"SDL1" || nonce (12 random bytes) || ChaCha20-Poly1305(key = storage_key,
-aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (the one rustls links on Android; in
+aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (in
 `rust/bridge/Cargo.toml`). Binary: a file is written as these bytes, a SQLite column is a BLOB
 (or base64 in a TEXT column). The rules for a missing key and for data that does not open are in
 3.1. Who seals what: **stremio** every file of `stremio/env.rs` storage; **downloads** the
@@ -807,7 +825,7 @@ pub fn parse_magnet(link: &str) -> Option<TorrentRequest>;
 
 ### 5.4 The built-in torrent engine (`rust/bridge/src/torrents`)
 
-Android only: `mod torrents` is `torrents/none.rs` on iOS, and `librqbit` is a dependency only for
+Not on iOS: `mod torrents` is `torrents/none.rs` there, and `librqbit` is a dependency only for
 other targets. It is used when `Ctx::torrents_on()` (on and accepted).
 
 - **Open torrents** (`mod.rs`): one per info hash, opened for its first user (a watch or a download)
