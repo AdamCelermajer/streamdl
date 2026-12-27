@@ -82,6 +82,15 @@ internal class Mpv(
             ask {}
         }
 
+    /** Somebody wants to know [lineMs]. */
+    @Volatile
+    var asksForLine = false
+
+    /** When the line of subtitles began that was seen last. */
+    @Volatile
+    var lineMs: Long? = null
+        private set
+
     private val window = CompletableDeferred<Pair<Long, Map<String, String>>>()
     private val asked = ConcurrentLinkedQueue<() -> Unit>()
     private val stopped = CompletableDeferred<Unit>()
@@ -130,6 +139,7 @@ internal class Mpv(
             place = Place(startMs)
             speed = options["speed"]?.toFloat() ?: 1f
             loadedMs = 0
+            lineMs = null
             file = OpenFile(number)
             changed { MpvState(video = number, volume = it.volume, muted = it.muted) }
             for ((name, value) in options) run("set", name, value)
@@ -279,7 +289,7 @@ internal class Mpv(
     private fun loop(lib: LibMpv, made: Pointer) {
         while (!closed) {
             // It sleeps until something happens; the place in the video moves by itself.
-            var wait = now.value.run { if (!started || paused || ended) -1.0 else if (watched || starved || seeking) WATCHED_S else ALONE_S }
+            var wait = now.value.run { if (!started || paused || ended) -1.0 else if (watched || starved || seeking || asksForLine) WATCHED_S else ALONE_S }
             if (onWindow != null && ownWindow == 0L) wait = 0.02
             if (asked.isNotEmpty()) wait = 0.0
             while (true) {
@@ -372,6 +382,7 @@ internal class Mpv(
         val playing = !state.paused && !state.seeking && !state.starved && !state.ended
         if (!file.jumping) askPlace()?.let { place = Place(it, if (playing) speed else 0f) }
         if (watched || state.starved || state.seeking) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
+        if (asksForLine) double("sub-start")?.let { lineMs = (it * 1000).toLong() }
         quality.look(playing)
     }
 
@@ -465,6 +476,8 @@ internal class Mpv(
             "hwdec" to "auto-safe", "hwdec-threads" to "1",
             // The film's own brightness values will do: measuring each picture costs more than all the rest of the drawing.
             "hdr-compute-peak" to "no",
+            // Subtitles of a disc are as white in an HDR film as those in words. (mpv's own way makes them grey.)
+            "image-subs-hdr-peak" to "sdr",
             "gpu-shader-cache-dir" to Folders.cache.resolve("shaders").path,
             "keep-open" to "yes", "force-window" to "yes", "audio-display" to "no",
             // To the picture at hand; the exact moment is asked for where it matters.

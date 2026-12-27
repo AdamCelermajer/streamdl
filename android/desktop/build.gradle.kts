@@ -61,6 +61,7 @@ kotlin {
         }
         jvmTest {
             kotlin.srcDir("src/test/kotlin")
+            resources.srcDir("src/test/resources")
             dependencies { implementation(kotlin("test")) }
         }
     }

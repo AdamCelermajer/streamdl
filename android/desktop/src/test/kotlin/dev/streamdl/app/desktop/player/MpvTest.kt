@@ -43,7 +43,7 @@ class MpvTest {
         } ?: false
     }
 
-    private fun play(url: String, headers: List<Pair<String, String>> = emptyList(), test: suspend Playing.() -> Unit) {
+    private fun play(url: String, headers: List<Pair<String, String>> = emptyList(), language: String? = null, test: suspend Playing.() -> Unit) {
         assumeTrue(runCatching { LibMpv.instance }.isSuccess)
         Platform.current = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AppPlatform::class.java)) { _, method, _ -> Nothing.takeIf { method.name == "settings" } } as AppPlatform
         val scope = CoroutineScope(Dispatchers.Default)
@@ -51,7 +51,7 @@ class MpvTest {
         try {
             mpv.drawInto(0, mapOf("vo" to "null", "ao" to "null", "force-window" to "no"))
             val engine = MpvEngine(mpv, listOf("en"), scope)
-            engine.open(EngineVideo(url, false, headers, 0, SubtitleStyle(), null))
+            engine.open(EngineVideo(url, false, headers, 0, SubtitleStyle(), language))
             runBlocking { Playing(mpv, engine).test() }
         } finally {
             mpv.close()
@@ -74,6 +74,36 @@ class MpvTest {
     private val secret = listOf("X-Token" to "t")
     private val list = Reply("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\na.wav\n#EXTINF:10,\nb.wav\n#EXT-X-ENDLIST\n".toByteArray(), "application/vnd.apple.mpegurl")
     private val video = Reply(SmallServer.wav(10), "audio/wav")
+
+    @Test
+    fun subtitles_of_a_disc_give_way_to_a_file_with_the_same_times() {
+        fun file(offsetMs: Int) = File.createTempFile("lines", ".srt").apply {
+            deleteOnExit()
+            writeText((0 until 40).joinToString("\n") { n -> (n * 2000 + offsetMs).let { "%d\n00:%02d:%02d,%03d --> 00:%02d:%02d,900\nLine\n".format(n + 1, it / 60_000, it / 1000 % 60, it % 1000, it / 60_000, it / 1000 % 60) } })
+        }
+        val film = Reply(checkNotNull(javaClass.getResourceAsStream("/disc-subtitles.mkv")).readBytes(), "video/x-matroska")
+        SmallServer { _, _ -> film }.use { server ->
+            play("${server.url}/film.mkv") {
+                assertTrue(wait { engine.subtitleTracks().isNotEmpty() })
+                val pictures = engine.subtitleTracks().single().id
+                engine.selectSubtitle(pictures)
+                engine.addSubtitle(SubtitleFile(file(40).path, true, "eng", null, ""), select = false)
+                engine.setRate(8f)
+                delay(3000)
+                // Who has chosen the pictures keeps them.
+                engine.state()
+                assertEquals(pictures, engine.currentSubtitle())
+            }
+            play("${server.url}/film.mkv", language = "en") {
+                assertTrue(wait { engine.currentSubtitle() >= 0 })
+                engine.addSubtitle(SubtitleFile(file(700).path, true, "eng", "late", ""), select = false)
+                engine.addSubtitle(SubtitleFile(file(40).path, true, "eng", "right", ""), select = false)
+                val right = engine.subtitleTracks().last().id
+                engine.setRate(3f)
+                assertTrue(wait { engine.state(); engine.currentSubtitle() == right })
+            }
+        }
+    }
 
     @Test
     fun a_secret_stays_where_it_was_meant_to_go() = SmallServer { _, _ -> video }.use { other ->

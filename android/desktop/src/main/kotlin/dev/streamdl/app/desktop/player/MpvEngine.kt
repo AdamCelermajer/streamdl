@@ -17,8 +17,10 @@ import dev.streamdl.app.player.languageName
 import dev.streamdl.app.player.subtitleKind
 import dev.streamdl.app.torrents.isTorrentAddress
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
@@ -96,6 +98,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
 
     override fun state(): EngineState {
         showWanted()
+        sharpen()
         if (now.failed && FilmBytes.isPlaylist(film)) {
             film = 0
             openByItself?.invoke()
@@ -164,6 +167,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     private class Offered(val id: Int, val file: SubtitleFile) {
         var path: String? = null
         var fetched: File? = null
+        var compared = false
     }
 
     private val offered = ArrayList<Offered>()
@@ -178,6 +182,9 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
 
     private fun forget() {
         fetching?.cancel()
+        comparing?.cancel()
+        alike = emptyList()
+        compared = 0
         val files = offered.mapNotNull { it.fetched }
         offered.clear()
         wanted = null
@@ -203,6 +210,42 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         selectSubtitle(file.id)
     }
 
+    /** The files that could take the place of the pictures that are shown, each with what is known of its times. */
+    private var alike: List<Pair<Offered, SameTimes>> = emptyList()
+    private var comparing: Job? = null
+    private var compared = 0
+
+    /** Subtitles that are pictures give way to text: to that in the video, or to a file that has the same times. */
+    private fun sharpen() {
+        val pictures = inside().firstOrNull { it.selected }?.takeIf { it.isPicture && shown == null && now.loaded }
+        mpv.asksForLine = pictures != null && alike.isNotEmpty()
+        if (pictures == null) return
+        textInstead(pictures, now.tracks)?.let { return mpv.selectSubtitle(it.id) }
+        if (pictures.forced) return
+        if (alike.isEmpty()) return compareMore(pictures.language?.let(::languageCode) ?: return)
+        val line = mpv.lineMs ?: return
+        alike = alike.filter { (_, times) -> times.line(line) != false }
+        alike.firstOrNull { (_, times) -> times.line(line) == true }?.let { (file, _) -> selectSubtitle(file.id) }
+    }
+
+    /** The next few files in this language are read. Those of an addon that answers late get their turn as well. */
+    private fun compareMore(language: String) {
+        if (comparing?.isActive == true || compared >= MOST_COMPARED) return
+        val files = offered.filter { !it.compared && languageCode(it.file.lang) == language && kindOf(it.file) != SubtitleKind.Foreign }
+            .sortedBy { kindOf(it.file) != null }.take(AT_ONCE)
+        if (files.isEmpty()) return
+        files.forEach { it.compared = true }
+        compared += files.size
+        comparing = scope.launch {
+            alike = files.mapNotNull { one ->
+                if (one.path == null) one.path = SubtitleFetch.get(one.file.url)?.also { one.fetched = it }?.path
+                one.path?.let { path -> withContext(Dispatchers.IO) { runCatching { SameTimes.of(File(path)) }.getOrNull() } }?.let { one to it }
+            }
+        }
+    }
+
+    private fun kindOf(file: SubtitleFile) = subtitleKind(file.label) ?: subtitleKind(file.lang)
+
     private fun inside() = now.tracks.filter { it.kind == "sub" && it.file == null }
 
     override fun subtitleTracks(): List<PlayerTrack> =
@@ -211,8 +254,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
             it.id to SubtitleTrackInfo(it.language?.let(::languageCode), it.language?.let(::languageName), it.title, addon = null, kind)
         }
             .plus(offered.map {
-                val kind = subtitleKind(it.file.label) ?: subtitleKind(it.file.lang)
-                it.id to SubtitleTrackInfo(languageCode(it.file.lang), languageName(it.file.lang), it.file.label, it.file.addon.ifBlank { "Subtitle addon" }, kind)
+                it.id to SubtitleTrackInfo(languageCode(it.file.lang), languageName(it.file.lang), it.file.label, it.file.addon.ifBlank { "Subtitle addon" }, kindOf(it.file))
             })
             .map { (id, info) -> PlayerTrack(id, info.languageName ?: "Track $id", null, info) }
 
@@ -242,6 +284,10 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     private companion object {
         const val OFFERED = 1000
         const val STEP_MS = 65_000L
+
+        /** So many files are compared with the subtitles of the video at a time, and altogether. */
+        const val AT_ONCE = 4
+        const val MOST_COMPARED = 16
 
         /** Long enough for one that is asked a second time. */
         const val STUCK_MS = 45_000L
