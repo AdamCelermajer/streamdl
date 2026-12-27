@@ -1,4 +1,4 @@
-# R8 rules for the release build. Three parts of the app are reached by name from native code or
+# R8 rules for the release build. Four parts of the app are reached by name from native code or
 # by reflection, so R8 must not rename or remove them.
 
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
@@ -17,3 +17,5 @@
 # extension's rules keep only its native method names; libmedia3ext.so also calls back into its
 # Java classes by name, so the whole package is kept.
 -keep class io.github.anilbeesetti.nextlib.media3ext.** { *; }
+# libstreamdl_film.so finds its methods by these names.
+-keepclasseswithmembernames class dev.streamdl.app.player.Film { native <methods>; }

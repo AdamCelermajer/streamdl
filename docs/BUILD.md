@@ -31,7 +31,9 @@ arm64-v8a, armeabi-v7a, x86, x86_64, all aligned for 16 KB pages; classes in pac
 `io.github.anilbeesetti.nextlib.media3ext`). The first part of its version is the Media3
 version it was built against: change the two together. The app packages only the ABIs the Rust
 library is built for (`abiFilters`): arm64-v8a + x86_64, a release arm64-v8a only. For ARM, the app's own build of FFmpeg
-takes the place of the five FFmpeg libraries in it, see "FFmpeg" below.
+takes the place of the five FFmpeg libraries in it, see "FFmpeg" below. FFmpeg also decodes for `src/main/cpp/film.cpp`,
+which Gradle builds with the NDK's clang (`buildFilm-<abi>`) against the headers in `src/main/cpp/ffmpeg`. With another
+major version of `libavcodec` those headers must change too: until then the app falls back to nextlib's own video renderer.
 
 `org.jellyfin.media3:media3-ffmpeg-decoder` (audio only, about 1.5 MB per ABI) would be the
 smaller choice, but its newest version on Maven Central is 1.9.0+1, built against Media3 1.9.0.
@@ -128,7 +130,8 @@ Differences from the debug build:
   UniFFI turns a Rust panic into a Kotlin exception, `abort` would kill the app.
 - **R8** minification and resource shrinking, with `android/app/proguard-rules.pro`. The rules
   keep everything in `com.sun.jna`, `dev.streamdl.app.bridge` (the UniFFI bindings) and
-  `io.github.anilbeesetti.nextlib.media3ext` (the player's FFmpeg decoders): these are reached
+  `io.github.anilbeesetti.nextlib.media3ext` (the player's FFmpeg decoders), and the native methods of
+  `dev.streamdl.app.player.Film`: these are reached
   by name from native code or by reflection. The JNA AAR ships no rules of its own, and the
   decoder AAR's rules keep only its native method names. Media3 itself ships its own rules. A
   missing rule shows up only at run time (`UnsatisfiedLinkError`, `NoSuchMethodError`), so

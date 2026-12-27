@@ -224,7 +224,7 @@ val buildRust = rustAbis.map { abi ->
     }
 }
 
-// The decoder for what no video chip takes (src/main/cpp): one file, against FFmpeg's headers. Its libraries come with nextlib,
+// The decoder for what no video chip takes (src/main/cpp): one file, against FFmpeg's headers. Its libraries come with nextlib or ffmpegDir,
 // and are looked up when it is loaded.
 val filmDir = layout.buildDirectory.dir("film").get().asFile
 val buildFilm = rustAbis.map { abi ->
@@ -259,9 +259,10 @@ val copyRust = tasks.register<Sync>("copyRust") {
     dependsOn(buildRust, buildFilm)
     val libraries = rustAbis.map(::rustLibrary)
     doFirst { libraries.forEach { check(it.isFile) { "$it is not built" } } }
-    for (abi in rustAbis) from(rustLibrary(abi)) { into(abi) }
-    from(filmDir)
-    for (abi in rustAbis) from(ffmpegDir.resolve(abi)) { into(abi) }
+    for (abi in rustAbis) {
+        from(listOf(rustLibrary(abi), filmDir.resolve("$abi/libstreamdl_film.so"))) { into(abi) }
+        from(ffmpegDir.resolve(abi)) { into(abi) }
+    }
     into(layout.projectDirectory.dir("src/main/jniLibs"))
 }
 
