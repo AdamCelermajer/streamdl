@@ -150,7 +150,12 @@ private class PlayerRenderers(
             context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
         )
         if (ffmpeg) {
-            out += OnTheProcessor(context, mediaCodecSelector, FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY))
+            val onTheProcessor = if (Film.isAvailable) {
+                SoftVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+            } else {
+                FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+            }
+            out += OnTheProcessor(context, mediaCodecSelector, onTheProcessor)
         }
     }
 

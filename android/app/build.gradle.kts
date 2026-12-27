@@ -222,13 +222,39 @@ val buildRust = rustAbis.map { abi ->
     }
 }
 
+// The decoder for what no video chip takes (src/main/cpp): one file, against FFmpeg's headers. Its libraries come with nextlib,
+// and are looked up when it is loaded.
+val filmDir = layout.buildDirectory.dir("film").get().asFile
+val buildFilm = rustAbis.map { abi ->
+    tasks.register<Exec>("buildFilm-$abi") {
+        group = "rust"
+        description = "Builds src/main/cpp for $abi"
+        val source = layout.projectDirectory.dir("src/main/cpp").asFile
+        val out = filmDir.resolve("$abi/libstreamdl_film.so")
+        val ndk = androidComponents.sdkComponents.ndkDirectory.get().asFile
+        val tools = ndk.resolve("toolchains/llvm/prebuilt").listFiles().orEmpty().single { it.isDirectory }.resolve("bin")
+        inputs.dir(source)
+        inputs.property("ndk", ndk.name)
+        outputs.file(out)
+        workingDir = source
+        doFirst { out.parentFile.mkdirs() }
+        commandLine(
+            tools.resolve(if (onWindows) "clang++.exe" else "clang++").path, "--target=${abiToTriple.getValue(abi).second}${android.defaultConfig.minSdk}",
+            "-std=c++17", "-O2", "-Wall", "-Wextra", "-fno-exceptions", "-fno-rtti", "-fvisibility=hidden", "-ffunction-sections", "-fPIC", "-shared", "-static-libstdc++",
+            "-Wl,--gc-sections,-z,max-page-size=16384,-s,--no-undefined", "-isystem", "ffmpeg", "film.cpp", "-o", out.path,
+            "-landroid", "-lEGL", "-lGLESv2", "-llog", "-ldl",
+        )
+    }
+}
+
 val copyRust = tasks.register<Sync>("copyRust") {
     group = "rust"
     description = "Puts the built libraries into src/main/jniLibs"
-    dependsOn(buildRust)
+    dependsOn(buildRust, buildFilm)
     val libraries = rustAbis.map(::rustLibrary)
     doFirst { libraries.forEach { check(it.isFile) { "$it is not built" } } }
     for (abi in rustAbis) from(rustLibrary(abi)) { into(abi) }
+    from(filmDir)
     into(layout.projectDirectory.dir("src/main/jniLibs"))
 }
 
