@@ -158,17 +158,19 @@ internal class VideoQuality(private val property: (String) -> String?, private v
         /** Looks between two lines of [say], about 2 s. */
         private const val SAY_EVERY = 8
 
-        private val CHEAP = mapOf(
+        internal val CHEAP = mapOf(
             "scale" to "bicubic_fast", "cscale" to "bilinear", "dscale" to "bilinear", "correct-downscaling" to "no",
             "linear-downscaling" to "no", "sigmoid-upscaling" to "no",
         )
-        private val LEAST = mapOf("scale" to "bilinear", "dither" to "no", "vd-lavc-fast" to "yes", "vd-lavc-skiploopfilter" to "nonref", "framedrop" to "decoder+vo")
+
+        /** (Nothing of the decoder's: mpv starts it anew for that, in the middle of a video that has trouble already.) */
+        internal val LEAST = mapOf("scale" to "bilinear", "dither" to "no", "framedrop" to "decoder+vo")
 
         /** The way back: mpv's own values. */
-        private val BACK = mapOf(
+        internal val BACK = mapOf(
             "scale" to "lanczos", "cscale" to "", "dscale" to "hermite", "dither" to "fruit", "correct-downscaling" to "yes",
             "linear-downscaling" to "yes", "sigmoid-upscaling" to "yes",
-            "vd-lavc-fast" to "no", "vd-lavc-skiploopfilter" to "default", "framedrop" to "vo",
+            "framedrop" to "vo",
         )
     }
 }

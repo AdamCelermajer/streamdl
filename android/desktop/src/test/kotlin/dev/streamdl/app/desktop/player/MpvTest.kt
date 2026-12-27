@@ -11,12 +11,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assume.assumeTrue
+import java.io.ByteArrayOutputStream
 import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** With a real mpv, where the system has one. */
@@ -121,4 +124,27 @@ class MpvTest {
             }
         }
     }
+
+    @Test
+    fun less_work_for_each_picture_does_not_interrupt_the_video() = SmallServer { _, _ -> Reply(pictures(), "video/x-yuv4mpeg") }.use { server ->
+        play("${server.url}/a.y4m") {
+            assertTrue(wait { engine.isPlaying() && engine.positionMs() > 200 })
+            val watch = CoroutineScope(Dispatchers.Unconfined).launch { mpv.state.collect { assertFalse(it.seeking) } }
+            for (step in listOf(VideoQuality.CHEAP, VideoQuality.LEAST, VideoQuality.BACK)) {
+                mpv.setAll(step)
+                delay(300)
+                assertTrue(watch.isActive, "$step")
+            }
+            watch.cancel()
+        }
+    }
+
+    /** 10 s of grey. */
+    private fun pictures(): ByteArray = ByteArrayOutputStream().apply {
+        write("YUV4MPEG2 W64 H64 F10:1 Ip A1:1 C420jpeg\n".toByteArray())
+        repeat(100) {
+            write("FRAME\n".toByteArray())
+            write(ByteArray(64 * 64 * 3 / 2) { 0x80.toByte() })
+        }
+    }.toByteArray()
 }
