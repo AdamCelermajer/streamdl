@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.account
 
 import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.corners
 import dev.streamdl.app.ui.desk.hasFocusFirst
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -68,6 +69,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -157,7 +161,7 @@ private fun Cat(waiting: Boolean, fade: Brush, modifier: Modifier = Modifier) {
 
 /** The page of the welcome and of signing in: the cat, and [words] below it (beside it on a phone on its side). */
 @Composable
-private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words: @Composable () -> Unit) {
+private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, arrow: FocusRequester, words: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.Ink)) {
         val share = if (maxWidth >= 600.dp) 0.72f else 0.68f
         // Without the keyboard: what it leaves of an upright 16:9 phone is wider than high. The page
@@ -199,7 +203,7 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words:
                 }
             }
         }
-        if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.safeDrawingPadding().padding(4.dp).size(48.dp)) {
+        if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.focusRequester(arrow).safeDrawingPadding().padding(4.dp).size(48.dp)) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Palette.Text)
         }
     }
@@ -208,7 +212,7 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words:
 /** What is under the picture: a title, a sentence, then buttons. */
 @Composable
 private fun Words(title: String, text: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.widthIn(max = if (LocalDesk.current == null) 420.dp else 360.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         if (text != null) {
             Spacer(Modifier.height(10.dp))
@@ -219,11 +223,15 @@ private fun Words(title: String, text: String? = null, content: @Composable Colu
     }
 }
 
+/** What a finger needs, and what a mouse needs. */
+@Composable
+private fun Modifier.asButton(): Modifier = fillMaxWidth().heightIn(min = if (LocalDesk.current == null) 52.dp else 44.dp)
+
 /** The one thing to do on a page. [busy]: it is being done. */
 @Composable
-private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = true, busy: Boolean = false) {
+private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = true, busy: Boolean = false, modifier: Modifier = Modifier) {
     Button(
-        onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        onClick = onClick, enabled = enabled, modifier = modifier.asButton(), shape = corners(ButtonDefaults.shape),
         // Not grey while it works: the page would seem to go out.
         colors = if (busy) ButtonDefaults.buttonColors(disabledContainerColor = Palette.AmberDeep, disabledContentColor = Palette.Amber) else ButtonDefaults.buttonColors(),
     ) {
@@ -234,7 +242,7 @@ private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = tru
 
 @Composable
 private fun OtherButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.asButton(), shape = corners(ButtonDefaults.outlinedShape)) {
         Text(text, style = MaterialTheme.typography.titleSmall, color = Palette.Text, textAlign = TextAlign.Center)
     }
 }
@@ -245,6 +253,11 @@ private fun Fault(text: String?) {
         text, style = MaterialTheme.typography.bodyMedium, color = Palette.Rose, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
     )
+}
+
+@Composable
+private fun QuietButton(text: String, onClick: () -> Unit, enabled: Boolean = true, color: Color = Color.Unspecified, modifier: Modifier = Modifier) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier, shape = corners(ButtonDefaults.textShape)) { Text(text, color = color, textAlign = TextAlign.Center) }
 }
 
 @Composable
@@ -315,7 +328,8 @@ fun SignInScreen(app: AppViewModel, onBack: () -> Unit, onDone: () -> Unit, onGu
         MenuBackHandler(onBack = back)
         LocalDesk.current?.OnBack(back)
     }
-    Scene(waiting = step is Step.Browser, onBack = if (step == Step.Welcome) null else back) {
+    val arrow = remember { FocusRequester() }
+    Scene(waiting = step is Step.Browser, onBack = if (step == Step.Welcome) null else back, arrow) {
         // The picture gives way as the words grow, in the same movement.
         AnimatedContent(
             step, contentAlignment = Alignment.TopCenter,
@@ -324,7 +338,7 @@ fun SignInScreen(app: AppViewModel, onBack: () -> Unit, onDone: () -> Unit, onGu
             when (it) {
                 Step.Welcome -> Welcome(onSignIn = { welcome = false }, onGuest = onGuest ?: {})
                 Step.Ways -> Ways(vm, state) { typing = true; vm.clearError() }
-                Step.Password -> EmailAndPassword(vm, state, email, { text -> email = text }, password, { text -> password = text })
+                Step.Password -> EmailAndPassword(vm, state, email, { text -> email = text }, password, { text -> password = text }, arrow)
                 is Step.Browser -> InBrowser(it.page, state.pageError, vm)
             }
         }
@@ -342,13 +356,17 @@ private fun Ways(vm: AccountViewModel, state: AccountState, onPassword: () -> Un
         OtherButton("Use email and password", onPassword, enabled = !state.opening)
         Spacer(Modifier.height(4.dp))
         // The app is signed in with the new account, too.
-        TextButton(onClick = { vm.loginInBrowser(register = true, open) }, enabled = !state.opening) { Text("Create a Stremio account", textAlign = TextAlign.Center) }
+        QuietButton("Create a Stremio account", { vm.loginInBrowser(register = true, open) }, enabled = !state.opening)
     }
 }
 
 @Composable
-private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: String, onEmail: (String) -> Unit, password: String, onPassword: (String) -> Unit) {
+private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: String, onEmail: (String) -> Unit, password: String, onPassword: (String) -> Unit, arrow: FocusRequester) {
     var showPassword by remember { mutableStateOf(false) }
+    val send = remember { FocusRequester() }
+    val eye = remember { FocusRequester() }
+    val secret = remember { FocusRequester() }
+    val desk = LocalDesk.current != null
     val browser = LocalUriHandler.current
     val focus = LocalFocusManager.current
     val submit = {
@@ -367,8 +385,10 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             actions = KeyboardActions(onDone = { submit() }),
             look = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            // Tab goes on to the button that signs in; the eye comes after everything below it.
+            modifier = if (desk) Modifier.focusRequester(secret).focusProperties { next = send } else Modifier,
         ) {
-            IconButton(onClick = { showPassword = !showPassword }) {
+            IconButton(onClick = { showPassword = !showPassword }, modifier = if (desk) Modifier.focusRequester(eye).focusProperties { next = arrow } else Modifier) {
                 Icon(
                     if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                     contentDescription = if (showPassword) "Hide the password" else "Show the password",
@@ -379,9 +399,9 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
         Spacer(Modifier.height(16.dp))
         // Under the fields: the first place the eye goes back to.
         Fault(state.error)
-        MainButton("Sign in", submit, enabled = !state.busy, busy = state.busy)
+        MainButton("Sign in", submit, enabled = !state.busy, busy = state.busy, modifier = if (desk) Modifier.focusRequester(send).focusProperties { previous = secret } else Modifier)
         Spacer(Modifier.height(4.dp))
-        TextButton(onClick = { runCatching { browser.openUri(LOGIN_PAGE) }.getOrDefault(Unit) }) { Text("Forgot your password?", textAlign = TextAlign.Center) }
+        QuietButton("Forgot your password?", { runCatching { browser.openUri(LOGIN_PAGE) }.getOrDefault(Unit) }, modifier = if (desk) Modifier.focusProperties { next = eye } else Modifier)
     }
 }
 
@@ -393,7 +413,7 @@ private fun Field(
 ) {
     val touch = remember { MutableInteractionSource() }
     val focused by touch.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(16.dp)
+    val shape = corners(RoundedCornerShape(16.dp))
     TextField(
         value = value, onValueChange = onValue, label = { Text(label) }, singleLine = true, enabled = enabled, visualTransformation = look,
         trailingIcon = trailing, keyboardOptions = keyboard, keyboardActions = actions, interactionSource = touch, shape = shape,
@@ -427,9 +447,9 @@ private fun InBrowser(page: BrowserPage, error: String?, vm: AccountViewModel) {
             Spacer(Modifier.height(14.dp))
             MainButton("Copy link", { clipboard.setText(AnnotatedString(page.url)) })
             Spacer(Modifier.height(4.dp))
-            TextButton(onClick = again) { Text("Open the page again") }
+            QuietButton("Open the page again", again)
         }
         Spacer(Modifier.height(4.dp))
-        TextButton(onClick = vm::stopBrowser) { Text("Cancel", color = Palette.TextDim) }
+        QuietButton("Cancel", vm::stopBrowser, color = Palette.TextDim)
     }
 }
