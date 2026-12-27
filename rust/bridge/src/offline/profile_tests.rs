@@ -251,7 +251,7 @@ fn everybody_has_a_place_of_their_own() {
     names.sort();
     assert_eq!(names, [".streamdl.json", "Film one (2001).mkv"]);
     let info = std::fs::read_to_string(title.join(".streamdl.json")).unwrap();
-    assert!(!info.contains("anna") && !info.contains("ben") && !info.contains("watched") && !info.contains("400"), "{info}");
+    assert!(!info.contains("anna") && !info.contains("ben") && !info.contains("watched") && !info.contains("position"), "{info}");
 }
 
 #[test]
