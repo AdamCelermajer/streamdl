@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -141,6 +142,16 @@ object Scene {
     /** Changes with each of them, and with whatever else counts as one ([Watching]). */
     internal var signs by mutableIntStateOf(0)
     internal var swallowed = false
+
+    /** The player has the screen, and the memory: there is no picture until the pages are seen again. */
+    internal var left by mutableStateOf(false)
+
+    /** Called while the pages still compose: once they are out of sight, they no longer do. */
+    fun leaveTo(player: PlatformContext) {
+        if (!Platform.current.weak) return
+        left = true
+        SingletonImageLoader.get(player).memoryCache?.clear()
+    }
 
     /** Things over the page that must not go dark: a menu, a question. */
     var over by mutableStateOf(0)
@@ -247,6 +258,10 @@ private object Shades {
 
 @Composable
 fun SceneLayer() {
+    LifecycleResumeEffect(Unit) {
+        Scene.left = false
+        onPauseOrDispose { }
+    }
     val plan = Scene.now
     val shade = Shades.of(plan, Scene.card?.shot?.bright == true)
     // The one that is needed first, the others when there is time.
@@ -259,7 +274,7 @@ fun SceneLayer() {
             alpha = if (Start.open) 1f else 0f
         },
     ) {
-        Pictures(if (plan == Plan.Dark) Shot.None else Scene.card?.shot ?: Shot.None, plan)
+        Pictures(if (plan == Plan.Dark || Scene.left) Shot.None else Scene.card?.shot ?: Shot.None, plan)
         Shading(shade)
         TitleWords(Scene.card.takeIf { plan != Plan.Dark }, plan)
     }
