@@ -100,7 +100,8 @@ def collect(folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     for system, name, licence, address, version in parts():
-        if not re.search("GPL|MPL", licence) or name == "JNA":  # (JNA is taken under the Apache licence.)
+        # (JNA is taken under the Apache licence, and GCC's exception asks for nothing.)
+        if not re.search("GPL|MPL", licence) or name == "JNA" or "GCC Runtime" in licence:
             continue
         file = folder / (re.sub(r"[^A-Za-z0-9.]+", "-", f"{name}-{version.split(':')[-1][:40]}") + ".tar.gz")
         if name == "Java":
@@ -112,7 +113,7 @@ def collect(folder):
             urllib.request.urlretrieve(address, new)
             assert hashlib.sha256(new.read_bytes()).hexdigest() == version.removeprefix("sha256:"), "wrong checksum: " + address
         else:
-            with tempfile.TemporaryDirectory() as temp:
+            with tempfile.TemporaryDirectory(dir=folder) as temp:
                 source = Path(temp) / file.name.removesuffix(".tar.gz")
                 source.mkdir()
                 if address.startswith("https://svn."):
