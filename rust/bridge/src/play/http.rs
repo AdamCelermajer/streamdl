@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONNECTION, CONTENT_LENGTH, CONTENT_RANGE, LOCATION, RANGE};
 use reqwest::{Client, Response, StatusCode, Url, Version};
+use tokio::runtime::Handle;
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
 use super::Bytes;
-use crate::ctx::runtime;
 
 const KB: u64 = 1024;
 const MB: u64 = 1024 * KB;
@@ -38,6 +38,11 @@ const INDEX: u64 = 512 * KB;
 const PLACES: usize = 2;
 /// A server that says nothing for so long is asked again.
 const SILENCE: Duration = Duration::from_secs(12);
+/// A line can become slow at once: what it has brought in this time counts.
+const MOMENT: Duration = Duration::from_millis(100);
+/// While the player has enough, a portion is fetched at a time, and what comes meanwhile waits in the system: this is woken up seldom.
+const PORTION: u64 = 512 * KB;
+const REST: Duration = Duration::from_millis(25);
 const MAX_REDIRECTS: usize = 10;
 /// Headers that hold no secret. (`isSecretHeader` in PlayerRules.kt.)
 const HARMLESS: [&str; 6] = ["user-agent", "referer", "origin", "accept", "accept-language", "accept-encoding"];
@@ -80,11 +85,15 @@ struct State {
     pos: u64,
     /// The player takes less than the server could send.
     calm: bool,
+    /// What each connection was asked for last.
+    last: [Option<(u64, AbortHandle)>; 2],
     /// The connections that are open and have brought something: they are fast.
     warm: [bool; 2],
     /// Where the film is read; the last one is in use.
     places: Vec<Place>,
     next_id: u64,
+    /// Until then what is on its way for another place may come to its end.
+    patience: Instant,
     /// Bytes per second, and seconds until an answer begins.
     speed: f64,
     delay: f64,
@@ -105,8 +114,9 @@ struct Piece {
     from: u64,
     got: u64,
     end: u64,
-    /// When it began to arrive, and with which byte.
-    begun: Option<(Instant, u64)>,
+    /// A moment ago: when that was, and what had come. And the bytes per second before that.
+    since: Option<(Instant, u64)>,
+    speed: Option<f64>,
     data: VecDeque<bytes::Bytes>,
     task: AbortHandle,
     room: Arc<Notify>,
@@ -197,6 +207,18 @@ fn ends_soon(p: &Piece) -> bool {
     p.left() <= LET_END
 }
 
+/// One thread for all that comes: with several, each small part would wake up two of them.
+fn runtime() -> &'static Handle {
+    static RUNTIME: OnceLock<Handle> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("cannot start the tokio runtime");
+        let handle = runtime.handle().clone();
+        let run = move || runtime.block_on(std::future::pending::<()>());
+        std::thread::Builder::new().name("streamdl-film".into()).spawn(run).expect("cannot start a thread");
+        handle
+    })
+}
+
 fn clients() -> [Client; 2] {
     static CLIENTS: OnceLock<[Client; 2]> = OnceLock::new();
     CLIENTS.get_or_init(|| [new_client(), new_client()]).clone()
@@ -281,9 +303,11 @@ impl Film {
                 index: 0,
                 pos: 0,
                 calm: false,
+                last: [None, None],
                 warm: [false; 2],
                 places: Vec::new(),
                 next_id: 0,
+                patience: Instant::now(),
                 speed: 5e6,
                 delay: 0.2,
             }),
@@ -316,12 +340,13 @@ impl Film {
 
     /// A new place to read at, which is in use now.
     fn go_to(&self, s: &mut State, at: u64) {
-        s.calm = false;
         // What is on its way comes to its end, if a new connection would need longer to be as fast: about ten trips.
         let new = s.delay * 10.;
+        s.patience = Instant::now() + Duration::from_secs_f64(new);
         let cost = |line: usize| if s.is_idle(line) { if s.warm[line] { 0. } else { new } } else { s.lasts(line).min(new) };
         let line = if cost(1) < cost(0) { 1 } else { 0 };
         let wait = [s.lasts(0) < new, s.lasts(1) < new];
+        s.calm = false;
         let ends = |p: &Piece| wait[p.line] || ends_soon(p);
         while s.places.len() >= PLACES {
             s.places.remove(0).pieces.iter().for_each(|p| let_go(p, ends, &mut s.warm));
@@ -342,12 +367,13 @@ impl Film {
             _ => PIECE.start,
         };
         let (Some(me), Some(place)) = (self.me.upgrade(), s.places.last_mut()) else { return };
-        let (id, from, room) = (s.next_id, place.asked, Arc::new(Notify::new()));
+        let (id, from, room, before) = (s.next_id, place.asked, Arc::new(Notify::new()), s.last[line].take());
         let end = from.saturating_add(size).min(len);
         s.next_id += 1;
         place.asked = end;
-        let task = runtime().spawn(me.load(id, line, from, end, room.clone())).abort_handle();
-        place.pieces.push_back(Piece { id, line, from, got: from, end, begun: None, data: VecDeque::new(), task, room });
+        let task = runtime().spawn(me.load(id, line, from, end, room.clone(), before)).abort_handle();
+        s.last[line] = Some((id, task.clone()));
+        place.pieces.push_back(Piece { id, line, from, got: from, end, since: None, speed: None, data: VecDeque::new(), task, room });
     }
 
     /// Asks for more in time: when the next piece would begin to arrive, this one is at its end.
@@ -371,13 +397,36 @@ impl Film {
     }
 
     /// Loads one piece, however often the server has to be asked for it.
-    async fn load(self: Arc<Self>, id: u64, line: usize, mut from: u64, mut end: u64, room: Arc<Notify>) {
-        let _one = self.lines[line].1.lock().await;
+    async fn load(self: Arc<Self>, id: u64, line: usize, mut from: u64, mut end: u64, room: Arc<Notify>, before: Option<(u64, AbortHandle)>) {
+        let patience = self.lock().patience;
+        let free = tokio::time::timeout_at(patience.into(), self.lines[line].1.lock()).await.ok();
+        let _one = match (free, before) {
+            (Some(one), _) => one,
+            (None, before) => {
+                // Nothing comes any more there.
+                if let Some((id, task)) = before {
+                    task.abort();
+                    self.stops_here(id);
+                }
+                self.lock().warm[line] = false;
+                self.lines[line].1.lock().await
+            }
+        };
         let mut pause = Duration::from_millis(250);
         while from < end {
             let asked = Instant::now();
             let first = from;
-            match self.request(line, from, end).await {
+            // A connection from before can be stuck, in a line that was gone for a moment: a new one is not.
+            let (warm, soon) = {
+                let s = self.lock();
+                (s.warm[line], Duration::from_secs_f64((s.delay * 8.).clamp(1.5, 12.)))
+            };
+            let mut answer = self.request(line, from, end, if warm { soon } else { 2 * SILENCE }).await;
+            if warm && matches!(answer, Err(Problem::Lost)) {
+                self.lock().warm[line] = false;
+                answer = self.request(line, from, end, 2 * SILENCE).await;
+            }
+            match answer {
                 Ok(mut answer) => {
                     let stays = stays_open(&answer);
                     let begun = Instant::now();
@@ -387,7 +436,13 @@ impl Film {
                         None => return,
                     }
                     self.lock().learn(|s| &mut s.delay, (begun - asked).as_secs_f64());
+                    let mut portion = from;
                     while from < end {
+                        if from - portion >= PORTION && self.lock().calm {
+                            waited = true;
+                            tokio::time::sleep(REST).await;
+                            portion = from;
+                        }
                         if self.is_full(id) {
                             waited = true;
                             room.notified().await;
@@ -395,6 +450,10 @@ impl Film {
                         }
                         let Ok(Ok(Some(part))) = tokio::time::timeout(SILENCE, answer.chunk()).await else { break };
                         from += self.arrived(id, part);
+                        if from < end && self.is_late(id) {
+                            self.lock().warm[line] = false;
+                            return self.stops_here(id);
+                        }
                     }
                     let took = begun.elapsed().as_secs_f64();
                     if self.ends_here(id, from) {
@@ -468,19 +527,19 @@ impl Film {
     }
 
     /// One answer with the bytes from `from` on, from wherever the link leads.
-    async fn request(&self, line: usize, from: u64, end: u64) -> Result<Response, Problem> {
+    async fn request(&self, line: usize, from: u64, end: u64, limit: Duration) -> Result<Response, Problem> {
         let known = self.lock().at.clone();
         if let Some(at) = known {
-            match self.follow(line, at, from, end).await {
+            match self.follow(line, at, from, end, limit).await {
                 // Such addresses run out, and some are good for once only: the link leads to a new one.
                 Err(Problem::Refused) if self.lock().at.take().is_some_and(|at| at != self.home) => {}
                 done => return done,
             }
         }
-        self.follow(line, self.home.clone(), from, end).await
+        self.follow(line, self.home.clone(), from, end, limit).await
     }
 
-    async fn follow(&self, line: usize, mut to: Url, from: u64, end: u64) -> Result<Response, Problem> {
+    async fn follow(&self, line: usize, mut to: Url, from: u64, end: u64, limit: Duration) -> Result<Response, Problem> {
         for _ in 0..=MAX_REDIRECTS {
             if from == 0 && to.path().ends_with(".mkv") && self.lock().answer == Answer::Waiting {
                 if let Some(me) = self.me.upgrade() {
@@ -489,7 +548,7 @@ impl Film {
                     let _ = tell.send(runtime().spawn(me.load_index(to.clone(), handle)).abort_handle());
                 }
             }
-            let answer = self.send(line, &to, format!("bytes={from}-{}", end - 1)).await?;
+            let answer = self.send(line, &to, format!("bytes={from}-{}", end - 1), limit).await?;
             let status = answer.status();
             if status.is_redirection() {
                 let next = answer.headers().get(LOCATION).and_then(|v| to.join(std::str::from_utf8(v.as_bytes()).ok()?).ok());
@@ -509,16 +568,16 @@ impl Film {
         Err(Problem::Refused)
     }
 
-    async fn send(&self, line: usize, to: &Url, range: String) -> Result<Response, Problem> {
+    async fn send(&self, line: usize, to: &Url, range: String, limit: Duration) -> Result<Response, Problem> {
         let headers = if may_know(&self.home, to) { &self.headers } else { &self.harmless };
         let sent = self.lines[line].0.get(to.clone()).headers(headers.clone()).header(RANGE, range).send();
-        tokio::time::timeout(2 * SILENCE, sent).await.map_err(|_| Problem::Lost)?.map_err(|_| Problem::Lost)
+        tokio::time::timeout(limit, sent).await.map_err(|_| Problem::Lost)?.map_err(|_| Problem::Lost)
     }
 
     /// The last part of the film. (If this does not work, the player asks for it when it needs it.)
     async fn load_index(self: Arc<Self>, at: Url, handle: tokio::sync::oneshot::Receiver<AbortHandle>) {
         let _one = self.lines[1].1.lock().await;
-        let answer = self.send(1, &at, format!("bytes=-{INDEX}")).await.ok().filter(|a| a.status() == StatusCode::PARTIAL_CONTENT);
+        let answer = self.send(1, &at, format!("bytes=-{INDEX}"), 2 * SILENCE).await.ok().filter(|a| a.status() == StatusCode::PARTIAL_CONTENT);
         let place = answer.as_ref().and_then(|a| content_range(a.headers()));
         let handle = handle.await;
         let id = {
@@ -527,7 +586,7 @@ impl Film {
             let id = s.next_id;
             s.next_id += 1;
             if let (Some((from, Some(end))), Ok(task), false) = (place, handle, s.closed || s.places.len() >= PLACES) {
-                let piece = Piece { id, line: 1, from, got: from, end, begun: None, data: VecDeque::new(), task, room: Arc::new(Notify::new()) };
+                let piece = Piece { id, line: 1, from, got: from, end, since: None, speed: None, data: VecDeque::new(), task, room: Arc::new(Notify::new()) };
                 s.places.insert(0, Place { start: from, pieces: [piece].into(), asked: end });
             }
             id
@@ -551,8 +610,12 @@ impl Film {
         if let Some(piece) = s.piece(id) {
             // (A server may send more than it was asked for.)
             part.truncate(piece.left().min(n) as usize);
-            piece.begun.get_or_insert((Instant::now(), piece.got));
+            let (since, at) = *piece.since.get_or_insert((Instant::now(), piece.got));
             piece.got += part.len() as u64;
+            if since.elapsed() >= MOMENT {
+                piece.speed = Some((piece.got - at) as f64 / since.elapsed().as_secs_f64());
+                piece.since = Some((Instant::now(), piece.got));
+            }
             if !part.is_empty() {
                 piece.data.push_back(part);
             }
@@ -610,6 +673,12 @@ impl Film {
         self.moved.notify_all();
     }
 
+    /// The line has become so slow that this piece holds up what is needed now.
+    fn is_late(&self, id: u64) -> bool {
+        let s = self.lock();
+        !s.places.last().is_some_and(|p| p.pieces.iter().any(|p| p.id == id)) && Instant::now() > s.patience
+    }
+
     fn is_wanted(&self, id: u64) -> bool {
         self.lock().piece(id).is_some()
     }
@@ -631,8 +700,13 @@ impl State {
     /// In how many seconds this connection has brought what is on its way.
     fn lasts(&self, line: usize) -> f64 {
         let lasts = |p: &Piece| {
-            let speed = p.begun.map(|(since, at)| (p.got - at) as f64 / since.elapsed().as_secs_f64().max(0.05));
-            p.left() as f64 / speed.unwrap_or(self.speed).max(1.)
+            // (What it brought while the player had enough says nothing.)
+            let speed = match p.since {
+                Some((since, at)) if !self.calm && since.elapsed() > MOMENT * 3 / 2 => (p.got - at) as f64 / since.elapsed().as_secs_f64(),
+                _ if self.calm => self.speed,
+                _ => p.speed.unwrap_or(self.speed),
+            };
+            p.left() as f64 / speed.max(1.)
         };
         self.on(line).map(lasts).sum()
     }
@@ -664,6 +738,7 @@ impl Bytes for Film {
                 Some(i) if i + 1 == s.places.len() => {}
                 Some(i) => {
                     let place = s.places.remove(i);
+                    s.patience = Instant::now() + Duration::from_secs_f64(s.delay * 10.);
                     let State { places, warm, .. } = &mut *s;
                     places.iter_mut().for_each(|p| p.rest(ends_soon, warm));
                     s.places.push(place);
