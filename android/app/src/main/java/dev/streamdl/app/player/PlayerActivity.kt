@@ -717,7 +717,7 @@ class PlayerActivity : ComponentActivity() {
                     ui.loadingText = if (waits) torrentStatusText(status) else null
                     ui.loadingProgress = if (ui.waiting) startProgress.next(status) else null
                     // (Often while the seek bar is there: after a jump the last answer counts from the old place.)
-                    delay(if (waits && !ui.controlsVisible) 1_000L else 250L)
+                    delay(if (ui.controlsVisible) 250L else 1_000L)
                 }
             }
         }

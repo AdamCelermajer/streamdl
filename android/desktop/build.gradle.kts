@@ -46,6 +46,8 @@ kotlin {
             // The files that are the same on Android and here.
             kotlin.srcDir("../bridgeapi/src/androidMain/kotlin")
             kotlin.srcDir("../shared/src/androidMain/kotlin")
+            // And on iOS and here.
+            kotlin.srcDir("../shared/src/skikoMain/kotlin")
             kotlin.exclude("**/PlayerMenus.android.kt", "**/Window.android.kt")
             resources.srcDir("../app/src/main/assets")
             dependencies {
@@ -97,6 +99,10 @@ compose.desktop.application {
     // (Without -Xms Java takes a 64th of the computer's memory at once; without MetaspaceSize it stops twice to clean up while the
     // first pages are opened.)
     jvmArgs("-Xms32m", "-Xmx512m", "-XX:+UseSerialGC", "-XX:MetaspaceSize=64m", "--enable-native-access=ALL-UNNAMED")
+    // Only Java's quick compiler: the slow, thorough one never earns back its work here (a start takes half the processor time).
+    jvmArgs("-XX:TieredStopAtLevel=1")
+    // Java looks after its locks and tables every ten seconds, not five times a second: an app nobody uses sleeps.
+    jvmArgs("-XX:+UnlockDiagnosticVMOptions", "-XX:AsyncDeflationInterval=10000", "-XX:ServiceThreadCleanupInterval=10000")
     // JNA's own library lies there in the finished app (packaging/pack.py).
     jvmArgs("-Djna.boot.library.path=\$APPDIR/resources")
     natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }

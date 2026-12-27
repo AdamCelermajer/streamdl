@@ -42,21 +42,57 @@ else:
     jars, launcher = app / "lib/app", app / "bin/StreamDL"
 resources = jars / "resources"
 
-# The jars without compression: they load faster, and the installer packs them all together, much smaller.
-# JNA's own library beside the others, for this system only: it is not unpacked at each start.
+# What exactly the app is made of.
+made_of = sorted(jars.glob("*.jar"))
+sums = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in made_of]
+
+
+def join(parts, out):
+    """[parts], in the order Java looks through them, as one jar without compression: at a start Java opens one file in place of
+    75 (a virus scanner reads each), nothing has to be unpacked, and the installer packs it all together, much smaller."""
+    seen, services = set(), {}
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as whole:
+        for part in parts:
+            with zipfile.ZipFile(part) as jar:
+                files = {e.filename: e for e in jar.infolist() if not e.is_dir()}
+                # Classes for newer versions of Java take the place of the others.
+                newest = {}
+                for name in files:
+                    if (m := re.match(r"META-INF/versions/(\d+)/(.+)", name)) and int(m[1]) <= JAVA:
+                        newest[m[2]] = max(newest.get(m[2], (0, "")), (int(m[1]), name))
+                for name in dict.fromkeys([*files, *newest]):
+                    if name == "com/sun/jna/" + jna:
+                        (resources / Path(jna).name).write_bytes(jar.read(files[name]))
+                    if name in seen or name.startswith("META-INF/versions/") or "jnidispatch" in name or \
+                            name.endswith((".kotlin_module", "module-info.class", "META-INF/MANIFEST.MF", ".SF", ".RSA", ".DSA")):
+                        continue
+                    data = jar.read(files[newest[name][1]] if name in newest else files[name])
+                    if name.startswith("META-INF/services/"):
+                        services[name] = services.get(name, b"") + data + b"\n"
+                        continue
+                    seen.add(name)
+                    whole.writestr(zipfile.ZipInfo(name), data)
+        for name, data in services.items():
+            whole.writestr(zipfile.ZipInfo(name), data)
+
+
+# JNA's own library lies beside the others, for this system only: it is not unpacked at each start.
 jna = {"windows-x64": "win32-x86-64/jnidispatch.dll", "macos-arm64": "darwin-aarch64/libjnidispatch.jnilib",
        "macos-x64": "darwin-x86-64/libjnidispatch.jnilib", "linux-x64": "linux-x86-64/libjnidispatch.so"}[system]
-for jar in jars.glob("*.jar"):
-    new = jar.with_suffix(".new")
-    with zipfile.ZipFile(jar) as old, zipfile.ZipFile(new, "w", zipfile.ZIP_STORED) as out:
-        for entry in {e.filename: e for e in old.infolist() if not e.is_dir()}.values():
-            if entry.filename == "com/sun/jna/" + jna:
-                (resources / Path(jna).name).write_bytes(old.read(entry))
-            if "jnidispatch" in entry.filename or entry.filename.endswith(".kotlin_module"):
-                continue
-            out.writestr(zipfile.ZipInfo(entry.filename), old.read(entry))
-    os.replace(new, jar)
-    os.utime(jar, (DATE, DATE))
+JAVA = int(re.search(r'JAVA_VERSION="(\d+)', next(app.rglob("release")).read_text(encoding="utf-8"))[1])
+cfg = jars / "StreamDL.cfg"
+settings = cfg.read_text(encoding="utf-8")
+CLASSES = re.compile(r"^app\.classpath=\$APPDIR[/\\](.+)\n", re.M)
+parts = [jars / name for name in CLASSES.findall(settings)]
+assert sorted(parts) == made_of, f"not the jars of StreamDL.cfg: {set(parts) ^ set(made_of)}"
+joined = jars / "app.new"
+join(parts, joined)
+for part in parts:
+    part.unlink()
+jar = joined.rename(jars / "StreamDL.jar")
+os.utime(jar, (DATE, DATE))
+settings = CLASSES.sub("", settings).replace("[Application]\n", "[Application]\napp.classpath=$APPDIR/StreamDL.jar\n", 1)
+assert "StreamDL.jar" in settings
 
 licenses = resources / "licenses"
 shutil.copytree(packaging / "licenses", licenses, dirs_exist_ok=True)
@@ -65,19 +101,16 @@ shutil.copy(packaging / "sources.txt", licenses / "SOURCES.txt")
 if mac or windows:
     target = {"windows-x64": "x86_64-pc-windows-msvc", "macos-arm64": "aarch64-apple-darwin", "macos-x64": "x86_64-apple-darwin"}[system]
     run(sys.executable, packaging / "sources.py", "rust", target, licenses / "NOTICES-RUST.txt")
-# What exactly this build is made of.
 java = next(app.rglob("release")).read_text(encoding="utf-8")
 fixed = re.search(r"/jdk-([\d.]+)%2B", (packaging / "java.sh").read_text(encoding="utf-8"))[1]
 assert not (mac or windows) or f'JAVA_VERSION="{fixed}"' in java, f"another Java than {fixed}: {java}"
 commit = os.environ.get("GITHUB_SHA") or subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-sums = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in sorted([*jars.glob("*.jar"), *resources.glob("*")]) if f.is_file()]
+sums += [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in sorted(resources.glob("*")) if f.is_file()]
 fetched = [f"{address} {sum_}" for address, sum_ in re.findall(r"fetch (https://\S+) \\\n\s+(\w{64})", (packaging / "natives.sh").read_text(encoding="utf-8"))] if windows else \
     (packaging / "mpvkit.txt").read_text(encoding="utf-8").splitlines() if mac else []
 (licenses / "BUILD.txt").write_text("\n".join([f"StreamDL {version} for {system}, commit {commit}", "", "Java:", java.strip(), "",
     "Fetched for libmpv (sha256):", *fetched, "", "Files (sha256):", *sums, ""]), encoding="utf-8", newline="\n")
 
-cfg = jars / "StreamDL.cfg"
-settings = cfg.read_text(encoding="utf-8")
 settings = re.sub(r"(java-options=-Djpackage.app-version=).*", rf"\g<1>{version}", settings)
 settings = settings.rstrip("\n") + f"\njava-options=-Dstreamdl.jarDate={DATE * 1000}\n"
 cfg.write_text(settings, encoding="utf-8", newline="\n")

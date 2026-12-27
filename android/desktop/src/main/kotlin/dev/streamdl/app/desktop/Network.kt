@@ -1,9 +1,8 @@
 package dev.streamdl.app.desktop
 
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.StandardProtocolFamily
-import java.nio.channels.DatagramChannel
 
 /**
  * Whether there is a way to the internet: the system names the address it would use to go there.
@@ -12,16 +11,14 @@ import java.nio.channels.DatagramChannel
  */
 internal object Network {
     // (Any address outside will do.)
-    private val outside = listOf(
-        StandardProtocolFamily.INET to InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1)),
-        StandardProtocolFamily.INET6 to InetAddress.getByName("2606:4700:4700::1111"),
-    )
+    private val outside = listOf("1.1.1.1", "2606:4700:4700::1111").map { InetSocketAddress(InetAddress.getByName(it), 53) }
 
-    fun connected(): Boolean = outside.any { (family, address) ->
+    // (Not a DatagramChannel: for the first one Java looks through all of the app's jars for another maker of channels.)
+    fun connected(): Boolean = outside.any { address ->
         runCatching {
-            DatagramChannel.open(family).use { channel ->
-                channel.connect(InetSocketAddress(address, 53))
-                usable((channel.localAddress as InetSocketAddress).address)
+            DatagramSocket().use { socket ->
+                socket.connect(address)
+                usable(socket.localAddress)
             }
         }.getOrDefault(false)
     }
