@@ -788,8 +788,8 @@ class PlayerActivity : ComponentActivity() {
      * The subtitle files to open the video with: those saved with a download, those that came with
      * the stream, and those the installed subtitle addons (e.g. OpenSubtitles) have for it
      * ([fromAddons]; null: they cannot be asked). The addons' are an extra the video hardly waits for: not at all when
-     * the user has subtitles off or one of the first two in the language they want, else a moment
-     * ([STREAM_SUBTITLES_WAIT_MS]). What comes later is [lateSubtitles].
+     * it is on the device, or the user has subtitles off or one of the first two in the language they want, else a
+     * moment ([STREAM_SUBTITLES_WAIT_MS]). What comes later is [lateSubtitles].
      */
     private suspend fun subtitlesAtStart(request: PlayRequest, fromAddons: Deferred<List<SubtitleTrack>>?): List<MediaItem.SubtitleConfiguration> {
         if (localFile) {
@@ -804,9 +804,8 @@ class PlayerActivity : ComponentActivity() {
         val ofStream = request.stream?.subtitles.orEmpty()
         val own = addonSubtitles(emptyList(), preferred, savedSubtitles, ofStream)
         val waitMs = when {
-            fromAddons == null || fromAddons.isCompleted || prefs?.subtitleLanguage == "" -> 0L
+            localFile || fromAddons == null || fromAddons.isCompleted || prefs?.subtitleLanguage == "" -> 0L
             own.any { it.language == preferred.firstOrNull() } -> 0L
-            localFile -> FILE_SUBTITLES_WAIT_MS
             else -> STREAM_SUBTITLES_WAIT_MS
         }
         val tracks = when {
@@ -2019,7 +2018,6 @@ class PlayerActivity : ComponentActivity() {
          * the player opens). A stream takes a moment to open anyway; a downloaded file does not.
          */
         private const val STREAM_SUBTITLES_WAIT_MS = 700L
-        private const val FILE_SUBTITLES_WAIT_MS = 250L
 
         /** The speeds of the settings menu (the controller's own list). */
         private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
