@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalPlatformPrefetchScheduler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -52,6 +53,7 @@ private class Computer(private val fullScreen: FullScreen?) : Desk {
         val prefetch = remember { IdlePrefetch() }
         CompositionLocalProvider(
             LocalPlatformPrefetchScheduler provides prefetch,
+            LocalDensity provides PageSize.density(),
             // The menu of a text field: light by default.
             LocalContextMenuRepresentation provides TextMenu,
             content = content,
@@ -66,6 +68,10 @@ private class Computer(private val fullScreen: FullScreen?) : Desk {
         fullScreen?.toggle()
     }
 }
+
+// (On most keyboards + is on the key of =.)
+private val LARGER = setOf(KeyEvent.VK_PLUS, KeyEvent.VK_EQUALS, KeyEvent.VK_ADD)
+private val SMALLER = setOf(KeyEvent.VK_MINUS, KeyEvent.VK_SUBTRACT)
 
 private val TextMenu = DarkDefaultContextMenuRepresentation
 
@@ -106,6 +112,9 @@ private class WindowKeys(private val window: Window, private val fullScreen: () 
             mac && command && e.isControlDown && e.keyCode == KeyEvent.VK_F -> fullScreen()
             command && (e.keyCode == KeyEvent.VK_K || e.keyCode == KeyEvent.VK_F) -> DeskKeys.askSearch()
             command && e.keyCode in KeyEvent.VK_1..KeyEvent.VK_9 -> DeskKeys.askPlace(e.keyCode - KeyEvent.VK_1)
+            command && e.keyCode in LARGER -> PageSize.larger()
+            command && e.keyCode in SMALLER -> PageSize.smaller()
+            command && (e.keyCode == KeyEvent.VK_0 || e.keyCode == KeyEvent.VK_NUMPAD0) -> PageSize.usual()
             mac && command && (e.keyCode == KeyEvent.VK_OPEN_BRACKET || e.keyCode == KeyEvent.VK_LEFT) -> back(e.component)
             e.keyCode == KeyEvent.VK_F5 || (command && e.keyCode == KeyEvent.VK_R) -> DeskKeys.askRefresh()
             !mac && e.keyCode == KeyEvent.VK_F11 -> fullScreen()
