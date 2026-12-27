@@ -274,9 +274,11 @@ fun playerBufferBytes(heap: Long, memory: Long): Int =
 
 /**
  * How many bytes of a film the core keeps for the player, outside the heap (FilmReader): at most an eighth of the device's
- * [memory], and a third of what is [free] now. The rest is for the pictures, which take as much, and for the system.
+ * [memory], and a third of what is [free] now. The rest is for the pictures, which take as much, and for the system. A 32-bit
+ * app has no more than 4 GB of addresses for all it does, however much memory there is.
  */
-fun filmRoomBytes(memory: Long, free: Long): Long = minOf(memory / 8, free / 3, 512 * MIB).coerceAtLeast(32 * MIB)
+fun filmRoomBytes(memory: Long, free: Long, is64Bit: Boolean = true): Long =
+    minOf(memory / 8, free / 3, if (is64Bit) 512 * MIB else 256 * MIB).coerceAtLeast(32 * MIB)
 
 /**
  * How a film of [length] bytes and [secs] seconds uses the [room] it has: what is loaded ahead, and what was read and is kept.

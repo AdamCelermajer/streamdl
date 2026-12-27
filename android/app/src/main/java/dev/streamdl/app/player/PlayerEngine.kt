@@ -368,7 +368,7 @@ private fun filmReader(context: Context, headers: List<Pair<String, String>>, st
     val named = if (headers.any { it.first.equals("User-Agent", ignoreCase = true) }) headers else headers + ("User-Agent" to System.getProperty("http.agent").orEmpty())
     val app = context.applicationContext
     val reader = FilmReader(stream.uri.toString(), named, isMemoryLow = { FilmMemory.of(app).lowMemory }) {
-        FilmMemory.of(app).let { filmRoomBytes(it.totalMem, it.availMem - it.threshold) }
+        FilmMemory.of(app).let { filmRoomBytes(it.totalMem, it.availMem - it.threshold, Process.is64Bit()) }
     }
     thread(name = "StreamDL:film") { reader.ask() }
     return reader

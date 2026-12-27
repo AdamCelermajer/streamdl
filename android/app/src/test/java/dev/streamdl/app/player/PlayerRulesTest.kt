@@ -171,6 +171,7 @@ class PlayerRulesTest {
     fun `the core keeps of a film what the device can spare`() {
         val mib = 1024L * 1024
         assertEquals(512 * mib, filmRoomBytes(7600 * mib, 3000 * mib))
+        assertEquals(256 * mib, filmRoomBytes(7600 * mib, 3000 * mib, is64Bit = false))
         assertTrue(filmRoomBytes(1911 * mib, 640 * mib) in 200 * mib..240 * mib)
         assertTrue(filmRoomBytes(960 * mib, 150 * mib) in 45 * mib..60 * mib)
         assertEquals(32 * mib, filmRoomBytes(960 * mib, -10 * mib))

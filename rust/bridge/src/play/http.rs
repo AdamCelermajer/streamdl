@@ -58,6 +58,8 @@ const REST: Duration = Duration::from_millis(25);
 /// cost a slow processor a third of a core. The system keeps what comes meanwhile. Not for the first of a place: the picture waits for that.
 const GATHER: Duration = Duration::from_millis(4);
 const ENOUGH: u64 = 2 * MB;
+/// Who has read nothing for so long is paused.
+const UNUSED: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 10;
 /// Connections at most. Two are usual, of which one loads: the other brings the index, or the next piece in time.
 const LINES: usize = 4;
@@ -67,7 +69,11 @@ const NOT_WORTH: u32 = 40;
 /// The line is no faster than this many times the film: then a small reserve stays small, or runs out.
 const TIGHT: f64 = 1.2;
 /// Headers that hold no secret. (`isSecretHeader` in PlayerRules.kt.)
+#[cfg(not(target_os = "android"))]
 const HARMLESS: [&str; 6] = ["user-agent", "referer", "origin", "accept", "accept-language", "accept-encoding"];
+/// (There no other than these has ever gone to another server.)
+#[cfg(target_os = "android")]
+const HARMLESS: [&str; 2] = ["user-agent", "accept-encoding"];
 
 /// How much of the film is kept in memory.
 #[derive(Clone, Copy)]
@@ -89,14 +95,16 @@ impl Room {
         self.ahead >= PIECE.end
     }
 
-    /// An answer that had to wait goes on when no more than this is there.
-    fn again(&self) -> u64 {
-        (self.ahead / 2).max(self.ahead.saturating_sub(PIECE.end))
+    /// An answer that had to wait goes on when no more than this is there. `rate`: a server that cannot send for long hangs up.
+    fn again(&self, rate: f64) -> u64 {
+        let most = if rate > 0. && self.is_large() { ((rate * 4.) as u64).clamp(MB, PIECE.end) } else { PIECE.end };
+        (self.ahead / 2).max(self.ahead.saturating_sub(most))
     }
 }
 
 pub(super) struct Film {
     me: Weak<Film>,
+    runtime: Handle,
     /// Each has one connection, and one answer comes at a time.
     lines: [(Client, tokio::sync::Mutex<()>); LINES],
     home: Url,
@@ -191,6 +199,8 @@ struct State {
     /// It was asked for.
     indexed: bool,
     pos: u64,
+    /// When the player read last.
+    used: Instant,
     /// The player takes less than the server could send.
     calm: bool,
     /// When the thread slept last: what came meanwhile says nothing about the line.
@@ -336,24 +346,27 @@ fn ends_soon(p: &Piece) -> bool {
     p.left() <= LET_END
 }
 
-/// One thread for all that comes: with several, each small part would wake up two of them.
-fn runtime() -> &'static Handle {
+/// One thread for all that comes: with several, each small part would wake up two of them. (In tests many films are read at
+/// once, and one must not wait for the rests of another: each has its own.)
+fn runtime() -> Handle {
     static RUNTIME: OnceLock<Handle> = OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("cannot start the tokio runtime");
-        let handle = runtime.handle().clone();
-        let run = move || {
-            // The picture and the sound go first. (Before the rest of the core all the same: they wait for this.)
-            #[cfg(target_os = "android")]
-            // SAFETY: plain numbers; 0 is this thread.
-            unsafe {
-                libc::setpriority(libc::PRIO_PROCESS, 0, 2);
-            }
-            runtime.block_on(std::future::pending::<()>())
-        };
-        std::thread::Builder::new().name("streamdl-film".into()).spawn(run).expect("cannot start a thread");
-        handle
-    })
+    if cfg!(test) { new_runtime() } else { RUNTIME.get_or_init(new_runtime).clone() }
+}
+
+fn new_runtime() -> Handle {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("cannot start the tokio runtime");
+    let handle = runtime.handle().clone();
+    let run = move || {
+        // The picture and the sound go first. (Before the rest of the core all the same: they wait for this.)
+        #[cfg(target_os = "android")]
+        // SAFETY: plain numbers; 0 is this thread.
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 2);
+        }
+        runtime.block_on(std::future::pending::<()>())
+    };
+    std::thread::Builder::new().name("streamdl-film".into()).spawn(run).expect("cannot start a thread");
+    handle
 }
 
 fn clients() -> [Client; LINES] {
@@ -430,6 +443,7 @@ impl Film {
         let harmless = all.iter().filter(|(name, _)| HARMLESS.contains(&name.as_str())).map(|(n, v)| (n.clone(), v.clone())).collect();
         let film = Arc::new_cyclic(|me| Film {
             me: me.clone(),
+            runtime: runtime(),
             lines: clients().map(|c| (c, Default::default())),
             home,
             headers: all,
@@ -456,6 +470,7 @@ impl Film {
                 index: 0,
                 indexed: false,
                 pos: 0,
+                used: Instant::now(),
                 calm: false,
                 rested: None,
                 last: [const { Vec::new() }; LINES],
@@ -526,6 +541,9 @@ impl Film {
         let size = match s.places.last() {
             // (Where each answer costs a connection: one long answer.)
             _ if s.closes => len,
+            // (Who watches on and on needs one request: the server has to wait while the reserve is full. Some count requests, and some
+            // links run out: what has begun goes on.)
+            Some(place) if s.room.is_large() && s.share.lines == 1 && place.asked - place.start >= LONG => len,
             Some(place) if place.asked > place.start && s.room.is_large() => {
                 let fits = (s.room.ahead + s.pos).saturating_sub(place.asked).min(if s.share.lines > 1 { s.part() } else { LONG });
                 ((s.speed * LONG_S) as u64).min(fits).max(PIECE.start)
@@ -539,7 +557,7 @@ impl Film {
         let end = from.saturating_add(size).min(len);
         s.next_id += 1;
         place.asked = end;
-        let task = runtime().spawn(me.load(id, line, from, end, room.clone(), before)).abort_handle();
+        let task = self.runtime.spawn(me.load(id, line, from, end, room.clone(), before)).abort_handle();
         s.last[line].retain(|(_, task)| !task.is_finished());
         s.last[line].push((id, task.clone()));
         place.pieces.push_back(Piece::new(id, line, from, end, task, room));
@@ -605,10 +623,10 @@ impl Film {
                 let s = self.lock();
                 (s.warm[line], Duration::from_secs_f64((s.delay * 8.).clamp(1.5, 12.)))
             };
-            let mut answer = self.request(line, from, end, if warm { soon } else if self.lock().answer == Answer::Waiting { FIRST_SILENCE } else { 2 * SILENCE }).await;
+            let mut answer = self.request(line, from, end, warm, if warm { soon } else if self.lock().answer == Answer::Waiting { FIRST_SILENCE } else { 2 * SILENCE }).await;
             if warm && matches!(answer, Err(Problem::Lost | Problem::Silent | Problem::Strange)) {
                 self.lock().warm[line] = false;
-                answer = self.request(line, from, end, 2 * SILENCE).await;
+                answer = self.request(line, from, end, false, 2 * SILENCE).await;
             }
             match answer {
                 Ok(mut answer) => {
@@ -638,6 +656,7 @@ impl Film {
                         rests = 0;
                         let Some(part) = self.next_part(&mut answer).await else { break };
                         from += self.arrived(id, part);
+                        end = self.end_of(id).map_or(end, |now| now.min(end));
                         if from < end && self.is_late(id) {
                             self.lock().warm[line] = false;
                             return self.stops_here(id);
@@ -693,7 +712,9 @@ impl Film {
                 self.moved.notify_all();
                 // (Who waits for this may ask for it at once.)
                 let asked = tokio::time::timeout(pause, room.notified()).await.is_ok();
-                pause = if asked { shortly } else { (pause * 2).min(Duration::from_secs(4)) };
+                // (Nobody reads: the player is paused. It wakes this up.)
+                let most = if self.lock().is_unused() { 60 } else { 4 };
+                pause = if asked { shortly } else { (pause * 2).min(Duration::from_secs(most)) };
             } else {
                 pause = shortly;
             }
@@ -747,12 +768,20 @@ impl Film {
     }
 
     /// One answer with the bytes from `from` on, from wherever the link leads.
-    async fn request(&self, line: usize, from: u64, end: u64, limit: Duration) -> Result<Response, Problem> {
+    /// `warm`: over a connection from before, of which nobody knows whether it still works.
+    async fn request(&self, line: usize, from: u64, end: u64, warm: bool, limit: Duration) -> Result<Response, Problem> {
         let known = self.lock().at.clone();
         if let Some(at) = known {
-            match self.follow(line, at, from, end, limit).await {
+            match self.follow(line, at.clone(), from, end, limit).await {
                 // Such addresses run out, and some are good for once only: the link leads to a new one.
                 Err(Problem::Refused(_)) if self.lock().at.take().is_some_and(|at| at != self.home) => {}
+                // That server is gone: the link may lead to another one now. (On a computer it is asked again as before.)
+                Err(_) if !warm && at != self.home && self.lock().room.is_large() => {
+                    let mut s = self.lock();
+                    if s.at.as_ref() == Some(&at) {
+                        s.at = None;
+                    }
+                }
                 done => return done,
             }
         }
@@ -801,7 +830,7 @@ impl Film {
         s.index += 1;
         s.indexed = true;
         let (tell, handle) = tokio::sync::oneshot::channel();
-        let _ = tell.send(runtime().spawn(me.load_index(at, handle)).abort_handle());
+        let _ = tell.send(self.runtime.spawn(me.load_index(at, handle)).abort_handle());
     }
 
     /// The last part of the film. (If this does not work, the player asks for it when it needs it.)
@@ -926,6 +955,11 @@ impl Film {
         // (How fast it comes is measured anew when it goes on.)
         piece.since = None;
         s.calm |= !behind_gap;
+        if !behind_gap && s.room.is_large() {
+            // (This says nothing about the line; and it was fast enough.)
+            s.share.before = None;
+            s.share.measure();
+        }
         true
     }
 
@@ -975,6 +1009,11 @@ impl Film {
         !s.places.last().is_some_and(|p| p.pieces.iter().any(|p| p.id == id)) && Instant::now() > s.patience
     }
 
+    /// Where a piece ends now: it can be cut while it comes ([State::cut]).
+    fn end_of(&self, id: u64) -> Option<u64> {
+        self.lock().piece(id).map(|p| p.end)
+    }
+
     fn is_wanted(&self, id: u64) -> bool {
         self.lock().piece(id).is_some()
     }
@@ -1009,10 +1048,21 @@ impl State {
         self.share.measure();
         let more = self.share.judge(speed, may && low && speed < self.rate * TIGHT, Instant::now(), self.room.trial);
         if more {
+            self.cut();
             // (It begins slowly, or with what the server had ready.)
             self.share.since += self.room.trial / 2;
         }
         more
+    }
+
+    /// The one long answer ends soon: what comes after it is for the others, too.
+    fn cut(&mut self) {
+        let part = self.part();
+        let Some(place) = self.places.last_mut() else { return };
+        if let Some(p) = place.pieces.back_mut().filter(|p| p.left() > LONG) {
+            p.end = p.got + part;
+            place.asked = p.end;
+        }
     }
 
     /// Each answer that waits looks again whether it may go on.
@@ -1044,6 +1094,10 @@ impl State {
             p.left() as f64 / speed.max(1.)
         };
         self.on(line).map(lasts).sum()
+    }
+
+    fn is_unused(&self) -> bool {
+        self.room.is_large() && self.used.elapsed() > UNUSED
     }
 
     /// None of the other pieces comes either.
@@ -1172,6 +1226,10 @@ impl Film {
     /// Hands at most `max` bytes from `at` on (none: from where the last ones ended) to `put`, once there are some or it is `until`.
     pub fn read_at(&self, at: Option<u64>, max: usize, until: Option<Instant>, put: &mut dyn FnMut(usize, &[u8])) -> Read {
         let mut s = self.lock();
+        if s.is_unused() {
+            s.wake();
+        }
+        s.used = Instant::now();
         loop {
             if s.closed {
                 return Read::Over;
@@ -1207,7 +1265,7 @@ impl Film {
                 None => return Read::Over,
             }
             let mut n = 0;
-            let (behind, again) = (s.room.behind, s.room.again());
+            let (behind, again) = (s.room.behind, s.room.again(s.rate));
             let State { places, warm, .. } = &mut *s;
             if let Some(place) = places.last_mut() {
                 n = place.take(at, max, put);

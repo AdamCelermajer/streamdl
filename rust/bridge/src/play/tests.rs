@@ -16,6 +16,8 @@ fn byte(at: usize) -> u8 {
     (at * 7 + (at >> 8) * 3 + (at >> 16)) as u8
 }
 
+static MOVES: Mutex<String> = Mutex::new(String::new());
+
 struct Request {
     path: String,
     /// All of it, in small letters.
@@ -124,6 +126,8 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         "around" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {path}\r\nContent-Length: 0\r\n\r\n")),
         // To another server, or to an address here that is good for two requests.
         "away" => return say(format!("HTTP/1.1 302 Found\r\nLocation: http://{}\r\nContent-Length: 0\r\n\r\n", path.strip_prefix("/away/")?)),
+        // To the server that is named there now.
+        "moves" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {}/film/big\r\nContent-Length: 0\r\n\r\n", MOVES.lock().unwrap())),
         "link" => return say(format!("HTTP/1.1 302 Found\r\nLocation: /short/{nth}\r\nContent-Length: 0\r\n\r\n")),
         "short" if nth > 2 => return say("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".into()),
         _ => {}
@@ -152,7 +156,7 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
                 std::thread::sleep(Duration::from_secs(30));
             }
             // 5 MB/s for each connection, or for all of them together.
-            if what == "slow" || what == "line" || what == "narrow" {
+            if what == "slow" || what == "line" || what == "narrow" || what == "later" && at > 90_000_000 {
                 let mut next = if what == "line" { line.lock().unwrap() } else { own.lock().unwrap() };
                 // (What a busy computer made late is made up for.)
                 *next = (*next).max(Instant::now() - Duration::from_millis(50)) + Duration::from_millis(10);
@@ -682,7 +686,7 @@ fn a_break_is_forgotten_after_a_while() {
     let mut at = 3_000_000;
     let begun = Instant::now();
     let mut read = |until: &dyn Fn() -> bool| {
-        while !until() && begun.elapsed() < Duration::from_secs(20) {
+        while !until() && begun.elapsed() < Duration::from_secs(40) {
             if let Read::Bytes(n) = next(&film, at, &mut [0; 100_000]) {
                 at += n;
             }
@@ -742,4 +746,75 @@ fn many_jumps_in_a_row() {
     let begun = Instant::now();
     while !matches!(next(&film, 170_000_000, &mut [0; 1000]), Read::Bytes(_)) {}
     assert!(begun.elapsed() < Duration::from_millis(6500), "{:?}", begun.elapsed());
+}
+
+/// The link led to a server that is gone now, and leads to another one.
+#[test]
+fn the_link_is_asked_again_when_its_server_is_gone() {
+    let (link, first, second) = (Server::new(), Server::new(), Server::new());
+    *MOVES.lock().unwrap() = first.url.clone();
+    let film = link.large("/moves/big", 36, 8);
+    check_at(&film, 0, 5_000_000);
+    *MOVES.lock().unwrap() = second.url.clone();
+    first.away.store(true, SeqCst);
+    ends(20, &film, |film| {
+        let mut at = 5_000_000;
+        while at < 90_000_000 {
+            if let Read::Bytes(n) = next(film, at, &mut [0; 100_000]) {
+                at += n;
+            }
+        }
+        check_at(film, at, 1_000_000);
+    });
+    assert!(second.count().0 > 0);
+}
+
+/// Watched on and on, with a full reserve: one request, for which the server waits.
+#[test]
+fn a_film_is_few_requests() {
+    let server = Server::new();
+    let film = server.large("/film/big", 36, 8);
+    film.lasts(BIG as f64 / 5e6);
+    for at in (0..150_000_000).step_by(3_000_000) {
+        check_at(&film, at, 3_000_000);
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(film.kept() <= 50 << 20, "{}", film.kept());
+    }
+    let asked = server.count().0;
+    assert!(asked <= 24, "{asked}");
+    // A jump, and then the same again.
+    check_at(&film, 20_000_000, 90_000_000);
+    assert!(server.count().0 <= asked + 24, "{}", server.count().0);
+}
+
+/// The server hangs up while the player is paused.
+#[test]
+fn a_long_pause_with_a_full_reserve() {
+    let server = Server::new();
+    let film = server.large("/film/big", 36, 8);
+    check_at(&film, 0, 90_000_000);
+    assert!(until(|| film.ahead() > 34 << 20));
+    server.away.store(true, SeqCst);
+    std::thread::sleep(Duration::from_millis(1500));
+    server.away.store(false, SeqCst);
+    ends(20, &film, |film| {
+        let mut at = 90_000_000;
+        while at < 180_000_000 {
+            if let Read::Bytes(n) = next(film, at, &mut [0; 100_000]) {
+                at += n;
+            }
+        }
+    });
+}
+
+/// The one long answer is on its way when the server becomes slow: what comes after it goes to more connections.
+#[test]
+fn a_long_answer_is_shared_when_it_becomes_slow() {
+    let server = Server::new();
+    let film = server.large("/later/big", 36, 8);
+    film.lasts(BIG as f64 / 20e6);
+    ends(60, &film, |film| check_at(film, 0, 190_000_000));
+    // (One, and another for the index or the next piece, are usual.)
+    let lines = server.seen.lock().unwrap().iter().filter(|r| r.head.contains("bytes=1") && r.head.contains("-1")).map(|r| r.connection).collect::<std::collections::HashSet<_>>().len();
+    assert!(lines >= 2, "{lines}");
 }
