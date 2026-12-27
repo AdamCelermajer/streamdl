@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -185,40 +186,50 @@ private fun BottomBar(player: DesktopPlayer, session: PlaybackSession, controls:
     val loaded by remember { derivedStateOf { if (ui.positionMs >= 0) session.loadedUntil(player.mpv.loadedMs) / 1000 * 1000 else 0 } }
     // While it is dragged the time is where the mouse is, not where the video is.
     var dragged by remember { mutableStateOf<Float?>(null) }
-    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))).padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Spacer(Modifier.height(32.dp))
-        if (length > 0 && !live) {
-            Bar(
-                value = { now.toFloat() / length }, name = "Time", modifier = Modifier.fillMaxWidth(),
-                loaded = { loaded.toFloat() / length },
-                onMove = { dragged = it },
-                onDone = {
-                    dragged = null
-                    session.seekTo((it * length).toLong().coerceIn(0, maxOf(0, length - 1000)))
-                },
-                onHeld = { controls.held = it },
-                label = { clockText((it * length).toLong()) },
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Control(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.playing) "Pause" else "Play", session::togglePlay)
-            if (!live) {
-                Control(Icons.Rounded.Replay10, "Back 10 seconds") { session.seekBy(-10_000) }
-                Control(Icons.Rounded.Forward10, "Forward 10 seconds") { session.seekBy(10_000) }
-            }
-            val silent = mpv().muted || mpv().volume == 0
-            Control(if (silent) VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, if (mpv().muted) "Sound on" else "Sound off", player::toggleMuted)
-            Bar({ if (mpv().muted) 0f else mpv().volume / 100f }, "Volume", Modifier.width(96.dp), onMove = { player.setVolume((it * 100).toInt()) }, onHeld = { controls.held = it })
+    BoxWithConstraints(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))).padding(horizontal = 20.dp, vertical = 12.dp)) {
+        // What a small window has no room for: first the volume is only the button (the wheel and the keys change it, too), then
+        // the time is above the buttons.
+        val withVolume = maxWidth >= 640.dp
+        val inOneRow = maxWidth >= 540.dp
+        val time = @Composable {
             if (length > 0 && !live) {
                 Text(
                     "${clockText(dragged?.let { (it * length).toLong() } ?: now)} / ${clockText(length)}",
-                    style = MaterialTheme.typography.bodyMedium, color = Palette.Text, modifier = Modifier.padding(start = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = Palette.Text, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 12.dp),
                 )
             }
-            Spacer(Modifier.weight(1f))
-            if (!session.live.sound) Control(Icons.Rounded.Subtitles, "Subtitles") { controls.menu = PlayerMenu.SUBTITLES }
-            Control(Icons.Rounded.Settings, "Audio and speed") { controls.menu = PlayerMenu.SETTINGS }
-            Control(if (player.fullScreen.on) FullScreenExit else FullScreenEnter, "Full screen", player.fullScreen::toggle)
+        }
+        Column {
+            Spacer(Modifier.height(32.dp))
+            if (length > 0 && !live) {
+                Bar(
+                    value = { now.toFloat() / length }, name = "Time", modifier = Modifier.fillMaxWidth(),
+                    loaded = { loaded.toFloat() / length },
+                    onMove = { dragged = it },
+                    onDone = {
+                        dragged = null
+                        session.seekTo((it * length).toLong().coerceIn(0, maxOf(0, length - 1000)))
+                    },
+                    onHeld = { controls.held = it },
+                    label = { clockText((it * length).toLong()) },
+                )
+            }
+            if (!inOneRow) time()
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (inOneRow) 4.dp else 0.dp)) {
+                Control(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.playing) "Pause" else "Play", session::togglePlay)
+                if (!live) {
+                    Control(Icons.Rounded.Replay10, "Back 10 seconds") { session.seekBy(-10_000) }
+                    Control(Icons.Rounded.Forward10, "Forward 10 seconds") { session.seekBy(10_000) }
+                }
+                val silent = mpv().muted || mpv().volume == 0
+                Control(if (silent) VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, if (mpv().muted) "Sound on" else "Sound off", player::toggleMuted)
+                if (withVolume) Bar({ if (mpv().muted) 0f else mpv().volume / 100f }, "Volume", Modifier.width(96.dp), onMove = { player.setVolume((it * 100).toInt()) }, onHeld = { controls.held = it })
+                if (inOneRow) time()
+                Spacer(Modifier.weight(1f))
+                if (!session.live.sound) Control(Icons.Rounded.Subtitles, "Subtitles") { controls.menu = PlayerMenu.SUBTITLES }
+                Control(Icons.Rounded.Settings, "Audio and speed") { controls.menu = PlayerMenu.SETTINGS }
+                Control(if (player.fullScreen.on) FullScreenExit else FullScreenEnter, "Full screen", player.fullScreen::toggle)
+            }
         }
     }
 }
