@@ -136,6 +136,10 @@ object Scene {
 
 /** Whether this is the page in front: two are there while one gives way to the other. */
 val LocalInFront = compositionLocalOf { true }
+    /** Changes with each of them, and with whatever else counts as one ([Watching]). */
+    internal var signs by mutableIntStateOf(0)
+    internal var swallowed = false
+
 
 /** Puts [card] behind this page, while it is the one in front. */
 @Composable
@@ -152,32 +156,31 @@ fun Show(card: Card?, plan: Plan) {
 /** After this long without a key only the picture and the title stay. */
 private const val QUIET_MS = 12_000L
 
-/** Sees every key first: the lights go down when none comes for a while, and up again with the next, which does nothing else. */
+/** The lights go down when no key comes for a while ([watched]). By itself: only this is composed again at every key. */
 @Composable
-fun Modifier.watched(): Modifier {
-    var keys by remember { mutableIntStateOf(0) }
-    var swallowed by remember { mutableStateOf(false) }
+fun Watching() {
     LifecycleResumeEffect(Unit) {
-        keys++
+        Scene.signs++
         onPauseOrDispose { Scene.quiet = false }
     }
     // (Without a picture there is nothing to be left alone with.)
     val may = Scene.card?.shot?.pictured == true && Scene.over == 0 && !Scene.aside && (Scene.plan == Plan.Home || Scene.plan == Plan.Film || Scene.plan == Plan.Series || Scene.plan == Plan.Live) && LocalLifecycleOwner.current.lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED
-    LaunchedEffect(keys, may) {
+    LaunchedEffect(Scene.signs, may) {
         Scene.quiet = false
         if (!may) return@LaunchedEffect
         delay(QUIET_MS)
         Scene.quiet = true
     }
-    if (Scene.quiet) MenuBackHandler { keys++ }
-    return onPreviewKeyEvent { event ->
-        if (event.type == KeyEventType.KeyDown) {
-            Start.hurried = true
-            Scene.presses++
-            swallowed = Scene.quiet || (swallowed && !Start.over)
-            keys++
-        }
-        swallowed
+    if (Scene.quiet) MenuBackHandler { Scene.signs++ }
+}
+
+/** Sees every key first. One that turns the lights up again does nothing else. */
+fun Modifier.watched(): Modifier = onPreviewKeyEvent { event ->
+    if (event.type == KeyEventType.KeyDown) {
+        Start.hurried = true
+        Scene.presses++
+        Scene.swallowed = Scene.quiet || (Scene.swallowed && !Start.over)
+        Scene.signs++
     }
 }
 
@@ -190,6 +193,7 @@ fun Modifier.givesWay(): Modifier {
         alpha = there * Start.arrival.value
         translationY = (1 - Start.arrival.value) * 16.dp.toPx()
     }
+    Scene.swallowed
 }
 
 internal val Arrive = CubicBezierEasing(0f, 0f, 0f, 1f)
