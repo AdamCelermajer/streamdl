@@ -115,6 +115,7 @@ import dev.streamdl.app.ui.home.HomeScreen
 import dev.streamdl.app.ui.library.LibraryScreen
 import dev.streamdl.app.ui.listen.belowListenBar
 import dev.streamdl.app.ui.search.SearchScreen
+import dev.streamdl.app.ui.settings.DeskSettings
 import dev.streamdl.app.ui.settings.SettingsScreen
 import dev.streamdl.app.ui.streams.TorrentQuestions
 import dev.streamdl.app.ui.theme.Palette
@@ -340,7 +341,7 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
             )
         }
         page(Tab.Settings.route) {
-            SettingsScreen(app = app, addons = addons, onSignIn = signIn)
+            if (LocalDesk.current != null) DeskSettings(app, onSignIn = signIn) else SettingsScreen(app = app, addons = addons, onSignIn = signIn)
         }
         page(Routes.SEARCH) {
             if (search == null || recent == null) SearchScreen(onOpen = open(it), onBack = back(it))

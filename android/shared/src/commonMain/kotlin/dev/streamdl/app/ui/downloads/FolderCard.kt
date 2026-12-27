@@ -30,6 +30,8 @@ import dev.streamdl.app.ui.theme.Palette
 
 private fun videos(n: Int) = if (n == 1) "1 video" else "$n videos"
 
+internal fun moveText(stats: StorageStats): String = if (stats.moving) "Moving ${videos(stats.elsewhere)}" else "${videos(stats.elsewhere)} in another folder"
+
 /** Settings, Downloads: where they go, and what is still somewhere else. */
 @Composable
 internal fun FolderSettings(app: AppViewModel, folder: DownloadFolder, stats: StorageStats?) {
@@ -49,7 +51,7 @@ internal fun MoveRow(app: AppViewModel, stats: StorageStats, modifier: Modifier)
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (stats.moving) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(end = 10.dp).size(16.dp))
         Text(
-            if (stats.moving) "Moving ${videos(stats.elsewhere)}" else "${videos(stats.elsewhere)} in another folder",
+            moveText(stats),
             style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
         TextButton(onClick = { if (stats.moving) app.stopMoving() else app.moveLibrary() }) { Text(if (stats.moving) "Stop" else "Move") }
