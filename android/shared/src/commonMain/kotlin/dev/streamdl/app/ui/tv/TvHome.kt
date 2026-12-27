@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.tv
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -126,7 +128,7 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
                 if (going.isNotEmpty()) item(key = "continue", contentType = "continue") {
                     Titled(Modifier.dimmedIn(list, "continue")) {
                         RowHeading("Continue watching", 21.dp)
-                        val across = rememberLazyListState()
+                        val across = rememberRowPlace()
                         LazyRow(Modifier.focusRequester(top).focusRestorer(), across, contentPadding = PaddingValues(start = TvSide, end = TvSide, bottom = 30.dp), horizontalArrangement = Arrangement.spacedBy(TileGap)) {
                             items(going, key = { it.first.id }, contentType = { "going" }) { (item, front) ->
                                 val open = {
@@ -152,6 +154,11 @@ internal fun TvRows(list: LazyListState, content: LazyListScope.() -> Unit) = Bo
     FromTop(RowsTop - RowsEnd) { LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = RowsTop - RowsEnd, bottom = 36.dp), content = content) }
 }
 
+/** The place in a row. All of it that is seen is made ready before the remote comes down to it: else it is made in one frame. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun rememberRowPlace(): LazyListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(8) })
+
 /** What has left a row to the left is still there, but no longer meant. */
 @Composable
 internal fun Modifier.passedIn(row: LazyListState, key: Any): Modifier = graphicsLayer {
@@ -166,7 +173,7 @@ internal fun TitleRow(row: CatalogRow, list: LazyListState, remote: RemotePlace,
     val channels = row.items.firstOrNull()?.let { Kinds.hasLogo(it.kind) && !Kinds.isForListening(it.kind) } == true
     Titled(Modifier.dimmedIn(list, row.id)) {
         RowHeading(row.title, if (channels) 21.dp else 17.dp)
-        val across = rememberLazyListState()
+        val across = rememberRowPlace()
         LazyRow(
             (if (top != null) Modifier.focusRequester(top) else Modifier).focusRestorer(), across, contentPadding = PaddingValues(start = TvSide, end = TvSide, bottom = if (channels) 30.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(if (channels) TileGap else 14.dp),

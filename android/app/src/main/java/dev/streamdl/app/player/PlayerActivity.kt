@@ -81,6 +81,7 @@ import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.live.continuesAsSound
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.still
 import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.platform.fileAddress
@@ -94,6 +95,7 @@ import dev.streamdl.app.torrents.releaseTorrent
 import dev.streamdl.app.torrents.torrentErrorMessage
 import dev.streamdl.app.torrents.torrentStatusText
 import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.tv.Scene
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -323,6 +325,7 @@ class PlayerActivity : ComponentActivity() {
         }
         this.request = request
         current = WeakReference(this)
+        Scene.leaveTo(this)
         ui.title = request.title
         ui.subtitle = request.subtitle
         ui.film.shows(request)
@@ -355,7 +358,7 @@ class PlayerActivity : ComponentActivity() {
             null
         }
 
-        setContent {
+        setContent(still()) {
             PlayerScreen(
                 state = ui,
                 videoView = view,

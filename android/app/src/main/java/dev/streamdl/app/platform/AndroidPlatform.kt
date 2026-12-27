@@ -64,6 +64,11 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override val name: String = "Android"
     override val isTv: Boolean = app.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
 
+    /** (One of 2 GB says a little less, one of 3 GB more. Those that run 32-bit apps only are the slow ones.) */
+    override val weak: Boolean = isTv && app.getSystemService(ActivityManager::class.java).let { system ->
+        system.isLowRamDevice || ActivityManager.MemoryInfo().also(system::getMemoryInfo).totalMem < 2_200_000_000 || Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+    }
+
     override suspend fun sample(source: String, width: Int, height: Int): Sample? = withContext(Dispatchers.IO) {
         // Under a name of its own: it must not take the place of the full picture in memory.
         val request = ImageRequest.Builder(app).data(imageModel(source)).size(width, height).precision(Precision.EXACT).allowHardware(false).memoryCacheKey("sample|$width|$source").build()

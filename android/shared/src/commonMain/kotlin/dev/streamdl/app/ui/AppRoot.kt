@@ -150,6 +150,7 @@ import dev.streamdl.app.ui.tv.StartScene
 import dev.streamdl.app.ui.tv.TvBar
 import dev.streamdl.app.ui.tv.TvLive
 import dev.streamdl.app.ui.tv.TvNote
+import dev.streamdl.app.ui.tv.Watching
 import dev.streamdl.app.ui.tv.givesWay
 import dev.streamdl.app.ui.tv.isTelevision
 import dev.streamdl.app.ui.tv.watched
@@ -257,7 +258,10 @@ fun StreamDlRoot(startRoute: String? = null) {
 
         BoxWithConstraints(Modifier.fillMaxSize().then(if (onTv) Modifier.watched() else Modifier.background(MaterialTheme.colorScheme.background))) {
             // Everything on a television stands before one picture.
-            if (onTv) SceneLayer()
+            if (onTv) {
+                Watching()
+                SceneLayer()
+            }
             val sizeClass = WindowSizeClass.calculateFromSize(DpSize(maxWidth, maxHeight))
             val wide = sizeClass.widthSizeClass != WindowWidthSizeClass.Compact
             val topLevel = Tab.entries.any { it.route == route }

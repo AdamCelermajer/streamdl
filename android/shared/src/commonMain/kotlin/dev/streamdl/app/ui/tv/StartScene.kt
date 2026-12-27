@@ -20,6 +20,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.theme.Stage
 import dev.streamdl.app.ui.theme.poster
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,9 @@ object Start {
 
     /** How far the page has come up behind the opened window. */
     internal val arrival = Animatable(0f)
+
+    /** The window is open: before, there is nothing to be seen behind it. */
+    internal var open by mutableStateOf(false)
 
     /** Somebody pressed a key: they have seen it. */
     var hurried by mutableStateOf(false)
@@ -96,17 +100,23 @@ fun StartScene() {
     val show = remember { WindowShow() }
     val word = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
+        val weak = Platform.current.weak
         val scene = launch { with(show) { light() } }
         launch { delay(380); word.animateTo(1f, tween(480, easing = LinearEasing)) }
-        withTimeoutOrNull(OPENS_MS) { snapshotFlow { Start.hurried && Start.ready }.first { it } }
+        if (!weak) withTimeoutOrNull(OPENS_MS) { snapshotFlow { Start.hurried && Start.ready }.first { it } }
         withTimeoutOrNull(PATIENCE_MS) { snapshotFlow { Start.ready }.first { it } }
-        scene.join()
+        if (!weak) scene.join()
         word.animateTo(0f, tween(90))
-        launch { delay(260); Start.arrival.animateTo(1f, tween(420, easing = Arrive)) }
-        show.openUp()
+        Start.open = true
+        // (Both to their end: with [Start.over] this scene goes, and a page that has not quite arrived would stay so.)
+        coroutineScope {
+            launch { if (!weak) delay(260); Start.arrival.animateTo(1f, tween(420, easing = Arrive)) }
+            show.openUp()
+        }
         Start.over = true
     }
-    val measurer = rememberTextMeasurer()
+    // (It has 16 texts to keep, or each is laid out anew in every frame.)
+    val measurer = rememberTextMeasurer(2 * WORD.length)
     val opening = remember { Opening() }
     Canvas(Modifier.fillMaxSize()) {
         val unit = 5.dp.toPx()
