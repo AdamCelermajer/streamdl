@@ -147,7 +147,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override fun picture(name: String): ByteArray? = runCatching { app.assets.open("pictures/$name.webp").use { it.readBytes() } }.getOrNull()
     override val licenceNotice: String =
         "GNU GPL, version 3. Uses librqbit by Igor Katson, modified (Apache License 2.0), " +
-            "stremio-core (MIT), AndroidX (Apache License 2.0), FFmpeg through nextlib (GPL version 3), and on televisions the typefaces Alumni Sans and Albert Sans (SIL Open Font License 1.1)."
+            "stremio-core (MIT), AndroidX (Apache License 2.0), nextlib (GPL version 3), FFmpeg (LGPL version 2.1, modified) and dav1d (BSD), and on televisions the typefaces Alumni Sans and Albert Sans (SIL Open Font License 1.1)."
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(pictureFetcher())

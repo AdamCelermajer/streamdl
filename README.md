@@ -43,7 +43,7 @@ No ads, no tracking, no server of ours. It is not made by or affiliated with Str
 
 - [stremio-core](https://github.com/Stremio/stremio-core), the open-source engine of Stremio: addons, account and library run on it.
 - [rqbit](https://github.com/ikatson/rqbit) by Igor Katson: the torrent engine.
-- [nextlib](https://github.com/anilbeesetti/nextlib) by Anil Beesetti: plays the formats a phone cannot.
+- [nextlib](https://github.com/anilbeesetti/nextlib) by Anil Beesetti and [FFmpeg](https://ffmpeg.org): play the formats a phone cannot.
 - [mpv](https://mpv.io): the player on Windows and Mac.
 
 ## Support
