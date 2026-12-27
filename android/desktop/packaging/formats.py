@@ -142,6 +142,8 @@ def play(clip):
         mpv.mpv_terminate_destroy(player)
 
 
+if not all((folder / clip[0]).exists() for clip in CLIPS):
+    ffmpeg()  # (Fetched here, once, and not by four at a time.)
 with ThreadPoolExecutor(4) as pool:
     list(pool.map(make, CLIPS))
     server = Quiet(("127.0.0.1", 0), Server)
