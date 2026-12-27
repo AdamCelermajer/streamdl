@@ -11,6 +11,7 @@ import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.platform.AppPlatform
 import dev.streamdl.app.platform.DownloadFolder
 import dev.streamdl.app.platform.KeyValueStore
+import dev.streamdl.app.platform.PictureDecoder
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.pictureFetcher
 import dev.streamdl.app.player.PlayRequest
@@ -94,6 +95,7 @@ internal class DesktopPlatform : AppPlatform {
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(OnlyPictures)
         parts.add(pictureFetcher())
+        parts.add(PictureDecoder.Factory)
     }
 
     override fun settings(name: String): KeyValueStore = FileSettings.of(name)

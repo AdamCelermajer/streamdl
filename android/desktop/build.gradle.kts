@@ -40,6 +40,8 @@ kotlin {
             // The files that are the same on Android and here.
             kotlin.srcDir("../bridgeapi/src/androidMain/kotlin")
             kotlin.srcDir("../shared/src/androidMain/kotlin")
+            // And on iOS and here.
+            kotlin.srcDir("../shared/src/skikoMain/kotlin")
             kotlin.exclude("**/PlayerMenus.android.kt", "**/Window.android.kt")
             resources.srcDir("../app/src/main/assets")
             dependencies {

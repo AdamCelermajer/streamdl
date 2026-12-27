@@ -55,10 +55,14 @@ kotlin {
             implementation("androidx.activity:activity-compose:1.13.0")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
         }
-        iosMain.dependencies {
-            // Posters over Ktor with the Darwin (NSURLSession) engine.
-            implementation("io.coil-kt.coil3:coil-network-ktor3:$coilVersion")
-            implementation("io.ktor:ktor-client-darwin:3.1.0")
+        iosMain {
+            // The files that are the same on iOS and the desktop.
+            kotlin.srcDir("src/skikoMain/kotlin")
+            dependencies {
+                // Posters over Ktor with the Darwin (NSURLSession) engine.
+                implementation("io.coil-kt.coil3:coil-network-ktor3:$coilVersion")
+                implementation("io.ktor:ktor-client-darwin:3.1.0")
+            }
         }
     }
 }

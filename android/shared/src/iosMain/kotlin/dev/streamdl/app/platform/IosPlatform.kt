@@ -79,6 +79,7 @@ class IosPlatform private constructor(
     @OptIn(ExperimentalCoilApi::class)
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(KtorNetworkFetcherFactory(concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() }))
+        parts.add(PictureDecoder.Factory)
     }
 
     override val appVersion: String =
