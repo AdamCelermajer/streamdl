@@ -230,10 +230,9 @@ fun SearchScreen(
     }
     LaunchedEffect(Unit) { if (state.query.isEmpty() && linked.isNullOrEmpty()) runCatching { focus.requestFocus() } }
 
-    OnDeskKey(DeskKeys.search) { runCatching { focus.requestFocus() } }
-
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // On a computer the field is in the bar at the top, on every page.
+        if (LocalDesk.current == null) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
             OutlinedTextField(
                 value = state.query,
@@ -256,7 +255,7 @@ fun SearchScreen(
                     recentVm.remember(state.query)
                     focusManager.clearFocus()
                 }),
-                modifier = Modifier.weight(1f, fill = LocalDesk.current == null).widthIn(max = 720.dp).fillMaxWidth().focusRequester(focus),
+                modifier = Modifier.weight(1f).focusRequester(focus),
             )
         }
         when {

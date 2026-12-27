@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -223,11 +224,11 @@ fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
 
 /** The account's picture, or the first letter of its address. Says nothing by itself. */
 @Composable
-fun Avatar(user: User, size: Dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(Palette.Amber).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+fun Avatar(user: User, size: Dp, back: Color = Palette.Amber, letter: Color = MaterialTheme.colorScheme.onPrimary) {
+    Box(Modifier.size(size).clip(CircleShape).background(back).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(density.density, 1f)) {
-            Text(initialOf(user.email), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.46f).sp)
+            Text(initialOf(user.email), color = letter, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.46f).sp)
         }
         // Over the letter: it stays when there is no picture, or none can be loaded.
         val picture = user.avatar
