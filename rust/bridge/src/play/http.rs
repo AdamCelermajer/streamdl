@@ -8,6 +8,7 @@
 //! the server gives each connection little, more of them load at once ([Share]).
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,10 @@ const MOMENT: Duration = Duration::from_millis(100);
 /// While the player has enough, a portion is fetched at a time, and what comes meanwhile waits in the system: this is woken up seldom.
 const PORTION: u64 = 512 * KB;
 const REST: Duration = Duration::from_millis(25);
+/// While a large reserve fills, the whole thread sleeps so long when nothing is there: awake for every few packets it would
+/// cost a slow processor a third of a core. The system keeps what comes meanwhile. Not for the first of a place: the picture waits for that.
+const GATHER: Duration = Duration::from_millis(4);
+const ENOUGH: u64 = 2 * MB;
 const MAX_REDIRECTS: usize = 10;
 /// Connections at most. Two are usual, of which one loads: the other brings the index, or the next piece in time.
 const LINES: usize = 4;
@@ -631,7 +636,7 @@ impl Film {
                             continue;
                         }
                         rests = 0;
-                        let Ok(Ok(Some(part))) = tokio::time::timeout(SILENCE, answer.chunk()).await else { break };
+                        let Some(part) = self.next_part(&mut answer).await else { break };
                         from += self.arrived(id, part);
                         if from < end && self.is_late(id) {
                             self.lock().warm[line] = false;
@@ -834,6 +839,25 @@ impl Film {
         }
     }
 
+    /// What has come of an answer. None: it broke off, or nothing came for long.
+    async fn next_part(&self, answer: &mut Response) -> Option<bytes::Bytes> {
+        let mut part = std::pin::pin!(answer.chunk());
+        let there = std::future::poll_fn(|cx| std::task::Poll::Ready(part.as_mut().poll(cx))).await;
+        if let std::task::Poll::Ready(part) = there {
+            return part.ok().flatten();
+        }
+        if self.can_gather() {
+            std::thread::sleep(GATHER);
+        }
+        tokio::time::timeout(SILENCE, part).await.ok()?.ok().flatten()
+    }
+
+    /// There is a large reserve to fill, and the player has more than the first of what it jumped to: the rest can come in larger parts.
+    fn can_gather(&self) -> bool {
+        let s = self.lock();
+        s.room.is_large() && s.places.last().is_some_and(|p| s.pos + p.ahead(s.pos) >= p.start + ENOUGH)
+    }
+
     /// The whole thread sleeps, unless the player needs something: asleep in the runtime, each packet would wake it up.
     fn rest(&self) {
         let s = self.lock();
@@ -970,7 +994,10 @@ impl State {
     /// Looks from time to time whether more connections are needed, and whether the last one helped. True: there is one more now.
     fn shares(&mut self) -> bool {
         let took = self.share.since.elapsed();
-        if took < self.room.trial {
+        let ahead = self.places.last().map_or(0, |p| p.ahead(self.pos));
+        // (There is no time for a long look where the player is about to stop.)
+        let dry = self.share.before.is_none() && (ahead as f64) < self.rate / 2.;
+        if took < if dry { self.room.trial / 2 } else { self.room.trial } {
             return false;
         }
         let speed = self.share.got as f64 / took.as_secs_f64();
@@ -978,7 +1005,7 @@ impl State {
             (self.alone, self.alone_until) = (false, None);
         }
         let may = self.ranges && !self.alone && !self.closes;
-        let low = self.places.last().map_or(0, |p| p.ahead(self.pos)) < self.room.ahead / 4;
+        let low = ahead < self.room.ahead / 4;
         self.share.measure();
         let more = self.share.judge(speed, may && low && speed < self.rate * TIGHT, Instant::now(), self.room.trial);
         if more {
@@ -1114,7 +1141,6 @@ impl Film {
         s.wake();
         let State { places, warm, pos, .. } = &mut *s;
         if let Some(mut place) = places.pop() {
-            places.drain(..).flat_map(|p| p.pieces).for_each(|p| let_go(&p, ends_soon, warm));
             place.drop_before(*pos, room.behind, warm);
             while let Some(p) = place.pieces.pop_back_if(|p| p.from > *pos + room.ahead) {
                 let_go(&p, |_| false, warm);
@@ -1129,6 +1155,7 @@ impl Film {
             }
             places.push(place);
         }
+        s.fits();
         self.load_on(&mut s);
     }
 

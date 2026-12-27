@@ -49,6 +49,16 @@ fn soon(ms: jint) -> Instant {
     Instant::now() + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
 }
 
+/// What was freed goes to the system at once: of so many large blocks the process would keep some for itself.
+fn give_back() {
+    extern "C" {
+        fn mallopt(what: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    const PURGE: std::ffi::c_int = -101;
+    // SAFETY: any thread may call it; what an older Android does not know it leaves.
+    unsafe { mallopt(PURGE, 0) };
+}
+
 /// UTF-8 from Java's array.
 unsafe fn text(env: *mut JNIEnv, bytes: jbyteArray) -> String {
     let len = ((**env).v1_1.GetArrayLength)(env, bytes);
@@ -138,6 +148,7 @@ pub extern "system" fn Java_dev_streamdl_app_player_FilmBytes_holds(_: *mut JNIE
 pub extern "system" fn Java_dev_streamdl_app_player_FilmBytes_room(_: *mut JNIEnv, _: jobject, number: jlong, ahead: jlong, behind: jlong) {
     if let Some(film) = film(number) {
         film.set_room(room(ahead, behind));
+        give_back();
     }
 }
 
@@ -146,5 +157,6 @@ pub extern "system" fn Java_dev_streamdl_app_player_FilmBytes_close(_: *mut JNIE
     let film = open().remove(&number);
     if let Some(film) = film {
         film.cancel();
+        give_back();
     }
 }

@@ -707,6 +707,19 @@ fn given_back_is_the_middle_of_a_piece_too() {
     check_at(&film, 10_000_000, 60_000_000);
 }
 
+/// The player learns how long the film is while it reads the index.
+#[test]
+fn the_start_stays_when_the_room_is_set_from_the_index() {
+    let server = Server::new();
+    let film = server.large("/film.mkv", 150, 40);
+    check_at(&film, 0, 3000);
+    check_at(&film, LEN - 400_000, 1000);
+    film.set_room(large(120, 40));
+    check_at(&film, 3000, 5_000_000);
+    let seen = server.seen.lock().unwrap();
+    assert!(!seen.iter().any(|r| r.head.contains("bytes=3000-")));
+}
+
 #[test]
 fn a_little_reserve_fills_by_itself_too() {
     let film = Server::new().large("/slow", 24, 8);
