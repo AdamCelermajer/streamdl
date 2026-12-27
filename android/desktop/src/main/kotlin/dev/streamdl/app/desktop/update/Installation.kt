@@ -69,13 +69,15 @@ internal class MacInstallation(private val app: File, private val tools: String 
         run("codesign", "--verify", "--deep", "--strict", new.path)
     }
 
-    override fun start(file: File, folder: File, note: File) = start(folder, note, ProcessHandle.current().pid())
+    override fun start(file: File, folder: File, note: File) {
+        start(folder, note, ProcessHandle.current().pid())
+    }
 
     /** [process]: the one whose end is waited for. */
-    fun start(folder: File, note: File, process: Long) {
+    fun start(folder: File, note: File, process: Long): Process {
         val script = folder.resolve("update.sh")
         script.writeText(SCRIPT)
-        ProcessBuilder("/bin/sh", script.path, process.toString(), app.path, new.path, old.path, note.path, tools)
+        return ProcessBuilder("/bin/sh", script.path, process.toString(), app.path, new.path, old.path, note.path, tools)
             .directory(folder).redirectErrorStream(true).redirectOutput(folder.resolve("update.log")).start()
     }
 

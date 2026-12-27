@@ -65,10 +65,9 @@ class MacInstallationTest {
     /** Runs the script as [MacInstallation.start] does, for a program that ends: `sleep`. */
     private fun change() {
         val waiting = ProcessBuilder("sleep", "1").start()
-        installation.start(own, note, waiting.pid())
+        val script = installation.start(own, note, waiting.pid())
         assertTrue(waiting.waitFor(5, TimeUnit.SECONDS))
-        val until = System.nanoTime() + 40_000_000_000
-        while (System.nanoTime() < until && !(opened.isFile && app.isDirectory && app.parentFile.list()!!.size == 1)) Thread.sleep(50)
+        assertTrue(script.waitFor(60, TimeUnit.SECONDS))
         assertEquals(listOf("StreamDL.app"), app.parentFile.list()!!.toList())
     }
 
