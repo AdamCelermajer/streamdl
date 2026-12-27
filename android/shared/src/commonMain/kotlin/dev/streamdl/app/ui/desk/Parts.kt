@@ -51,8 +51,6 @@ import androidx.compose.ui.window.PopupPositionProvider
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.delay
 
-
-
 // The small parts the computer's pages are made of.
 
 /** The sizes of the text. */

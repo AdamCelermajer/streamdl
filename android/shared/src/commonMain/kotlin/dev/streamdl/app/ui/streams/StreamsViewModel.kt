@@ -154,6 +154,12 @@ class StreamsViewModel : ViewModel() {
         _state.update { if (it.target == target) it.copy(lastKey = key?.takeIf(String::isNotEmpty)) else it }
     }
 
+    /** Something was played: another stream may be the last one now. */
+    fun lookAtLast() {
+        val target = _state.value.target ?: return
+        viewModelScope.launch { ready.await().let { loadLastKey(it, target) } }
+    }
+
     fun open(target: StreamsTarget, notice: String? = null) {
         stopRequest()
         val id = newRequestId()

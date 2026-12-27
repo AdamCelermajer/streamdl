@@ -1,6 +1,13 @@
 package dev.streamdl.app.ui.desk
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.KeyInputModifierNode
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -35,6 +42,27 @@ private class RightClickNode(var onClick: (Offset) -> Unit) : Modifier.Node(), P
     }
 
     override fun onCancelPointerInput() = Unit
+}
+
+/** The keys that open a menu, on what has the focus in this; [onKey] gets a place on it, in the window. */
+internal fun Modifier.menuKey(onKey: (Offset) -> Unit): Modifier = this then MenuKey(onKey)
+
+private data class MenuKey(val onKey: (Offset) -> Unit) : ModifierNodeElement<MenuKeyNode>() {
+    override fun create() = MenuKeyNode(onKey)
+    override fun update(node: MenuKeyNode) {
+        node.onKey = onKey
+    }
+}
+
+private class MenuKeyNode(var onKey: (Offset) -> Unit) : Modifier.Node(), KeyInputModifierNode {
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown || (event.key != Key.Menu && !(event.key == Key.F10 && event.isShiftPressed))) return false
+        val here = requireLayoutCoordinates()
+        onKey(here.positionInWindow() + Offset(here.size.width * 0.2f, here.size.height * 0.6f))
+        return true
+    }
+
+    override fun onPreKeyEvent(event: KeyEvent): Boolean = false
 }
 
 /** Around a menu: it opens at [mouse] (a place in the window) and not at what it belongs to. Null: it stays there. */
