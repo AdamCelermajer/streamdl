@@ -229,15 +229,19 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         /** Long enough for one that is asked a second time. */
         const val STUCK_MS = 45_000L
 
-        /** A file on the disk is read as it is played: next to nothing is kept of it. */
+        /** A file on the disk is read as it is played, 4 s ahead: a slow disk may make a pause. Next to nothing is kept of it. */
         val FILE = mapOf(
-            "cache" to "no", "demuxer-max-bytes" to "64MiB", "demuxer-max-back-bytes" to "16MiB",
+            "cache" to "no", "demuxer-readahead-secs" to "4", "demuxer-max-bytes" to "64MiB", "demuxer-max-back-bytes" to "16MiB",
             "access-references" to "no",
         )
 
-        /** 16 s of the largest films (100 Mbit/s) ahead, and a step or two back; what is not needed ahead goes to the part behind. */
+        /**
+         * Two minutes ahead, or of the largest films (80 Mbit/s) 16 s, and of those 10 s behind: a step back is not loaded again.
+         * (What is not needed ahead is not given to the part behind, so that a small film takes little memory.)
+         */
         val NETWORK = mapOf(
-            "cache" to "yes", "demuxer-max-bytes" to "200MiB", "demuxer-max-back-bytes" to "64MiB",
+            "cache" to "yes", "cache-secs" to "120", "demuxer-max-bytes" to "160MiB", "demuxer-max-back-bytes" to "96MiB",
+            "demuxer-donate-buffer" to "no",
             "access-references" to "yes",
         )
 
