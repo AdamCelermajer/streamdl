@@ -104,6 +104,7 @@ pub struct Ctx {
     online: AtomicBool,
     torrents: RwLock<Option<TorrentOptions>>,
     metered: AtomicBool,
+    who: RwLock<String>,
 }
 
 impl Ctx {
@@ -133,9 +134,20 @@ impl Ctx {
             online: AtomicBool::new(config.online),
             torrents: RwLock::new(config.torrents.clone()),
             metered: AtomicBool::new(config.metered),
+            who: RwLock::default(),
             config,
         });
         Ok(ctx)
+    }
+
+    /// Whose downloads and places in videos are shown: the id of the profile that is open. Signed out it stays the one
+    /// that was open last; "" until somebody signs in for the first time.
+    pub fn who(&self) -> String {
+        self.who.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_who(&self, id: &str) {
+        *self.who.write().unwrap_or_else(|e| e.into_inner()) = id.to_owned();
     }
 
     /// The data key for secrets at rest (`BridgeConfig.storage_key`), if the app gave a usable
