@@ -366,6 +366,19 @@ private fun flagsIn(text: String): Set<String> {
     return out ?: emptySet()
 }
 
+/** The language of the flag that starts at [at], in English. Null: there is no flag, or not one known here. */
+internal fun languageOf(text: String, at: Int): String? {
+    val first = indicator(text, at) ?: return null
+    val second = indicator(text, at + 2) ?: return null
+    return LANGUAGE_NAMES[COUNTRY_LANGUAGE["$first$second"] ?: return null]
+}
+
+private val LANGUAGE_NAMES = mapOf(
+    "en" to "English", "fr" to "French", "de" to "German", "it" to "Italian", "es" to "Spanish", "pt" to "Portuguese", "pl" to "Polish", "nl" to "Dutch",
+    "ru" to "Russian", "uk" to "Ukrainian", "tr" to "Turkish", "he" to "Hebrew", "ar" to "Arabic", "hi" to "Hindi", "ja" to "Japanese", "ko" to "Korean",
+    "zh" to "Chinese", "sv" to "Swedish", "no" to "Norwegian", "da" to "Danish", "fi" to "Finnish", "el" to "Greek", "hu" to "Hungarian", "cs" to "Czech", "ro" to "Romanian",
+)
+
 private fun indicator(text: String, at: Int): Char? {
     if (text[at] != '\uD83C') return null
     val low = text[at + 1]

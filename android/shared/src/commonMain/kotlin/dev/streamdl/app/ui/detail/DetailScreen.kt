@@ -22,6 +22,7 @@ import dev.streamdl.app.ui.common.BlankLine
 import dev.streamdl.app.ui.common.Blank
 import dev.streamdl.app.player.amberChip
 import androidx.compose.ui.unit.Dp
+import dev.streamdl.app.ui.desk.LocalDesk
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.widthIn
@@ -553,11 +554,11 @@ internal fun targetOf(meta: MetaDetail, video: Video?): StreamsTarget {
 }
 
 /** A channel or a station: its page has one video, whatever the addon lists. */
-private fun channelTargetOf(meta: MetaDetail): StreamsTarget =
+internal fun channelTargetOf(meta: MetaDetail): StreamsTarget =
     StreamsTarget(title = meta.name, subtitle = null, snapshot = snapshotOf(meta, null).copy(videoId = meta.channelVideoId()), channel = true)
 
 /** The downloaded file of [target]'s video, for the player. */
-private fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayRequest {
+internal fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayRequest {
     val m = target.snapshot
     return PlayRequest(
         url = file.filePath, title = target.title, subtitle = target.subtitle,
@@ -665,6 +666,10 @@ fun DetailScreen(
         AppLinks.video.value = null
     }
 
+    if (LocalDesk.current != null) {
+        DeskTitle(app, vm, streams, kind, onOpenDownloads)
+        return
+    }
     when {
         meta == null && state.loading -> BlankPage(kind, onBack)
         meta == null -> Column(Modifier.fillMaxSize()) {

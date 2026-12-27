@@ -418,7 +418,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
 private const val CHOICES = "addons"
 
 /** Where the installed addon at [addonUrl] is set up; null: there is nothing to set up. */
-private suspend fun configurePage(addonUrl: String): String? = try {
+internal suspend fun configurePage(addonUrl: String): String? = try {
     val core = CoreProvider.await()
     withContext(ioDispatcher) { core.addons().firstOrNull { it.transportUrl == addonUrl }?.configureUrl }
 } catch (t: Throwable) {
@@ -649,7 +649,7 @@ private fun wordsOf(stream: StreamItem, addon: String): StreamWords {
         // Most addons say it in their own words already.
         stream.sizeBytes?.takeIf { it > 0 && !SaysSize.containsMatchIn(description) }?.let(::formatBytes),
         when (source) {
-            is StreamSource.External -> "Opens ${placeOf(source.url)}"
+            is StreamSource.External -> "Opens ${placeOf(source.url)}".takeIf { it !in description }
             is StreamSource.Unsupported -> source.reason
             else -> null
         },
@@ -669,7 +669,7 @@ private val FACTS_LINE = Regex("💾|👤|\\b\\d+(?:[.,]\\d+)?\\s?(?:[KMGT]i?B)\
  * the size or the seeders on, the facts (with a languages line that may follow them). With no
  * such line, the last of several lines counts as the facts.
  */
-private fun splitDescription(description: String): Pair<String, String> {
+internal fun splitDescription(description: String): Pair<String, String> {
     val lines = description.lines().map { it.trim() }.filter { it.isNotEmpty() }
     if (lines.size < 2) return description to ""
     val at = lines.indexOfFirst { FACTS_LINE.containsMatchIn(it) }.takeIf { it > 0 } ?: (lines.size - 1)
@@ -677,7 +677,7 @@ private fun splitDescription(description: String): Pair<String, String> {
 }
 
 /** An addon's error as the core gives it ("there is no network connection") as a sentence. */
-private fun asSentence(text: String): String {
+internal fun asSentence(text: String): String {
     val t = text.trim().replaceFirstChar { it.uppercaseChar() }
     return if (t.isEmpty() || t.last() in ".!?") t else "$t."
 }

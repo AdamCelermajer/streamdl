@@ -92,7 +92,6 @@ import dev.streamdl.app.ui.icons.FullScreen
 import dev.streamdl.app.ui.icons.FullScreenExit
 import dev.streamdl.app.ui.icons.Home
 import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.List
 import dev.streamdl.app.ui.icons.Schedule
 import dev.streamdl.app.ui.icons.Search
 import dev.streamdl.app.ui.icons.Settings
@@ -104,11 +103,7 @@ import dev.streamdl.app.ui.search.SearchViewModel
 import dev.streamdl.app.ui.search.TheField
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
-
-
-
 
 // Around every page on a computer: the places at the side, and at the top the way back, the search,
 // the full screen and the account. A page of a title is under both, with its picture.
@@ -154,7 +149,8 @@ internal fun DeskFrame(
             }
         }
     }
-    CompositionLocalProvider(LocalTextStyle provides DeskText.Body, LocalContentColor provides Palette.Text) {
+    val menu = remember { PageMenu() }
+    CompositionLocalProvider(LocalTextStyle provides DeskText.Body, LocalContentColor provides Palette.Text, LocalPageMenu provides menu) {
         // (Signing in has a page without anything around it.)
         val bars = route != Routes.SIGN_IN
         Box(Modifier.fillMaxSize().background(Palette.Ink).arrowKeysMoveFocus()) {
@@ -175,6 +171,7 @@ internal fun DeskFrame(
                 Box(Modifier.padding(start = if (bars) SideWidth else 0.dp)) { belowListenBar(atTheEdge = true) { }() }
             }
             if (bars) SideBar(app, if (top && route != null) route else from, clear = route == Routes.DETAIL, onPlace = goTo)
+            PageMenuPopup(menu)
         }
     }
 }
@@ -246,7 +243,7 @@ internal fun TopBar(app: AppViewModel, onBack: (() -> Unit)?, onSignIn: () -> Un
         Box(if (narrow) Modifier else Modifier.weight(1f)) {
             SquareButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", enabled = onBack != null) { onBack?.invoke() }
         }
-        search(if (narrow) Modifier.weight(1f, fill = false).widthIn(max = 320.dp).fillMaxWidth() else Modifier.width(400.dp))
+        if (narrow) Box(Modifier.weight(1f)) { search(Modifier.widthIn(max = 320.dp).fillMaxWidth()) } else search(Modifier.width(400.dp))
         Row(if (narrow) Modifier else Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             val full = desk.isFullScreen
             SquareButton(if (full) Icons.Rounded.FullScreenExit else Icons.Rounded.FullScreen, if (full) "Leave the full screen" else "Full screen") { desk.toggleFullScreen() }
