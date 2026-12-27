@@ -92,11 +92,11 @@ private fun Controls(player: DesktopPlayer, session: PlaybackSession, controls: 
     val next by nextUp.state.collectAsState()
     val mpv = player.mpv.state.collectAsState()
     val missing by remember { derivedStateOf { mpv.value.missing } }
-    val error = if (missing) "The player is missing." else ui.error
+    val error = missing ?: ui.error
     Box(Modifier.fillMaxSize().background(Glass).videoMouse(player)) {
         if (error != null) {
             PlayerProblem(
-                error, canRetry = ui.canRetry && session.request.stream != null && !missing, canOther = session.request.stream != null,
+                error, canRetry = ui.canRetry && session.request.stream != null && missing == null, canOther = session.request.stream != null,
                 onRetry = player::retry, onOther = session::otherStreams, onBack = player::close,
             )
             return@Box

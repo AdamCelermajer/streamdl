@@ -43,13 +43,18 @@ internal class MpvWindowSurface : VideoSurface {
 
     init {
         // mpv puts its own icon in the Dock unless it is told that the app has one.
-        NativeLibrary.getProcess().getFunction("setenv").invokeInt(arrayOf<Any>("MPVBUNDLE", "true", 1))
+        setEnvironment("MPVBUNDLE", "true")
     }
 
+    private fun setEnvironment(name: String, value: String) = NativeLibrary.getProcess().getFunction("setenv").invokeInt(arrayOf<Any>(name, value, 1))
+
     override fun whenReady(ready: (Long) -> Unit) = Cocoa.onMain {
+        val graphics = graphics
+        // A Mac that is a virtual one: its graphics say that they know argument buffers, and end the program that uses them.
+        if (graphics != null && "Paravirtual" in graphics) setEnvironment("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0")
         brightScreen = hasBrightScreen()
         // ("-1": no window of someone else.)
-        SwingUtilities.invokeLater { ready(-1) }
+        SwingUtilities.invokeLater { ready(if (graphics == null) VideoSurface.NONE else -1) }
     }
 
     @Volatile
@@ -196,5 +201,14 @@ internal class MpvWindowSurface : VideoSurface {
         const val BORDERLESS = 0L
         const val IN_FULL_SCREEN = 1L shl 8
         const val NOT_BY_ITSELF = 1L shl 6
+
+        /** What Metal draws with. Null: there is none, and mpv cannot show anything. */
+        val graphics: String? by lazy {
+            runCatching {
+                val metal = NativeLibrary.getInstance("/System/Library/Frameworks/Metal.framework/Metal")
+                val device = metal.getFunction("MTLCreateSystemDefaultDevice").invokePointer(emptyArray()) ?: return@lazy null
+                Cocoa.pointer(Cocoa.pointer(device, "name")!!, "UTF8String")!!.getString(0, "UTF-8")
+            }.getOrNull()
+        }
     }
 }

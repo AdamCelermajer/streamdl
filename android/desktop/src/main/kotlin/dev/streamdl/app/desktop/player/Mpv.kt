@@ -25,8 +25,8 @@ internal data class MpvTrack(
 internal data class MpvState(
     /** The video this is said of ([Mpv.open]). */
     val video: Int = 0,
-    /** mpv could not be started. */
-    val missing: Boolean = false,
+    /** Why there is no player at all: mpv could not be started, or has nothing to draw with. */
+    val missing: String? = null,
     val loaded: Boolean = false,
     /** The first picture was shown (or the first sound was heard). */
     val started: Boolean = false,
@@ -89,6 +89,12 @@ internal class Mpv(
     /** It draws into the window [handle] from now on, with [options] of that surface's own. Nothing is played before. */
     fun drawInto(handle: Long, options: Map<String, String>) {
         window.complete(handle to options)
+    }
+
+    /** There is nothing it could draw with, now or later. */
+    fun cannotDraw() {
+        close()
+        changed { it.copy(missing = "This computer's graphics cannot show videos.") }
     }
 
     private fun ask(what: () -> Unit) {
@@ -209,10 +215,10 @@ internal class Mpv(
             }
         } catch (e: LinkageError) {
             CrashLog.write("mpv", e)
-            changed { it.copy(missing = true) }
+            changed { it.copy(missing = MISSING) }
         } catch (e: IllegalStateException) {
             CrashLog.write("mpv", e)
-            changed { it.copy(missing = true) }
+            changed { it.copy(missing = MISSING) }
         } finally {
             stopped.complete(Unit)
         }
@@ -371,6 +377,8 @@ internal class Mpv(
     }
 
     private companion object {
+        const val MISSING = "The player is missing."
+
         /** How often it is asked where the video is. */
         const val EVERY_S = 0.25
 

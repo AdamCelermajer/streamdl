@@ -85,7 +85,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         window.layeredPane.add(surface.component, JLayeredPane.PALETTE_LAYER as Any)
         window.layeredPane.addComponentListener(sized)
         fill()
-        surface.whenReady { handle -> mpv.drawInto(handle, surface.mpvOptions) }
+        surface.whenReady { handle -> if (handle == VideoSurface.NONE) mpv.cannotDraw() else mpv.drawInto(handle, surface.mpvOptions) }
         surface.beforeItGoes {
             mpv.close()
             runBlocking { withTimeoutOrNull(1000) { mpv.gone() } }

@@ -79,7 +79,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         showWanted()
         val now = now
         return when {
-            now.failed || now.missing || isStuck() -> EngineState.ERROR
+            now.failed || now.missing != null || isStuck() -> EngineState.ERROR
             now.ended -> EngineState.ENDED
             !now.started -> EngineState.OPENING
             now.paused -> EngineState.PAUSED

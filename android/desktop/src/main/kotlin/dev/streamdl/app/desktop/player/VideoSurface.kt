@@ -25,7 +25,7 @@ internal interface VideoSurface {
      */
     val component: Component
 
-    /** Calls [ready] once, when there is something to draw into, with its handle: mpv's option `wid`. Window's thread. */
+    /** Calls [ready] once, when there is something to draw into, with its handle: mpv's option `wid`. [NONE]: there never will be. Window's thread. */
     fun whenReady(ready: (handle: Long) -> Unit)
 
     /** What mpv has to be told beside `wid` to draw here. */
@@ -51,6 +51,10 @@ internal interface VideoSurface {
 
     /** The player is going away, and mpv with it (it is still being stopped). */
     fun close() = Unit
+
+    companion object {
+        const val NONE = 0L
+    }
 }
 
 /** The surface for this system. */
