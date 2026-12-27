@@ -30,11 +30,11 @@ Rust: bridge/src/lib.rs (facade)  ->  stremio/ (stremio-core)   downloads/ (fast
   runtime threads. `RustCore` turns it into `StreamCore.events: SharedFlow<CoreEvent>`.
 - One `Bridge` per process (stremio-core's `Env` is process-global). Kotlin gets it only through
   `CoreProvider`.
-- TLS/HTTP (decided once, for all Rust code): reqwest 0.13, HTTP/1.1 only, rustls + `ring` +
-  bundled Mozilla roots (Windows: its own TLS, SChannel, and its roots), built by `fastdl::net::client_builder()`. Always start from
-  that builder (or use `ctx.http`); `reqwest::Client::builder()` directly would pick the
+- TLS/HTTP (decided once, for all Rust code): reqwest 0.13, rustls + `ring` +
+  bundled Mozilla roots (Windows: its own TLS, SChannel, and its roots), built by `fastdl::net::client_builder()` (HTTP/1.1:
+  downloads, players and torrents) or `client_builder_h2()` (HTTP/2 where the server has it: `ctx.http`, for addons and
+  accounts). Always start from these (or use `ctx.http`); `reqwest::Client::builder()` directly would pick the
   platform verifier, which is not initialised on Android and fails at the first request.
-  Do not enable reqwest's `http2` feature.
 
 ### Kotlin side
 

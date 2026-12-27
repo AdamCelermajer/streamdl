@@ -10,13 +10,14 @@
 /// address before it can have a key in it (configured addons), and is nobody else's business.
 #[cfg(windows)]
 pub fn client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().referer(false)
+    client_builder_h2().http1_only()
 }
 
-/// For many small answers of one server at once.
+/// For many small answers of one server at once: offers HTTP/2 (reqwest's `http2` feature), in which they share one
+/// connection.
 #[cfg(windows)]
 pub fn client_builder_h2() -> reqwest::ClientBuilder {
-    client_builder()
+    reqwest::Client::builder().referer(false)
 }
 
 /// A `reqwest::ClientBuilder` with the platform's TLS setup. No `Referer` after a redirect: the

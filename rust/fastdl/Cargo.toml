@@ -10,7 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util"] }
-# HTTP/1.1 only (one TCP connection per segment). The TLS backend is chosen per target below.
+# HTTP/1.1 only (one TCP connection per segment): src/net.rs. The TLS backend is chosen per target below.
 reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -20,7 +20,7 @@ sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 # Windows TLS stack (SChannel), system proxy support.
-reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Console",
