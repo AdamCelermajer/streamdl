@@ -18,6 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -157,6 +158,12 @@ internal fun StreamPanel(
             val (shown, rest) = part.rows.folded({ it.look.ready }) { row -> state.keys[row.stream.id].let { !it.isNullOrEmpty() && (it == state.lastKey || it in saved || it in loading) } }
             PanelPart(part.section, shown, rest)
         }
+    }
+
+    // An addon that answers later can stand above the first one: who has not scrolled stays at the top. (The list would go along with what was there.)
+    DisposableEffect(folded) {
+        if (!list.canScrollBackward) list.requestScrollToItem(0)
+        onDispose { }
     }
 
     Column(modifier) {
