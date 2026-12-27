@@ -67,6 +67,10 @@ compose.desktop.application {
     mainClass = "dev.streamdl.app.desktop.MainKt"
     // (Without -Xms Java takes a 64th of the computer's memory at once, and the screens need less.)
     jvmArgs("-Xms64m", "-Xmx512m", "-XX:+UseG1GC", "--enable-native-access=ALL-UNNAMED")
+    // Only Java's quick compiler: the slow, thorough one never earns back its work here (a start takes half the processor time).
+    jvmArgs("-XX:TieredStopAtLevel=1")
+    // Java looks after its locks and tables every ten seconds, not five times a second: an app nobody uses sleeps.
+    jvmArgs("-XX:+UnlockDiagnosticVMOptions", "-XX:AsyncDeflationInterval=10000", "-XX:ServiceThreadCleanupInterval=10000")
     // JNA's own library lies there in the finished app (packaging/pack.py).
     jvmArgs("-Djna.boot.library.path=\$APPDIR/resources")
     natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }
