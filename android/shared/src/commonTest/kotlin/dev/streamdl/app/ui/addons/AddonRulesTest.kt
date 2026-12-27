@@ -131,4 +131,14 @@ class AddonRulesTest {
         assertEquals("one.example", addonHost("https://user:pass@one.example/KEY/manifest.json"))
         assertEquals("one.example:7000", addonHost("one.example:7000?key=1"))
     }
+
+    @Test
+    fun anAddonMovesByOnePlaceAndNotBeyondTheEnds() {
+        val names = listOf("a", "b", "c")
+        assertEquals(listOf("b", "a", "c"), moved(names, "b", -1))
+        assertEquals(listOf("a", "c", "b"), moved(names, "b", 1))
+        assertEquals(null, moved(names, "a", -1))
+        assertEquals(null, moved(names, "c", 1))
+        assertEquals(null, moved(names, "x", 1))
+    }
 }

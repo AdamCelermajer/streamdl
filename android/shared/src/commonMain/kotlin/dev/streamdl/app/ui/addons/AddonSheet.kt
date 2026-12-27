@@ -1,8 +1,10 @@
 package dev.streamdl.app.ui.addons
 
 import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.Sheet
 import dev.streamdl.app.ui.desk.closeRoom
+import dev.streamdl.app.ui.desk.corners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,6 +21,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
@@ -74,7 +77,7 @@ fun AddonSheet(app: AppViewModel, vm: AddonsViewModel) {
                     addon.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim) }
                     Notice(state)
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.padding(end = closeRoom()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(if (state.error != null) "This addon could not be opened" else "Opening the addon", style = MaterialTheme.typography.titleLarge)
                         Text(state.host, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
                     }
@@ -89,7 +92,7 @@ fun AddonSheet(app: AppViewModel, vm: AddonsViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun About(addon: Addon, installed: Boolean) {
-    Row(verticalAlignment = Alignment.Top) {
+    Row(Modifier.padding(end = closeRoom()), verticalAlignment = Alignment.Top) {
         AddonPicture(addon, 64)
         Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(addon.name, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -98,7 +101,8 @@ private fun About(addon: Addon, installed: Boolean) {
             else Text(addon.host, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
         }
     }
-    addon.summary()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim) }
+    if (LocalDesk.current != null) AddonFacts(addon, Palette.TextDim, MaterialTheme.typography.bodyMedium)
+    else addon.summary()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim) }
     if (installed || addon.official || addon.adult || addon.notEncrypted) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (installed) Tag("Installed", Palette.Mint)
         if (addon.official) Tag("Official", Palette.Mint)
@@ -181,7 +185,7 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
     val configure: @Composable (Boolean) -> Unit = { main ->
         if (addon?.configureUrl != null) {
             val open = { vm.configure(addon, browser) }
-            if (main) Button(onClick = open, enabled = idle) { Text("Configure") } else TextButton(onClick = open, enabled = idle) { Text("Configure") }
+            if (main) Button(onClick = open, enabled = idle, shape = corners(ButtonDefaults.shape)) { Text("Configure") } else TextButton(onClick = open, enabled = idle, shape = corners(ButtonDefaults.textShape)) { Text("Configure") }
         }
     }
     val install: @Composable (String, Boolean, Boolean) -> Unit = { label, replace, main ->
@@ -192,8 +196,8 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
             }
             Text(label)
         }
-        if (main) Button(onClick = { vm.install(replace) }, enabled = idle) { content() }
-        else OutlinedButton(onClick = { vm.install(replace) }, enabled = idle) { content() }
+        if (main) Button(onClick = { vm.install(replace) }, enabled = idle, shape = corners(ButtonDefaults.shape)) { content() }
+        else OutlinedButton(onClick = { vm.install(replace) }, enabled = idle, shape = corners(ButtonDefaults.outlinedShape)) { content() }
     }
     FlowRow(
         modifier.fillMaxWidth(),
@@ -205,7 +209,7 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
             null -> if (state.error == null) {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(vertical = 14.dp).size(20.dp))
             } else {
-                if (state.canRetry) Button(onClick = vm::retry) { Text("Try again") }
+                if (state.canRetry) Button(onClick = vm::retry, shape = corners(ButtonDefaults.shape)) { Text("Try again") }
                 Close(vm::close)
             }
             SheetChoice.Install -> {
@@ -227,7 +231,12 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
             }
             SheetChoice.Installed -> {
                 configure(true)
-                if (addon?.`protected` == false) TextButton(onClick = { vm.askRemove(addon) }, enabled = idle) { Text("Remove", color = Palette.Rose) }
+                if (addon?.`protected` == false) {
+                    val remove = { vm.askRemove(addon) }
+                    // Alone, it stands where the text above it begins.
+                    if (LocalDesk.current != null && addon.configureUrl == null) OutlinedButton(onClick = remove, enabled = idle, shape = corners(ButtonDefaults.outlinedShape)) { Text("Remove", color = Palette.Rose) }
+                    else TextButton(onClick = remove, enabled = idle, shape = corners(ButtonDefaults.textShape)) { Text("Remove", color = Palette.Rose) }
+                }
                 Close(vm::close)
             }
         }
@@ -246,5 +255,5 @@ fun AddonPicture(addon: Addon, size: Int) {
 /** Not where the sheet has a cross of its own. */
 @Composable
 private fun Close(onClose: () -> Unit) {
-    if (closeRoom() == 0.dp) TextButton(onClick = onClose) { Text("Close") }
+    if (closeRoom() == 0.dp) TextButton(onClick = onClose, shape = corners(ButtonDefaults.textShape)) { Text("Close") }
 }

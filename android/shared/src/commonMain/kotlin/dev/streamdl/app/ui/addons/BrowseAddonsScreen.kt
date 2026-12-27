@@ -92,7 +92,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-private val Breaks = Regex("\\s+")
+internal val Breaks = Regex("\\s+")
 
 data class BrowseState(
     val addons: List<Addon> = emptyList(),
@@ -126,7 +126,7 @@ class BrowseAddonsViewModel : ViewModel() {
 }
 
 // An address can hold the user's keys: it is never written to the saved-state bundle.
-private val QuerySaver = Saver<String, String>(save = { if (looksLikeAddress(it)) "" else it }, restore = { it })
+internal val QuerySaver = Saver<String, String>(save = { if (looksLikeAddress(it)) "" else it }, restore = { it })
 
 /**
  * The addons: the installed ones, then Stremio's public list to install from (the official ones,
@@ -189,11 +189,7 @@ fun BrowseAddonsScreen(
                     items(ownRows, key = { OWN + it.transportUrl }, contentType = { "own" }) { addon ->
                         DragPlace(drag, OWN + addon.transportUrl) {
                             InstalledRow(addon, busy, addons, drag.takeIf { query.isBlank() && own.size > 1 }) { by ->
-                                val urls = own.map { it.transportUrl }
-                                val from = urls.indexOf(addon.transportUrl)
-                                val to = (from + by).takeIf { from >= 0 && it in urls.indices } ?: return@InstalledRow false
-                                addons.arrange(urls.toMutableList().apply { add(to, removeAt(from)) })
-                                true
+                                moved(own.map { it.transportUrl }, addon.transportUrl, by)?.let(addons::arrange) != null
                             }
                         }
                     }
