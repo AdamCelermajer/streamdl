@@ -4,7 +4,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.awt.ComposeWindow
 import dev.streamdl.app.desktop.FullScreen
 import dev.streamdl.app.desktop.DesktopPlatform
+import dev.streamdl.app.desktop.Memory
 import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.desktop.appScope
 import dev.streamdl.app.desktop.focusScreens
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayRequest
@@ -101,6 +103,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         }
         // Their state stays, and they are there again at once; but nothing in them moves or is drawn.
         screens.isVisible = false
+        appScope.launch { Memory.forgetPictures() }
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keys)
         episodes.nextUp.start(request)
         scope.launch { snapshotFlow { episodes.session }.collectLatest(::play) }

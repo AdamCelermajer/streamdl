@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -99,6 +100,8 @@ fun Artwork(
     mark: Boolean = false,
     onShown: () -> Unit = {},
     onFailed: () -> Unit = {},
+    /** Lies over the picture. */
+    over: @Composable BoxScope.() -> Unit = {},
 ) {
     val model = imageModel(source)
     // Once the picture covers the cell, the title under it is not laid out or drawn any more.
@@ -138,6 +141,7 @@ fun Artwork(
                 },
             )
         }
+        over()
     }
 }
 
@@ -152,16 +156,16 @@ fun EpisodeArtwork(
 ) {
     var missing by remember(picture) { mutableStateOf(imageModel(picture) == null) }
     val quiet = !showTitle || number != null
-    if (!missing) {
-        Artwork(picture, title, modifier, showTitle = !quiet, mark = quiet, onFailed = {
+    // The same parts with and without a picture of its own: in a list they are used again for another row.
+    Artwork(
+        if (missing) instead else picture, title, modifier, showTitle = !quiet, mark = quiet,
+        onFailed = {
+            val nothing = missing || imageModel(instead) == null
             missing = true
-            if (imageModel(instead) == null) onNothing()
-        })
-        return
-    }
-    Box(modifier) {
-        Artwork(instead, title, Modifier.fillMaxSize(), showTitle = !quiet, mark = quiet, onFailed = onNothing)
-        if (!number.isNullOrEmpty()) {
+            if (nothing) onNothing()
+        },
+    ) {
+        if (missing && !number.isNullOrEmpty()) {
             Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = 0.4f)))
             Text(
                 "E$number", style = MaterialTheme.typography.labelSmall, color = Palette.Text, maxLines = 1,
