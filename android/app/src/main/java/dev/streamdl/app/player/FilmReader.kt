@@ -1,0 +1,216 @@
+package dev.streamdl.app.player
+
+import java.io.IOException
+import java.io.InterruptedIOException
+
+/**
+ * What the core does for the film of a player (`rust/bridge/src/play/android.rs`). It loads by itself, up to `ahead` bytes
+ * from where was read last, outside the Java heap, and keeps `behind` of what was read. `film`: the number [open] gave.
+ */
+internal interface FilmCore {
+    /** Asks the server. [headers]: lines of "Name: value". 0: not a link for this. */
+    fun open(url: ByteArray, headers: ByteArray, ahead: Long, behind: Long): Long
+
+    /** [WAITS] (after [ms]), [FILM], or why it is none. */
+    fun answer(film: Long, ms: Int): Int
+    fun length(film: Long): Long
+
+    /** The address the link has led to, a line break, and the content type. */
+    fun about(film: Long): String
+
+    /** How many bytes from [at] on it has put into [into]; [WAITS] after [ms] without any, or one of the other numbers. */
+    fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int, ms: Int): Int
+
+    /** How long the film is: how fast it has to come follows from that. */
+    fun lasts(film: Long, secs: Double)
+
+    /** There is as much as is played in [secs], or as much as can be. */
+    fun holds(film: Long, secs: Double): Boolean
+    fun room(film: Long, ahead: Long, behind: Long)
+
+    /** A read that waits ends at once, and all memory is given back. */
+    fun close(film: Long)
+
+    companion object {
+        const val WAITS = 0
+        const val FILM = 1
+        const val END = -1
+        const val CLOSED = -2
+        const val NOT_FOR_THIS = -3
+        const val LOST = -4
+        const val SILENT = -5
+
+        /** And above it the status of the server's answer. */
+        const val REFUSED = -1000
+    }
+}
+
+internal object FilmBytes : FilmCore {
+    /** Not there: a build without native code. */
+    val isAvailable: Boolean by lazy {
+        try {
+            System.loadLibrary("stremio_bridge")
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
+    }
+
+    external override fun open(url: ByteArray, headers: ByteArray, ahead: Long, behind: Long): Long
+    external override fun answer(film: Long, ms: Int): Int
+    external override fun length(film: Long): Long
+    external override fun about(film: Long): String
+    external override fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int, ms: Int): Int
+    external override fun lasts(film: Long, secs: Double)
+    external override fun holds(film: Long, secs: Double): Boolean
+    external override fun room(film: Long, ahead: Long, behind: Long)
+    external override fun close(film: Long)
+}
+
+/** The server did not answer, or broke off. [silent]: it was waited for. */
+internal class FilmLostException(val silent: Boolean) : IOException("no answer")
+
+/** The server refused, with this status. */
+internal class FilmRefusedException(val status: Int) : IOException("status $status")
+
+/**
+ * The film of one player, read by the core. The server is asked for it with [ask], before the player opens it; [close] gives
+ * everything back, and it is asked again if the player opens it once more.
+ *
+ * [room]: how much memory it may have now, in bytes. [isMemoryLow]: asked now and then.
+ */
+internal class FilmReader(
+    private val url: String,
+    private val headers: List<Pair<String, String>>,
+    private val core: FilmCore = FilmBytes,
+    private val isMemoryLow: () -> Boolean = { false },
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val room: () -> Long,
+) {
+    private var film = 0L
+    private var leaves = false
+    private var over = false
+    private var limit = Long.MAX_VALUE
+    private var hidden = false
+    private var secs = 0.0
+    private var lookedAt = clock()
+
+    /** The core reads it: what is loaded ahead lies there. */
+    @Volatile var isRead = false
+        private set
+
+    /** Any thread. */
+    @Synchronized fun ask() {
+        if (film != 0L || leaves || over) return
+        limit = minOf(limit, room())
+        val lines = headers.joinToString("") { (name, value) -> "$name: $value\n" }
+        film = core.open(url.toByteArray(), lines.toByteArray(), limit - behind(limit), behind(limit))
+        leaves = film == 0L
+        secs = 0.0
+    }
+
+    /** Waits for the film. 0: the core does not read this one, and is not asked again. */
+    fun open(): Long {
+        ask()
+        val film = synchronized(this) { if (over) throw InterruptedIOException() else film }
+        if (film == 0L) return 0
+        while (true) {
+            when (val answer = core.answer(film, WAIT_MS)) {
+                FilmCore.FILM -> {
+                    isRead = true
+                    return film
+                }
+                FilmCore.WAITS -> checkInterrupted()
+                FilmCore.CLOSED -> throw InterruptedIOException()
+                else -> {
+                    leave()
+                    // It was waited for as long as it goes: nobody else will be answered now.
+                    if (answer == FilmCore.SILENT) throw FilmLostException(silent = true)
+                    return 0
+                }
+            }
+        }
+    }
+
+    /** At least one byte of [film] from [at] on, or [FilmCore.END]. */
+    fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int): Int {
+        if (clock() - lookedAt > LOOK_MS) {
+            lookedAt = clock()
+            if (isMemoryLow()) shrink()
+        }
+        while (true) {
+            val n = core.read(film, at, into, offset, max, WAIT_MS)
+            when {
+                n > 0 || n == FilmCore.END -> return n
+                n == FilmCore.WAITS -> checkInterrupted()
+                n == FilmCore.CLOSED -> throw InterruptedIOException()
+                n <= FilmCore.REFUSED -> throw FilmRefusedException(FilmCore.REFUSED - n)
+                else -> throw FilmLostException(silent = n == FilmCore.SILENT)
+            }
+        }
+    }
+
+    fun length(film: Long): Long = core.length(film)
+
+    /** The address the link has led to, and the content type. */
+    fun about(film: Long): Pair<String, String> = core.about(film).let { it.substringBefore('\n') to it.substringAfter('\n') }
+
+    /** The player plays, and the film is [secs] long. */
+    @Synchronized fun plays(secs: Double) {
+        if (hidden) {
+            hidden = false
+            setRoom()
+        }
+        if (secs != this.secs && film != 0L) {
+            this.secs = secs
+            core.lasts(film, secs)
+        }
+    }
+
+    @Synchronized fun holds(secs: Double): Boolean = film == 0L || core.holds(film, secs)
+
+    /** Memory is short: from now on half as much. */
+    @Synchronized fun shrink() {
+        if (film == 0L) return
+        limit = maxOf(limit / 2, LITTLE)
+        setRoom()
+    }
+
+    /** Nobody sees the player: until it plays again it keeps little. */
+    @Synchronized fun hide() {
+        hidden = true
+        setRoom()
+    }
+
+    private fun setRoom() {
+        val most = if (hidden) minOf(limit, LITTLE) else limit
+        if (film != 0L) core.room(film, most - behind(most), behind(most))
+    }
+
+    /** The player has stopped. [forGood]: it will not open anything any more. */
+    @Synchronized fun close(forGood: Boolean = false) {
+        over = over || forGood
+        isRead = false
+        if (film != 0L) core.close(film)
+        film = 0
+    }
+
+    @Synchronized private fun leave() {
+        leaves = true
+        close()
+    }
+
+    /** The player gives up a read by interrupting its thread. */
+    private fun checkInterrupted() {
+        if (Thread.interrupted()) throw InterruptedIOException()
+    }
+
+    /** The player's own part lies before what was read last: a change of the language begins there again. */
+    private fun behind(room: Long) = room / 4
+
+    private companion object {
+        const val WAIT_MS = 25
+        const val LOOK_MS = 5_000
+        const val LITTLE = 32L * 1024 * 1024
+    }
+}

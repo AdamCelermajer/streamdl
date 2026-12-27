@@ -272,6 +272,12 @@ fun lateSubtitlesHelp(shown: String?, late: List<String?>, preferred: List<Strin
 fun playerBufferBytes(heap: Long, memory: Long): Int =
     minOf(heap - 56 * MIB, memory / 16, 160 * MIB).coerceAtLeast(24 * MIB).toInt()
 
+/**
+ * How many bytes of a film the core keeps for the player, outside the heap (FilmReader): at most an eighth of the device's
+ * [memory], and a third of what is [free] now. The rest is for the pictures, which take as much, and for the system.
+ */
+fun filmRoomBytes(memory: Long, free: Long): Long = minOf(memory / 8, free / 3, 512 * MIB).coerceAtLeast(32 * MIB)
+
 /** Under this the buffer has no room for what was played, or for languages nobody listens to. */
 const val LITTLE_BUFFER = 96 * 1024 * 1024
 private const val MIB = 1024 * 1024L
