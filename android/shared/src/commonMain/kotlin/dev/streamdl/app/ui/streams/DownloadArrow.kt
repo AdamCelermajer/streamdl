@@ -2,6 +2,7 @@ package dev.streamdl.app.ui.streams
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -10,6 +11,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,6 +25,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
+import dev.streamdl.app.ui.common.Lit
+import dev.streamdl.app.ui.common.hasRemote
+import dev.streamdl.app.ui.common.lit
+import dev.streamdl.app.ui.common.markIn
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.icons.ArrowDownward
 import dev.streamdl.app.ui.icons.DownloadDone
 import dev.streamdl.app.ui.icons.Icons
@@ -78,11 +86,14 @@ internal fun DownloadArrow(
     val active = enabled || arrow !is ArrowState.Idle
     // The mark is smaller than what a finger can hit.
     val mark = if (outlined) 40.dp else 32.dp
+    val touches = if (onTv) remember { MutableInteractionSource() } else null
+    val on = touches?.hasRemote() == true
     Box(
         modifier
             .size(48.dp)
-            .clip(CircleShape)
+            .then(if (onTv) Modifier.lit(on) else Modifier.clip(CircleShape))
             .clickable(
+                interactionSource = touches, indication = if (onTv) null else markIn(CircleShape),
                 enabled = when (arrow) {
                     is ArrowState.Idle -> enabled
                     is ArrowState.Failed, is ArrowState.Paused -> true
@@ -97,18 +108,18 @@ internal fun DownloadArrow(
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
-    ) {
+    ) { Lit(on) {
         val ring = when (arrow) {
             is ArrowState.Done -> Palette.Mint
             is ArrowState.Failed -> Palette.Rose
             is ArrowState.Running, is ArrowState.Paused -> null
             else -> if (active) Palette.Outline else Palette.Line
         }
-        if (outlined && ring != null) Box(Modifier.size(mark).border(1.dp, ring, CircleShape))
+        if (outlined && ring != null && !onTv) Box(Modifier.size(mark).border(1.dp, ring, CircleShape))
         when (arrow) {
             is ArrowState.Idle -> Icon(
                 icon, contentDescription = if (!enabled && whyNot != null) "Download $spoken. $whyNot" else "Download $spoken",
-                tint = if (active) Palette.TextDim else Palette.Outline, modifier = Modifier.size(22.dp),
+                tint = shade(if (active) Palette.TextDim else Palette.Outline), modifier = Modifier.size(22.dp),
             )
             is ArrowState.Starting -> CircularProgressIndicator(
                 strokeWidth = 2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "Starting the download of $spoken" }, color = Palette.Amber,
@@ -125,7 +136,7 @@ internal fun DownloadArrow(
             is ArrowState.Failed -> Icon(Icons.Rounded.Refresh, contentDescription = "Failed, tap to retry", tint = Palette.Rose, modifier = Modifier.size(20.dp))
             is ArrowState.Done -> Icon(Icons.Rounded.DownloadDone, contentDescription = "Downloaded", tint = Palette.Mint, modifier = Modifier.size(22.dp))
         }
-    }
+    } }
 }
 
 /** How far it is, on a whole circle. */

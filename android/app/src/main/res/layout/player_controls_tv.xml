@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nothing to see: the controller only says when the controls come and go, and how far they have faded.
+     What is on the screen is drawn by the app (TvControls in TvPlayer.kt) and takes that transparency. -->
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <View
+        android:id="@id/exo_controls_background"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@android:color/transparent" />
+
+    <LinearLayout
+        android:id="@id/exo_bottom_bar"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:orientation="vertical" />
+</merge>

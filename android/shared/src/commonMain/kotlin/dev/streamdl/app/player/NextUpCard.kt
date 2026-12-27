@@ -16,14 +16,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,16 +32,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.common.Button
 import dev.streamdl.app.ui.common.EpisodeArtwork
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.WhiteButton
+import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.SkipNext
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
+import kotlinx.coroutines.cancel
 
 /** The "Next episode" button of the player's title bar. */
 @Composable
 fun NextEpisodeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    TextButton(onClick = onClick, modifier = modifier, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+    WhiteButton(onClick, modifier) {
         Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(6.dp))
         Text("Next episode", maxLines = 1)
@@ -57,11 +59,13 @@ fun NextEpisodeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
  * touch: one line says what is going on. [side]: the width of a camera cut-out.
  */
 @Composable
-fun BoxScope.NextUpLayer(state: NextUpState, nextUp: NextUp, small: Boolean, side: Dp = 0.dp) {
+fun BoxScope.NextUpLayer(state: NextUpState, nextUp: NextUp, small: Boolean, side: Dp = 0.dp, controls: Boolean = false) {
     val card = state.card ?: return
     val next = state.next ?: return
     if (small) {
         SmallNote(card)
+    } else if (onTv) {
+        TvNextUp(next, card, controls, onPlay = nextUp::next, onChoose = nextUp::choose, onKeepWatching = nextUp::keepWatching, onCancel = nextUp::cancel)
     } else {
         Card(
             next, card,
@@ -96,7 +100,7 @@ private fun Card(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     EpisodeArtwork(next.picture, next.showPicture, next.title, Modifier.width(96.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small), showTitle = false)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(heading.uppercase(), style = Overline, color = Palette.Amber)
+                        if (onTv) Text(heading, style = MaterialTheme.typography.titleMedium) else Text(heading.uppercase(), style = Overline, color = Palette.Amber)
                         Text(next.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }

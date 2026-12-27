@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,20 +17,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.Sample
 import dev.streamdl.app.player.PlayerPrefs
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.account.AccountSheet
 import dev.streamdl.app.ui.account.Avatar
 import dev.streamdl.app.ui.addons.AddonsViewModel
 import dev.streamdl.app.ui.addons.AppLinks
+import dev.streamdl.app.ui.common.OutlinedButton
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.Tag
+import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.downloads.FolderSettings
 import dev.streamdl.app.ui.downloads.MoveQuestion
 import dev.streamdl.app.ui.streams.SmartPrefs
@@ -46,7 +50,8 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     val installed by addons.installed.collectAsStateWithLifecycle()
     var account by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize()) {
+    if (onTv) TvSettings(app, user, installed.size, smart, storage, onSignIn) { account = true }
+    else Column(Modifier.fillMaxSize()) {
         ScreenHeader("Settings")
         LazyColumn(
             Modifier.fillMaxSize(),

@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,7 +24,10 @@ import androidx.lifecycle.viewModelScope
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.ioDispatcher
+import dev.streamdl.app.ui.common.IconButton
+import dev.streamdl.app.ui.common.PageSide
 import dev.streamdl.app.ui.common.SectionLabel
+import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.icons.Close
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Schedule
@@ -34,6 +35,7 @@ import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -81,7 +83,7 @@ fun RecentSearches(searches: List<String>, onSearch: (String) -> Unit, onForget:
         }
         items(searches, key = { "s:$it" }) { search ->
             Row(
-                Modifier.fillMaxWidth().clickable { onSearch(search) }.heightIn(min = 48.dp).padding(start = 20.dp, end = 8.dp),
+                Modifier.fillMaxWidth().clickable { onSearch(search) }.heightIn(min = 48.dp).padding(start = PageSide, end = PageSide - 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Icon(Icons.Rounded.Schedule, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.size(20.dp))

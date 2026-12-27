@@ -219,7 +219,13 @@ async fn answered_within<T>(jobs: impl IntoIterator<Item = impl std::future::Fut
     answers
 }
 
-fn is_loopback(url: &Url) -> bool {
+/// Where the Stremio desktop app serves its own addons, on the computer it runs on.
+const DESKTOP_PORT: u16 = 11470;
+
+fn is_desktop_server(url: &Url) -> bool {
+    if url.port() != Some(DESKTOP_PORT) {
+        return false;
+    }
     match url.host() {
         Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
         Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
@@ -756,8 +762,9 @@ impl Stremio {
     /// The addons to send requests to: the installed ones, minus those served by the Stremio
     /// desktop app on its own machine ("Local Files", http://127.0.0.1:11470). There is no such
     /// server on a phone, so asking would only add a failed section to every streams list.
+    /// Other addons on 127.0.0.1 are asked: an app on this device can serve one.
     fn askable(&self) -> Vec<Descriptor> {
-        self.core.model().profile.addons.iter().filter(|a| !is_loopback(&a.transport_url)).cloned().collect()
+        self.core.model().profile.addons.iter().filter(|a| !is_desktop_server(&a.transport_url)).cloned().collect()
     }
 
     fn library_item(&self, meta_id: &str) -> Option<CoreLibraryItem> {

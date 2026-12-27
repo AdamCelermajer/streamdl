@@ -1,6 +1,5 @@
 package dev.streamdl.app.ui.episodes
 
-import dev.streamdl.app.player.amberChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,17 +11,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,30 +46,38 @@ import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.player.amberChip
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.LinkedVideo
 import dev.streamdl.app.ui.common.EpisodeArtwork
+import dev.streamdl.app.ui.common.FilterChip
 import dev.streamdl.app.ui.common.LoadingBox
+import dev.streamdl.app.ui.common.PageSide
 import dev.streamdl.app.ui.common.PullableMessage
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.SectionLabel
+import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.episodeCode
+import dev.streamdl.app.ui.common.markIn
+import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.icons.CheckCircle
 import dev.streamdl.app.ui.icons.CloudOff
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Schedule
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.Stage
+import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.time.Clock
 
 data class NewEpisodesState(
     val loading: Boolean = true,
@@ -146,7 +152,7 @@ fun NewEpisodesRow(state: NewEpisodesState, onOpen: (kind: String, id: String) -
     val cards = remember(state.episodes) { episodeCards(state.episodes, Clock.System.now(), DeviceOffset) }
     Column {
         SectionLabel("New episodes") { TextButton(onClick = onSeeAll) { Text("See all") } }
-        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(cards, key = { it.episode.key }, contentType = { "episode" }) { card -> Card(card, onClick = { open(card.episode, onOpen) }) }
         }
     }
@@ -158,7 +164,7 @@ fun NewEpisodesState.hasCards(): Boolean = episodeCards(episodes, Clock.System.n
 @Composable
 private fun Card(card: EpisodeCard, onClick: () -> Unit) {
     val e = card.episode
-    Column(Modifier.width(176.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onClick)) {
+    Column(Modifier.width(176.dp).clip(MaterialTheme.shapes.small).clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.small), onClick = onClick)) {
         EpisodeArtwork(e.thumbnail, e.poster, e.name, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small), showTitle = false)
         Text(
             card.day, style = MaterialTheme.typography.labelSmall, color = if (card.out) Palette.Amber else Palette.TextDim,
@@ -194,7 +200,7 @@ fun NewEpisodesScreen(
         var out by rememberSaveable { mutableStateOf(episodeDays(state.episodes, true, now, DeviceOffset).isNotEmpty()) }
         val days = remember(state.episodes, out) { episodeDays(state.episodes, out, now, DeviceOffset) }
         if (state.episodes.isNotEmpty()) {
-            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.padding(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((label, value) in listOf("Out now" to true, "Coming up" to false)) {
                     FilterChip(
                         selected = out == value, onClick = { out = value }, label = { Text(label) },
@@ -203,7 +209,7 @@ fun NewEpisodesScreen(
                 }
             }
         }
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
+        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize(), enabled = !onTv) {
             when {
                 state.episodes.isEmpty() && state.error != null -> PullableMessage(
                     Icons.Rounded.CloudOff, if (online) "Could not load the new episodes" else "You are offline",
@@ -229,7 +235,7 @@ fun NewEpisodesScreen(
 @Composable
 private fun EpisodeLine(e: CalendarEpisode, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = PageSide, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         EpisodeArtwork(e.thumbnail, e.poster, e.name, Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small), showTitle = false)
@@ -246,6 +252,9 @@ private fun EpisodeLine(e: CalendarEpisode, onClick: () -> Unit) {
 @Composable
 fun NewMark(count: Int, modifier: Modifier = Modifier) {
     if (count <= 0) return
+    if (onTv) return Box(modifier.padding(6.dp).size(26.dp).clip(RoundedCornerShape(50)).background(Stage.Room), contentAlignment = Alignment.Center) {
+        Text("$count", style = MaterialTheme.typography.labelMedium, color = Stage.Lamp, maxLines = 1, modifier = Modifier.semantics { contentDescription = newEpisodesText(count) })
+    }
     Box(modifier.padding(5.dp).clip(RoundedCornerShape(50)).background(Palette.Amber).padding(horizontal = 7.dp, vertical = 2.dp)) {
         Text(
             "$count new", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Palette.Ink, maxLines = 1,

@@ -1,10 +1,11 @@
 package dev.streamdl.app.ui.common
 
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,13 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.ArrowBack
-import dev.streamdl.app.ui.icons.Movie
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,9 +40,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,7 +57,19 @@ import coil3.compose.AsyncImage
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.ui.icons.ArrowBack
+import dev.streamdl.app.ui.icons.CloudOff
+import dev.streamdl.app.ui.icons.House
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Movie
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.tv.BarHeight
+import dev.streamdl.app.ui.tv.Front
+import dev.streamdl.app.ui.tv.MessagePage
+import dev.streamdl.app.ui.tv.PosterWidth
+import dev.streamdl.app.ui.tv.PrintedGround
+import dev.streamdl.app.ui.tv.TvTile
+import dev.streamdl.app.ui.tv.front
 
 /** A remote URL or an absolute local path, as Coil wants it. */
 fun imageModel(source: String?): Any? = when {
@@ -74,7 +84,7 @@ fun PosterShape.ratio(): Float = when (this) {
     PosterShape.SQUARE -> 1f
 }
 
-private val PlaceholderBrush = Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate))
+private val PlaceholderBrush get() = Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate))
 
 /**
  * An image over a tinted placeholder that shows the title while (or if) there is no picture.
@@ -87,6 +97,8 @@ fun Artwork(
     modifier: Modifier = Modifier,
     showTitle: Boolean = true,
     contentScale: ContentScale = ContentScale.Crop,
+    /** What stays of a picture that is cut. */
+    keep: Alignment = Alignment.Center,
     imagePadding: Dp = 0.dp,
     tile: Brush = PlaceholderBrush,
     /** Without a title: something quiet to look at when there is no picture. For large ones. */
@@ -115,12 +127,13 @@ fun Artwork(
                 modifier = Modifier.padding(8.dp),
             )
         }
-        if (mark && (model == null || failed)) NoPicture(Modifier.fillMaxSize())
+        if (mark && (model == null || failed)) if (onTv) PrintedGround(title, Modifier.fillMaxSize()) else NoPicture(Modifier.fillMaxSize())
         if (model != null) {
             AsyncImage(
                 model = model,
                 contentDescription = title,
                 contentScale = contentScale,
+                alignment = keep,
                 modifier = Modifier.fillMaxSize().padding(imagePadding),
                 onSuccess = {
                     loaded = true
@@ -226,9 +239,9 @@ private fun TileCaption(name: String?, year: Int?, room: Boolean = false) {
 
 /** A title's tile with what is under it. The name is there once: under the picture, or in its place. */
 @Composable
-private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, progress: Float? = null) {
+private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, progress: Float? = null, remote: Boolean = false) {
     var failed by remember(source) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).clip(MaterialTheme.shapes.small)) {
+    Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).remoteFrame(remote, MaterialTheme.shapes.small).clip(MaterialTheme.shapes.small)) {
         if (asText || failed) TextTile(name, Modifier.fillMaxSize(), backdrop = source.takeIf { !failed }, icon = kindIcon(kind).takeIf { it != Icons.Rounded.Movie })
         else TitlePicture(kind, source, name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
         if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
@@ -238,9 +251,11 @@ private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, sou
 
 @Composable
 fun PosterCard(item: MetaPreview, width: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.width(width).clickable(onClick = onClick)) {
+    if (onTv) return TvTile(remember(item) { item.front() }, item.posterShape, onClick, modifier, width = PosterWidth, asText = remember(item) { item.showsAsText() })
+    val touches = remember { MutableInteractionSource() }
+    Column(modifier.width(width).posterClick(touches, onClick)) {
         val asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }
-        Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText)
+        Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText, remote = touches.hasRemote())
     }
 }
 
@@ -249,9 +264,21 @@ fun PosterCard(item: MetaPreview, width: Dp, onClick: () -> Unit, modifier: Modi
 fun PosterTile(
     source: String?, name: String, shape: PosterShape, onClick: () -> Unit, modifier: Modifier = Modifier,
     progress: Float? = null, year: Int? = null, asFile: Boolean = false, kind: String = "",
+    /** On a television: what the title card says while the remote is on it. */
+    front: Front? = null, fresh: Int = 0, watched: Boolean = false,
 ) {
-    Column(modifier.clickable(onClick = onClick)) { Tile(name, year, kind, shape, source, asText = asFile || source.isNullOrBlank(), progress) }
+    if (onTv) return TvTile(front ?: Front(name, kind, name, poster = source), shape, onClick, modifier, progress = progress ?: 0f, fresh = fresh, asText = asFile, watched = watched)
+    val touches = remember { MutableInteractionSource() }
+    Column(modifier.posterClick(touches, onClick)) { Tile(name, year, kind, shape, source, asText = asFile || source.isNullOrBlank(), progress, remote = touches.hasRemote()) }
 }
+
+/** On a television the frame around the picture says where the remote is: nothing over the picture and its name. */
+@Composable
+fun Modifier.posterClick(touches: MutableInteractionSource, onClick: () -> Unit): Modifier =
+    clickable(touches, if (onTv) null else LocalIndication.current, onClick = onClick)
+
+@Composable
+fun MutableInteractionSource.hasRemote(): Boolean = onTv && collectIsFocusedAsState().value
 
 /** A flat progress line (no animation, cheap in lists). */
 @Composable
@@ -291,6 +318,7 @@ fun MessageBox(
         CompactMessage(icon, title, modifier, detail, actionLabel, onAction)
         return
     }
+    if (onTv) return MessagePage(title, detail, actionLabel, onAction, modifier, lit = icon != Icons.Rounded.CloudOff && icon != House.offline)
     Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(icon, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.size(44.dp))
@@ -300,7 +328,7 @@ fun MessageBox(
             }
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(4.dp))
-                Button(onClick = onAction) { Text(actionLabel) }
+                Button(onClick = onAction, modifier = Modifier.remotePlace(rememberRemotePlace(), "action", first = true)) { Text(actionLabel) }
             }
         }
     }
@@ -340,8 +368,16 @@ fun Modifier.takesClearedFocus(): Modifier {
 /** Large screen title with optional actions; pads for the status bar. [titleAlpha]: read when it is drawn. */
 @Composable
 fun ScreenHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Unit)? = null, titleAlpha: (() -> Float)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    // The menu says which page it is, and a remote has a button for Back.
+    if (onTv) return Row(
+        modifier.fillMaxWidth().padding(start = PageSide, end = PageSide - 14.dp, top = if (onBack == null) BarHeight else PageTop, bottom = 8.dp).heightIn(min = if (onBack == null) 0.dp else 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack == null) Spacer(Modifier.weight(1f)) else Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        actions()
+    }
     Row(
-        modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack != null) 4.dp else 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp),
+        modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack != null) ButtonSide else PageSide, end = PageSide - 12.dp, top = PageTop, bottom = 8.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
@@ -360,7 +396,7 @@ fun ScreenHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Un
 
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
-    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(start = PageSide, end = PageSide - 12.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = if (LocalDensity.current.fontScale > 1.3f) 2 else 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }

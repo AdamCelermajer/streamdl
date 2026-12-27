@@ -5,8 +5,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import dev.streamdl.app.ui.common.Menu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +19,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.bridge.Video
 import dev.streamdl.app.player.releasedAt
+import dev.streamdl.app.ui.common.DropdownMenuItem
+import dev.streamdl.app.ui.common.Menu
+import dev.streamdl.app.ui.common.markIn
 import dev.streamdl.app.ui.icons.CheckCircle
 import dev.streamdl.app.ui.icons.CheckCircleOutline
 import dev.streamdl.app.ui.icons.Icons
@@ -78,6 +79,7 @@ fun WatchedCheck(video: Video, all: () -> List<Video>, onMark: (List<Video>, Boo
     Box {
         Box(
             Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+                interactionSource = null, indication = markIn(CircleShape),
                 role = Role.Button,
                 onLongClickLabel = "More choices",
                 onLongClick = { choices = markChoices(all(), video, Clock.System.now()) },

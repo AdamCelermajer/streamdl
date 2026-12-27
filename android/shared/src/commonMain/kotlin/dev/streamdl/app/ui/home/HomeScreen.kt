@@ -1,75 +1,57 @@
 package dev.streamdl.app.ui.home
 
-import dev.streamdl.app.ui.common.rememberPulse
-import dev.streamdl.app.ui.common.pulse
-import dev.streamdl.app.ui.common.loading
-import dev.streamdl.app.ui.common.TextScale
-import dev.streamdl.app.ui.common.BlankPosterRow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.statusBarsPadding
-import dev.streamdl.app.ui.account.AppPicture
-import dev.streamdl.app.ui.account.AccountButton
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.size
-import dev.streamdl.app.ui.common.Menu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.remember
-import dev.streamdl.app.ui.icons.Close
-import dev.streamdl.app.ui.icons.MoreVert
-import dev.streamdl.app.ui.icons.PlayArrow
-import dev.streamdl.app.ui.common.formatEta
-import dev.streamdl.app.ui.common.retryOnReconnect
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.CloudOff
-import dev.streamdl.app.ui.icons.Extension
-import dev.streamdl.app.ui.icons.Search
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import dev.streamdl.app.ui.common.windowDp
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -82,31 +64,78 @@ import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.Routes
+import dev.streamdl.app.ui.account.AccountButton
+import dev.streamdl.app.ui.account.AppPicture
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.Provides
-import dev.streamdl.app.ui.Routes
 import dev.streamdl.app.ui.common.Artwork
-import dev.streamdl.app.ui.common.PullableMessage
+import dev.streamdl.app.ui.common.BlankPosterRow
+import dev.streamdl.app.ui.common.DropdownMenuItem
+import dev.streamdl.app.ui.common.FromTop
+import dev.streamdl.app.ui.common.IconButton
+import dev.streamdl.app.ui.common.Menu
+import dev.streamdl.app.ui.common.PageSide
+import dev.streamdl.app.ui.common.PageTop
 import dev.streamdl.app.ui.common.PosterCard
+import dev.streamdl.app.ui.common.PullableMessage
+import dev.streamdl.app.ui.common.RemotePlace
+import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.SectionLabel
+import dev.streamdl.app.ui.common.SidePicture
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.TextScale
 import dev.streamdl.app.ui.common.ThinProgress
+import dev.streamdl.app.ui.common.Titled
 import dev.streamdl.app.ui.common.WidePicture
 import dev.streamdl.app.ui.common.episodeCode
+import dev.streamdl.app.ui.common.formatEta
+import dev.streamdl.app.ui.common.hasRemote
+import dev.streamdl.app.ui.common.loading
+import dev.streamdl.app.ui.common.markIn
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.posterClick
+import dev.streamdl.app.ui.common.pulse
+import dev.streamdl.app.ui.common.rememberPulse
+import dev.streamdl.app.ui.common.rememberRemotePlace
+import dev.streamdl.app.ui.common.rememberRowMenu
+import dev.streamdl.app.ui.common.remoteFrame
+import dev.streamdl.app.ui.common.remotePlace
+import dev.streamdl.app.ui.common.retryOnReconnect
+import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.episodes.NewMark
+import dev.streamdl.app.ui.icons.Close
+import dev.streamdl.app.ui.icons.CloudOff
+import dev.streamdl.app.ui.icons.Extension
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.MoreVert
+import dev.streamdl.app.ui.icons.PlayArrow
+import dev.streamdl.app.ui.icons.Search
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.poster
+import dev.streamdl.app.ui.tv.MessagePage
+import dev.streamdl.app.ui.tv.Plan
+import dev.streamdl.app.ui.tv.PosterWidth
+import dev.streamdl.app.ui.tv.Show
+import dev.streamdl.app.ui.tv.TvBlankHome
+import dev.streamdl.app.ui.tv.TvHome
+import dev.streamdl.app.ui.tv.TvTile
+import dev.streamdl.app.ui.tv.front
 import kotlinx.coroutines.CancellationException
-import dev.streamdl.app.core.ioDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onSubscription
@@ -278,7 +307,7 @@ class HomeViewModel : ViewModel() {
             val keep = if (final && it.refreshing && error == null) null else it.featured
             it.copy(
                 loading = rows.isEmpty() && !final && !it.refreshing, updating = !final, filling = filling && !final,
-                rows = rows, featured = featuredOf(rows, keep), error = error,
+                rows = rows, featured = featuredOf(rows, keep, pictured = onTv), error = error,
             )
         }
     }
@@ -337,8 +366,9 @@ fun HomeScreen(
         }
     }
 
+    val remote = rememberRemotePlace()
     Column(Modifier.fillMaxSize()) {
-        HomeBar(app, onSearch, onSignIn)
+        if (!onTv) HomeBar(app, onSearch, onSignIn)
         // Offline, or the catalogs failed: when the connection is there they load by themselves
         // (no second error screen that says to check a connection that is back). Also when the
         // rows of the last time are shown meanwhile.
@@ -349,14 +379,19 @@ fun HomeScreen(
             retry = vm::load,
         )
         if (state.loading || (reconnecting && state.rows.isEmpty())) {
-            BlankHome()
+            if (onTv) TvBlankHome() else BlankHome()
             return@Column
         }
+        if (onTv && state.rows.isEmpty() && state.continueWatching.isEmpty()) {
+            Show(null, Plan.Dark)
+        }
         // Pulling down syncs the account and loads the catalogs again, also from an empty or failed screen.
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
+        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize(), enabled = !onTv) {
             when {
                 state.error != null && state.rows.isEmpty() -> {
-                    if (!online) {
+                    if (!online && onTv) {
+                        MessagePage("No connection", "Your downloads still play.", "Try again", vm::load, lit = false, more = listOf("Downloads" to onOpenDownloads))
+                    } else if (!online) {
                         PullableMessage(
                             Icons.Rounded.CloudOff, "You are offline",
                             actionLabel = "Open downloads", onAction = onOpenDownloads,
@@ -369,11 +404,12 @@ fun HomeScreen(
                     Icons.Rounded.Extension, "Nothing to show yet",
                     actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) },
                 )
-                else -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+                onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
+                else -> FromTop { LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                     val featured = state.featured
                     if (featured != null) {
                         item(key = "featured", contentType = "featured") {
-                            Featured(featured, onClick = {
+                            Featured(featured, Modifier.remotePlace(remote, "featured", first = true), onClick = {
                                 TitleCache.tapped(featured)
                                 onOpen(featured.kind, featured.id)
                             })
@@ -381,25 +417,30 @@ fun HomeScreen(
                     }
                     if (state.continueWatching.isNotEmpty()) {
                         item(key = "continue", contentType = "continue") {
-                            SectionLabel("Continue watching")
-                            ContinueRow(state.continueWatching, onOpen, onRemove = app::dismissContinueWatching)
+                            Titled {
+                                SectionLabel("Continue watching")
+                                ContinueRow(state.continueWatching, onOpen, onRemove = app::dismissContinueWatching, remote = remote)
+                            }
                         }
                     }
                     items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
-                        SectionLabel(row.title) {
-                            val query = row.discover
-                            if (query != null) TextButton(onClick = { onSeeAll(query) }) { Text("See all") }
-                        }
-                        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
-                                PosterCard(
-                                    item,
-                                    width = if (item.posterShape == PosterShape.LANDSCAPE) 200.dp else 116.dp,
-                                    onClick = {
-                                        TitleCache.tapped(item)
-                                        onOpen(item.kind, item.id)
-                                    },
-                                )
+                        Titled {
+                            SectionLabel(row.title) {
+                                val query = row.discover
+                                if (query != null) TextButton(onClick = { onSeeAll(query) }) { Text("See all") }
+                            }
+                            LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
+                                    PosterCard(
+                                        item,
+                                        width = if (item.posterShape == PosterShape.LANDSCAPE) 200.dp else 116.dp,
+                                        onClick = {
+                                            TitleCache.tapped(item)
+                                            onOpen(item.kind, item.id)
+                                        },
+                                        modifier = Modifier.remotePlace(remote, "${row.id}:${item.id}", first = state.featured == null && row === state.rows.first() && item === row.items.first()),
+                                    )
+                                }
                             }
                         }
                     }
@@ -408,7 +449,7 @@ fun HomeScreen(
                             Box(Modifier.pulse(rememberPulse()).loading()) { BlankPosterRow() }
                         }
                     }
-                }
+                } }
             }
         }
     }
@@ -418,7 +459,7 @@ fun HomeScreen(
 @Composable
 private fun BlankHome() {
     Column(Modifier.fillMaxSize().clipToBounds().wrapContentHeight(Alignment.Top, unbounded = true).pulse(rememberPulse()).loading()) {
-        Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(featuredHeight()).background(Palette.Slate, MaterialTheme.shapes.large))
+        Box(Modifier.padding(horizontal = PageSide, vertical = 6.dp).fillMaxWidth().height(featuredHeight()).background(Palette.Slate, MaterialTheme.shapes.large))
         repeat(3) { BlankPosterRow() }
     }
 }
@@ -428,6 +469,8 @@ private fun BlankHome() {
 private fun featuredHeight(): Dp {
     val window = windowDp()
     return when {
+        // With a whole row below it.
+        onTv -> 156.dp
         window.height < 480 -> 168.dp
         window.width >= 600 -> 260.dp
         else -> 210.dp
@@ -438,7 +481,7 @@ private fun featuredHeight(): Dp {
 @Composable
 private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = PageSide, end = PageSide - 8.dp, top = PageTop, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AppPicture("mark", Modifier.size(40.dp).clip(CircleShape))
@@ -446,7 +489,7 @@ private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Uni
         Box(Modifier.weight(1f)) {
             Row(
                 Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Palette.Slate)
-                    .clickable(role = Role.Button, onClickLabel = "Search", onClick = onSearch).padding(horizontal = 16.dp),
+                    .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Search", onClick = onSearch).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -460,19 +503,29 @@ private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Uni
 }
 
 @Composable
-private fun Featured(item: MetaPreview, onClick: () -> Unit) {
+private fun Featured(item: MetaPreview, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val touches = remember { MutableInteractionSource() }
     Box(
-        Modifier
-            .padding(horizontal = 20.dp, vertical = 6.dp)
+        modifier
+            .padding(horizontal = PageSide, vertical = 6.dp)
             .fillMaxWidth()
             .heightIn(min = featuredHeight())
+            .remoteFrame(touches.hasRemote(), MaterialTheme.shapes.large, grows = 1f)
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick),
+            .posterClick(touches, onClick),
     ) {
-        WidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.matchParentSize())
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink.copy(alpha = 0.9f)))))
+        if (onTv) {
+            Box(Modifier.matchParentSize().background(Palette.Night))
+            // (In a box of its own: as high as the banner, not the other way round.)
+            Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+                SidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.fillMaxWidth(0.56f).fillMaxHeight(), ground = Palette.Night)
+            }
+        } else {
+            WidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.matchParentSize())
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink.copy(alpha = 0.9f)))))
+        }
         // (The largest text sizes make the picture higher, not the title shorter.)
-        Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 16.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).then(if (onTv) Modifier.fillMaxWidth(0.6f) else Modifier).padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 16.dp)) {
             Text("FEATURED", style = Overline, color = Palette.Amber)
             Text(item.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val line = listOfNotNull(item.releaseInfo, item.genres.take(2).joinToString(" / ").ifBlank { null }).joinToString("  ·  ")
@@ -482,7 +535,7 @@ private fun Featured(item: MetaPreview, onClick: () -> Unit) {
 }
 
 @Composable
-fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> Unit, onRemove: ((LibraryItem) -> Unit)? = null) {
+fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> Unit, onRemove: ((LibraryItem) -> Unit)? = null, remote: RemotePlace? = null) {
     val rowState = rememberLazyListState()
     // Another title is first now (it was just watched, or a sync brought it): the row shows it.
     // A lazy row keeps the poster that was first in view where it is, so the new first one
@@ -496,7 +549,7 @@ fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> 
             rowState.scrollToItem(0)
         }
     }
-    LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(items, key = { it.id }, contentType = { "continue" }) { item ->
             ContinueCard(
                 item,
@@ -505,6 +558,7 @@ fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> 
                     onOpen(item.kind, item.id)
                 },
                 onRemove = onRemove?.let { remove -> { remove(item) } },
+                modifier = if (remote != null) Modifier.remotePlace(remote, "continue:${item.id}") else Modifier,
             )
         }
     }
@@ -516,13 +570,20 @@ fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> 
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() -> Unit)?) {
+private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() -> Unit)?, modifier: Modifier = Modifier) {
     var menu by remember { mutableStateOf(false) }
+    if (onTv) return TvTile(
+        remember(item) { item.front() }, item.posterShape, onOpen, modifier, width = PosterWidth, progress = item.progress, fresh = item.newEpisodes,
+        menu = rememberRowMenu(if (onRemove == null) emptyList() else remember(item) { listOf(RowAction("Remove from Continue watching") { onRemove() }) }),
+    )
     val left = remainingText(item)
+    val touches = remember { MutableInteractionSource() }
     Column(Modifier.width(132.dp)) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small)
+            modifier.fillMaxWidth().aspectRatio(2f / 3f).remoteFrame(touches.hasRemote(), MaterialTheme.shapes.small).clip(MaterialTheme.shapes.small)
                 .combinedClickable(
+                    interactionSource = touches,
+                    indication = if (onTv) null else LocalIndication.current,
                     onClickLabel = "Play ${item.name}",
                     onLongClickLabel = if (onRemove != null) "More options" else null,
                     onLongClick = if (onRemove != null) ({ menu = true }) else null,
