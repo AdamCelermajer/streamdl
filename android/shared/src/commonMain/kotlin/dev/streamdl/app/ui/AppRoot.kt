@@ -59,6 +59,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -107,6 +108,7 @@ import dev.streamdl.app.ui.addons.DeskAddAddon
 import dev.streamdl.app.ui.addons.DeskAddons
 import dev.streamdl.app.ui.addons.Provides
 import dev.streamdl.app.ui.common.BAR_TEXT_MOST
+import dev.streamdl.app.ui.common.LocalConnections
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.TextScale
 import dev.streamdl.app.ui.common.fittingTextScale
@@ -155,6 +157,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -343,7 +346,14 @@ fun StreamDlRoot(startRoute: String? = null) {
                         if (!inPage) page.requestFocus()
                     }
                     Box(Modifier.fillMaxSize().then(if (onTv) Modifier.givesWay() else Modifier).padding(padding).consumeWindowInsets(padding).focusRequester(page).onFocusChanged { inPage = it.hasFocus }.focusRestorer().takesClearedFocus()) {
-                        CompositionLocalProvider(LocalFrontPage provides entry?.id) { Pages(app, addons, nav, start, channels = channels) }
+                        var connections by remember { mutableIntStateOf(0) }
+                        LaunchedEffect(Unit) {
+                            app.online.drop(1).filter { it }.collect {
+                                delay(500) // a new network needs a moment
+                                connections++
+                            }
+                        }
+                        CompositionLocalProvider(LocalFrontPage provides entry?.id, LocalConnections provides connections) { Pages(app, addons, nav, start, channels = channels) }
                         // An addon that brings channels: they are what it was installed for, and they have their own page.
                         if (channels != null) LaunchedEffect(channels) {
                             addons.added.collectLatest { url ->

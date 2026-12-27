@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.common
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -96,6 +97,9 @@ fun PosterShape.ratio(): Float = when (this) {
     PosterShape.SQUARE -> 1f
 }
 
+/** Counts how often the connection came back: a picture that failed before is asked for again. */
+val LocalConnections = compositionLocalOf { 0 }
+
 private val PlaceholderBrush by lazy { Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate)) }
 
 /**
@@ -125,7 +129,8 @@ fun Artwork(
     val model = imageModel(source)
     // Once the picture covers the cell, the title under it is not laid out or drawn any more.
     var loaded by remember(model) { mutableStateOf(false) }
-    var failed by remember(model) { mutableStateOf(false) }
+    val connections = LocalConnections.current
+    var failed by remember(model, connections) { mutableStateOf(false) }
     Box(
         modifier.background(tile),
         contentAlignment = Alignment.Center,
@@ -144,7 +149,7 @@ fun Artwork(
             )
         }
         if (mark && (model == null || failed)) if (onTv) PrintedGround(title, Modifier.fillMaxSize()) else NoPicture(Modifier.fillMaxSize())
-        if (model != null) {
+        if (model != null && !failed) {
             val context = LocalPlatformContext.current
             val small = remember(model) { source?.takeIf { large && !isInMemory(context, it) }?.let(::smallOf) }
             var first by remember(model) { mutableStateOf(small != null) }
@@ -189,7 +194,7 @@ fun Artwork(
 fun EpisodeArtwork(
     picture: String?, instead: String?, title: String, modifier: Modifier = Modifier, number: String? = null, showTitle: Boolean = true, onNothing: () -> Unit = {},
 ) {
-    var missing by remember(picture) { mutableStateOf(imageModel(picture) == null) }
+    var missing by remember(picture, LocalConnections.current) { mutableStateOf(imageModel(picture) == null) }
     val quiet = !showTitle || number != null
     // The same parts with and without a picture of its own: in a list they are used again for another row.
     Artwork(
@@ -272,7 +277,7 @@ private fun TileCaption(name: String?, year: Int?, room: Boolean = false) {
 /** A title's tile with what is under it. The name is there once: under the picture, or in its place. */
 @Composable
 private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, light: PartLight, progress: Float? = null) {
-    var failed by remember(source) { mutableStateOf(false) }
+    var failed by remember(source, LocalConnections.current) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).clip(MaterialTheme.shapes.small).lightsUp(light)) {
         if (asText || failed) TextTile(name, Modifier.fillMaxSize(), backdrop = source.takeIf { !failed }, icon = kindIcon(kind).takeIf { it != Icons.Rounded.Movie })
         else TitlePicture(kind, source, name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
