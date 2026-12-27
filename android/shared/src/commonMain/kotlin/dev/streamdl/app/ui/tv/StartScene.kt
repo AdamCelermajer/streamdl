@@ -40,6 +40,9 @@ object Start {
     /** How far the page has come up behind the opened window. */
     internal val arrival = Animatable(0f)
 
+    /** The window is open: before, there is nothing to be seen behind it. */
+    internal var open by mutableStateOf(false)
+
     /** Somebody pressed a key: they have seen it. */
     var hurried by mutableStateOf(false)
 }
@@ -103,10 +106,12 @@ fun StartScene() {
         scene.join()
         word.animateTo(0f, tween(90))
         launch { delay(260); Start.arrival.animateTo(1f, tween(420, easing = Arrive)) }
+        Start.open = true
         show.openUp()
         Start.over = true
     }
-    val measurer = rememberTextMeasurer()
+    // (It has 16 texts to keep, or each is laid out anew in every frame.)
+    val measurer = rememberTextMeasurer(2 * WORD.length)
     val opening = remember { Opening() }
     Canvas(Modifier.fillMaxSize()) {
         val unit = 5.dp.toPx()

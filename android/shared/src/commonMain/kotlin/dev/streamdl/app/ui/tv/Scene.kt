@@ -234,7 +234,6 @@ private object Shades {
 
 @Composable
 fun SceneLayer() {
-    LaunchedEffect(Unit) { withContext(Dispatchers.Default) { Shades.all.forEach { it.make() } } }
     val plan = Scene.now
     Box(
         Modifier.fillMaxSize().background(Stage.Room).graphicsLayer {
@@ -243,14 +242,19 @@ fun SceneLayer() {
         },
     ) {
         Pictures(if (plan == Plan.Dark) Shot.None else Scene.card?.shot ?: Shot.None, plan)
-        Shading(Shades.of(plan, Scene.card?.shot?.bright == true))
+        Shading(shade)
         TitleWords(Scene.card.takeIf { plan != Plan.Dark }, plan)
     }
 }
+    val shade = Shades.of(plan, Scene.card?.shot?.bright == true)
+    // The one that is needed first, the others when there is time.
+    LaunchedEffect(shade) { withContext(Dispatchers.Default) { shade?.make() } }
+    LaunchedEffect(Start.over) { if (Start.over) withContext(Dispatchers.Default) { Shades.all.forEach { it.make() } } }
 
 /** The new picture comes up over the one before, once it is there. */
 @Composable
 private fun Pictures(wanted: Shot, plan: Plan) {
+            alpha = if (Start.open) 1f else 0f
     val shots = remember { mutableStateListOf<Shot>() }
     val there = remember { mutableStateListOf<Shot>() }
     LaunchedEffect(wanted) {
