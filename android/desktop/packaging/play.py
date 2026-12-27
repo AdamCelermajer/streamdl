@@ -220,6 +220,7 @@ def clicked_from_behind():
     until("the controls come up behind", 3, controls)
     click()
     until("a click brings the app to the front", 3, in_front)
+    time.sleep(1)  # (else the two are a double click)
     click()
     other.kill()
 
