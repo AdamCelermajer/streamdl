@@ -66,6 +66,7 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         ("", last) => (LEN - last.parse::<usize>().ok()?, LEN),
         (from, to) => (from.parse().ok()?, (to.parse::<usize>().ok()? + 1).min(LEN)),
     };
+    let is_index = head.contains("range: bytes=-");
     let nth = {
         let mut seen = seen.lock().unwrap();
         seen.push(Request { path: path.clone(), head, connection });
@@ -77,19 +78,26 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
     match what {
         "list" => return say("HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n#EXTM3U\n".into()),
         "silent" => std::thread::sleep(Duration::from_secs(60)),
+        "radio" => {
+            say("ICY 200 OK\r\nicy-name: Station\r\n\r\n".into())?;
+            return write(&[0xff; 5000]).and(None);
+        }
+        "packed" => return say("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\n\x1f\x08\0".into()),
+        "around" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {path}\r\nContent-Length: 0\r\n\r\n")),
         // To another server, or to an address here that is good for two requests.
         "away" => return say(format!("HTTP/1.1 302 Found\r\nLocation: http://{}\r\nContent-Length: 0\r\n\r\n", path.strip_prefix("/away/")?)),
         "link" => return say(format!("HTTP/1.1 302 Found\r\nLocation: /short/{nth}\r\nContent-Length: 0\r\n\r\n")),
         "short" if nth > 2 => return say("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".into()),
         _ => {}
     }
-    let (from, end) = if what == "whole" { (0, LEN) } else { (from, end) };
+    let (from, end) = if what == "whole" || what == "allindex" && is_index { (0, LEN) } else { (from, end) };
+    let total = if what == "endless" { "*".to_string() } else { LEN.to_string() };
     let others = busy.fetch_add(1, SeqCst);
     let sent = (|| {
         if what == "single" && others > 0 {
             return say("HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n".into());
         }
-        let status = if what == "whole" { "200 OK".into() } else { format!("206 Partial Content\r\nContent-Range: bytes {from}-{}/{LEN}", end - 1) };
+        let status = if what == "whole" { "200 OK".into() } else { format!("206 Partial Content\r\nContent-Range: bytes {from}-{}/{total}", end - 1) };
         let more = if what == "close" { "Connection: close\r\n" } else { "" };
         say(format!("HTTP/1.1 {status}\r\nContent-Type: video/x-matroska\r\n{more}Content-Length: {}\r\n\r\n", end - from))?;
         for (i, at) in (from..end).step_by(50_000).enumerate() {
@@ -178,6 +186,27 @@ fn a_playlist_is_not_for_this() {
     let film = Server::new().film("/list", "");
     assert!(!film.is_film());
     assert!(film.is_playlist());
+}
+
+/// mpv has other ways with them. (A part of an unknown length was taken for all of the film: it ended after 1 MB.)
+#[test]
+fn unusual_servers_are_left_to_mpv() {
+    let server = Server::new();
+    for path in ["/endless", "/radio", "/packed", "/around"] {
+        let film = server.film(path, "");
+        assert!(!film.is_film() && film.is_playlist(), "{path}");
+    }
+}
+
+/// Asked for the end of the film it sends all of it: that is not kept in memory.
+#[test]
+fn a_server_that_sends_all_for_the_index() {
+    let film = Server::new().film("/allindex/film.mkv", "");
+    assert!(film.is_film());
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(film.kept() < 3_000_000, "{}", film.kept());
+    check(&film, 0, 9_000_000);
+    check(&film, LEN - 400_000, 400_000);
 }
 
 #[test]

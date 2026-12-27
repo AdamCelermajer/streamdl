@@ -83,7 +83,7 @@ pub unsafe extern "C" fn streamdl_film(url: *const c_char, headers: *const c_cha
     id
 }
 
-/// Whether the film with this number turned out to be a playlist, which mpv reads by itself.
+/// Whether mpv has to read the film with this number by itself: it turned out to be a playlist, or its server is an unusual one.
 #[no_mangle]
 pub extern "C" fn streamdl_is_playlist(id: u64) -> bool {
     matches!(known().get(&id), Some(Film::Http(film)) if film.is_playlist())

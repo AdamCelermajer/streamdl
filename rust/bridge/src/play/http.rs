@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONNECTION, CONTENT_LENGTH, CONTENT_RANGE, LOCATION, RANGE};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONNECTION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, LOCATION, RANGE};
 use reqwest::{Client, Response, StatusCode, Url, Version};
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
@@ -64,7 +64,8 @@ pub(super) struct Film {
 enum Answer {
     Waiting,
     Film,
-    Playlist,
+    /// A playlist, or an answer that is not understood here: mpv reads it by itself.
+    NotForThis,
     Failed,
 }
 
@@ -85,6 +86,8 @@ struct State {
     pos: u64,
     /// The player takes less than the server could send.
     calm: bool,
+    /// When the thread slept last: what came meanwhile says nothing about the line.
+    rested: Option<Instant>,
     /// What each connection was asked for last.
     last: [Option<(u64, AbortHandle)>; 2],
     /// The connections that are open and have brought something: they are fast.
@@ -268,8 +271,10 @@ fn is_text(start: &[u8]) -> bool {
 enum Problem {
     /// The server said no.
     Refused,
-    /// It did not answer, or not to what it was asked.
+    /// It did not answer.
     Lost,
+    /// It did, with something else than HTTP/1.1, or with nothing.
+    Strange,
 }
 
 impl Film {
@@ -303,6 +308,7 @@ impl Film {
                 index: 0,
                 pos: 0,
                 calm: false,
+                rested: None,
                 last: [None, None],
                 warm: [false; 2],
                 places: Vec::new(),
@@ -334,8 +340,13 @@ impl Film {
         s.answer == Answer::Film && !s.closed
     }
 
+    #[cfg(test)]
+    pub fn kept(&self) -> usize {
+        self.lock().places.iter().flat_map(|p| &p.pieces).flat_map(|p| &p.data).map(|part| part.len()).sum()
+    }
+
     pub fn is_playlist(&self) -> bool {
-        self.lock().answer == Answer::Playlist
+        self.lock().answer == Answer::NotForThis
     }
 
     /// A new place to read at, which is in use now.
@@ -424,7 +435,7 @@ impl Film {
                 (s.warm[line], Duration::from_secs_f64((s.delay * 8.).clamp(1.5, 12.)))
             };
             let mut answer = self.request(line, from, end, if warm { soon } else { 2 * SILENCE }).await;
-            if warm && matches!(answer, Err(Problem::Lost)) {
+            if warm && matches!(answer, Err(Problem::Lost | Problem::Strange)) {
                 self.lock().warm[line] = false;
                 answer = self.request(line, from, end, 2 * SILENCE).await;
             }
@@ -437,7 +448,7 @@ impl Film {
                         Some(part) => from += self.arrived(id, part),
                         None => return,
                     }
-                    self.lock().learn(|s| &mut s.delay, (begun - asked).as_secs_f64());
+                    self.learn(|s| &mut s.delay, (begun - asked).as_secs_f64(), asked);
                     let (mut portion, mut rests) = (from, 0);
                     while from < end {
                         if from - portion >= PORTION && self.lock().calm {
@@ -447,9 +458,10 @@ impl Film {
                         }
                         if self.is_full(id) {
                             waited = true;
-                            // (After a while nothing more fits into the system's part, and nothing wakes this up.)
+                            // (After a while nothing more fits into the system's part, and nothing wakes this up. And while the
+                            // player waits for another piece, that one needs the thread.)
                             rests += 1;
-                            if rests < 40 { self.rest() } else { room.notified().await }
+                            if rests < 40 && self.lock().calm { self.rest() } else { room.notified().await }
                             continue;
                         }
                         rests = 0;
@@ -472,7 +484,7 @@ impl Film {
                         self.is_warm(line);
                     }
                     if !waited && from - first >= 512 * KB && took > 0. {
-                        self.lock().learn(|s| &mut s.speed, (from - first) as f64 / took);
+                        self.learn(|s| &mut s.speed, (from - first) as f64 / took, begun);
                     }
                 }
                 Err(problem) => {
@@ -480,7 +492,7 @@ impl Film {
                     if matches!(problem, Problem::Refused) && (s.others(id) || s.answer == Answer::Waiting && s.places.len() > 1) {
                         s.alone = true;
                     } else if s.answer == Answer::Waiting {
-                        s.answer = Answer::Failed;
+                        s.answer = if matches!(problem, Problem::Strange) { Answer::NotForThis } else { Answer::Failed };
                         drop(s);
                         return self.moved.notify_all();
                     }
@@ -518,7 +530,10 @@ impl Film {
         s.closes = !stays_open(answer);
         let whole = answer.status() != StatusCode::PARTIAL_CONTENT;
         let len = s.len;
-        s.answer = if fastdl::live::not_a_file(headers, Some(1)).is_some() || is_text(&part) { Answer::Playlist } else { Answer::Film };
+        // (A part of nobody knows how much: the rest would never be asked for. Compressed: the places in it are others.)
+        let strange = !whole && len.is_none() || headers.get(CONTENT_ENCODING).is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"));
+        let is_list = fastdl::live::not_a_file(headers, Some(1)).is_some() || is_text(&part);
+        s.answer = if strange || is_list { Answer::NotForThis } else { Answer::Film };
         if let Some(place) = s.places.last_mut() {
             if let Some(piece) = place.pieces.iter_mut().find(|p| p.id == id) {
                 piece.end = if whole { len.unwrap_or(u64::MAX) } else { piece.end.min(len.unwrap_or(piece.end)) };
@@ -546,7 +561,8 @@ impl Film {
 
     async fn follow(&self, line: usize, mut to: Url, from: u64, end: u64, limit: Duration) -> Result<Response, Problem> {
         for _ in 0..=MAX_REDIRECTS {
-            if from == 0 && to.path().ends_with(".mkv") && self.lock().answer == Answer::Waiting {
+            let begins = |s: &State| s.answer == Answer::Waiting && !s.alone;
+            if from == 0 && to.path().ends_with(".mkv") && begins(&self.lock()) {
                 if let Some(me) = self.me.upgrade() {
                     self.lock().index += 1;
                     let (tell, handle) = tokio::sync::oneshot::channel();
@@ -561,7 +577,7 @@ impl Film {
                 continue;
             }
             let right = match status {
-                StatusCode::PARTIAL_CONTENT => content_range(answer.headers()).is_none_or(|(start, _)| start == from),
+                StatusCode::PARTIAL_CONTENT => content_range(answer.headers()).map_or(from == 0, |(start, _)| start == from),
                 _ => status.is_success() && from == 0,
             };
             if !right {
@@ -570,13 +586,14 @@ impl Film {
             self.lock().at = Some(to);
             return Ok(answer);
         }
-        Err(Problem::Refused)
+        // (It may want its cookies back.)
+        Err(Problem::Strange)
     }
 
     async fn send(&self, line: usize, to: &Url, range: String, limit: Duration) -> Result<Response, Problem> {
         let headers = if may_know(&self.home, to) { &self.headers } else { &self.harmless };
         let sent = self.lines[line].0.get(to.clone()).headers(headers.clone()).header(RANGE, range).send();
-        tokio::time::timeout(limit, sent).await.map_err(|_| Problem::Lost)?.map_err(|_| Problem::Lost)
+        tokio::time::timeout(limit, sent).await.map_err(|_| Problem::Lost)?.map_err(|e| if e.is_connect() || e.is_timeout() { Problem::Lost } else { Problem::Strange })
     }
 
     /// The last part of the film. (If this does not work, the player asks for it when it needs it.)
@@ -590,7 +607,9 @@ impl Film {
             s.index -= 1;
             let id = s.next_id;
             s.next_id += 1;
-            if let (Some((from, Some(end))), Ok(task), false) = (place, handle, s.closed || s.places.len() >= PLACES) {
+            // (Some send all of the film instead.)
+            let place = place.and_then(|(from, len)| Some((from, len?))).filter(|(from, end)| end.checked_sub(*from).is_some_and(|n| n <= INDEX));
+            if let (Some((from, end)), Ok(task), false) = (place, handle, s.closed || s.places.len() >= PLACES) {
                 let piece = Piece { id, line: 1, from, got: from, end, since: None, speed: None, data: VecDeque::new(), task, room: Arc::new(Notify::new()) };
                 s.places.insert(0, Place { start: from, pieces: [piece].into(), asked: end });
             }
@@ -599,8 +618,12 @@ impl Film {
         self.moved.notify_all();
         let Some(mut answer) = answer.filter(|_| self.is_wanted(id)) else { return };
         let stays = stays_open(&answer);
+        let mut n = 0;
         while let Ok(Ok(Some(part))) = tokio::time::timeout(SILENCE, answer.chunk()).await {
-            self.arrived(id, part);
+            n += self.arrived(id, part);
+            if n > INDEX {
+                return self.stops_here(id);
+            }
         }
         self.stops_here(id);
         if stays {
@@ -612,7 +635,17 @@ impl Film {
     fn rest(&self) {
         let s = self.lock();
         if s.calm && !s.closed {
-            drop(self.moved.wait_timeout(s, REST));
+            let (mut s, _) = self.moved.wait_timeout(s, REST).unwrap_or_else(|e| e.into_inner());
+            s.rested = Some(Instant::now());
+        }
+    }
+
+    /// `since`: when the measuring began.
+    fn learn(&self, what: impl Fn(&mut State) -> &mut f64, new: f64, since: Instant) {
+        let mut s = self.lock();
+        if s.rested.is_none_or(|at| at < since) {
+            let value = what(&mut s);
+            *value = (*value + new) / 2.;
         }
     }
 
@@ -640,15 +673,22 @@ impl Film {
 
     /// The player has enough for now. (What it reads next is never held up by what comes after it.)
     fn is_full(&self, id: u64) -> bool {
-        let mut s = self.lock();
+        let s = &mut *self.lock();
         // (What still comes for another place is to end soon.)
-        let Some(place) = s.places.last() else { return false };
-        let Some(piece) = place.pieces.iter().find(|p| p.id == id) else { return false };
-        let to = s.pos + place.ahead(s.pos);
+        let pos = s.pos;
+        let Some(place) = s.places.last_mut() else { return false };
+        let to = pos + place.ahead(pos);
+        let Some(piece) = place.pieces.iter_mut().find(|p| p.id == id) else { return false };
         // (One that lies behind a gap has a limit of its own: it must not hold up the one that fills it.)
-        let kept = if piece.from <= to { piece.got.min(to).saturating_sub(s.pos) } else { piece.got - piece.from };
-        s.calm |= kept >= KEEP;
-        kept >= KEEP
+        let behind_gap = piece.from > to;
+        let kept = if behind_gap { piece.got - piece.from } else { piece.got.min(to).saturating_sub(pos) };
+        if kept < KEEP {
+            return false;
+        }
+        // (How fast it comes is measured anew when it goes on.)
+        piece.since = None;
+        s.calm |= !behind_gap;
+        true
     }
 
     /// No more comes for this piece: the player has to ask for the rest.
@@ -728,11 +768,6 @@ impl State {
     fn others(&self, id: u64) -> bool {
         self.index > 0 || self.places.iter().flat_map(|p| &p.pieces).any(|p| p.id != id && p.left() > 0)
     }
-
-    fn learn(&mut self, what: impl Fn(&mut State) -> &mut f64, new: f64) {
-        let value = what(self);
-        *value = (*value + new) / 2.;
-    }
 }
 
 impl Bytes for Film {
@@ -746,7 +781,8 @@ impl Bytes for Film {
             if into.is_empty() || s.len.is_some_and(|len| at >= len) {
                 return 0;
             }
-            let near = ((s.speed * s.delay) as u64).clamp(256 * KB, 8 * MB);
+            // (No more than a piece: one that ends far before this place would be dropped as soon as it was asked for.)
+            let near = ((s.speed * s.delay) as u64).clamp(256 * KB, PIECE.start);
             match s.places.iter().rposition(|p| p.reaches(at, near)) {
                 Some(i) if i + 1 == s.places.len() => {}
                 Some(i) => {

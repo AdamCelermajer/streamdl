@@ -44,7 +44,7 @@ internal object FilmBytes {
         return core?.streamdl_film(url, headers.joinToString("") { (name, value) -> "$name: $value\n" }) ?: 0
     }
 
-    /** What was opened turned out to be a playlist. */
+    /** What was opened turned out to be a playlist, or its server an unusual one: mpv has to read it by itself. */
     fun isPlaylist(film: Long): Boolean = film != 0L && core?.streamdl_is_playlist(film) == 1.toByte()
 
     /** Nobody waits for it any more. */
