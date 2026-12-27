@@ -63,6 +63,11 @@ internal object Windows {
 
     private fun handle(window: java.awt.Window) = WinDef.HWND(Native.getWindowPointer(window))
 
+    /** Puts [window] in front of the other programs, after a click on what belongs to it but does not take the focus. */
+    fun comeForward(window: java.awt.Window) {
+        User32.INSTANCE.SetForegroundWindow(handle(window))
+    }
+
     /** A title bar in the colours of the app. (Windows 10 only knows "dark".) */
     fun darkenTitle(window: java.awt.Window, color: java.awt.Color) {
         runCatching {
@@ -118,7 +123,8 @@ internal object Windows {
 
     private const val STAY = WinUser.SWP_NOZORDER or WinUser.SWP_NOOWNERZORDER or WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED
 
-    private const val FRAME = WinUser.WS_OVERLAPPEDWINDOW
+    /** (Not the button that minimises: without it Windows + M leaves the window where it is.) */
+    private const val FRAME = WinUser.WS_CAPTION or WinUser.WS_THICKFRAME or WinUser.WS_MAXIMIZEBOX
     private const val RESTORE_TO_MAXIMISED = 2
 
     private const val CONTINUOUS = 0x80000000.toInt()

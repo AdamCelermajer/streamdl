@@ -122,6 +122,8 @@ internal object AppWindow {
                         platform.window = window
                         // No white window before the first picture.
                         window.background = BACKGROUND
+                        window.rootPane.background = BACKGROUND
+                        window.layeredPane.background = BACKGROUND
                         if (Os.current == Os.WINDOWS) whenThere(window) { Windows.darkenTitle(window, BACKGROUND) }
                         onDispose {
                             platform.window = null
@@ -134,7 +136,7 @@ internal object AppWindow {
                             if (it == before) return@collect
                             state.isMinimized = false
                             window.toFront()
-                            window.requestFocus()
+                            window.focusScreens()
                         }
                     }
                     LaunchedEffect(Unit) { keepPlace(state, settings) }

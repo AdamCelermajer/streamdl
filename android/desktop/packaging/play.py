@@ -187,6 +187,43 @@ def there_and_back(how):
     shot(f"play-back-{how}")
 
 
+def minimised_from_full():
+    """Windows + M is for a film in full screen, too."""
+    before = framed()
+    key("f")
+    until("full screen, to be minimised", 5, full)
+    window = main_window()[1]
+    for code, up in ((0x5B, 0), (0x4D, 0), (0x4D, 2), (0x5B, 2)):
+        user.keybd_event(code, 0, up, 0)
+    until("Windows + M minimises it", 5, lambda: user.IsIconic(window))
+    user.ShowWindow(window, 9)
+    user.SetForegroundWindow(window)
+    until("it comes back in full screen", 5, full)
+    time.sleep(1)
+    key("f")
+    until("it leaves full screen after that", 5, lambda: framed() == before)
+    print("  before:", before, "after:", framed())
+
+
+def clicked_from_behind():
+    """A click on the video brings the app to the front, also while the controls are over it."""
+    other = subprocess.Popen(["notepad.exe"])
+    until("another program is in front", 10, lambda: not in_front())
+    time.sleep(1)
+    front = user.GetForegroundWindow()
+    left, top, width, height = place()
+    user.MoveWindow(front, 0, 0, 300, 200, True)
+    x, y = left + width * 2 // 3, top + height * 2 // 3
+    for step in range(5):
+        mouse(x + 12 * step, y)
+        time.sleep(0.03)
+    until("the controls come up behind", 3, controls)
+    click()
+    until("a click brings the app to the front", 3, in_front)
+    click()
+    other.kill()
+
+
 # ---- What a person does --------------------------------------------------------------------------
 
 def hidden():
@@ -272,6 +309,8 @@ def player():
         there_and_back("maximised")
         user.ShowWindow(main_window()[1], 9)
         time.sleep(1)
+        minimised_from_full()
+        clicked_from_behind()
         until("the video plays after all that", 5, moves)
     hidden()
     key("c")

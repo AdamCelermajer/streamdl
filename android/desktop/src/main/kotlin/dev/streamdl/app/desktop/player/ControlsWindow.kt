@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.awt.ComposeWindow
+import dev.streamdl.app.desktop.comeForward
+import dev.streamdl.app.desktop.takesKeys
 import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.player.PlayerMenu
 import dev.streamdl.app.ui.theme.StreamDlTheme
@@ -78,6 +80,7 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         override fun mouseDragged(e: MouseEvent) = at(e.locationOnScreen)
         override fun mousePressed(e: MouseEvent) {
             touched()
+            owner.comeForward()
             // (The one that goes back.)
             if (e.button == 4) return player.close()
             // (Over the controls the picture is what none of them has taken.)
@@ -180,14 +183,11 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
 
     /** A key that is not the player's own is for what has the focus in here. */
     fun pass(e: KeyEvent) {
-        val to = target ?: receiver(dialog)?.also { target = it } ?: return
+        val to = target ?: dialog.takesKeys()?.also { target = it } ?: return
         KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(to, KeyEvent(to, e.id, e.`when`, e.modifiersEx, e.keyCode, e.keyChar, e.keyLocation))
     }
 
     private var target: Component? = null
-
-    private fun receiver(component: Component): Component? =
-        component.takeIf { it.keyListeners.isNotEmpty() } ?: (component as? Container)?.components?.firstNotNullOfOrNull(::receiver)
 
     fun close() {
         if (closed) return

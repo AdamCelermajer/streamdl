@@ -5,6 +5,7 @@ import androidx.compose.ui.awt.ComposeWindow
 import dev.streamdl.app.desktop.FullScreen
 import dev.streamdl.app.desktop.DesktopPlatform
 import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.desktop.focusScreens
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlaybackReports
@@ -221,7 +222,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         mpv.close()
         window.layeredPane.removeComponentListener(sized)
         surface.component.isVisible = false
-        window.requestFocus()
+        window.focusScreens()
         ending = CoroutineScope(Dispatchers.Main).launch {
             mpv.gone()
             window.layeredPane.remove(surface.component)
