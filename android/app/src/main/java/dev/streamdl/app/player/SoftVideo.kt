@@ -44,8 +44,8 @@ internal object Film {
     external fun close(film: Long)
     external fun flush(film: Long)
 
-    /** 0: everything. 1, 2: edges of blocks are not smoothed, first only in every other picture. 3: those are left out. */
-    external fun speed(film: Long, step: Int)
+    /** 0: everything. 1, 2: edges of blocks are not smoothed, first only in every other picture. [skip]: those are left out. */
+    external fun speed(film: Long, step: Int, skip: Boolean)
     external fun send(film: Long, data: ByteBuffer?, size: Int, timeUs: Long): Int
     external fun receive(film: Long, out: LongArray): Int
     external fun free(picture: Long)
@@ -72,10 +72,11 @@ internal class SoftVideoException(message: String) : DecoderException(message)
 internal class SoftVideoRenderer(allowedJoiningTimeMs: Long, handler: Handler, listener: VideoRendererEventListener, maxDroppedToNotify: Int) :
     DecoderVideoRenderer(allowedJoiningTimeMs, handler, listener, maxDroppedToNotify) {
     private var decoder: SoftVideoDecoder? = null
-    private val pace = Pace(last = 3)
+    private val pace = Pace(last = 4)
     private var positionUs = 0L
     private var positionAtNs = 0L
     private var speed = 1f
+    private var failed = 0
 
     override fun getName() = "SoftVideo"
 
@@ -110,9 +111,13 @@ internal class SoftVideoRenderer(allowedJoiningTimeMs: Long, handler: Handler, l
         pace.restart(System.nanoTime() / 1_000_000)
     }
 
-    /** The surface is given back before the player goes on: it may be gone then, or a chip's turn. */
+    /** Not before some pictures are ahead: the first seconds are the hardest for a slow device. Once it plays that is [Pace]'s business. */
+    override fun isReady(): Boolean =
+        super.isReady() && (state == STATE_STARTED || (decoder?.run { ahead * 2 >= room } ?: true) || hasReadStreamToEnd() || !isSourceReady)
+
+    /** The surface is given back before the player goes on: it may be gone then, or a chip's turn, or of another size. */
     override fun handleMessage(messageType: Int, message: Any?) {
-        if (messageType == MSG_SET_VIDEO_OUTPUT) decoder?.letGo()
+        if (messageType == MSG_SET_VIDEO_OUTPUT || messageType == MSG_SET_VIDEO_OUTPUT_RESOLUTION) decoder?.letGo()
         super.handleMessage(messageType, message)
     }
 
@@ -122,31 +127,34 @@ internal class SoftVideoRenderer(allowedJoiningTimeMs: Long, handler: Handler, l
         super.render(positionUs, elapsedRealtimeUs)
     }
 
-    // Of each picture that is late one of the two hears once: it is shown all the same if none was for 0.1 s, or left out.
-
-    override fun shouldForceRenderOutputBuffer(earlyUs: Long, elapsedSinceLastRenderUs: Long): Boolean =
-        super.shouldForceRenderOutputBuffer(earlyUs, elapsedSinceLastRenderUs).also { if (it) keepUp(earlyUs) }
-
-    override fun shouldDropOutputBuffer(earlyUs: Long, elapsedRealtimeUs: Long): Boolean {
-        keepUp(earlyUs)
-        return super.shouldDropOutputBuffer(earlyUs, elapsedRealtimeUs)
+    override fun dropOutputBuffer(outputBuffer: VideoDecoderOutputBuffer) {
+        keepUp(outputBuffer)
+        super.dropOutputBuffer(outputBuffer)
     }
 
-    private fun keepUp(earlyUs: Long) {
-        if (!pace.picture(earlyUs, positionAtNs / 1_000_000)) return
-        decoder?.step = pace.step
+    private fun keepUp(picture: VideoDecoderOutputBuffer) {
+        val decoder = decoder ?: return
+        if (state != STATE_STARTED || !pace.picture(picture.timeUs - positionUs, decoder.ahead, decoder.room, positionAtNs / 1_000_000)) return
+        decoder.step = pace.step
         Log.i("StreamDL", "player: the decoder leaves out more or less, step ${pace.step}")
     }
 
     override fun renderOutputBufferToSurface(outputBuffer: VideoDecoderOutputBuffer, surface: Surface) {
+        keepUp(outputBuffer)
         // The player calls up to 30 ms before the time: the screen gets the exact one.
         val inUs = ((outputBuffer.timeUs - positionUs) / speed).toLong()
         val at = if (state == STATE_STARTED && inUs > 0) positionAtNs + inUs * 1000 else 0
         try {
-            if (decoder?.draw(outputBuffer, surface, at) == false) throw SoftVideoException("The picture could not be drawn.")
+            // (One picture alone is no reason to stop: the surface may be about to go, or the graphics chip begins anew.)
+            if (!surface.isValid || decoder?.draw(outputBuffer, surface, at) != false) failed = 0
+            else if (++failed == TRIES) throw SoftVideoException("The pictures cannot be drawn.")
         } finally {
             outputBuffer.release()
         }
+    }
+
+    private companion object {
+        const val TRIES = 24
     }
 }
 
@@ -159,7 +167,7 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
     Decoder<DecoderInputBuffer, VideoDecoderOutputBuffer, SoftVideoException> {
     private val codec = CODECS.getValue(format.sampleMimeType!!)
     private val turned = Math.floorMod(format.rotationDegrees, 360).let { if (it % 90 == 0) it else 0 }
-    private val film = Film.open(codec, extraData(format), Runtime.getRuntime().availableProcessors().coerceIn(1, 16), grain = Process.is64Bit())
+    private val film = Film.open(codec, extraData(format), THREADS, grain = Process.is64Bit())
 
     private val lock = Object()
     private val free = ArrayDeque<DecoderInputBuffer>()
@@ -232,6 +240,12 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
 
     fun letGo() = Film.letGo(film)
 
+    /** How many places there are for pictures that wait for their time, beside the one that is next. */
+    val room: Int get() = synchronized(lock) { most - 1 }
+
+    /** How many of them are full; all, if it is not the decoder that is waited for. */
+    val ahead: Int get() = synchronized(lock) { if (waiting.isEmpty()) most - 1 else ready.size }
+
     private fun giveBack(input: DecoderInputBuffer) {
         input.clear()
         free += input
@@ -247,6 +261,8 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
     private fun run() {
         val picture = LongArray(5)
         var set = 0
+        var skips = false
+        var count = 0
         var ended = false
         try {
             while (true) {
@@ -262,8 +278,11 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
                     synchronized(lock) { flushed = false }
                     continue
                 }
-                if (set != step) Film.speed(film, step.also { set = it })
                 val last = input.isEndOfStream
+                // (After a jump nobody sees what comes before the place: only what others are made from is decoded.)
+                val unseen = !last && synchronized(lock) { startUs != C.TIME_UNSET && input.timeUs < startUs }
+                val skip = unseen || step >= 4 || step == 3 && ++count % 2 == 0
+                if (set != step || skips != skip) Film.speed(film, step.also { set = it }, skip.also { skips = it })
                 if (!ended) {
                     while (true) {
                         val sent = if (last) Film.send(film, null, 0, 0) else Film.send(film, input.data!!, input.data!!.limit(), input.timeUs)
@@ -339,6 +358,9 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
 
     private companion object {
         const val INPUTS = 8
+
+        /** One more than can work at a time: with several pictures at once one of them often waits for another. */
+        val THREADS = (Runtime.getRuntime().availableProcessors() + 1).coerceAtMost(16)
         const val PADDING = 64            // AV_INPUT_BUFFER_PADDING_SIZE
         const val MEMORY = 64L shl 20
 

@@ -9,8 +9,9 @@
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
-#include <GLES2/gl2.h>
+#include <GLES3/gl3.h>
 #include <android/log.h>
+#include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <dlfcn.h>
 #include <jni.h>
@@ -21,9 +22,6 @@
 #include <memory>
 #include <string>
 #include <vector>
-#if defined(__ARM_NEON)
-#include <arm_neon.h>
-#endif
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -115,16 +113,29 @@ uniform sampler2D us;
 uniform sampler2D vs;
 uniform mat3 colours;
 uniform vec3 zero;
+uniform vec2 parts; // of the two bytes of a value, as 8 bits with a fraction
+uniform float edge; // the middle of the last column of the colours: what is right of it is no picture
 #ifdef HDR
 uniform sampler2D curve;
 uniform mat3 gamut;
 #endif
+#ifdef DEEP
+float value(sampler2D plane, vec2 at) { return dot(texture2D(plane, at).DEEP, parts); }
+#else
+float value(sampler2D plane, vec2 at) { return texture2D(plane, at).r; }
+#endif
 void main() {
-    vec3 yuv = vec3(texture2D(ys, y).r, texture2D(us, c).r, texture2D(vs, c).r);
+    vec2 uv = vec2(min(c.x, edge), c.y);
+    vec3 yuv = vec3(value(ys, y), value(us, uv), value(vs, uv));
     vec3 rgb = clamp(colours * (yuv - zero), 0.0, 1.0);
 #ifdef HDR
+    rgb = rgb * (255.0 / 256.0) + 0.5 / 256.0;
     rgb = vec3(texture2D(curve, vec2(rgb.r, 0.5)).r, texture2D(curve, vec2(rgb.g, 0.5)).r, texture2D(curve, vec2(rgb.b, 0.5)).r);
-    rgb = sqrt(clamp(gamut * (rgb * rgb), 0.0, 1.0));
+    rgb = pow(clamp(gamut * (rgb * rgb), 0.0, 1.0), vec3(1.0 / 2.2));
+#endif
+#ifdef DEEP
+    // (What 8 bits cannot hold becomes a fine pattern: a dark sky has no steps in it.)
+    rgb += (fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
 #endif
     gl_FragColor = vec4(rgb, 1.0);
 }
@@ -198,26 +209,6 @@ std::vector<uint8_t> curveOf(AVColorTransferCharacteristic kind) {
 /** The colours of BT.2020 as those of an ordinary screen (BT.709), by columns, in linear light. */
 constexpr float GAMUT[9] = {1.6605f, -0.1246f, -0.0182f, -0.5876f, 1.1329f, -0.1006f, -0.0728f, -0.0083f, 1.1187f};
 
-/**
- * One row with more than 8 bits as 8 bits. What is cut off is not lost altogether: a small pattern is added before, and
- * a dark sky has no steps in it.
- */
-void narrow(uint8_t *to, const uint16_t *from, int n, int shift, int row) {
-    static constexpr uint8_t PATTERN[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-    uint16_t add[8];
-    for (int i = 0; i < 8; i++) add[i] = static_cast<uint16_t>((PATTERN[row & 3][i & 3] << shift) >> 4);
-    int i = 0;
-#if defined(__ARM_NEON)
-    const uint16x8_t more = vld1q_u16(add);
-    const int16x8_t by = vdupq_n_s16(static_cast<int16_t>(-shift));
-    for (; i + 16 <= n; i += 16) {
-        const uint16x8_t a = vshlq_u16(vaddq_u16(vld1q_u16(from + i), more), by), b = vshlq_u16(vaddq_u16(vld1q_u16(from + i + 8), more), by);
-        vst1q_u8(to + i, vcombine_u8(vqmovn_u16(a), vqmovn_u16(b)));
-    }
-#endif
-    for (; i < n; i++) to[i] = static_cast<uint8_t>(std::min((from[i] + add[i & 7]) >> shift, 255));
-}
-
 // ---- The screen ----
 
 class Screen {
@@ -231,7 +222,10 @@ public:
             if (target != EGL_NO_SURFACE) eglDestroySurface(display, target);
             if (context != EGL_NO_CONTEXT) eglDestroyContext(display, context);
         }
-        if (window) ANativeWindow_release(window);
+        if (window) {
+            ANativeWindow_setBuffersGeometry(window, 0, 0, 0);
+            ANativeWindow_release(window);
+        }
         window = nullptr;
         target = EGL_NO_SURFACE;
         context = EGL_NO_CONTEXT;
@@ -240,7 +234,7 @@ public:
         for (Planes &p : ring) p = Planes();
     }
 
-    /** Takes `next` (a window of its own reference). */
+    /** Takes `next` (a window of its own reference). False: this picture could not be shown, the next one is tried from the start. */
     bool show(ANativeWindow *next, const AVFrame &frame, const AVPixFmtDescriptor &format, int64_t atNs, int turned) {
         if (next == window) ANativeWindow_release(next);
         else {
@@ -249,19 +243,21 @@ public:
             whole[0] = ANativeWindow_getWidth(window);
             whole[1] = ANativeWindow_getHeight(window);
         }
-        if (target == EGL_NO_SURFACE && !take(frame, turned)) return false;
-        if (eglGetCurrentContext() != context && !eglMakeCurrent(display, target, target, context)) return false;
-        const int wanted = isHdr(frame) ? frame.color_trc : 0;
-        if ((kind != wanted || !program) && !prepare(wanted)) return false;
+        const bool deep = format.comp[0].depth > 8;
+        const int wanted = (isHdr(frame) ? frame.color_trc : 0) * 2 + deep;
+        if ((target == EGL_NO_SURFACE && !take(frame, turned)) || (eglGetCurrentContext() != context && !eglMakeCurrent(display, target, target, context)) || ((kind != wanted || !program) && !prepare(wanted))) {
+            letGo();
+            return false;
+        }
         fit(frame, turned);
 
         Planes &planes = ring[turn = (turn + 1) % RING];
         const int across = -((-frame.width) >> format.log2_chroma_w), down = -((-frame.height) >> format.log2_chroma_h);
         const bool colour = format.nb_components >= 3;
-        load(planes, 0, frame, frame.width, frame.height, format.comp[0].depth);
+        load(planes, 0, frame, frame.width, frame.height, deep);
         for (int i = 1; i < 3; i++) {
-            if (colour) load(planes, i, frame, across, down, format.comp[i].depth);
-            else grey(planes, i);
+            if (colour) load(planes, i, frame, across, down, deep);
+            else grey(planes, i, deep, format.comp[0].depth);
         }
 
         glUseProgram(program);
@@ -272,7 +268,11 @@ public:
         glUniform4f(place("luma"), static_cast<float>(frame.width) / planes.wide[0], 1, 0, 0);
         // (The colours are those of the left of two columns, unless the picture says that they lie between them.)
         const bool between = frame.chroma_location == AVCHROMA_LOC_CENTER || !format.log2_chroma_w;
-        glUniform4f(place("chroma"), colour ? static_cast<float>(frame.width) / (1 << format.log2_chroma_w) / planes.wide[1] : 1, 1, between || !colour ? 0 : 0.25f / planes.wide[1], 0);
+        const float wide = static_cast<float>(planes.wide[1]);
+        glUniform4f(place("chroma"), colour ? static_cast<float>(frame.width) / static_cast<float>(1 << format.log2_chroma_w) / wide : 1, 1, between || !colour ? 0 : 0.25f / wide, 0);
+        const float unit = 1 / static_cast<float>(1 << (format.comp[0].depth - 8));
+        glUniform2f(place("parts"), unit, 256 * unit);
+        glUniform1f(place("edge"), colour ? (static_cast<float>(across) - 0.5f) / wide : 1);
 
         // Corners of the screen, and which corner of the picture is there after a turn.
         static constexpr float AT[8] = {-1, 1, 1, 1, -1, -1, 1, -1};
@@ -288,10 +288,9 @@ public:
 
         if (when && atNs) when(display, target, atNs);
         if (eglSwapBuffers(display, target)) return true;
-        const EGLint error = eglGetError();
+        LOG("a picture was not shown: %x", eglGetError());  // (the surface or everything on the graphics chip is gone)
         letGo();
-        // (A surface that went away while the picture was drawn: the player says so in a moment.)
-        return error == EGL_BAD_SURFACE || error == EGL_BAD_NATIVE_WINDOW;
+        return false;
     }
 
 private:
@@ -300,29 +299,40 @@ private:
     struct Planes {
         GLuint id[3] = {};
         int wide[3] = {}, high[3] = {};
+        bool deep = false;
     };
 
     /** The surface is as large as the picture, or as its place on the screen if that is smaller: nothing is drawn that nobody sees. */
-    bool fit(const AVFrame &frame, int turned) {
+    void fit(const AVFrame &frame, int turned) {
         int w = frame.width, h = frame.height;
         if (turned % 180) std::swap(w, h);
         if (whole[0] > 0 && whole[1] > 0 && static_cast<int64_t>(whole[0]) * whole[1] < static_cast<int64_t>(w) * h) w = whole[0], h = whole[1];
-        if (w == size[0] && h == size[1]) return false;
+        if (w == size[0] && h == size[1]) return;
         size[0] = w;
         size[1] = h;
-        ANativeWindow_setBuffersGeometry(window, w, h, 0);
-        return true;
+        ANativeWindow_setBuffersGeometry(window, w, h, visual);
     }
 
     bool take(const AVFrame &frame, int turned) {
         display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) return false;
         const EGLint wanted[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
-        EGLConfig config;
+        EGLConfig configs[64];
         EGLint found = 0;
-        if (!eglChooseConfig(display, wanted, &config, 1, &found) || !found) return false;
-        const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
-        context = eglCreateContext(display, config, EGL_NO_CONTEXT, version);
+        if (!eglChooseConfig(display, wanted, configs, 64, &found) || !found) return false;
+        // (The first ones may have more than 8 bits, or bits that show what is behind.)
+        EGLConfig config = configs[0];
+        for (int i = found - 1; i >= 0; i--) {
+            EGLint it = 0;
+            eglGetConfigAttrib(display, configs[i], EGL_NATIVE_VISUAL_ID, &it);
+            if (it == WINDOW_FORMAT_RGBX_8888 || (it == WINDOW_FORMAT_RGBA_8888 && visual != WINDOW_FORMAT_RGBX_8888)) config = configs[i], visual = it;
+        }
+        // (OpenGL ES 3 only for a kind of texture that is quicker to fill. It takes what is written for 2.)
+        for (int version = 3; version >= 2 && context == EGL_NO_CONTEXT; version--) {
+            const EGLint which[] = {EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE};
+            context = eglCreateContext(display, config, EGL_NO_CONTEXT, which);
+            modern = version == 3;
+        }
         if (context == EGL_NO_CONTEXT) return false;
         size[0] = size[1] = 0;
         target = eglCreateWindowSurface(display, config, window, nullptr);
@@ -330,14 +340,16 @@ private:
         when = reinterpret_cast<PFNEGLPRESENTATIONTIMEANDROIDPROC>(eglGetProcAddress("eglPresentationTimeANDROID"));
         if (target != EGL_NO_SURFACE && eglMakeCurrent(display, target, target, context)) return true;
         LOG("no surface to draw on: %x", eglGetError());
-        letGo();
         return false;
     }
 
+    /** `wanted`: twice the curve of an HDR picture, and 1 for more than 8 bits. */
     bool prepare(int wanted) {
+        const int hdr = wanted / 2;
+        const std::string head = std::string(hdr ? "#define HDR\n" : "") + (wanted % 2 ? modern ? "#define DEEP rg\n" : "#define DEEP ra\n" : "");
         if (program) glDeleteProgram(program);
         program = glCreateProgram();
-        const GLuint parts[] = {shader(GL_VERTEX_SHADER, VERTEX), shader(GL_FRAGMENT_SHADER, (wanted ? "#define HDR\n" : "") + std::string(FRAGMENT))};
+        const GLuint parts[] = {shader(GL_VERTEX_SHADER, VERTEX), shader(GL_FRAGMENT_SHADER, head + FRAGMENT)};
         for (GLuint part : parts) {
             glAttachShader(program, part);
             glDeleteShader(part);
@@ -353,69 +365,62 @@ private:
         glUniform1i(place("ys"), 0);
         glUniform1i(place("us"), 1);
         glUniform1i(place("vs"), 2);
-        if (wanted) {
-            const std::vector<uint8_t> curve = curveOf(static_cast<AVColorTransferCharacteristic>(wanted));
+        if (hdr) {
+            const std::vector<uint8_t> curve = curveOf(static_cast<AVColorTransferCharacteristic>(hdr));
             glUniform1i(place("curve"), 3);
             glUniformMatrix3fv(place("gamut"), 1, GL_FALSE, GAMUT);
             GLuint id;
             glGenTextures(1, &id);
             glActiveTexture(GL_TEXTURE3);
-            texture(id, 256, 1, curve.data());
+            texture(id, 256, 1, false, curve.data());
         }
         return true;
     }
 
     GLint place(const char *name) const { return glGetUniformLocation(program, name); }
 
-    static void texture(GLuint id, int wide, int high, const void *data) {
+    void texture(GLuint id, int wide, int high, bool deep, const void *data) const {
         glBindTexture(GL_TEXTURE_2D, id);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         for (GLenum what : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, what, GL_LINEAR);
         for (GLenum what : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, what, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, wide, high, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, data);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, deep && modern ? GL_RG8 : static_cast<GLint>(kindOf(deep)), wide, high, 0, kindOf(deep), GL_UNSIGNED_BYTE, data);
     }
 
+    /** Two bytes make a value with more than 8 bits. */
+    GLenum kindOf(bool deep) const { return !deep ? GL_LUMINANCE : modern ? GL_RG : GL_LUMINANCE_ALPHA; }
+
     /** Makes the texture of plane `i` if it is not there in this size, and binds it. */
-    static void room(Planes &planes, int i, int wide, int high) {
+    void room(Planes &planes, int i, int wide, int high, bool deep) const {
         glActiveTexture(GL_TEXTURE0 + i);
-        if (planes.wide[i] == wide && planes.high[i] == high) {
+        if (planes.wide[i] == wide && planes.high[i] == high && planes.deep == deep) {
             glBindTexture(GL_TEXTURE_2D, planes.id[i]);
             return;
         }
         if (!planes.id[i]) glGenTextures(1, &planes.id[i]);
-        texture(planes.id[i], wide, high, nullptr);
+        texture(planes.id[i], wide, high, deep, nullptr);
         planes.wide[i] = wide;
         planes.high[i] = high;
+        if (i == 2) planes.deep = deep;
     }
 
-    void load(Planes &planes, int i, const AVFrame &frame, int w, int h, int depth) {
-        const uint8_t *data = frame.data[i];
+    void load(Planes &planes, int i, const AVFrame &frame, int w, int h, bool deep) const {
         // The rows of the texture are as long as those of the decoder, so that a plane goes over in one piece.
-        int wide = frame.linesize[i];
-        if (depth > 8) {
-            wide = (w + 15) & ~15;
-            spare.resize(static_cast<size_t>(wide) * h);
-            for (int y = 0; y < h; y++) {
-                narrow(&spare[static_cast<size_t>(wide) * y], reinterpret_cast<const uint16_t *>(data + static_cast<ptrdiff_t>(frame.linesize[i]) * y), w, depth - 8, y);
-            }
-            data = spare.data();
-        }
-        room(planes, i, wide, h);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        const int wide = frame.linesize[i] / (deep ? 2 : 1);
+        room(planes, i, wide, h, deep);
         // (The last row alone: behind its picture there may be no memory, if the decoder has cut off an edge.)
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, wide, h - 1, GL_LUMINANCE, GL_UNSIGNED_BYTE, data);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, h - 1, w, 1, GL_LUMINANCE, GL_UNSIGNED_BYTE, data + static_cast<ptrdiff_t>(wide) * (h - 1));
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, wide, h - 1, kindOf(deep), GL_UNSIGNED_BYTE, frame.data[i]);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, h - 1, w, 1, kindOf(deep), GL_UNSIGNED_BYTE, frame.data[i] + static_cast<ptrdiff_t>(frame.linesize[i]) * (h - 1));
     }
 
-    static void grey(Planes &planes, int i) {
-        if (planes.wide[i] == 1) return room(planes, i, 1, 1);
-        room(planes, i, 1, 1);
-        const uint8_t middle = 128;
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_LUMINANCE, GL_UNSIGNED_BYTE, &middle);
+    void grey(Planes &planes, int i, bool deep, int depth) const {
+        room(planes, i, 1, 1, deep);
+        const uint16_t middle = static_cast<uint16_t>(1 << (depth - 1));
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, kindOf(deep), GL_UNSIGNED_BYTE, &middle);
     }
 
     ANativeWindow *window = nullptr;
-    int whole[2] = {}, size[2] = {};
+    int whole[2] = {}, size[2] = {}, visual = 0;
     EGLDisplay display = EGL_NO_DISPLAY;
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface target = EGL_NO_SURFACE;
@@ -423,7 +428,7 @@ private:
     GLuint program = 0;
     int kind = -1, turn = 0;
     Planes ring[RING];
-    std::vector<uint8_t> spare;
+    bool modern = false;
 };
 
 struct Film {
@@ -484,11 +489,11 @@ FILM(void, close)(JNIEnv *, jobject, jlong at) { delete film(at); }
 
 FILM(void, flush)(JNIEnv *, jobject, jlong at) { ff().avcodec_flush_buffers(film(at)->codec); }
 
-/** 0: everything. 1: no smoothing of the pictures no other is made from. 2: no smoothing at all. 3: those pictures are left out as well. */
-FILM(void, speed)(JNIEnv *, jobject, jlong at, jint step) {
+/** 0: everything. 1: no smoothing of the pictures no other is made from. 2: no smoothing at all. `skip`: those pictures are left out. */
+FILM(void, speed)(JNIEnv *, jobject, jlong at, jint step, jboolean skip) {
     AVCodecContext *codec = film(at)->codec;
     codec->skip_loop_filter = step >= 2 ? AVDISCARD_ALL : step == 1 ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
-    codec->skip_frame = step >= 3 ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+    codec->skip_frame = skip ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
     if (step >= 2) codec->flags2 |= AV_CODEC_FLAG2_FAST;
     else codec->flags2 &= ~AV_CODEC_FLAG2_FAST;
 }
