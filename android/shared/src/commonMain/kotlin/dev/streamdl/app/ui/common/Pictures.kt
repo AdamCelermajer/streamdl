@@ -9,6 +9,7 @@ import coil3.memory.MemoryCache
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.request.crossfade
+import coil3.size.pxOrElse
 import dev.streamdl.app.platform.Platform
 import okio.Path.Companion.toPath
 
@@ -23,6 +24,32 @@ private object NoFadeFromDisk : Interceptor {
     }
 }
 
+private val Sized = Regex("""(?:/t/p/|/\d+/\d+/)(original|w\d+)(?:/[^/]+)?\.jpg$""")
+private val Widths = listOf(300, 500, 780, 1280)
+
+/** The address of a picture for a place of [width] pixels, where it says how wide the picture is. Null: the one that is named is right. */
+internal fun fitted(address: String, width: Int): String? {
+    val named = Sized.find(address)?.groups?.get(1) ?: return null
+    // (A tenth too few is not seen.)
+    val width = Widths.firstOrNull { it * 10 >= width * 9 } ?: return null
+    return if (width < (named.value.drop(1).toIntOrNull() ?: Int.MAX_VALUE)) address.replaceFirst("/${named.value}", "/w$width") else null
+}
+
+/** No larger pictures than their places. If there is none of that size, the one that was named. */
+private object Fitted : Interceptor {
+    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        val request = chain.request
+        val address = request.data as? String
+        val width = chain.size.width.pxOrElse { 0 }
+        val height = chain.size.height.pxOrElse { 0 }
+        // (With a name of its own it is made small of the one that is there.)
+        if (address == null || width == 0 || request.memoryCacheKey != null) return chain.proceed()
+        // A wide picture that fills a place higher than itself is cut at its sides.
+        val fitted = fitted(address, if (height < width) maxOf(width, height * 16 / 9) else width) ?: return chain.proceed()
+        return chain.withRequest(request.newBuilder().data(fitted).build()).proceed() as? SuccessResult ?: chain.proceed()
+    }
+}
+
 /**
  * The app's one loader of pictures, with its cache on disk. It must be named before the first
  * picture is asked for, or Coil makes one of its own and later refuses this one: on Android the
@@ -31,9 +58,10 @@ private object NoFadeFromDisk : Interceptor {
  */
 fun pictureLoader(context: PlatformContext): ImageLoader =
     ImageLoader.Builder(context)
-        .crossfade(Platform.current.pictureFadeMillis)
+        // Short: a picture that is there is not to be waited for.
+        .crossfade(80)
         // A quarter of what the app may use: Home's posters are still there after a few titles were looked at.
-        .memoryCache { MemoryCache.Builder().run { Platform.current.pictureMemory?.let(::maxSizeBytes) ?: maxSizePercent(context, 0.25) }.build() }
+        .memoryCache { MemoryCache.Builder().apply { Platform.current.pictureMemory?.let(::maxSizeBytes) ?: maxSizePercent(context, 0.25) }.build() }
         .diskCache {
             DiskCache.Builder()
                 .directory(Platform.current.imageCacheDir.toPath().resolve("posters"))
@@ -42,6 +70,7 @@ fun pictureLoader(context: PlatformContext): ImageLoader =
         }
         .components {
             add(NoFadeFromDisk)
+            add(Fitted)
             Platform.current.setUpPictures(this)
         }
         .build()

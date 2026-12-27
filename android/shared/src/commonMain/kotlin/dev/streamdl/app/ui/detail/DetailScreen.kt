@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.OnDeskKey
 import dev.streamdl.app.ui.desk.DeskKeys
@@ -946,7 +947,7 @@ fun DetailScreen(
                 }
             }
             OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true, fresh = true) }
-            LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
+            LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp), cacheWindow = picturesAhead(list)) {
                 about()
                 episodes()
             }

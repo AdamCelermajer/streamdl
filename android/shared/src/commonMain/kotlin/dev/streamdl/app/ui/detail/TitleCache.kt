@@ -6,6 +6,7 @@ import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.monotonicMillis
+import dev.streamdl.app.ui.tv.stillOf
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -42,7 +43,7 @@ object TitleCache {
     /** A poster of the library or of Continue watching was tapped. */
     fun tapped(item: LibraryItem) = hint(
         MetaDetail(
-            id = item.id, kind = item.kind, name = item.name, poster = item.poster, background = null, logo = null,
+            id = item.id, kind = item.kind, name = item.name, poster = item.poster, background = stillOf(item.id, item.kind), logo = null,
             description = null, releaseInfo = null, year = null, runtime = null,
             imdbRating = null, genres = emptyList(), cast = emptyList(), directors = emptyList(),
             videos = emptyList(), defaultVideoId = null, inLibrary = false, watched = false,
