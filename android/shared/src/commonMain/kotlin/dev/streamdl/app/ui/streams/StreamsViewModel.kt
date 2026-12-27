@@ -16,6 +16,7 @@ import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.player.AddonSubtitles
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.player.openStream
 import dev.streamdl.app.player.opensAtOnce
 import dev.streamdl.app.torrents.Torrents
@@ -220,14 +221,14 @@ class StreamsViewModel : ViewModel() {
      * [stream] is the stream [playable] was resolved from: the player notes it as this video's
      * last stream once the file is loaded (`PlayRequest.stream`). Null: the player resolves it.
      */
-    private fun playRequest(target: StreamsTarget, stream: StreamItem, playable: PlayableStream?): PlayRequest {
+    private fun playRequest(target: StreamsTarget, stream: StreamItem?, playable: PlayableStream?, orStreams: Boolean = false): PlayRequest {
         val m = target.snapshot
         return PlayRequest(
             url = playable?.url.orEmpty(), headers = playable?.headers.orEmpty(),
             title = target.title, subtitle = target.subtitle,
             kind = m.kind, metaId = m.metaId, videoId = m.videoId,
             poster = m.poster, season = m.season, episode = m.episode,
-            stream = stream,
+            stream = stream, orStreams = orStreams,
         )
     }
 
@@ -237,11 +238,11 @@ class StreamsViewModel : ViewModel() {
      * video's last one (for Resume) here: a link that then fails to open would replace a good
      * one. The player does that once the file is loaded.
      */
-    private suspend fun start(core: StreamCore, target: StreamsTarget, stream: StreamItem) {
+    private suspend fun start(core: StreamCore, target: StreamsTarget, stream: StreamItem, orStreams: Boolean = false) {
         val playable = if (opensAtOnce(stream)) null else core.resolveStream(stream)
         // The screen was left while the link was resolved: nothing may start any more.
         currentCoroutineContext().ensureActive()
-        plays.send(playRequest(target, stream, playable))
+        plays.send(playRequest(target, stream, playable, orStreams))
     }
 
     /** Opens the player with the stream. */
@@ -279,9 +280,12 @@ class StreamsViewModel : ViewModel() {
     /**
      * Resume: starts the stream this video was last played with, without the sheet. The sheet
      * opens instead when there is no such stream, or when it cannot be played any more.
+     * [orPage]: asked for away from the title's page, where there is no sheet: that page opens
+     * instead, with the streams of this video and without a word about the last one.
      */
-    fun resume(target: StreamsTarget) {
+    fun resume(target: StreamsTarget, orPage: Boolean = false) {
         if (directJob?.isActive == true) return
+        val page = { PlayerLauncher.requestOtherStreams(playRequest(target, stream = null, playable = null)) }
         val m = target.snapshot
         directJob = viewModelScope.launch {
             _state.update { it.copy(directVideoId = m.videoId) }
@@ -291,13 +295,13 @@ class StreamsViewModel : ViewModel() {
                 val core = ready.await()
                 val last = withContext(ioDispatcher) { core.lastStream(m.metaId, m.videoId) }
                 if (last == null || !last.playable) {
-                    then = { open(target) }
+                    then = if (orPage) page else ({ open(target) })
                 } else if (Torrents.gate.before(last, watching = true)) {
-                    start(core, target, last)
+                    start(core, target, last, orStreams = orPage)
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                then = { open(target, notice = "The last stream does not answer: ${t.userMessage()}") }
+                then = if (orPage) page else ({ open(target, notice = "The last stream does not answer: ${t.userMessage()}") })
             } finally {
                 _state.update { if (it.directVideoId == m.videoId) it.copy(directVideoId = null) else it }
             }

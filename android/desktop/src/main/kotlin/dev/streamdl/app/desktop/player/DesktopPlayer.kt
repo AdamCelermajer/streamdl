@@ -16,6 +16,7 @@ import dev.streamdl.app.player.PlayerEpisodes
 import dev.streamdl.app.player.PlayerHost
 import dev.streamdl.app.player.PlayerMenu
 import dev.streamdl.app.player.SubtitleStyle
+import dev.streamdl.app.ui.desk.DeskKeys
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -95,6 +96,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
             runBlocking { withTimeoutOrNull(1000) { mpv.gone() } }
         }
         // Their state stays, and they are there again at once; but nothing in them moves or is drawn.
+        DeskKeys.elsewhere = true
         screens.isVisible = false
         appScope.launch { Memory.forgetPictures() }
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keys)
@@ -240,6 +242,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         window.removeWindowStateListener(minimized)
         surface.component.isVisible = false
         window.focusScreens()
+        DeskKeys.elsewhere = false
         ending = CoroutineScope(Dispatchers.Main).launch {
             mpv.gone()
             window.layeredPane.remove(surface.component)

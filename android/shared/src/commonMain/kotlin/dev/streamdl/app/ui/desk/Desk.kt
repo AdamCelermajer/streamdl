@@ -7,8 +7,10 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -54,6 +56,9 @@ object DeskKeys {
 
     /** Ctrl+1 and on: a place in the side bar, from 0. */
     val place: SharedFlow<Int> = places
+
+    /** Something that covers the pages has the keys: the player. */
+    var elsewhere by mutableStateOf(false)
 
     fun askSearch() = searches.tryEmit(Unit)
     fun askRefresh() = refreshes.tryEmit(Unit)
