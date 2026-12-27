@@ -311,6 +311,8 @@ internal class PlaybackSession(
     /** Called about 4 times a second. */
     fun tick() {
         if (failed || ended || closed) return
+        // (First: the clip's place and length are not the video's.)
+        if (isPlaceholder()) return
         val state = engine.state()
         val position = engine.positionMs()
         val duration = engine.durationMs()
@@ -321,7 +323,6 @@ internal class PlaybackSession(
         val playing = engine.isPlaying()
         ui.playing = playing
         ui.buffering = engine.waitsForMore()
-        if (isPlaceholder()) return
         if (playing) live.playing(request.kind, lastDurationMs, engine::hasPicture)
         // It got ready after the app was left: it does not play where nobody sees it.
         if (playing && ui.waiting && Kinds.isFilm(request.kind) && !host.onScreen()) engine.pause()
@@ -355,6 +356,9 @@ internal class PlaybackSession(
         if (started && chapterTicks > 0) lookForChapters()
     }
 
+    /** What the link of now gives has played: it is the video. */
+    private var played = false
+
     /**
      * An addon's clip ("your file is being downloaded") in the place of the video. Played, its end
      * would count as the end of the film: a message is shown instead, and nothing is reported.
@@ -362,7 +366,7 @@ internal class PlaybackSession(
     private fun isPlaceholder(): Boolean {
         val stream = request.stream ?: return false
         // (A torrent's own file is none, however small: its addon may have named the size of the whole torrent.)
-        if (started || isTorrentAddress(request.url)) return false
+        if (played || isTorrentAddress(request.url)) return false
         val size = engine.fileSize() ?: return false
         val path = request.url.substringBefore('?').substringBefore('#')
         if (isManifest(path, null) || !isPlaceholderClip(path.substringAfterLast('/'), size, stream.sizeBytes)) return false
@@ -421,6 +425,7 @@ internal class PlaybackSession(
     private fun onPlaying() {
         if (restartIfResumedAtTheEnd()) return
         ui.waiting = false
+        played = true
         if (!started) {
             started = true
             report(PlaybackEvent.STARTED)
@@ -533,6 +538,7 @@ internal class PlaybackSession(
         }
         engine.stop()
         started = startMs != null
+        played = false
         resumeChecked = startMs != null
         load(startMs)
         attachSubtitles()

@@ -438,6 +438,22 @@ class PlaybackSessionTest {
         assertNull(torrent.ui.error)
     }
 
+    @Test
+    fun aClipThatComesWithTheFreshLinkIsNotPlayedEither() {
+        val p = Player(request(stream = stream(size = 4_000_000_000)))
+        p.engine.size = 3_900_000_000
+        p.playing()
+        p.engine.says(EngineState.ERROR)
+        p.ticks()
+        p.run { retry() }
+        p.engine.size = 3_000_000
+        p.engine.plays(30_000)
+        p.ticks()
+        assertEquals("The video is not ready yet. Try again in a few minutes.", p.ui.error)
+        // The place in the film stays.
+        assertTrue(p.source.reports.all { it.durationMs == 100 * MIN && it.positionMs == 10 * MIN })
+    }
+
     // ---- Reports -----------------------------------------------------------------------------
 
     @Test
