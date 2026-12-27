@@ -1,7 +1,7 @@
 <h1 align="center"><img src="docs/images/banner.webp" alt="StreamDL. Your Stremio addons, with real downloads."></h1>
 
 <p align="center">
-  <a href="../../releases/latest"><b>Download for Android</b></a> &nbsp;·&nbsp;
+  <a href="../../releases/latest"><b>Download for Android and Android TV</b></a> &nbsp;·&nbsp;
   <a href="docs/DESKTOP_INSTALL.md">Windows and Mac</a> &nbsp;·&nbsp;
   <a href="docs/IOS_INSTALL.md">iPhone</a> &nbsp;·&nbsp;
   <a href="PRIVACY.md">Privacy</a>
@@ -25,6 +25,7 @@
 
 **Android 8 or newer:** get the APK from [Releases](../../releases/latest), or add this page to
 [Obtainium](https://github.com/ImranR98/Obtainium) for updates.<br>
+**Android TV:** the APK for televisions, from the same page. It has pages of its own for a remote.<br>
 **Windows 10 and 11 (64-bit), macOS 12 or newer:** get the installer or the disk image from [Releases](../../releases/latest).
 The first start takes [a few clicks more](docs/DESKTOP_INSTALL.md), because the app is not signed.<br>
 **iPhone and iPad (iOS 16 or newer):** get the IPA from [Releases](../../releases/latest). It installs with SideStore, [step by step](docs/IOS_INSTALL.md). No torrents there.

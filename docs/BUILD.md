@@ -386,8 +386,9 @@ it in a clean checkout of the commit, with `JAVA_HOME`, `ANDROID_HOME` and `RELE
    Push the commit to `master`, write the notes.
 2. `tools/release.sh check <notes.md>` changes nothing: versions, the notes, the commit.
 3. `tools/release.sh start <notes.md>` checks the same, makes the draft, then pushes the tag. `android.yml`, `ios.yml` and
-   `desktop.yml` build side by side. The last two add their files to the draft when all their tests passed. If a run of the
-   same commit has passed already (iOS: one by hand), its files are taken and nothing is built again.
+   `desktop.yml` build side by side. The last two add their files to the draft. The tag builds without tests.
+   For a tested release start `android.yml`, `ios.yml` and `desktop.yml` by hand on the commit first: when a run of the same
+   commit has passed, the tag takes its files and builds nothing again (Android is built again, in minutes).
 4. `tools/release.sh sign <signing.properties>`, minutes later: fetches the unsigned APKs from GitHub's run of the tag, signs
    them on this computer, checks them, and adds them to the draft. Try them on a device now. The key never leaves the computer.
 5. `tools/release.sh finish <key.pem>` fetches all files from the draft, checks them, makes and signs `desktop.json` from

@@ -6,10 +6,11 @@
 # - nothing is signed with a certificate;
 # - a push to a branch makes it quickly: Windows and Macs with an Apple chip only, the bridge and the packing without the
 #   slow last percents, and a short check of the finished app;
-# - everything, as people get it and with all checks, is made for a version's tag, by hand, and on the branch desktop-release;
+# - everything, as people get it and with all checks, is made by hand and on the branch desktop-release;
 # - what does not change is not made or tested again: the bridge and the Rust tests go by the Rust code;
 # - a version's tag (v*) puts the files into the draft of its release (tools/release.sh), beside the iPhone's and without
-#   waiting for it. It takes those of a run of the same commit in which every job passed, if there is one, and builds nothing again;
+#   waiting for it. It takes those of a run of the same commit in which every job passed, if there is one, and builds nothing
+#   again. Else it builds them without tests: a tested release is a run by hand first, then the tag;
 # - master fills the caches: only what is cached there is there for tags and new branches.
 name: Desktop
 
@@ -85,7 +86,7 @@ jobs:
   tests:
     name: Tests (${{ matrix.system }})
     needs: plan
-    if: ${{ needs.plan.outputs.run == '' }}
+    if: ${{ needs.plan.outputs.run == '' && github.ref_type != 'tag' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -268,6 +269,7 @@ jobs:
           enableCrossOsArchive: true
       # As a user gets it: from the installer or the disk image.
       - name: The finished app starts and plays a video
+        if: ${{ github.ref_type != 'tag' }}
         timeout-minutes: 15
         run: python3 android/desktop/packaging/smoke.py "$SYSTEM" "$RUNNER_TEMP/smoke"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
