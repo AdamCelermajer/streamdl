@@ -124,10 +124,11 @@ internal fun DeskTitle(app: AppViewModel, vm: DetailViewModel, streams: StreamsV
 private fun Art(vm: DetailViewModel, state: DetailState, meta: MetaDetail, video: Video?, modifier: Modifier) {
     var failed by remember(video?.thumbnail) { mutableStateOf(false) }
     val still = video?.thumbnail?.takeIf { it.isNotBlank() && !failed }
-    // (A logo is no picture to fill a page with.)
-    val own = (state.backdrop ?: meta.background)?.ifBlank { null } ?: meta.poster.takeIf { !state.channel && !Kinds.hasLogo(meta.kind) }
+    // (A logo is no picture to fill a page with, and a poster only when it is known that there is nothing better.)
+    val known = state.meta != null || !state.loading
+    val own = (state.backdrop ?: meta.background)?.ifBlank { null } ?: meta.poster.takeIf { known && !state.channel && !Kinds.hasLogo(meta.kind) }
     val ground = LocalGround.current
-    if (still == null && own == null) LaunchedEffect(ground) { ground.plain() }
+    if (still == null && own == null && known) LaunchedEffect(ground) { ground.plain() }
     FilmArt(still ?: own, Fade.Title, BiasAlignment(-0.16f, -0.6f), modifier) { if (still != null) failed = true else vm.backdropFailed() }
 }
 
