@@ -208,6 +208,12 @@ public interface BridgeInterface {
     fun `addons`(): List<Addon>
     
     /**
+     * The queue of all profiles: for what keeps the app awake or has to stop everything. Not to
+     * be shown.
+     */
+    fun `allDownloads`(): List<DownloadItem>
+    
+    /**
      * Puts the installed addons with these `Addon.transport_url`s in this order. They share the
      * places they have now; addons that are not named stay where they are. Everything that asks
      * the addons goes by this order (streams, home rows, search, subtitles).
@@ -224,7 +230,8 @@ public interface BridgeInterface {
     suspend fun `calendar`(`refresh`: kotlin.Boolean): List<CalendarEpisode>
     
     /**
-     * Removes an unfinished download from the queue and deletes its partial file.
+     * Removes an unfinished download from the queue and deletes its partial file. One that another
+     * profile has too goes on for that one.
      */
     fun `cancelDownload`(`id`: kotlin.String)
     
@@ -252,7 +259,8 @@ public interface BridgeInterface {
     fun `continueWatching`(): List<LibraryItem>
     
     /**
-     * Deletes finished downloads by `download_id` (episodes or movies).
+     * Deletes finished downloads by `download_id` (episodes or movies). The file stays while another
+     * profile has it.
      */
     fun `deleteOffline`(`downloadIds`: List<kotlin.String>)
     
@@ -290,7 +298,7 @@ public interface BridgeInterface {
     fun `downloadedGroup`(`metaId`: kotlin.String): kotlin.String?
     
     /**
-     * The queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
+     * This profile's queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
      */
     fun `downloads`(): List<DownloadItem>
     
@@ -319,7 +327,7 @@ public interface BridgeInterface {
     suspend fun `freshStream`(`stream`: StreamItem): StreamItem
     
     /**
-     * True while a download is queued, preparing or running, or `move_library` runs: keep the background job /
+     * True while a download of any profile is queued, preparing or running, or `move_library` runs: keep the background job /
      * foreground service alive.
      */
     fun `hasActiveDownloads`(): kotlin.Boolean
@@ -388,6 +396,9 @@ public interface BridgeInterface {
      */
     fun `parseLink`(`link`: kotlin.String): AppLink
     
+    /**
+     * Pauses what this profile has, not what only others have.
+     */
     fun `pauseAllDownloads`()
     
     fun `pauseDownload`(`id`: kotlin.String)
@@ -502,6 +513,9 @@ public interface BridgeInterface {
      */
     suspend fun `resolveStream`(`stream`: StreamItem): PlayableStream
     
+    /**
+     * As `pause_all_downloads`.
+     */
     fun `resumeAllDownloads`()
     
     fun `resumeDownload`(`id`: kotlin.String)
@@ -1877,7 +1891,7 @@ data class ProgressReport (
 
 data class StorageStats (
     /**
-     * Bytes used by the app's downloads (finished and partial).
+     * Bytes used by the downloads this profile has (finished and partial).
      */
     var `downloadsBytes`: kotlin.Long
     , 
@@ -1888,7 +1902,8 @@ data class StorageStats (
     , 
     /**
      * The real size of that volume (statvfs: `f_blocks * f_frsize`), not a sum of the two
-     * fields above. "Other" in the storage bar = `total - free - downloads`, floored at 0.
+     * free ones. "Other" in the storage bar = `total - free - downloads` (`- others`, where that has
+     * a part of its own), floored at 0.
      * 0 = the size could not be read: show no bar.
      */
     var `totalBytes`: kotlin.Long
@@ -1899,7 +1914,8 @@ data class StorageStats (
     var `downloadsDir`: kotlin.String
     , 
     /**
-     * Finished downloads that are in another folder than that one (`Bridge.move_library`).
+     * Finished downloads, of all profiles, that are in another folder than that one
+     * (`Bridge.move_library`).
      */
     var `elsewhere`: kotlin.Int
     , 
@@ -1907,6 +1923,11 @@ data class StorageStats (
      * They are being moved there now.
      */
     var `moving`: kotlin.Boolean
+    , 
+    /**
+     * Bytes used by the downloads that only other profiles have. 0 with one profile.
+     */
+    var `othersBytes`: kotlin.Long = 0L 
     
 ){
     

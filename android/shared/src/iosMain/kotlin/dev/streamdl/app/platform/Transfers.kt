@@ -120,7 +120,7 @@ internal class Transfers(
             // run without the storage key: the downloads whose stream is sealed are missing from
             // the queue then, but they are not gone (Android leaves them alone too).
             if (!cleanUpAllowed()) return@launch
-            val known = core.downloads().map { it.id }.toSet()
+            val known = core.allDownloads().map { it.id }.toSet()
             onQueue {
                 tasks.keys.filter { it !in known }.forEach { id ->
                     stopping += id
@@ -250,10 +250,11 @@ internal class Transfers(
             runCatching { core.transferFailed(id, null, "The finished file could not be moved into place") }
             return
         }
+        // (Null: only another profile has it, and nobody is told of it here.)
         val name = runCatching { core.downloads().firstOrNull { it.id == id }?.title }.getOrNull()
         val finished = runCatching { core.transferFinished(id, staging) }.isSuccess
         forget(id)
-        if (finished) Notifications.finished(id, name)
+        if (finished && name != null) Notifications.finished(id, name)
     }
 
     override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {

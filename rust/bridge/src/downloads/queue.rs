@@ -125,6 +125,8 @@ struct Live {
 
 struct Entry {
     id: String,
+    /// The profiles that have it, as in the database (`Db::profiles_of`).
+    profiles: Vec<String>,
     meta: MetaSnapshot,
     stream: StreamItem,
     /// The app picked the stream: these are the next best ones (`Downloads::next_stream`).
@@ -173,6 +175,7 @@ impl Entry {
     fn new(id: String, meta: MetaSnapshot, stream: StreamItem, folder: PathBuf) -> Entry {
         Entry {
             id,
+            profiles: Vec::new(),
             meta,
             stream,
             others: VecDeque::new(),
@@ -194,6 +197,10 @@ impl Entry {
             saved_at: None,
             samples: VecDeque::new(),
         }
+    }
+
+    fn is_of(&self, who: &str) -> bool {
+        self.profiles.iter().any(|p| p == who)
     }
 
     /// Where it is kept while it is worked on.
@@ -664,6 +671,7 @@ impl Downloads {
             let folder = self.folder_of(&row);
             let begun = row.folder.as_deref().map(Path::new) == Some(folder.as_path());
             let mut e = Entry::new(row.id, row.meta, stream, folder);
+            self.read_profiles(&mut e);
             if !begun {
                 self.save_folder(&e);
             }
@@ -811,6 +819,25 @@ impl Downloads {
         }
     }
 
+    fn read_profiles(&self, e: &mut Entry) {
+        match self.offline.db().profiles_of(&e.id) {
+            Ok(profiles) => e.profiles = profiles,
+            Err(err) => log::warn!("reading the download queue failed: {err}"),
+        }
+    }
+
+    /// The profile that is open is another one, or downloads went from one to another (`changed`).
+    pub(super) fn profiles_changed(&self, changed: CoreResult<bool>) {
+        match changed {
+            Ok(false) => return,
+            Ok(true) => {}
+            Err(err) => log::warn!("giving the downloads to another profile failed: {err}"),
+        }
+        self.lock().entries.iter_mut().for_each(|e| self.read_profiles(e));
+        self.emit();
+        self.ctx.emit(CoreEvent::OfflineLibraryChanged);
+    }
+
     fn save_stream(&self, e: &Entry) {
         let Some(json) = stored::to_json_with(&e.stream, &e.others) else { return };
         if let Err(err) = self.offline.db().set_stream(&e.id, &json, &stream_key(&e.stream), false) {
@@ -879,9 +906,11 @@ impl Downloads {
         }
     }
 
-    fn items_of(&self, st: &mut State) -> Vec<DownloadItem> {
+    /// `who` None: of every profile.
+    fn items_of(&self, st: &mut State, who: Option<&str>) -> Vec<DownloadItem> {
         st.entries
             .iter_mut()
+            .filter(|e| who.is_none_or(|who| e.is_of(who)))
             .map(|e| {
                 self.look_for_poster(e);
                 self.item_of(e)
@@ -889,9 +918,9 @@ impl Downloads {
             .collect()
     }
 
-    pub(super) fn items(&self) -> Vec<DownloadItem> {
+    pub(super) fn items(&self, who: Option<&str>) -> Vec<DownloadItem> {
         let mut st = self.lock();
-        self.items_of(&mut st)
+        self.items_of(&mut st, who)
     }
 
     /// `Downloads::has_active`, without building the list.
@@ -899,7 +928,7 @@ impl Downloads {
         self.lock().entries.iter().any(Entry::is_active)
     }
 
-    /// Sends the whole queue to the app. Never called with the state lock held. One at a time
+    /// Sends this profile's queue to the app. Never called with the state lock held. One at a time
     /// (the supervisor and the app's commands both send): a list built earlier is never
     /// delivered after a newer one. The listener only queues the event, it does not call back.
     fn emit(&self) {
@@ -908,7 +937,7 @@ impl Downloads {
             let mut st = self.lock();
             st.last_emit = Instant::now();
             st.unsent = false;
-            self.items_of(&mut st)
+            self.items_of(&mut st, Some(&self.ctx.who()))
         };
         self.ctx.emit(CoreEvent::DownloadsChanged { items });
         // Whatever changed the queue may have given the supervisor something to watch.
@@ -916,11 +945,12 @@ impl Downloads {
     }
 
     pub(super) fn badges_of(&self, meta_id: &str) -> Vec<DownloadBadge> {
+        let who = self.ctx.who();
         let mut badges: Vec<DownloadBadge> = {
             let st = self.lock();
             st.entries
                 .iter()
-                .filter(|e| e.meta.meta_id == meta_id)
+                .filter(|e| e.meta.meta_id == meta_id && e.is_of(&who))
                 .map(|e| DownloadBadge {
                     video_id: e.meta.video_id.clone(),
                     download_id: e.id.clone(),
@@ -932,7 +962,7 @@ impl Downloads {
                 .collect()
         };
         let rows = self.offline.db().for_meta(meta_id).unwrap_or_default();
-        for row in rows {
+        for row in rows.into_iter().filter(|r| r.mine) {
             let Some(path) = row.file_path.filter(|p| row.state == RowState::Completed && self.offline.is_there(p)) else { continue };
             if badges.iter().any(|b| b.download_id == row.id) {
                 continue;
@@ -971,22 +1001,31 @@ impl Downloads {
         if meta.kind.is_empty() {
             meta.kind = stream.kind.clone();
         }
-        if let Some((id, restarted)) = self.restart_failed(&stream, &others, &meta)? {
-            if restarted {
-                self.emit();
+        let id = loop {
+            if let Some((id, changed)) = self.join_queued(&stream, &others, &meta)? {
+                if changed {
+                    self.emit();
+                }
+                return Ok(id);
             }
-            return Ok(id);
-        }
-        let id = {
+            // (It can wait for a look into the folders.)
+            if let Some((id, new)) = tokio::task::block_in_place(|| self.offline.take_share(&meta.meta_id, &meta.video_id))? {
+                if new {
+                    self.emit();
+                    self.ctx.emit(CoreEvent::OfflineLibraryChanged);
+                }
+                return Ok(id);
+            }
             let mut st = self.lock();
-            if let Some(e) = st.entries.iter().find(|e| e.meta.meta_id == meta.meta_id && e.meta.video_id == meta.video_id) {
-                return if stored::same_stream(&e.stream, &stream) { Ok(e.id.clone()) } else { Err(CoreError::invalid(OTHER_STREAM)) };
+            if st.entries.iter().any(|e| e.meta.meta_id == meta.meta_id && e.meta.video_id == meta.video_id) {
+                continue; // another call was faster
             }
             let existing = self.offline.db().find(&meta.meta_id, &meta.video_id)?;
+            let mut others_have_it = Vec::new();
             if let Some(row) = existing {
-                let has_file = row.file_path.as_deref().is_some_and(|p| self.offline.is_there(p));
-                if row.state == RowState::Completed && has_file {
-                    return Ok(row.id);
+                let file = row.file_path.as_deref().filter(|_| row.state == RowState::Completed);
+                if file.is_some_and(|p| self.offline.is_there(p)) {
+                    continue; // it was finished just now
                 }
                 if row.state != RowState::Completed && self.ctx.storage_key().is_none() {
                     // A download of an earlier run that this run cannot open (`restore` left it
@@ -994,6 +1033,10 @@ impl Downloads {
                     return Err(CoreError::storage(KEPT_FOR_LATER));
                 }
                 // Finished once, but the file is gone (or a row left behind): download it again.
+                // (Gone for everybody. On a card that is out it is not gone: the others still have it.)
+                if file.is_some_and(|p| self.offline.is_away(p)) {
+                    others_have_it = self.offline.db().profiles_of(&row.id)?;
+                }
                 self.offline.db().delete(&row.id)?;
             }
             let id = new_id(&meta);
@@ -1001,12 +1044,16 @@ impl Downloads {
             std::fs::create_dir_all(e.staging())
                 .map_err(|e| CoreError::storage(format!("cannot create the download folder: {e}")))?;
             self.offline.db().insert_queued(&id, &meta, &json, &stream_key(&e.stream))?;
+            for who in &others_have_it {
+                self.offline.db().share(&id, who)?;
+            }
+            self.read_profiles(&mut e);
             self.save_folder(&e);
             e.others = others;
             self.enqueue(&mut e);
             self.persist(&e);
             st.entries.push(e);
-            id
+            break id;
         };
         // Poster and the episode's thumbnail, for the offline library.
         if let Some(url) = meta.poster.clone() {
@@ -1019,17 +1066,30 @@ impl Downloads {
         Ok(id)
     }
 
-    /// The video is already in the queue: its id, and whether it was restarted. A FAILED
+    /// The video is already in the queue: its id, and whether something changed. Queued by another
+    /// profile: this one has it too now, whatever stream it is, and a paused one goes on. A FAILED
     /// download is restarted with the stream the user picked now (it may be another one: then
     /// the partial file of the old stream is dropped). Any other state: nothing changes, and
     /// if the stream picked now is another one, the user is told (the arrow on a stream row
     /// must not pretend that this stream is being downloaded).
-    fn restart_failed(&self, stream: &StreamItem, others: &VecDeque<StreamItem>, meta: &MetaSnapshot) -> CoreResult<Option<(String, bool)>> {
+    fn join_queued(&self, stream: &StreamItem, others: &VecDeque<StreamItem>, meta: &MetaSnapshot) -> CoreResult<Option<(String, bool)>> {
         let mut st = self.lock();
         let Some(e) = st.entries.iter_mut().find(|e| e.meta.meta_id == meta.meta_id && e.meta.video_id == meta.video_id) else {
             return Ok(None);
         };
+        let who = self.ctx.who();
+        let joins = !e.is_of(&who);
+        if joins {
+            self.offline.db().share(&e.id, &who)?;
+            self.read_profiles(e);
+        }
         if !matches!(e.phase, Phase::Failed(_)) {
+            if joins {
+                if matches!(e.phase, Phase::Paused) {
+                    self.go_on(e);
+                }
+                return Ok(Some((e.id.clone(), true)));
+            }
             return if stored::same_stream(&e.stream, stream) { Ok(Some((e.id.clone(), false))) } else { Err(CoreError::invalid(OTHER_STREAM)) };
         }
         if let Some(mid) = e.mid.take() {
@@ -1129,11 +1189,12 @@ impl Downloads {
         runtime().spawn(me.refetch_task(e.id.clone(), e.stream.clone(), e.asked));
     }
 
-    /// `id` None: every download.
+    /// `id` None: every download this profile has.
     pub(super) fn pause_ids(&self, id: Option<&str>) {
+        let who = self.ctx.who();
         {
             let mut st = self.lock();
-            for e in st.entries.iter_mut().filter(|e| id.is_none_or(|i| e.id == i)) {
+            for e in st.entries.iter_mut().filter(|e| id.map_or_else(|| e.is_of(&who), |i| e.id == i)) {
                 if matches!(e.phase, Phase::Active) {
                     e.phase = Phase::Paused;
                     e.net_paused = false;
@@ -1151,34 +1212,38 @@ impl Downloads {
         self.emit();
     }
 
-    /// `id` None: every paused download. Failed downloads are restarted (`retry`).
+    /// A paused download goes on.
+    fn go_on(&self, e: &mut Entry) {
+        match (e.asking.is_some(), e.mid) {
+            // It waits for a fresh link: the dead link in the Manager is not
+            // started again. The question goes out now, unless it still runs.
+            (true, _) => {
+                e.phase = Phase::Active;
+                e.live.state = DownloadState::Queued;
+                self.send_question(e);
+            }
+            (false, Some(mid)) => {
+                e.phase = Phase::Active;
+                e.live.state = DownloadState::Queued;
+                e.net_paused = self.held(mid).is_some();
+                if !e.net_paused {
+                    self.manager.resume(&[mid]);
+                }
+            }
+            (false, None) => self.enqueue(e),
+        }
+        self.persist(e);
+    }
+
+    /// `id` None: every paused download this profile has. Failed downloads are restarted (`retry`).
     pub(super) fn resume_ids(&self, id: Option<&str>) {
+        let who = self.ctx.who();
         let mut retry = Vec::new();
         {
             let mut st = self.lock();
-            for e in st.entries.iter_mut().filter(|e| id.is_none_or(|i| e.id == i)) {
+            for e in st.entries.iter_mut().filter(|e| id.map_or_else(|| e.is_of(&who), |i| e.id == i)) {
                 match e.phase {
-                    Phase::Paused => {
-                        match (e.asking.is_some(), e.mid) {
-                            // It waits for a fresh link: the dead link in the Manager is not
-                            // started again. The question goes out now, unless it still runs.
-                            (true, _) => {
-                                e.phase = Phase::Active;
-                                e.live.state = DownloadState::Queued;
-                                self.send_question(e);
-                            }
-                            (false, Some(mid)) => {
-                                e.phase = Phase::Active;
-                                e.live.state = DownloadState::Queued;
-                                e.net_paused = self.held(mid).is_some();
-                                if !e.net_paused {
-                                    self.manager.resume(&[mid]);
-                                }
-                            }
-                            (false, None) => self.enqueue(e),
-                        }
-                        self.persist(e);
-                    }
+                    Phase::Paused => self.go_on(e),
                     Phase::Failed(_) => retry.push(e.id.clone()),
                     _ => {}
                 }
@@ -1225,16 +1290,36 @@ impl Downloads {
     }
 
     pub(super) fn cancel_id(&self, id: &str) {
+        let who = self.ctx.who();
         let removed = {
             let mut st = self.lock();
-            st.entries.iter().position(|e| e.id == id).map(|i| st.entries.remove(i))
+            let Some(i) = st.entries.iter().position(|e| e.id == id && e.is_of(&who)) else { return };
+            // (In one step: another profile can want the video just now.)
+            let db = self.offline.db();
+            let left = db.leave(id, &who).and_then(|others| {
+                if others == Some(0) {
+                    db.delete(id)?;
+                }
+                db.profiles_of(id)
+            });
+            drop(db);
+            match left {
+                // It goes on for them.
+                Ok(others) if !others.is_empty() => {
+                    st.entries[i].profiles = others;
+                    None
+                }
+                left => {
+                    if let Err(err) = left {
+                        log::warn!("removing a download from the queue failed: {err}");
+                    }
+                    Some(st.entries.remove(i))
+                }
+            }
         };
-        let Some(e) = removed else { return };
+        let Some(e) = removed else { return self.emit() };
         if let Some(mid) = e.mid {
             self.manager.remove(&[mid], true);
-        }
-        if let Err(err) = self.offline.db().delete(&e.id) {
-            log::warn!("removing a download from the queue failed: {err}");
         }
         let _ = std::fs::remove_file(self.offline.thumb_path(&e.id));
         self.offline.remove_subtitles(&e.id);
@@ -1385,7 +1470,7 @@ impl Downloads {
     fn reconcile(self: &Arc<Self>) -> bool {
         #[cfg(test)]
         self.looks.fetch_add(1, Relaxed);
-        let online = self.ctx.is_online();
+        let (online, who) = (self.ctx.is_online(), self.ctx.who());
         let now = Instant::now();
         let mut changed = false;
         let mut moving = false;
@@ -1540,7 +1625,7 @@ impl Downloads {
                 if e.state() != before_state || e.live.note != before.note {
                     changed = true;
                 } else if e.live != before {
-                    moving = true;
+                    moving |= e.is_of(&who); // (nobody is shown the others' numbers)
                 }
             }
             st.unsent |= moving;

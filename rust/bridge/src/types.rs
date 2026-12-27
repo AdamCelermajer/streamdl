@@ -1053,18 +1053,23 @@ pub struct OfflineMovie {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct StorageStats {
-    /// Bytes used by the app's downloads (finished and partial).
+    /// Bytes used by the downloads this profile has (finished and partial).
     pub downloads_bytes: i64,
     /// Bytes the app can still write on the volume that holds the downloads folder.
     pub free_bytes: i64,
     /// The real size of that volume (statvfs: `f_blocks * f_frsize`), not a sum of the two
-    /// fields above. "Other" in the storage bar = `total - free - downloads`, floored at 0.
+    /// free ones. "Other" in the storage bar = `total - free - downloads` (`- others`, where that has
+    /// a part of its own), floored at 0.
     /// 0 = the size could not be read: show no bar.
     pub total_bytes: i64,
     /// Where finished downloads go (`BridgeConfig.library_dir`, `Bridge.set_library_dir`).
     pub downloads_dir: String,
-    /// Finished downloads that are in another folder than that one (`Bridge.move_library`).
+    /// Finished downloads, of all profiles, that are in another folder than that one
+    /// (`Bridge.move_library`).
     pub elsewhere: i32,
     /// They are being moved there now.
     pub moving: bool,
+    /// Bytes used by the downloads that only other profiles have. 0 with one profile.
+    #[uniffi(default = 0)]
+    pub others_bytes: i64,
 }

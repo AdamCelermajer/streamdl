@@ -806,6 +806,8 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
 
     override fun downloads(): List<DownloadItem> = synchronized(lock) { queue.values.map { it.item } }
 
+    override fun allDownloads(): List<DownloadItem> = downloads()
+
     override fun downloadBadges(metaId: String): List<DownloadBadge> = synchronized(lock) {
         (queue.values + finished.values).filter { it.item.metaId == metaId }.map {
             DownloadBadge(
