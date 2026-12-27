@@ -38,6 +38,39 @@ BUILT=("StreamDL-ios-$VERSION.ipa" "StreamDL-$VERSION-windows-x64-setup.exe" "St
     "StreamDL-$VERSION-macos-arm64.dmg" "StreamDL-$VERSION-macos-x64.dmg")
 SIGNED=(desktop.json desktop.json.sig)
 
+# ---- The page -------------------------------------------------------------------------------------
+
+# What each file is for, in the order of the page: name|device|file type|what to know.
+FILES=(
+    "$APK|Android phone or tablet|APK|Android 8 or newer. For updates, add this repository to Obtainium."
+    "StreamDL-ios-$VERSION.ipa|iPhone or iPad|IPA|iOS 16 or newer. Installs with SideStore, [step by step](https://github.com/$REPO/blob/master/docs/IOS_INSTALL.md). No torrents."
+    "StreamDL-$VERSION-windows-x64-setup.exe|Windows|installer|Windows 10 or newer."
+    "StreamDL-$VERSION-windows-x64.zip|Windows, without installing|ZIP|Unpack it and start StreamDL."
+    "StreamDL-$VERSION-macos-arm64.dmg|Mac with an Apple chip|DMG|[Step by step](https://github.com/$REPO/blob/master/docs/DESKTOP_INSTALL.md)."
+    "StreamDL-$VERSION-macos-x64.dmg|Mac with an Intel chip|DMG|[Step by step](https://github.com/$REPO/blob/master/docs/DESKTOP_INSTALL.md)."
+)
+
+page() { # <notes.md>: the table of the files, then what is new
+    local line file device kind text
+    printf '| Your device | Download | |\n|---|---|---|\n'
+    for line in "${FILES[@]}"; do
+        IFS='|' read -r file device kind text <<< "$line"
+        echo "| **$device** | [Download the $kind](https://github.com/$REPO/releases/download/$TAG/$file) | $text |"
+    done
+    echo
+    cat "$1"
+}
+
+name_files() { # the names the page shows at its files; the files and their addresses stay as they are
+    local id name line file device
+    while IFS=$'\t' read -r id name; do
+        device="For updates in the app"
+        for line in "${FILES[@]}"; do [ "${line%%|*}" != "$name" ] || { IFS='|' read -r file device _ <<< "$line"; }; done
+        gh api -X PATCH "repos/$REPO/releases/assets/$id" -f "name=$name" -f "label=$device: $name" >/dev/null
+    done < <(gh api "repos/$REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .assets[] | [.id, .name] | @tsv")
+    ok "the names of the files"
+}
+
 # ---- Checks --------------------------------------------------------------------------------------
 
 check_commit() {
@@ -190,11 +223,12 @@ start() {
     [ -z "$(git ls-remote origin "refs/tags/$TAG")" ] || fail "the tag $TAG is there already"
     mkdir -p "$FOLDER"
     [ "$1" -ef "$FOLDER/$APK" ] || cp "$1" "$FOLDER/$APK"
+    page "$2" > "$FOLDER/page.md"
     if [ "$(gh release view "$TAG" -R $REPO --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
-        gh release edit "$TAG" -R $REPO --target "$COMMIT" --title "StreamDL $VERSION" --notes-file "$2" >/dev/null
+        gh release edit "$TAG" -R $REPO --target "$COMMIT" --title "StreamDL $VERSION" --notes-file "$FOLDER/page.md" >/dev/null
         gh release upload "$TAG" -R $REPO "$FOLDER/$APK" --clobber
     else
-        gh release create "$TAG" -R $REPO --draft --target "$COMMIT" --title "StreamDL $VERSION" --notes-file "$2" "$FOLDER/$APK" >/dev/null
+        gh release create "$TAG" -R $REPO --draft --target "$COMMIT" --title "StreamDL $VERSION" --notes-file "$FOLDER/page.md" "$FOLDER/$APK" >/dev/null
     fi
     ok "the draft"
     # Only now: the builds add their files to the draft.
@@ -223,6 +257,7 @@ finish() { # <key>
     check_signed
     gh release upload "$TAG" -R $REPO "${SIGNED[@]/#/$FOLDER/}"
     check_same "$APK" "${BUILT[@]}" "${SIGNED[@]}"
+    name_files
     echo "All is there, and nobody sees it yet: $(gh release view "$TAG" -R $REPO --json url --jq .url)"
     echo "To make it public: tools/release.sh publish"
 }
