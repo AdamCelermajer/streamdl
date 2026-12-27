@@ -5,6 +5,7 @@ import com.sun.jna.Pointer
 import dev.streamdl.app.desktop.CrashLog
 import dev.streamdl.app.desktop.Folders
 import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.Chapter
 import dev.streamdl.app.player.isSecretHeader
 import kotlinx.coroutines.CompletableDeferred
@@ -221,7 +222,7 @@ internal class Mpv(
     private var speed = 1f
     private val number = Memory(8)
     private val node = Memory(LibMpv.NODE_SIZE)
-    private val quality = VideoQuality(::property) { options -> for ((name, value) in options) run("set", name, value) }
+    private val quality = VideoQuality(Platform.current.settings("player"), ::property) { options -> for ((name, value) in options) run("set", name, value) }
 
     private fun changed(change: (MpvState) -> MpvState) {
         now.value = change(now.value)
@@ -305,7 +306,10 @@ internal class Mpv(
                     changed { it.copy(started = true) }
                 }
             }
-            LibMpv.EVENT_VIDEO_RECONFIG -> findWindow()
+            LibMpv.EVENT_VIDEO_RECONFIG -> {
+                findWindow()
+                if (file.begun) quality.fitColours()
+            }
             LibMpv.EVENT_END_FILE -> if (file.begun && event.getPointer(16).getInt(0) == LibMpv.END_ERROR) file.error = true
             LibMpv.EVENT_PROPERTY_CHANGE -> {
                 val data = event.getPointer(16)

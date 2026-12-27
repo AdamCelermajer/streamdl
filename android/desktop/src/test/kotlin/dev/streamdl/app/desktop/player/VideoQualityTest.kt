@@ -1,5 +1,6 @@
 package dev.streamdl.app.desktop.player
 
+import dev.streamdl.app.platform.KeyValueStore
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,9 +65,15 @@ class VideoQualityTest {
     }
 
     /** What mpv is asked and told, of a film of [width] x [height] points. */
-    private class Told(private val of: Map<String, String>) {
+    private class Told(private val of: Map<String, String>) : KeyValueStore {
+        val kept = HashMap<String, String?>()
+        override fun getString(key: String) = kept[key]
+        override fun putString(key: String, value: String?) = kept.set(key, value)
+        override fun getBoolean(key: String, default: Boolean) = default
+        override fun putBoolean(key: String, value: Boolean) = Unit
+
         val options = HashMap<String, String>()
-        val quality = VideoQuality(of::get) { options += it }
+        val quality = VideoQuality(this, of::get) { options += it }
 
         fun opens(width: Int = 3840, height: Int = 2160) =
             apply { quality.opened(listOf(MpvTrack(1, "video", null, null, true, null, "hevc", null, width, height, 24.0, still = false))) }
@@ -100,6 +107,22 @@ class VideoQualityTest {
             told.quality.look(playing = true)
             assertTrue(File(told.options.getValue("lut")).readLines().size == 33 * 33 * 33 + 1)
             assertEquals("", told.opens().options["lut"])
+        } finally {
+            VideoQuality.weakGraphics = false
+        }
+    }
+
+    @Test
+    fun beforeTheFirstPictureTheScreenIsWhatItWasTheLastTime() {
+        VideoQuality.weakGraphics = true
+        try {
+            val told = Told(mapOf("video-params/gamma" to "pq")).opens()
+            fun table() = told.quality.fitColours().let { told.options["lut"].orEmpty() }
+            assertEquals("", table())
+            told.kept["video_screen"] = "gamma2.2"
+            assertTrue(table().isNotEmpty())
+            told.kept["video_screen"] = "pq"
+            assertEquals("", table())
         } finally {
             VideoQuality.weakGraphics = false
         }

@@ -2,6 +2,7 @@ package dev.streamdl.app.desktop.player
 
 import dev.streamdl.app.desktop.Folders
 import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.platform.KeyValueStore
 import java.util.zip.GZIPInputStream
 
 /** How much the graphics card has to do for each picture, from most to least. */
@@ -57,7 +58,7 @@ internal class StepRule(start: Step) {
  * pictures; the cheap ones need 5 to 35 %. When pictures are dropped it goes a step down ([StepRule]).
  * On the thread of [Mpv].
  */
-internal class VideoQuality(private val property: (String) -> String?, private val set: (Map<String, String>) -> Unit) {
+internal class VideoQuality(private val settings: KeyValueStore, private val property: (String) -> String?, private val set: (Map<String, String>) -> Unit) {
     private var step = Step.GOOD
     private var rule = StepRule(step)
     private var table = ""
@@ -93,8 +94,11 @@ internal class VideoQuality(private val property: (String) -> String?, private v
             tooMuch[step.ordinal] = points
             go(rule.step)
         }
-        use(if (step == Step.GOOD) "" else tableFor(property))
+        fitColours()
     }
+
+    /** Also as soon as the video's colours are known: a change after the first picture could cost the next ones. */
+    fun fitColours() = use(if (step == Step.GOOD) "" else tableFor(property))
 
     private fun use(wanted: String) {
         if (wanted == table) return
@@ -108,13 +112,16 @@ internal class VideoQuality(private val property: (String) -> String?, private v
      * (packaging/hdr.sh). "": there is none for this film and screen.
      */
     private fun tableFor(of: (String) -> String?): String = when {
-        of("video-params/gamma") != "pq" || of("video-target-params/gamma") !in ORDINARY -> ""
+        of("video-params/gamma") != "pq" || screen(of("video-target-params/gamma")) !in ORDINARY -> ""
         // (A film that says how bright each scene is: only when the card cannot do it.)
         step == Step.CHEAP && (of("video-params/scene-max-r") ?: of("video-params/max-pq-y")) != null -> ""
         else -> (of("video-params/max-luma") ?: of("video-params/max-cll"))?.toDoubleOrNull().let { brightest ->
             TABLES.firstOrNull { brightest != null && brightest <= it * 1.1 } ?: TABLES.last()
         }.toString()
     }
+
+    /** The screen's way with brightness; before the first picture, what it was the last time. */
+    private fun screen(now: String?): String? = now?.also { settings.putString(SCREEN, it) } ?: settings.getString(SCREEN)
 
     private fun tableFile(name: String): String {
         val file = Folders.cache.resolve("hdr/$name.cube")
@@ -151,6 +158,8 @@ internal class VideoQuality(private val property: (String) -> String?, private v
 
         /** For each step but the last the points a second it was too much for, as long as the app runs. */
         private val tooMuch = longArrayOf(Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE)
+
+        private const val SCREEN = "video_screen"
 
         /** What the picture is made for when the screen shows no HDR. */
         private val ORDINARY = setOf("gamma2.2", "srgb", "bt.1886")
