@@ -90,13 +90,13 @@ class SkipIntro {
     }
 }
 
-/** The button of [SkipIntro], at the bottom right, above the seek bar. [side]: the width of a camera cut-out. */
+/** The button of [SkipIntro], at the bottom right, [bottom] from its edge: above the seek bar. [side]: the width of a camera cut-out. */
 @Composable
-fun BoxScope.SkipIntroLayer(skipIntro: SkipIntro, controls: Boolean, onSeekTo: (Long) -> Unit, side: Dp = 0.dp) {
+fun BoxScope.SkipIntroLayer(skipIntro: SkipIntro, controls: Boolean, onSeekTo: (Long) -> Unit, side: Dp = 0.dp, bottom: Dp = 88.dp) {
     AnimatedVisibility(
         visible = skipIntro.offered && (skipIntro.fresh || controls),
         enter = fadeIn(), exit = fadeOut(),
-        modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = side).padding(end = 24.dp, bottom = 88.dp),
+        modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = side).padding(end = 24.dp, bottom = bottom),
     ) {
         OutlinedButton(
             onClick = { skipIntro.skip()?.let(onSeekTo) },
