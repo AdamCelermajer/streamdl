@@ -104,7 +104,7 @@ macos   | uchardet            | MPL-1.1 or LGPL-2.1-or-later | https://gitlab.fr
 macos   | libluajit-build     | MIT | https://github.com/mpvkit/libluajit-build.git | 2.1.0-fix
 macos   | LuaJIT              | MIT | https://github.com/LuaJIT/LuaJIT.git | 2460b3ff93a1c955de3d62cfc825de7d68dc272e
 #
-all     | stremio-core        | MIT | https://github.com/Stremio/stremio-core.git | 2a96b5560ed846f237bc884a906508a8fce1dbea
+all     | stremio-core        | MIT | https://github.com/Stremio/stremio-core.git | e0b1862fd4b5a1f5714dba4d824ead0f580e9372
 all     | UniFFI              | MPL-2.0 | https://github.com/mozilla/uniffi-rs.git | v0.33.0
 all     | option-ext          | MPL-2.0 | https://github.com/soc/option-ext.git | 272f22fc9ea1ac6b08f01704af52c4ac338df4e2
 all     | OkHttp, with the Public Suffix List | Apache-2.0, the list MPL-2.0 | https://github.com/square/okhttp.git | parent-4.12.1

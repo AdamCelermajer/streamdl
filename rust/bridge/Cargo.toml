@@ -34,8 +34,8 @@ semver = { version = "1", features = ["serde"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Stremio account, addons, catalogs, meta, streams, library (MIT). Git only (not on crates.io);
-# pinned to tag stremio-core-web-v0.70.1.
-stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "2a96b5560ed846f237bc884a906508a8fce1dbea", features = ["env-future-send", "derive"] }
+# pinned to tag stremio-core-web-v0.72.0.
+stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "e0b1862fd4b5a1f5714dba4d824ead0f580e9372", features = ["env-future-send", "derive"] }
 
 # Downloads.
 fastdl = { path = "../fastdl" }

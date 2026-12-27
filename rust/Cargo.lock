@@ -3234,7 +3234,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "stremio-core"
 version = "0.1.0"
-source = "git+https://github.com/Stremio/stremio-core?rev=2a96b5560ed846f237bc884a906508a8fce1dbea#2a96b5560ed846f237bc884a906508a8fce1dbea"
+source = "git+https://github.com/Stremio/stremio-core?rev=e0b1862fd4b5a1f5714dba4d824ead0f580e9372#e0b1862fd4b5a1f5714dba4d824ead0f580e9372"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3278,7 +3278,7 @@ dependencies = [
 [[package]]
 name = "stremio-derive"
 version = "0.1.0"
-source = "git+https://github.com/Stremio/stremio-core?rev=2a96b5560ed846f237bc884a906508a8fce1dbea#2a96b5560ed846f237bc884a906508a8fce1dbea"
+source = "git+https://github.com/Stremio/stremio-core?rev=e0b1862fd4b5a1f5714dba4d824ead0f580e9372#e0b1862fd4b5a1f5714dba4d824ead0f580e9372"
 dependencies = [
  "case",
  "proc-macro-crate",
@@ -3308,7 +3308,7 @@ dependencies = [
 [[package]]
 name = "stremio-watched-bitfield"
 version = "0.1.0"
-source = "git+https://github.com/Stremio/stremio-core?rev=2a96b5560ed846f237bc884a906508a8fce1dbea#2a96b5560ed846f237bc884a906508a8fce1dbea"
+source = "git+https://github.com/Stremio/stremio-core?rev=e0b1862fd4b5a1f5714dba4d824ead0f580e9372#e0b1862fd4b5a1f5714dba4d824ead0f580e9372"
 dependencies = [
  "base64 0.13.1",
  "flate2",
