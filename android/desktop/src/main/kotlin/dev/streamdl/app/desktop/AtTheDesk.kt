@@ -39,6 +39,7 @@ internal fun AtTheDesk(window: Window?, keys: Boolean = true, fullScreen: FullSc
     CompositionLocalProvider(LocalDesk provides desk) { desk.Around(content) }
     val scope = rememberCoroutineScope()
     DisposableEffect(window, keys) {
+        DeskKeys.elsewhere = !keys
         if (window == null || !keys) return@DisposableEffect onDispose { }
         val listener = WindowKeys(window, desk::toggleFullScreen) { move -> scope.launch { DeskKeys.scroll(move) } }
         listener.listen()

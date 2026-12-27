@@ -132,13 +132,17 @@ import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.desk.DeskButton
 import dev.streamdl.app.ui.desk.DeskLight
 import dev.streamdl.app.ui.desk.DeskText
+import dev.streamdl.app.ui.desk.KeptFocus
 import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.Prose
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.TopHeight
+import dev.streamdl.app.ui.desk.forgetsFocus
 import dev.streamdl.app.ui.desk.handOverLink
+import dev.streamdl.app.ui.desk.keepsFocus
 import dev.streamdl.app.ui.desk.press
+import dev.streamdl.app.ui.desk.rememberKeptFocus
 import dev.streamdl.app.ui.desk.rightClick
 import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.detail.TitleCache
@@ -178,6 +182,7 @@ internal fun DeskHome(
     }
     val reconnecting = retryOnReconnect(online = online, failed = state.error != null, busy = state.updating || state.refreshing, retry = home::load)
     PlaysWhileInFront(streams)
+    val kept = rememberKeptFocus()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -203,7 +208,7 @@ internal fun DeskHome(
                 state.rows.isEmpty() && state.continueWatching.isEmpty() -> Message {
                     MessageBox(Icons.Rounded.Extension, "Nothing to show yet", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
                 }
-                else -> Rows(app, vm, streams, state, online, list, widths, onOpen, onSeeAll)
+                else -> Rows(app, vm, streams, state, online, list, kept, widths, onOpen, onSeeAll)
             }
         }
     }
@@ -241,7 +246,7 @@ private fun Message(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Rows(
-    app: AppViewModel, vm: DeskHomeViewModel, streams: StreamsViewModel, state: HomeState, online: Boolean, list: LazyListState, widths: Widths,
+    app: AppViewModel, vm: DeskHomeViewModel, streams: StreamsViewModel, state: HomeState, online: Boolean, list: LazyListState, kept: KeptFocus, widths: Widths,
     onOpen: (kind: String, id: String) -> Unit, onSeeAll: (DiscoverQuery) -> Unit,
 ) {
     val open = { item: MetaPreview ->
@@ -269,33 +274,33 @@ private fun Rows(
     val sideways = LocalBringIntoViewSpec.current
     CompositionLocalProvider(LocalBringIntoViewSpec provides rememberBelowTheBar()) {
         LazyColumn(
-            Modifier.fillMaxSize().scrolls(list).goesUnderTheBar(list), state = list,
+            Modifier.fillMaxSize().forgetsFocus(kept).scrolls(list).goesUnderTheBar(list), state = list,
             contentPadding = PaddingValues(top = if (state.featured == null) TopHeight - 16.dp else 0.dp, bottom = 32.dp),
         ) {
             state.featured?.let { featured ->
                 item(key = "featured", contentType = "featured") {
                     LaunchedEffect(featured.kind, featured.id, online) { vm.show(featured) }
-                    BigPicture(featured, vm, onOpen = { open(featured) }, onLibrary = { vm.toggleLibrary(app::say) }, onKeys = { scope.launch { list.animateScrollToItem(0) } })
+                    BigPicture(featured, vm, kept, onOpen = { open(featured) }, onLibrary = { vm.toggleLibrary(app::say) }, onKeys = { scope.launch { list.animateScrollToItem(0) } })
                 }
             }
             if (state.continueWatching.isNotEmpty()) item(key = "continue", contentType = "continue") {
-                Line("Continue watching", sideways) {
+                Line("Continue watching", sideways, kept) {
                     SideRow(
                         Modifier.padding(horizontal = PageSide), rememberNewestFirst(state.continueWatching.first().id), PaddingValues(0.dp), CardGap, pictures = widths.card * 9 / 16,
                     ) {
                         items(state.continueWatching, key = { it.id }, contentType = { "card" }) { item ->
                             LaunchedEffect(item.id, item.stoppedIn, online) { vm.find(item) }
-                            WideCard(item, vm.look(item), starting, { play(item) }, { details(item) }, { app.dismissContinueWatching(item) }, Modifier.width(widths.card))
+                            WideCard(item, vm.look(item), starting, { play(item) }, { details(item) }, { app.dismissContinueWatching(item) }, Modifier.keepsFocus(kept, "continue ${item.id}").width(widths.card))
                         }
                     }
                 }
             }
             items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
                 val wide = row.items.firstOrNull()?.posterShape == PosterShape.LANDSCAPE
-                Line(row.title, sideways, onAll = row.discover?.let { query -> { onSeeAll(query) } }) {
+                Line(row.title, sideways, kept, onAll = row.discover?.let { query -> { onSeeAll(query) } }) {
                     SideRow(Modifier.padding(horizontal = PageSide), contentPadding = PaddingValues(0.dp), spacing = PosterGap, pictures = if (wide) widths.card * 9 / 16 else widths.poster * 1.5f) {
                         items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
-                            PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) widths.card else widths.poster, onClick = { open(item) })
+                            PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) widths.card else widths.poster, onClick = { open(item) }, modifier = Modifier.keepsFocus(kept, "${row.id} ${item.id}"))
                         }
                     }
                 }
@@ -352,7 +357,7 @@ private fun Modifier.goesUnderTheBar(list: LazyListState): Modifier = drawWithCo
 /** A row with its heading. [onAll]: all of it, on a page of its own. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Line(title: String, sideways: BringIntoViewSpec, onAll: (() -> Unit)? = null, row: @Composable () -> Unit) {
+private fun Line(title: String, sideways: BringIntoViewSpec, kept: KeptFocus, onAll: (() -> Unit)? = null, row: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 26.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = PageSide, end = PageSide - 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(title, style = DeskText.Head, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alignByBaseline().semantics { heading() })
@@ -361,7 +366,7 @@ private fun Line(title: String, sideways: BringIntoViewSpec, onAll: (() -> Unit)
                 val over by source.collectIsHoveredAsState()
                 Text(
                     "See all", style = DeskText.Under, color = if (over) Palette.Text else Palette.TextDim, maxLines = 1,
-                    modifier = Modifier.alignByBaseline().press(5.dp, label = "See all of $title", source = source, onClick = onAll).padding(horizontal = 8.dp, vertical = 3.dp),
+                    modifier = Modifier.alignByBaseline().keepsFocus(kept, "all of $title").press(5.dp, label = "See all of $title", source = source, onClick = onAll).padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
@@ -378,7 +383,7 @@ private val NameText = TextStyle(fontSize = 40.sp, lineHeight = 44.sp, fontWeigh
 
 /** [onKeys]: the keys are on its buttons. */
 @Composable
-private fun BigPicture(item: MetaPreview, vm: DeskHomeViewModel, onOpen: () -> Unit, onLibrary: () -> Unit, onKeys: () -> Unit) {
+private fun BigPicture(item: MetaPreview, vm: DeskHomeViewModel, kept: KeptFocus, onOpen: () -> Unit, onLibrary: () -> Unit, onKeys: () -> Unit) {
     val facts = vm.top?.takeIf { it.kind == item.kind && it.id == item.id } ?: remember(item) { topFacts(item, TitleCache.details(item.kind, item.id)) }
     val input = LocalInputModeManager.current
     val click by rememberUpdatedState(onOpen)
@@ -398,7 +403,7 @@ private fun BigPicture(item: MetaPreview, vm: DeskHomeViewModel, onOpen: () -> U
                 Modifier.padding(top = 18.dp).onFocusChanged { if (it.hasFocus && input.inputMode == InputMode.Keyboard) onKeys() },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                DeskButton(if (Kinds.isSoundOnly(item.kind)) "Listen" else "Watch", icon = Icons.Rounded.PlayArrow, main = true, onClick = onOpen)
+                DeskButton(if (Kinds.isSoundOnly(item.kind)) "Listen" else "Watch", Modifier.keepsFocus(kept, "watch"), icon = Icons.Rounded.PlayArrow, main = true, onClick = onOpen)
                 val inLibrary = vm.inLibrary
                 DeskButton(
                     "Library", Modifier.semantics { if (inLibrary != null) stateDescription = if (inLibrary) "In your library" else "Not in your library" },
@@ -470,6 +475,9 @@ private fun Facts(facts: TopFacts) {
 
 // ---- Continue watching --------------------------------------------------------------------------
 
+/** The key beside the right Ctrl. Compose has no name for it on a computer ([Key.Menu] is another): 525 is Java's VK_CONTEXT_MENU. */
+private val Key.isMenu: Boolean get() = keyCode.toInt() == 525
+
 /** A title in progress. [look]: null until it is known. [starting]: the video that is about to play. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -481,7 +489,7 @@ private fun WideCard(item: LibraryItem, look: CardLook?, starting: State<String?
     val plays = item.stoppedIn != null
     Column(
         modifier.onKeyEvent {
-            val asks = it.type == KeyEventType.KeyDown && (it.key == Key.Menu || (it.key == Key.F10 && it.isShiftPressed))
+            val asks = it.type == KeyEventType.KeyDown && (it.key.isMenu || (it.key == Key.F10 && it.isShiftPressed))
             if (asks) menu.open()
             asks
         }.combinedClickable(
