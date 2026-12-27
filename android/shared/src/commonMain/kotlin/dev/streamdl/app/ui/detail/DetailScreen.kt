@@ -535,7 +535,7 @@ private fun snapshotOf(meta: MetaDetail, video: Video?): MetaSnapshot = MetaSnap
     episodeTitle = video?.title, episodeOverview = video?.overview, episodeThumbnail = video?.thumbnail,
 )
 
-private fun targetOf(meta: MetaDetail, video: Video?): StreamsTarget {
+internal fun targetOf(meta: MetaDetail, video: Video?): StreamsTarget {
     val code = episodeCode(video?.season, video?.episode)
     val subtitle = when {
         video == null -> meta.releaseInfo ?: meta.year?.toString()
