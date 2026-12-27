@@ -1,0 +1,74 @@
+# What every macOS job starts with: Java, Gradle, the caches, and the bridge as a static library for one target.
+# The bridge is the same as long as the Rust code and its compiler are, so it is taken from a cache. When it is not there it
+# is built in the background, beside the Kotlin code: wait for it with ios-setup/bridge.sh before something is linked.
+# Only master saves the big caches: those of another branch are there for that branch alone.
+name: Set up the iOS build
+description: Gradle, the caches, and rust/bridge for one iOS target
+inputs:
+  target:
+    description: The Rust target
+    required: true
+  profile:
+    description: The cargo profile
+    required: true
+  libraries:
+    description: Kotlin's name of the target whose libraries a debug build is linked with (a release build uses none)
+    default: ""
+outputs:
+  bridge-key:
+    description: The bridge's key in the cache, empty when it came from there
+    value: ${{ steps.bridge.outputs.cache-hit != 'true' && steps.bridge.outputs.cache-primary-key || '' }}
+  konan-key:
+    description: The key of the compiler's cache
+    value: ${{ steps.konan.outputs.cache-primary-key }}
+  libraries-key:
+    description: The key of the libraries, empty when exactly these came from the cache
+    value: ${{ steps.libraries.outputs.cache-hit != 'true' && steps.libraries.outputs.cache-primary-key || '' }}
+runs:
+  using: composite
+  steps:
+    # Java for Gradle: the one that comes with the runner. Spotlight would index all that is unpacked and built.
+    - name: Java, and Spotlight off
+      id: tools
+      shell: bash
+      run: |
+        sudo mdutil -a -i off > /dev/null 2>&1 || true
+        echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
+        echo "rust=$(rustc -V | tr -c 'a-zA-Z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      id: bridge
+      with:
+        path: rust/target/${{ inputs.target }}/${{ inputs.profile }}/libstremio_bridge.a
+        key: ios-bridge-${{ inputs.target }}-${{ inputs.profile }}-${{ steps.tools.outputs.rust }}-${{ hashFiles('rust/**') }}
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
+      with:
+        workspaces: rust -> target
+        shared-key: ${{ inputs.target }}
+        save-if: ${{ github.ref == 'refs/heads/master' }}
+    - name: Bridge static library
+      if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: .github/actions/ios-setup/bridge.sh start "${{ inputs.target }}" "${{ inputs.profile }}"
+    - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      with:
+        cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+    - name: Gradle's memory
+      shell: bash
+      run: |
+        mkdir -p ~/.gradle
+        echo "org.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC -XX:ReservedCodeCacheSize=1g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      id: konan
+      with:
+        path: ~/.konan
+        key: konan-ios-${{ hashFiles('android/build.gradle.kts') }}
+        restore-keys: konan-macos-${{ hashFiles('android/build.gradle.kts') }}
+    # Compose and the other libraries, compiled for debug builds: a link needs minutes without them.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      id: libraries
+      if: ${{ inputs.libraries != '' }}
+      with:
+        path: ~/.konan/kotlin-native-prebuilt-*/klib/cache/${{ inputs.libraries }}-gSTATIC-user-pl
+        key: konan-libraries-${{ inputs.libraries }}-${{ hashFiles('android/**/*.gradle.kts', '!android/desktop/**') }}
+        restore-keys: konan-libraries-${{ inputs.libraries }}-

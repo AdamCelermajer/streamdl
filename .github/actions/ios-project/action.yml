@@ -1,0 +1,29 @@
+# The Xcode project (XcodeGen) and the player library, for every job that runs xcodebuild.
+name: The Xcode project
+description: Makes ios/StreamDL.xcodeproj and fetches MobileVLCKit
+runs:
+  using: composite
+  steps:
+    - name: XcodeGen
+      shell: bash
+      run: |
+        curl -sSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+        unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+        "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec ios/project.yml
+
+    # The player: MobileVLCKit 3.7.5 from VideoLAN (LGPL, a dynamic framework), checked by sha256.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      id: vlckit
+      with:
+        path: ios/Vendor/MobileVLCKit.xcframework
+        key: mobilevlckit-3.7.5-a213fd11
+    - name: MobileVLCKit
+      if: ${{ steps.vlckit.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: |
+        curl -sSL -o "$RUNNER_TEMP/vlckit.tar.xz" https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz
+        echo "a76f7a6cfcde4209b56f943e6e18400659d8a7a93ff482f8b1d059468d11e6be  $RUNNER_TEMP/vlckit.tar.xz" | shasum -a 256 -c
+        mkdir -p "$RUNNER_TEMP/vlckit" ios/Vendor
+        tar -xf "$RUNNER_TEMP/vlckit.tar.xz" -C "$RUNNER_TEMP/vlckit"
+        mv "$RUNNER_TEMP/vlckit/MobileVLCKit-binary/MobileVLCKit.xcframework" ios/Vendor/

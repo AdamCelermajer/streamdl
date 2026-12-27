@@ -1,10 +1,10 @@
 # iOS build (docs/IOS_DESIGN.md, "CI"). macOS is slow, so:
 # - the IPA is a job of its own and is there after minutes; the simulator tests run beside it;
-# - they run by hand (workflow_dispatch) and for a version's tag (v*). A tag takes the IPA of a run of
+# - they run by hand (workflow_dispatch) and for a version's tag (v*). A tag takes the IPA of a complete run of
 #   the same commit in which every job passed, if there is one, and builds nothing again. Else it builds the IPA alone,
 #   without tests: a tested release is a run by hand first, then the tag;
-# - master compiles and fills the caches (only what is cached there is there for other branches), without the IPA, whose
-#   framework alone takes a quarter of an hour;
+# - by hand with "quick": an IPA to try a change, whose Kotlin code is a debug build, and no UI tests. Never for a release;
+# - master compiles and fills the caches (only what is cached there is there for other branches), without the IPA;
 # - cargo, Gradle and Kotlin/Native downloads are cached; every step has a time limit.
 name: iOS
 
@@ -17,9 +17,15 @@ on:
       - "tools/**"
       - "**/*.md"
   workflow_dispatch:
+    inputs:
+      quick:
+        description: "Quick: a debug IPA to try a change, no UI tests"
+        type: boolean
+        default: false
 
 concurrency:
-  group: ios-${{ github.ref }}
+  # (Not by hand and by push together: each has jobs the other has not.)
+  group: ios-${{ github.event_name }}-${{ inputs.quick && 'quick-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -49,6 +55,7 @@ jobs:
         with:
           workspaces: rust -> target
           key: test
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: cargo test -p bridge
         working-directory: rust
         run: cargo test --locked -p bridge
@@ -65,6 +72,7 @@ jobs:
         with:
           workspaces: rust -> target
           key: lib
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Bridge as a Linux library (cdylib for the bindgen, staticlib for Kotlin/Native)
         working-directory: rust
         run: cargo rustc --locked -p bridge --lib --profile "$RUST_PROFILE" --target x86_64-unknown-linux-gnu --crate-type cdylib,staticlib
@@ -86,7 +94,7 @@ jobs:
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
-          cache-read-only: false
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.konan
@@ -123,29 +131,85 @@ jobs:
         run: |
           RUN=
           if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
-            # Only runs by hand have all jobs.
-            RUN=$(gh run list --workflow ios.yml --commit "$GITHUB_SHA" --event workflow_dispatch --status success --json databaseId --jq '.[0].databaseId // empty')
+            # Only complete runs by hand have all jobs, and only they have this artifact.
+            for id in $(gh run list --workflow ios.yml --commit "$GITHUB_SHA" --event workflow_dispatch --status success --json databaseId --jq '.[].databaseId'); do
+              if [ "$(gh api "repos/$GH_REPO/actions/runs/$id/artifacts?name=StreamDL-ipa" --jq '[.artifacts[] | select(.expired | not)] | length')" != 0 ]; then
+                RUN=$id
+                break
+              fi
+            done
           fi
           echo "earlier run: ${RUN:-none}"
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
 
   caches:
-    name: The caches for other branches
+    name: The caches for other branches (${{ matrix.target }})
     if: ${{ github.ref == 'refs/heads/master' && github.event_name == 'push' }}
     runs-on: macos-26
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-ios
+            libraries: ios_arm64
+            compile: ":shared:compileKotlinIosArm64"
+            link: ":iosframework:linkDebugFrameworkIosArm64"
+          - target: aarch64-apple-ios-sim
+            libraries: ios_simulator_arm64
+            compile: ":shared:compileTestKotlinIosSimulatorArm64"
+            link: ":iosframework:linkDebugFrameworkIosSimulatorArm64 :shared:linkDebugTestIosSimulatorArm64 :corebridge:linkDebugTestIosSimulatorArm64"
+            compiler: true
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ios-bridge
+      - uses: ./.github/actions/ios-setup
+        id: setup
         with:
-          target: aarch64-apple-ios
+          target: ${{ matrix.target }}
           profile: ${{ env.RUST_PROFILE }}
-      - name: Everything up to the framework
+          libraries: ${{ matrix.libraries }}
+      - name: The Kotlin code
         working-directory: android
-        run: bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=aarch64-apple-ios :iosframework:compileKotlinIosArm64
+        run: bash ./gradlew --console=plain -PiosOnly ${{ matrix.compile }}
+      - name: The bridge
+        run: .github/actions/ios-setup/bridge.sh wait "${{ matrix.target }}" "$RUST_PROFILE"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.setup.outputs.bridge-key != '' }}
+        with:
+          path: rust/target/${{ matrix.target }}/${{ env.RUST_PROFILE }}/libstremio_bridge.a
+          key: ${{ steps.setup.outputs.bridge-key }}
+      # The compiler with what it needs for both targets ...
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: konan
+        if: ${{ matrix.compiler }}
+        with:
+          path: ~/.konan
+          key: ${{ steps.setup.outputs.konan-key }}
+          lookup-only: true
+      - name: The compiler for both targets
+        if: ${{ matrix.compiler && steps.konan.outputs.cache-hit != 'true' }}
+        working-directory: android
+        run: |
+          bash ./gradlew --console=plain -PiosOnly :corebridge:compileKotlinIosArm64 :corebridge:compileKotlinIosSimulatorArm64
+          rm -rf ~/.konan/kotlin-native-prebuilt-*/klib/cache/*-user-pl
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ matrix.compiler && steps.konan.outputs.cache-hit != 'true' }}
+        with:
+          path: ~/.konan
+          key: ${{ steps.setup.outputs.konan-key }}
+      # ... and the libraries, compiled for debug builds.
+      - name: The libraries
+        if: ${{ steps.setup.outputs.libraries-key != '' }}
+        working-directory: android
+        run: bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=${{ matrix.target }} ${{ matrix.link }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.setup.outputs.libraries-key != '' }}
+        with:
+          path: ~/.konan/kotlin-native-prebuilt-*/klib/cache/${{ matrix.libraries }}-gSTATIC-user-pl
+          key: ${{ steps.setup.outputs.libraries-key }}
 
   ipa:
     name: Unsigned IPA
@@ -158,20 +222,36 @@ jobs:
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ios-bridge
+      - uses: ./.github/actions/ios-setup
+        id: setup
         with:
           target: aarch64-apple-ios
           profile: ${{ env.RUST_PROFILE }}
+          libraries: ${{ inputs.quick && 'ios_arm64' || '' }}
+      # (Needs no bridge, which may still be built.)
+      - name: The Kotlin code
+        timeout-minutes: 15
+        working-directory: android
+        run: bash ./gradlew --console=plain -PiosOnly :shared:compileKotlinIosArm64
+      - name: The bridge
+        run: .github/actions/ios-setup/bridge.sh wait aarch64-apple-ios "$RUST_PROFILE"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.setup.outputs.bridge-key != '' }}
+        with:
+          path: rust/target/aarch64-apple-ios/${{ env.RUST_PROFILE }}/libstremio_bridge.a
+          key: ${{ steps.setup.outputs.bridge-key }}
       # The release framework (a debug Kotlin/Native binary makes Compose slow on a phone); if that
-      # link fails, the debug one, said in the log.
+      # link fails, the debug one, said in the log. Quick builds take the debug one, which is linked in a minute.
       - name: Kotlin framework with Compose and the bridge
         timeout-minutes: 35
         working-directory: android
+        env:
+          QUICK: ${{ inputs.quick }}
         run: |
-          if bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=aarch64-apple-ios :iosframework:linkReleaseFrameworkIosArm64; then
+          if [ "$QUICK" != true ] && bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=aarch64-apple-ios :iosframework:linkReleaseFrameworkIosArm64; then
             DEVICE=release
           else
-            echo "::warning::The release framework did not link; the IPA gets the debug framework"
+            [ "$QUICK" = true ] || echo "::warning::The release framework did not link; the IPA gets the debug framework"
             bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=aarch64-apple-ios :iosframework:linkDebugFrameworkIosArm64
             DEVICE=debug
           fi
@@ -182,28 +262,8 @@ jobs:
           nm "$b" > "$RUNNER_TEMP/nm.txt"
           grep -q _uniffi_stremio_bridge_fn_func_bridge_version "$RUNNER_TEMP/nm.txt" || { echo "the bridge is NOT linked in"; exit 1; }
 
-      - name: XcodeGen
-        run: |
-          curl -sSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
-          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec ios/project.yml
-
-      # The player: MobileVLCKit 3.7.5 from VideoLAN (LGPL, a dynamic framework), checked by sha256.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        id: vlckit
-        with:
-          path: ios/Vendor/MobileVLCKit.xcframework
-          key: mobilevlckit-3.7.5-a213fd11
-      - name: MobileVLCKit
-        if: ${{ steps.vlckit.outputs.cache-hit != 'true' }}
+      - uses: ./.github/actions/ios-project
         timeout-minutes: 10
-        run: |
-          curl -sSL -o "$RUNNER_TEMP/vlckit.tar.xz" https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz
-          echo "a76f7a6cfcde4209b56f943e6e18400659d8a7a93ff482f8b1d059468d11e6be  $RUNNER_TEMP/vlckit.tar.xz" | shasum -a 256 -c
-          mkdir -p "$RUNNER_TEMP/vlckit" ios/Vendor
-          tar -xf "$RUNNER_TEMP/vlckit.tar.xz" -C "$RUNNER_TEMP/vlckit"
-          mv "$RUNNER_TEMP/vlckit/MobileVLCKit-binary/MobileVLCKit.xcframework" ios/Vendor/
 
       # xcodebuild's whole output goes to a log file (uploaded); its errors are printed here.
       - name: Unsigned IPA (iphoneos, arm64)
@@ -240,7 +300,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: StreamDL-ipa
+          name: ${{ inputs.quick && 'StreamDL-quick-ipa' || 'StreamDL-ipa' }}
           path: ${{ runner.temp }}/StreamDL.ipa
           retention-days: 14
 
@@ -263,10 +323,24 @@ jobs:
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ios-bridge
+      - uses: ./.github/actions/ios-setup
+        id: setup
         with:
           target: aarch64-apple-ios-sim
           profile: ${{ env.RUST_PROFILE }}
+          libraries: ios_simulator_arm64
+      # (Needs no bridge, which may still be built.)
+      - name: The Kotlin code
+        timeout-minutes: 15
+        working-directory: android
+        run: bash ./gradlew --console=plain -PiosOnly :shared:compileTestKotlinIosSimulatorArm64
+      - name: The bridge
+        run: .github/actions/ios-setup/bridge.sh wait aarch64-apple-ios-sim "$RUST_PROFILE"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.setup.outputs.bridge-key != '' }}
+        with:
+          path: rust/target/aarch64-apple-ios-sim/${{ env.RUST_PROFILE }}/libstremio_bridge.a
+          key: ${{ steps.setup.outputs.bridge-key }}
       - name: Logic tests on the iOS simulator (Kotlin calls Rust; the iOS platform code)
         timeout-minutes: 20
         working-directory: android
@@ -278,7 +352,7 @@ jobs:
   ios-ui:
     name: UI tests (${{ matrix.device }})
     needs: earlier
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.quick }}
     runs-on: macos-26
     timeout-minutes: 80
     strategy:
@@ -290,10 +364,24 @@ jobs:
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ios-bridge
+      - uses: ./.github/actions/ios-setup
+        id: setup
         with:
           target: aarch64-apple-ios-sim
           profile: ${{ env.RUST_PROFILE }}
+          libraries: ios_simulator_arm64
+      # (Needs no bridge, which may still be built.)
+      - name: The Kotlin code
+        timeout-minutes: 15
+        working-directory: android
+        run: bash ./gradlew --console=plain -PiosOnly :shared:compileKotlinIosSimulatorArm64
+      - name: The bridge
+        run: .github/actions/ios-setup/bridge.sh wait aarch64-apple-ios-sim "$RUST_PROFILE"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.setup.outputs.bridge-key != '' }}
+        with:
+          path: rust/target/aarch64-apple-ios-sim/${{ env.RUST_PROFILE }}/libstremio_bridge.a
+          key: ${{ steps.setup.outputs.bridge-key }}
       # The debug framework: it has the developer card (the test-clip download).
       - name: Kotlin framework with Compose and the bridge
         timeout-minutes: 35
@@ -303,28 +391,15 @@ jobs:
           nm iosframework/build/bin/iosSimulatorArm64/debugFramework/StreamDLShared.framework/StreamDLShared > "$RUNNER_TEMP/nm.txt"
           grep -q _uniffi_stremio_bridge_fn_func_bridge_version "$RUNNER_TEMP/nm.txt" || { echo "the bridge is NOT linked in"; exit 1; }
 
-      - name: XcodeGen
+      # Its first start takes a while: beside the download of the player, but not beside the Kotlin compiler, which it slows down.
+      - name: Start the simulator
         run: |
-          curl -sSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
-          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec ios/project.yml
-
-      # The player: MobileVLCKit 3.7.5 from VideoLAN (LGPL, a dynamic framework), checked by sha256.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        id: vlckit
-        with:
-          path: ios/Vendor/MobileVLCKit.xcframework
-          key: mobilevlckit-3.7.5-a213fd11
-      - name: MobileVLCKit
-        if: ${{ steps.vlckit.outputs.cache-hit != 'true' }}
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r,l in d.items() if 'iOS' in r for x in l if x['name'].startswith('${{ matrix.device }}')))")
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/logs"
+          (date; xcrun simctl bootstatus "$DEVICE" -b; date) > "$RUNNER_TEMP/logs/simulator.log" 2>&1 < /dev/null &
+      - uses: ./.github/actions/ios-project
         timeout-minutes: 10
-        run: |
-          curl -sSL -o "$RUNNER_TEMP/vlckit.tar.xz" https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz
-          echo "a76f7a6cfcde4209b56f943e6e18400659d8a7a93ff482f8b1d059468d11e6be  $RUNNER_TEMP/vlckit.tar.xz" | shasum -a 256 -c
-          mkdir -p "$RUNNER_TEMP/vlckit" ios/Vendor
-          tar -xf "$RUNNER_TEMP/vlckit.tar.xz" -C "$RUNNER_TEMP/vlckit"
-          mv "$RUNNER_TEMP/vlckit/MobileVLCKit-binary/MobileVLCKit.xcframework" ios/Vendor/
 
       # The UI tests: each main screen without an account,
       # with a screenshot. Simulator builds are signed ad hoc ("-"), which needs no certificate.
@@ -334,8 +409,6 @@ jobs:
         run: |
           rm -rf ios/Frameworks && mkdir -p ios/Frameworks "$RUNNER_TEMP/logs" "$RUNNER_TEMP/screenshots"
           cp -R android/iosframework/build/bin/iosSimulatorArm64/debugFramework/StreamDLShared.framework ios/Frameworks/
-          pick() { xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r,l in d.items() if 'iOS' in r for x in l if x['name'].startswith('$1')))"; }
-          DEVICE=$(pick "${{ matrix.device }}")
           set +e
           TEST_RUNNER_SCREENSHOT_DIR="$RUNNER_TEMP/screenshots" xcodebuild test -project ios/StreamDL.xcodeproj -scheme StreamDL \
             -destination "id=$DEVICE" -resultBundlePath "$RUNNER_TEMP/UITests.xcresult" \
