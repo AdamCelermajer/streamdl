@@ -108,6 +108,8 @@ android {
         jniLibs {
             // The FFmpeg decoder libraries are loaded with System.loadLibrary; JNA finds libjnidispatch.so.
             useLegacyPackaging = false
+            // The app's own FFmpeg (ffmpeg/build.sh, below) has the names of nextlib's: what the app itself brings is found first.
+            pickFirsts += listOf("avcodec", "avformat", "avutil", "swresample", "swscale").map { "lib/*/lib$it.so" }
         }
     }
 }
@@ -158,7 +160,7 @@ dependencies {
     implementation("androidx.media3:media3-session:$media3")
     // FFmpeg decoders for what the device has no decoder for (AC-3, E-AC-3, DTS, TrueHD, 10-bit
     // H.264, ...); arm64-v8a and x86_64 .so inside. Built against exactly this Media3 version:
-    // change the two together. GPL-3.0.
+    // change the two together. GPL-3.0. Its FFmpeg is replaced by the app's own build when that is there (ffmpegDir below).
     implementation("io.github.anilbeesetti:nextlib-media3ext:$media3-0.19.0")
 
     // Host tests of the player's rules (plain Kotlin, no device): ./gradlew :app:testDebugUnitTest -PskipRust
@@ -247,6 +249,10 @@ val buildFilm = rustAbis.map { abi ->
     }
 }
 
+// FFmpeg with faster decoding of 10-bit films on ARM, made by android/ffmpeg/build.sh: it takes the place of nextlib's libraries.
+// Without it (and on x86_64) the app has nextlib's.
+val ffmpegDir = rootProject.layout.projectDirectory.dir("ffmpeg/out").asFile
+
 val copyRust = tasks.register<Sync>("copyRust") {
     group = "rust"
     description = "Puts the built libraries into src/main/jniLibs"
@@ -255,6 +261,7 @@ val copyRust = tasks.register<Sync>("copyRust") {
     doFirst { libraries.forEach { check(it.isFile) { "$it is not built" } } }
     for (abi in rustAbis) from(rustLibrary(abi)) { into(abi) }
     from(filmDir)
+    for (abi in rustAbis) from(ffmpegDir.resolve(abi)) { into(abi) }
     into(layout.projectDirectory.dir("src/main/jniLibs"))
 }
 

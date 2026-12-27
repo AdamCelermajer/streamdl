@@ -30,7 +30,8 @@ decoders for Media3, GPL-3.0; the AAR contains `libmedia3ext.so`, `libavcodec.so
 arm64-v8a, armeabi-v7a, x86, x86_64, all aligned for 16 KB pages; classes in package
 `io.github.anilbeesetti.nextlib.media3ext`). The first part of its version is the Media3
 version it was built against: change the two together. The app packages only the ABIs the Rust
-library is built for (`abiFilters`): arm64-v8a + x86_64, a release arm64-v8a only.
+library is built for (`abiFilters`): arm64-v8a + x86_64, a release arm64-v8a only. For ARM, the app's own build of FFmpeg
+takes the place of the five FFmpeg libraries in it, see "FFmpeg" below.
 
 `org.jellyfin.media3:media3-ffmpeg-decoder` (audio only, about 1.5 MB per ABI) would be the
 smaller choice, but its newest version on Maven Central is 1.9.0+1, built against Media3 1.9.0.
@@ -88,6 +89,21 @@ The Cargo profile `android` (in `rust/Cargo.toml`): optimized (`opt-level = 2`),
 codegen units, incremental, `strip = "debuginfo"`. Do **not** set `strip = true`: uniffi-bindgen
 reads the API metadata from the library's symbol table and fails with "No UniFFI metadata
 found". The Android Gradle plugin strips the `.so` when it packages the APK.
+
+## FFmpeg
+
+`android/ffmpeg/build.sh` builds FFmpeg 9.1 for arm64-v8a and armeabi-v7a into `android/ffmpeg/out` (gitignored), with the
+patches of `android/ffmpeg/patches`: films with 10-bit colours in HEVC and H.264, which many devices have no video chip for,
+are decoded much faster. `copyRust` packs what is there in place of nextlib's libraries; without it the app has nextlib's and
+does the same, slower. It needs Linux or macOS, an NDK, make, meson and ninja (`pipx install meson`, `pipx install ninja`) and
+takes a few minutes. Run it again when the script or a patch has changed. GitHub keeps the result in its cache.
+
+- The addresses and checksums of FFmpeg and dav1d are in the script. Only the decoders nextlib has are built in; no demuxers,
+  parsers or protocols, because Media3 reads the files.
+- The libraries must have the major versions nextlib was built with (libavcodec 63). A new nextlib: look at its FFmpeg first.
+- The patches give exactly the pictures of FFmpeg's C code. To check a change: FFmpeg's own `tests/checkasm/checkasm`
+  (`--test=hevc_pel`, `hevc_deblock`, `hevc_sao`, `hevc_pred`, `hevc_idct`, `hevc_dequant`, `h264dsp`, `h264qpel`, `h264chroma`)
+  for both processors, and `-f framemd5` of whole films with and without `-cpuflags 0`.
 
 ## Release build
 
