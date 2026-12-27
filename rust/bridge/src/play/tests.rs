@@ -503,6 +503,7 @@ fn a_slow_line_stays_with_one() {
         let film = server.large("/line", 36, 8);
         film.lasts(LEN as f64 / 10e6);
         check_at(&film, 0, 25_000_000);
+        film.cancel();
         server.count().1
     };
     assert!((0..3).any(|_| lines() <= 2));
