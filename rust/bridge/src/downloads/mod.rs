@@ -140,7 +140,8 @@ impl Downloads {
     }
     pub fn transfer_finished(&self, download_id: String, file_path: String) -> CoreResult<()> {
         let e = self.external.as_ref().ok_or_else(|| CoreError::unsupported("external transfers are off"))?;
-        e.transfer_finished(&download_id, &file_path)?;
+        // (It can be on its way into the library already: found there at the start.)
+        e.transfer_finished(&download_id, &file_path).or_else(|err| if self.is_finalizing(&download_id) { Ok(()) } else { Err(err) })?;
         self.wake.notify_one();
         Ok(())
     }

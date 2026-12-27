@@ -678,8 +678,8 @@ impl Downloads {
                 state => {
                     // The app ended while the finished file was on its way into the library (a
                     // copy to another drive takes minutes): its link need not work any more.
-                    let file = finished_file(&e.staging()).filter(|_| state != RowState::Paused && self.external.is_none());
-                    if let Some(len) = file.and_then(|f| std::fs::metadata(f).ok()).map(|m| m.len()).filter(|len| e.live.total == Some(*len)) {
+                    let len = self.whole(&e).filter(|_| state != RowState::Paused || self.external.is_some());
+                    if let Some(len) = len {
                         e.live.downloaded = len;
                         e.phase = Phase::Finalizing;
                         whole.push(e.finalize_job(len));
@@ -699,6 +699,17 @@ impl Downloads {
             st.entries.push(e);
         }
         whole
+    }
+
+    pub(super) fn is_finalizing(&self, id: &str) -> bool {
+        self.lock().entries.iter().any(|e| e.id == id && matches!(e.phase, Phase::Finalizing))
+    }
+
+    /// The size of the download's file if that is complete, and only not in the library yet.
+    fn whole(&self, e: &Entry) -> Option<u64> {
+        let len = std::fs::metadata(finished_file(&e.staging())?).ok()?.len();
+        // (The app's own transfers put a file there only when it is whole, also one of unknown size.)
+        (self.external.is_some() || e.live.total == Some(len)).then_some(len)
     }
 
     /// Staging folders of downloads that are no longer in the queue (cancelled or finished
@@ -1162,7 +1173,11 @@ impl Downloads {
         {
             let mut st = self.lock();
             if let Some(e) = st.entries.iter_mut().find(|e| e.id == id && matches!(e.phase, Phase::Failed(_))) {
-                if stored::is_torrent(&e.stream) {
+                if let (Some(len), Some(me)) = (self.whole(e), self.me.upgrade()) {
+                    // Only its way into the library failed (no space, the card was out).
+                    e.phase = Phase::Finalizing;
+                    runtime().spawn(me.finalize_task(e.finalize_job(len)));
+                } else if stored::is_torrent(&e.stream) {
                     // There is no link to expire: people who share it are looked for again.
                     self.enqueue(e);
                 } else {
@@ -1405,7 +1420,14 @@ impl Downloads {
                         e.samples.clear();
                         e.live.speed = 0;
                         e.live.note = None;
-                        finished.push(e.finalize_job(v.progress.size().unwrap_or(received)));
+                        let size = v.progress.size().unwrap_or(received);
+                        if !clip {
+                            // (By this the next start knows that the file is whole.)
+                            e.live.total = Some(size);
+                            e.saved = (size, Some(size));
+                            save.push((e.id.clone(), e.saved));
+                        }
+                        finished.push(e.finalize_job(size));
                         changed = true;
                         continue;
                     }

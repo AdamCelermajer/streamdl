@@ -1723,7 +1723,6 @@ fn external_transfer_finishing_after_a_relaunch_is_taken() {
     d.shutdown();
     std::thread::sleep(Duration::from_millis(500));
     drop(offline);
-    fetch_to_staging(&ctx, &t);
 
     // Relaunched (here with no network, so nothing is resolved again): the report is taken.
     let (ctx, _events) = test_ctx_full(tmp.path(), false, Some(vec![7u8; 32]), true);
@@ -1731,9 +1730,41 @@ fn external_transfer_finishing_after_a_relaunch_is_taken() {
     let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
     assert_eq!(d.list().len(), 1);
     assert!(d.active_transfers().is_empty());
+    fetch_to_staging(&ctx, &t);
     d.transfer_finished(id.clone(), t.staging_path.clone()).unwrap();
     wait_for("the download to finish", 30, || d.list().is_empty());
     let file = ctx.downloads_dir.join("Movies").join("Relaunch").join("Relaunch.mkv");
     assert_eq!(std::fs::read(&file).unwrap(), *content);
+    d.shutdown();
+}
+
+/// The app ended after its transfer was complete, before the file was in the library: it is not
+/// downloaded again. Nor is one whose way into the library failed.
+#[test]
+fn a_complete_transfer_is_not_downloaded_again() {
+    let server = serve(test_content(256 * 1024), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let open = |online: bool| {
+        let (ctx, events) = test_ctx_full(tmp.path(), online, Some(vec![7u8; 32]), true);
+        let offline = Offline::open(ctx.clone()).unwrap();
+        (Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap(), offline, ctx, events)
+    };
+    let (d, _, ctx, events) = open(true);
+    let id = start(&d, url_stream(&server.url("/live/film.mkv")), snapshot("tt30", "movie", "Whole", None, None, None)).unwrap();
+    wait_for("the transfer", 20, || !transfers(&events).is_empty());
+    let t = transfers(&events).remove(0);
+    d.shutdown();
+    std::thread::sleep(Duration::from_millis(400));
+    fetch_to_staging(&ctx, &t);
+
+    // The library cannot be used at first.
+    std::fs::write(ctx.downloads_dir.join("Movies"), b"").unwrap();
+    let (d, offline, ctx, events) = open(false);
+    wait_for("the move to fail", 10, || state_of(&d, &id) == Some(DownloadState::Failed));
+    std::fs::remove_file(ctx.downloads_dir.join("Movies")).unwrap();
+    d.retry(id);
+    wait_for("the library", 10, || d.list().is_empty());
+    assert_eq!(offline.library().movies.len(), 1);
+    assert!(transfers(&events).is_empty());
     d.shutdown();
 }
