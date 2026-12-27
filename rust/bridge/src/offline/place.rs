@@ -348,7 +348,9 @@ impl Place {
                 } else {
                     std::fs::copy(from, &part).is_ok()
                 };
-                let whole = copied && std::fs::metadata(&part).is_ok_and(|m| m.len() == size);
+                // On the disk, and not only on its way there: the original goes after this.
+                let done = copied && std::fs::OpenOptions::new().write(true).open(&part).and_then(|f| f.sync_all()).is_ok();
+                let whole = done && std::fs::metadata(&part).is_ok_and(|m| m.len() == size);
                 let put = whole.then(|| self.publish(&part, &rel, note)).flatten();
                 if put.is_none() {
                     let _ = std::fs::remove_file(&part);
