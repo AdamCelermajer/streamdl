@@ -39,11 +39,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -60,6 +65,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -171,7 +177,7 @@ internal fun DownloadsTable(app: AppViewModel, onBrowse: () -> Unit, onOpenTitle
             app.tabReselected.collect { if (it == Routes.DOWNLOADS) list.animateScrollToItem(0) }
         }
         val today = remember(library) { localDay(Clock.System.now(), DeviceOffset) }
-        LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = TableSide, end = TableSide, bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().keysOfSelection(does).scrolls(list), state = list, contentPadding = PaddingValues(start = TableSide, end = TableSide, bottom = 24.dp)) {
             items(running, key = { "q:${it.id}" }, contentType = { "running" }) { RunningRow(it, now, columns, does) }
             if (ready.isNotEmpty()) item(key = "ready", contentType = "label") {
                 Text("Ready to watch", style = DeskText.Strong, color = Palette.Text, modifier = Modifier.padding(start = Cell, top = 16.dp, bottom = 8.dp))
@@ -198,6 +204,13 @@ private fun EscapeClears(selection: Selection) {
     if (selection.ids.isNotEmpty()) desk.OnBack { selection.clear() }
 }
 
+/** The keys that are for all that is selected. A click leaves the focus where it was: the table takes it then, or they would go to another line, or nowhere. */
+@Composable
+private fun Modifier.keysOfSelection(does: TableActions): Modifier {
+    val input = LocalInputModeManager.current
+    return onPreviewKeyEvent(does::keyForAll).focusRequester(does.focus).focusProperties { canFocus = input.inputMode == InputMode.Touch }.focusTarget()
+}
+
 /** Asks about videos in another folder. */
 @Composable
 private fun AppViewModel.Move() {
@@ -213,12 +226,14 @@ private class TableActions(private val app: AppViewModel) {
     var openSeries: (metaId: String) -> Unit = {}
 
     val selection = Selection()
+    val focus = FocusRequester()
     var question by mutableStateOf<PendingDelete?>(null)
     var menu by mutableStateOf<RowMenu?>(null)
         private set
 
     /** A click, or Enter. */
     fun click(line: Line, toggle: Boolean, extend: Boolean) {
+        focus.requestFocus()
         when {
             extend -> selection.extend(line.id, lines)
             toggle -> selection.toggle(line.id)
@@ -234,15 +249,26 @@ private class TableActions(private val app: AppViewModel) {
         }
     }
 
+    /** True: the key was for what is selected, wherever the focus is. */
+    fun keyForAll(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown) return false
+        when {
+            event.removes && selection.ids.isNotEmpty() -> remove(lines.filter { it.id in selection.ids })
+            (event.isCtrlPressed || event.isMetaPressed) && event.key == Key.A -> selection.all(lines)
+            else -> return false
+        }
+        return true
+    }
+
+    private val KeyEvent.removes: Boolean get() = key == Key.Delete || (isMetaPressed && key == Key.Backspace)
+
     /** True: the key was for the line. */
     fun key(event: KeyEvent, line: Line, below: () -> Offset): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
-        val command = event.isCtrlPressed || event.isMetaPressed
         when {
-            event.key == Key.Delete || (event.isMetaPressed && event.key == Key.Backspace) -> remove(meant(line))
-            command && event.key == Key.A -> selection.all(lines)
-            command && event.key == Key.Spacebar -> selection.toggle(line.id)
-            event.key == Key.Menu || (event.isShiftPressed && event.key == Key.F10) -> showMenu(line, below())
+            event.removes -> remove(listOf(line))
+            (event.isCtrlPressed || event.isMetaPressed) && event.key == Key.Spacebar -> selection.toggle(line.id)
+            event.isShiftPressed && event.key == Key.F10 -> showMenu(line, below())
             else -> return false
         }
         return true
