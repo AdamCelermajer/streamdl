@@ -501,6 +501,7 @@ impl Downloads {
             offline,
             refetch,
             manager,
+            moves: tokio::sync::Semaphore::new(2),
             external,
             torrents,
             state: Mutex::new(State { entries: Vec::new(), last_emit: Instant::now(), unsent: false, online: true }),
@@ -1664,9 +1665,11 @@ impl Downloads {
         let mut finished = None;
         let result = loop {
             let (me, job) = (me.clone(), job.clone());
+            let turn = self.moves.acquire().await;
             let result = tokio::task::spawn_blocking(move || me.finalize(&job))
                 .await
                 .unwrap_or_else(|_| Err("Moving the finished file into the library failed".to_string()));
+            drop(turn);
             if !matches!(&result, Err(why) if why == COPY_LATER) {
                 break result;
             }

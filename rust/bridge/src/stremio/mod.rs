@@ -1013,6 +1013,8 @@ impl Stremio {
                 if logged_in {
                     self.pushed_or_put_back(&mut rx, before).await?;
                 }
+                // (Set up again under the same address, it has other answers.)
+                env::forget_answers();
                 Ok(map::addon(&descriptor))
             }
             Some(Err(e)) => Err(e),
