@@ -64,7 +64,7 @@ internal class Updater(
             while (true) {
                 online.first { it }
                 look()
-                delay(DAY_MS)
+                delay(HOUR_MS)
             }
         }
     }
@@ -189,7 +189,7 @@ internal class Updater(
         const val NOT_INSTALLED = "The update could not be installed"
         private val END = Regex("-setup\\.exe$|\\.dmg$")
         private const val AFTER_START_MS = 5_000L
-        private const val DAY_MS = 24 * 60 * 60_000L
+        private const val HOUR_MS = 60 * 60_000L
 
         /** What this computer needs. Null: the app does not update itself there. */
         fun system(name: String = System.getProperty("os.name"), processor: String = System.getProperty("os.arch")): String? = when {
