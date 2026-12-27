@@ -95,13 +95,12 @@ compose.desktop.application {
     // JNA's own library lies there in the finished app (packaging/pack.py).
     jvmArgs("-Djna.boot.library.path=\$APPDIR/resources")
     natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }
-    // The finished app: only what is used of all libraries. The names and the code stay as they
-    // are: a crash can be read, and ProGuard is done in a minute.
+    // The finished app: only what is used of all libraries. Names and code stay as they are: a crash can be read, and
+    // ProGuard is done in a minute.
     buildTypes.release.proguard {
         version = "7.10.0"
         optimize = false
         obfuscate = false
-        maxHeapSize = "2g"
         configurationFiles.from("packaging/shrink.pro", javaClasses)
     }
     nativeDistributions {
