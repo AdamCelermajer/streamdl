@@ -1,6 +1,11 @@
 //! SHA-1 and SHA-256 for librqbit, with RustCrypto (see Cargo.toml). The interface is that of
 //! librqbit-sha1-wrapper 9.1.0.
 
+#[cfg(any(test, all(target_arch = "arm", target_os = "android")))]
+mod armv8;
+#[cfg(all(target_arch = "arm", target_os = "android"))]
+pub use armv8::Sha1;
+
 pub trait ISha1 {
     fn new() -> Self;
     fn update(&mut self, buf: &[u8]);
@@ -20,8 +25,10 @@ pub trait ISha256 {
     }
 }
 
+#[cfg(not(all(target_arch = "arm", target_os = "android")))]
 pub struct Sha1(sha1::Sha1);
 
+#[cfg(not(all(target_arch = "arm", target_os = "android")))]
 impl ISha1 for Sha1 {
     fn new() -> Self {
         Sha1(sha1::Digest::new())
