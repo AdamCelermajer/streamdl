@@ -187,15 +187,16 @@ def there_and_back(how):
     shot(f"play-back-{how}")
 
 
-def minimised_from_full():
-    """Windows + M is for a film in full screen, too."""
+def minimised_from_full(name, code):
+    """The keys that minimise do that to a film in full screen, too."""
     before = framed()
     key("f")
     until("full screen, to be minimised", 5, full)
+    time.sleep(1)
     window = main_window()[1]
-    for code, up in ((0x5B, 0), (0x4D, 0), (0x4D, 2), (0x5B, 2)):
-        user.keybd_event(code, 0, up, 0)
-    until("Windows + M minimises it", 5, lambda: user.IsIconic(window))
+    for one, up in ((0x5B, 0), (code, 0), (code, 2), (0x5B, 2)):
+        user.keybd_event(one, 0, up | (one == 0x28), 0)  # (1: the arrow, not the 2 of the number pad)
+    until(f"Windows + {name} minimises it", 5, lambda: user.IsIconic(window))
     user.ShowWindow(window, 9)
     user.SetForegroundWindow(window)
     until("it comes back in full screen", 5, full)
@@ -305,12 +306,15 @@ def player():
         until("two clicks bring it back", 5, lambda: not full())
         until("the video still plays", 5, moves)
         there_and_back("normal")
+        normal = framed()
         user.ShowWindow(main_window()[1], 3)
         time.sleep(1)
         there_and_back("maximised")
+        minimised_from_full("Down", 0x28)
         user.ShowWindow(main_window()[1], 9)
         time.sleep(1)
-        minimised_from_full()
+        until("it is no longer maximised", 1, lambda: framed() == normal)
+        minimised_from_full("M", 0x4D)
         clicked_from_behind()
         until("the video plays after all that", 5, moves)
     hidden()

@@ -94,28 +94,41 @@ internal object Windows {
         user.GetWindowRect(handle, rect)
         user.GetMonitorInfo(user.MonitorFromWindow(handle, WinUser.MONITOR_DEFAULTTONEAREST), screen)
         val before = user.GetWindowLong(handle, WinUser.GWL_STYLE)
-        user.SetWindowLong(handle, WinUser.GWL_STYLE, before and FRAME.inv())
+        // (No longer maximised either: Windows + Down would first make it small.)
+        user.SetWindowLong(handle, WinUser.GWL_STYLE, before and (FRAME or WinUser.WS_MAXIMIZE).inv())
         moveTo(handle, screen.rcMonitor)
         return {
             if (window.isDisplayable) {
                 val now = user.GetWindowLong(handle, WinUser.GWL_STYLE)
-                val minimised = now and WinUser.WS_MINIMIZE != 0
-                // (Java does not notice a new size of a window that is maximised already: it is maximised anew.)
+                val maximised = place.showCmd == WinUser.SW_SHOWMAXIMIZED
                 user.SetWindowLong(handle, WinUser.GWL_STYLE, (now or (before and FRAME)) and WinUser.WS_MAXIMIZE.inv())
-                if (!minimised && place.showCmd != WinUser.SW_SHOWMAXIMIZED) {
-                    moveTo(handle, rect)
-                } else {
-                    // Minimised meanwhile, it stays so: this is for when it comes back.
-                    if (minimised) {
-                        if (place.showCmd == WinUser.SW_SHOWMAXIMIZED) place.flags = RESTORE_TO_MAXIMISED
-                        place.showCmd = WinUser.SW_SHOWMINNOACTIVE
-                    }
+                if (now and WinUser.WS_MINIMIZE != 0) {
+                    // It stays minimised: this is for when it comes back.
+                    if (maximised) place.flags = RESTORE_TO_MAXIMISED
+                    place.showCmd = WinUser.SW_SHOWMINNOACTIVE
                     user.SetWindowPlacement(handle, place)
                     user.SetWindowPos(handle, null, 0, 0, 0, 0, STAY or WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE)
+                } else {
+                    moveTo(handle, rect)
+                    // It has the size already, so nothing is seen of this; last, the size it has when it is no longer maximised.
+                    if (maximised) atOnce(handle) {
+                        user.ShowWindow(handle, WinUser.SW_SHOWMAXIMIZED)
+                        user.SetWindowPlacement(handle, place)
+                    }
                 }
             }
         }
     }
+
+    /** Without the movement Windows shows when a window is maximised. */
+    private fun atOnce(handle: WinDef.HWND, change: () -> Unit) {
+        fun still(on: Int) = runCatching { dwm.DwmSetWindowAttribute(handle, NO_MOVEMENT, IntByReference(on), 4) }
+        still(1)
+        change()
+        still(0)
+    }
+
+    private const val NO_MOVEMENT = 3
 
     private fun moveTo(handle: WinDef.HWND, to: WinDef.RECT) {
         User32.INSTANCE.SetWindowPos(handle, null, to.left, to.top, to.right - to.left, to.bottom - to.top, STAY)
