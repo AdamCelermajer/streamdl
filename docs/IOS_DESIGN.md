@@ -406,9 +406,12 @@ What the jobs do is in the file itself and in docs/BUILD.md. The rules behind it
 2. **Nothing is built twice for a release:** a tag takes the IPA of a run by hand of the same commit.
 3. **Linux checks what does not need macOS:** the Rust tests, the C header and the bindings against a
    fresh UniFFI run, and the compile for iOS (klibs).
-4. **Caches:** `Swatinem/rust-cache` (one key per target), `setup-gradle` and `~/.konan`. A branch sees only
-   its own caches and those of `master`, so `master` builds the IPA as well.
-5. **Secrets:** none. Nothing signs; the IPA is unsigned by design.
+4. **Caches** (`.github/actions/ios-setup`): the finished bridge by the hash of `rust/`, `setup-gradle`,
+   `~/.konan`, and the libraries compiled for debug builds, without which each such link needs
+   minutes. A branch sees only its own caches and those of `master`, so `master` fills them.
+5. **Kotlin exports nothing to Swift.** The entry points and the types they use are in the header anyway; an
+   `export` of `:shared` keeps all of it, Compose and Skia, and makes the link longer and the app larger.
+6. **Secrets:** none. Nothing signs; the IPA is unsigned by design.
 
 Later, when the app is real: a release Kotlin framework and an `ios-release` Rust profile for
 the IPA, and the VLCKit Swift package resolved by `xcodebuild` and cached under
@@ -477,7 +480,7 @@ sidestore.io if a step differs.
 - **Stored paths:** at start, finished downloads whose absolute path moved (the iOS container
   path changes on updates) are found again under the downloads folder (`Offline::open`).
 - **Notifications:** permission is asked when the first download starts, not at launch.
-- **The IPA** embeds the release Kotlin framework (its link takes about 4.5 min on CI); the
+- **The IPA** embeds the release Kotlin framework (its link takes about 9 min on CI); the
   simulator UI tests use the debug one, whose Settings has the developer card. The app has an
   icon (the Android launcher mark, `ios/StreamDL/Assets.xcassets`) and no extensions, so a free
   Apple ID signs it with one app id.

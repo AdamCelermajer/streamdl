@@ -259,9 +259,13 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
   against a fresh UniFFI run, and the Kotlin/Native and iOS-klib compiles.
 - **macOS jobs, side by side:** `Unsigned IPA` (its artifact is there as soon as that job is done), the
   logic tests on the simulator, and the UI tests on an iPhone and on an iPad simulator. By hand
-  (Actions -> iOS -> Run workflow) and for a version's tag (`v*`); pushes to `master` only compile,
-  which also fills the caches other branches use.
-- **A tag builds nothing again** when a run by hand of the same commit has passed: it takes that IPA.
+  (Actions -> iOS -> Run workflow). A version's tag (`v*`) runs no tests; pushes to `master` only
+  compile, which also fills the caches other branches use.
+- **Quick, to try a change** (Run workflow with "quick", or `gh workflow run ios.yml -f quick=true`): the
+  Linux jobs, the logic tests and `StreamDL-quick-ipa`, whose Kotlin framework is the debug one: slower on a
+  phone, and Settings has the developer card. No UI tests; a release never takes this IPA.
+- **A tag builds nothing again** when a complete run by hand of the same commit has passed: it takes that
+  IPA. Else it builds the IPA alone.
 - **Release job:** only for a version's tag. When everything passed it adds
   `StreamDL-ios-<version>.ipa` to the draft of that release (see "A release"). The tag must be the
   version in `ios/project.yml`.

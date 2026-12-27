@@ -3,8 +3,8 @@ import MobileVLCKit
 import StreamDLShared
 
 /// Makes the player of each player screen (Kotlin: `VideoEngineFactory`).
-final class VlcEngineFactory: NSObject, VideoEngineFactory {
-    func create() -> VideoEngine {
+final class VlcEngineFactory: NSObject, SharedVideoEngineFactory {
+    func create() -> SharedVideoEngine {
         VlcEngine()
     }
 }
@@ -12,7 +12,7 @@ final class VlcEngineFactory: NSObject, VideoEngineFactory {
 /// VLCKit (MobileVLCKit 3) behind Kotlin's `VideoEngine`: the Compose player screen
 /// (IosPlayer.kt) draws its controls over `view` and asks this for the state 4 times a second.
 /// Main thread only.
-final class VlcEngine: NSObject, VideoEngine {
+final class VlcEngine: NSObject, SharedVideoEngine {
     private let player = VLCMediaPlayer()
     private let videoView: UIView = {
         let v = UIView()
@@ -91,7 +91,7 @@ final class VlcEngine: NSObject, VideoEngine {
 
     func setRate(rate: Float) { player.rate = rate }
 
-    func audioTracks() -> [EngineTrack] {
+    func audioTracks() -> [SharedEngineTrack] {
         tracks(player.audioTrackIndexes, player.audioTrackNames)
     }
 
@@ -99,7 +99,7 @@ final class VlcEngine: NSObject, VideoEngine {
 
     func selectAudio(id: Int32) { player.currentAudioTrackIndex = id }
 
-    func subtitleTracks() -> [EngineTrack] {
+    func subtitleTracks() -> [SharedEngineTrack] {
         tracks(player.videoSubTitlesIndexes, player.videoSubTitlesNames).filter { $0.id >= 0 }
     }
 
@@ -107,24 +107,24 @@ final class VlcEngine: NSObject, VideoEngine {
 
     func selectSubtitle(id: Int32) { player.currentVideoSubTitleIndex = id }
 
-    func chapters() -> [EngineChapter] {
+    func chapters() -> [SharedEngineChapter] {
         // (-1: of the title that plays.)
         let found = (player.chapterDescriptions(ofTitle: -1) as [Any]?) ?? []
         return found.compactMap { entry in
             guard let chapter = entry as? [String: Any],
                   let start = chapter[VLCChapterDescriptionTimeOffset] as? NSNumber else { return nil }
-            return EngineChapter(startMs: start.int64Value, name: chapter[VLCChapterDescriptionName] as? String)
+            return SharedEngineChapter(startMs: start.int64Value, name: chapter[VLCChapterDescriptionName] as? String)
         }
     }
 
-    private func tracks(_ ids: [Any]?, _ names: [Any]?) -> [EngineTrack] {
+    private func tracks(_ ids: [Any]?, _ names: [Any]?) -> [SharedEngineTrack] {
         let ids = ids ?? []
         let names = names ?? []
-        var out: [EngineTrack] = []
+        var out: [SharedEngineTrack] = []
         for (i, value) in ids.enumerated() {
             guard let id = (value as? NSNumber)?.int32Value else { continue }
             let name = i < names.count ? ((names[i] as? String) ?? "Track \(i + 1)") : "Track \(i + 1)"
-            out.append(EngineTrack(id: id, name: name))
+            out.append(SharedEngineTrack(id: id, name: name))
         }
         return out
     }
