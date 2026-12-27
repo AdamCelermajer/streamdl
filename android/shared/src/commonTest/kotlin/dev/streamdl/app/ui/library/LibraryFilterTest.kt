@@ -57,4 +57,12 @@ class LibraryFilterTest {
         values["sort"] = "SomethingOld"
         assertEquals(LibrarySort.LastWatched, store.load().sort)
     }
+
+    @Test
+    fun saysWhatIsShown() {
+        assertEquals("Everything", LibraryFilter().label())
+        assertEquals("Movies", LibraryFilter(kind = "movie").label())
+        assertEquals("Not watched", LibraryFilter(watched = false).label())
+        assertEquals("Movies, watched", LibraryFilter(kind = "movie", watched = true).label())
+    }
 }

@@ -10,8 +10,11 @@ import dev.streamdl.app.ui.common.windowDp
 // How large things are. By touch always the same; on a computer the eye is further away and the
 // window can be anything from a narrow strip to the whole of a large screen.
 
-/** The rail with the tabs. */
-internal val RailWidth = 96.dp
+/** The bar with the places at the side. */
+internal val SideWidth = 84.dp
+
+/** The bar with the search. */
+internal val TopHeight = 56.dp
 
 /** A page with one list: wider than this its rows are hard to read across. */
 val ListWidth = 960.dp
@@ -47,5 +50,5 @@ fun isWideDesk(): Boolean = LocalDesk.current != null && windowDp().width >= WID
 fun sideRoom(most: Dp): Dp {
     if (LocalDesk.current == null) return 0.dp
     val window = windowDp()
-    return ((window.width.dp - (if (window.width >= 600) RailWidth else 0.dp) - most) / 2).coerceAtLeast(0.dp)
+    return ((window.width.dp - SideWidth - most) / 2).coerceAtLeast(0.dp)
 }

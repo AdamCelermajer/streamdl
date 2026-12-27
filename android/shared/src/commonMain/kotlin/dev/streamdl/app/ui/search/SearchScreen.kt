@@ -228,9 +228,23 @@ fun SearchScreen(
             vm.setQuery(it)
         }
     }
+    if (LocalDesk.current != null) {
+        // The field is in the bar at the top, on every page.
+        DeskSearch(
+            state, recent, onForget = recentVm::forget, onAgain = { vm.setQuery(state.query) },
+            onSearch = {
+                recentVm.remember(it)
+                vm.setQuery(it)
+            },
+            onOpen = {
+                TitleCache.tapped(it)
+                recentVm.remember(state.resultQuery)
+                onOpen(it.kind, it.id)
+            },
+        )
+        return
+    }
     LaunchedEffect(Unit) { if (state.query.isEmpty() && linked.isNullOrEmpty()) runCatching { focus.requestFocus() } }
-
-    OnDeskKey(DeskKeys.search) { runCatching { focus.requestFocus() } }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -256,7 +270,7 @@ fun SearchScreen(
                     recentVm.remember(state.query)
                     focusManager.clearFocus()
                 }),
-                modifier = Modifier.weight(1f, fill = LocalDesk.current == null).widthIn(max = 720.dp).fillMaxWidth().focusRequester(focus),
+                modifier = Modifier.weight(1f).focusRequester(focus),
             )
         }
         when {
