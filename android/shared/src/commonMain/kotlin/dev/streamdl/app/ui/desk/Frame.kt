@@ -77,7 +77,6 @@ import androidx.compose.ui.window.Popup
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
-import com.sun.jna.Library
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.ui.AppViewModel
