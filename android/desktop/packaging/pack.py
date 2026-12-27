@@ -123,6 +123,9 @@ elif windows:
     with zipfile.ZipFile(f"{base}.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
         for file in sorted(app.rglob("*")):
             out.write(file, file.relative_to(app.parent))
+    # (By this list the next version finds what it has no more use for. Not in the zip: that is unpacked anew.)
+    files = [str(file.relative_to(app)) for file in sorted(app.rglob("*")) if file.is_file()]
+    (jars / "files.txt").write_text("\n".join([*files, str((jars / "files.txt").relative_to(app))]), encoding="utf-8")
     inno = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
     run(inno, "/Qp", f"/DVersion={version}", f"/DApp={app}", f"/O{dist}", f"/F{base.name}-setup", packaging / "StreamDL.iss")
 for file in sorted(dist.glob("StreamDL-*")):

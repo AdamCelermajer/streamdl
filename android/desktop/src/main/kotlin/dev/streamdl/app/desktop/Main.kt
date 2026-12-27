@@ -30,7 +30,12 @@ fun main(args: Array<String>) {
     val argument = args.firstOrNull()
     val link = argument?.takeIf(::isAppLink)
     val one = OneInstance(Folders.data)
+    if (argument == OneInstance.QUIT) {
+        one.endOther()
+        exitProcess(0)
+    }
     val first = one.claim(link) { other ->
+        if (other == OneInstance.QUIT) return@claim AppWindow.quit()
         other?.takeIf(::isAppLink)?.let(AppLinks::open)
         AppWindow.show()
     }
@@ -47,6 +52,7 @@ fun main(args: Array<String>) {
         // The place in a video that was open to the last.
         runBlocking { withTimeoutOrNull(1500) { DesktopPlayer.finish() } }
         platform.closeCore()
+        Times.mark("ended")
     }
     // Also when the user signs out, or the system ends the app.
     Runtime.getRuntime().addShutdownHook(thread(start = false) { end.once() })

@@ -31,11 +31,6 @@ RestartApplications=no
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"
 
-[InstallDelete]
-; What an older version had: its jars have other names.
-Type: filesandordirs; Name: "{app}\app"
-Type: filesandordirs; Name: "{app}\runtime"
-
 [Files]
 ; (Java looks at the dates of the jars: the same in every time zone, see TimeStampsInUTC.)
 Source: "{#App}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -63,6 +58,68 @@ Root: HKCU; Subkey: "Software\Classes\stremio"; ValueType: string; ValueName: "U
 Root: HKCU; Subkey: "Software\Classes\stremio\shell\open\command"; ValueType: string; ValueData: """{app}\StreamDL.exe"" ""%1"""; Check: LinksAreFree
 
 [Code]
+const
+  Files = '{app}\app\files.txt';
+var
+  Before: TStringList;
+
+{ A folder of its own, whatever is chosen: nothing of the user's lies between the app's files. }
+function NextButtonClick(Page: Integer): Boolean;
+var
+  Dir: String;
+begin
+  Result := True;
+  if Page <> wpSelectDir then Exit;
+  Dir := RemoveBackslashUnlessRoot(WizardForm.DirEdit.Text);
+  if CompareText(ExtractFileName(Dir), 'StreamDL') <> 0 then
+    WizardForm.DirEdit.Text := AddBackslash(Dir) + 'StreamDL';
+end;
+
+{ The app that is there ends as it does from its own menu: downloads keep what they have, and go on at the next start. }
+procedure EndApp;
+var
+  Code: Integer;
+begin
+  if FileExists(ExpandConstant(Files)) then
+    Exec(ExpandConstant('{app}\StreamDL.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  EndApp;
+  Result := '';
+end;
+
+{ What the version before had and this one has not (its jars have other names) goes, and nothing else. }
+procedure DeleteOld;
+var
+  Now: TStringList;
+  I: Integer;
+  Path: String;
+begin
+  Now := TStringList.Create;
+  Now.LoadFromFile(ExpandConstant(Files));
+  for I := 0 to Before.Count - 1 do
+    if (Before[I] <> '') and (Now.IndexOf(Before[I]) < 0) and (Pos('..', Before[I]) = 0) then
+    begin
+      Path := ExpandConstant('{app}\') + Before[I];
+      DeleteFile(Path);
+      { (Only when it is empty.) }
+      RemoveDir(ExtractFileDir(Path));
+    end;
+  Now.Free;
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+begin
+  if Step = ssInstall then
+  begin
+    Before := TStringList.Create;
+    if FileExists(ExpandConstant(Files)) then Before.LoadFromFile(ExpandConstant(Files));
+  end;
+  if Step = ssPostInstall then DeleteOld;
+end;
+
 function LinksAreOurs: Boolean;
 var
   Command: String;
@@ -78,6 +135,7 @@ end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
+  if Step = usUninstall then EndApp;
   if (Step = usUninstall) and LinksAreOurs then
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\stremio');
 end;
