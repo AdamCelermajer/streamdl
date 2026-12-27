@@ -19,12 +19,26 @@ import kotlin.test.assertTrue
 
 class PictureDecoderTest {
     @Test
-    fun fineLinesBecomeGreyInsteadOfVanishing() = runBlocking {
+    fun fineLinesBecomeGreyInsteadOfVanishing() {
         val lines = Bitmap().apply { allocN32Pixels(256, 128) }
         for (x in 0 until 256) lines.erase(if (x % 2 == 0) Color.BLACK else Color.WHITE, IRect.makeXYWH(x, 0, 1, 128))
-        val source = ImageSource(Buffer().write(Image.makeFromBitmap(lines).encodeToData()!!.bytes), FileSystem.SYSTEM)
-        val small = PictureDecoder(source, Options(PlatformContext.INSTANCE, Size(64, 32))).decode().image.toBitmap()
-        assertEquals(64 to 32, small.width to small.height)
+        val small = shrunk(lines)
         for (x in 0 until 64) assertTrue(Color.getR(small.getColor(x, 16)) in 100..155, "column $x")
+    }
+
+    @Test
+    fun aFineLineIsStillThereWhenThePictureIsMuchSmaller() {
+        val lines = Bitmap().apply { allocN32Pixels(512, 256) }
+        lines.erase(Color.BLACK)
+        for (x in 0 until 512 step 8) lines.erase(Color.WHITE, IRect.makeXYWH(x, 0, 1, 256))
+        val small = shrunk(lines)
+        val seen = (0 until 64).map { Color.getR(small.getColor(it, 16)) }
+        assertTrue(seen.all { it in 24..40 }, "$seen")
+    }
+
+    private fun shrunk(picture: Bitmap): Bitmap = runBlocking {
+        val source = ImageSource(Buffer().write(Image.makeFromBitmap(picture).encodeToData()!!.bytes), FileSystem.SYSTEM)
+        PictureDecoder(source, Options(PlatformContext.INSTANCE, Size(64, 32))).decode().image.toBitmap()
+            .also { assertEquals(64 to 32, it.width to it.height) }
     }
 }
