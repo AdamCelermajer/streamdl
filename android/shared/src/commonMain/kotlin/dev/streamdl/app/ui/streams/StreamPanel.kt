@@ -34,6 +34,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -139,6 +141,7 @@ internal fun StreamPanel(app: AppViewModel, vm: StreamsViewModel, stoppedAt: Lon
     val looks = remember(target) { Looks(target.title) }
     val rows by produceState(emptyList<PanelRow>(), looks, sections, chosen, order) { value = looks.rows(sections, chosen, order) }
     val list = remember(target, chosen, order) { LazyListState() }
+    val arrowIcon = rememberVectorPainter(Icons.Rounded.Download)
     OnDeskKey(DeskKeys.refresh) { if (!state.loading) vm.reload() }
 
     Column(modifier) {
@@ -156,7 +159,7 @@ internal fun StreamPanel(app: AppViewModel, vm: StreamsViewModel, stoppedAt: Lon
             val one = chosen?.let { key -> sections.firstOrNull { it.key == key } }
             if (rows.isEmpty() && (if (one == null) state.loading else one.pending)) item(key = "wait") { Waiting(if (one == null) "Asking your addons" else "Asking ${one.addonName}") }
             if (one?.error != null) item(key = "error") { Failed(one, state.loading, vm) }
-            items(rows, key = { it.key }, contentType = { "stream" }) { row -> StreamLine(app, vm, row, target, stoppedAt, offline, onOpenDownloads) }
+            items(rows, key = { it.key }, contentType = { "stream" }) { row -> StreamLine(app, vm, row, target, stoppedAt, offline, arrowIcon, onOpenDownloads) }
             // Only links to other apps and pages, or only what this app cannot open.
             if (chosen == null && !state.loading && rows.isNotEmpty() && rows.none { it.stream.playable }) item(key = "elsewhere") {
                 DeskButton("Browse addons", Modifier.padding(10.dp)) { AppLinks.browseAddons(Provides.Streams) }
@@ -286,7 +289,7 @@ private fun asStream(name: String) = StreamItem(
 )
 
 @Composable
-private fun StreamLine(app: AppViewModel, vm: StreamsViewModel, row: PanelRow, target: StreamsTarget, stoppedAt: Long, offline: OfflineFile?, onOpenDownloads: () -> Unit) {
+private fun StreamLine(app: AppViewModel, vm: StreamsViewModel, row: PanelRow, target: StreamsTarget, stoppedAt: Long, offline: OfflineFile?, arrowIcon: Painter, onOpenDownloads: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val stream = row.stream
     val key = state.keys[stream.id].orEmpty()
@@ -343,7 +346,7 @@ private fun StreamLine(app: AppViewModel, vm: StreamsViewModel, row: PanelRow, t
             resolving -> CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = "Loading" }, strokeWidth = 2.dp, color = Palette.Amber)
             external != null -> Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(17.dp))
             target.channel || (!stream.downloadable && arrow is ArrowState.Idle) -> Unit
-            else -> DeskArrow(arrow, "Download ${row.look.name}", enabled = !blocked, onClick = download)
+            else -> DeskArrow(arrow, "Download ${row.look.name}", enabled = !blocked, arrowIcon, onClick = download)
         }
     }
 }
@@ -382,9 +385,9 @@ private fun PanelLine(
 private val Quality = TextStyle(fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold)
 private val More = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold)
 
-/** The download button of a row: starts it, and shows how far it is. [name]: what it does. */
+/** The download button of a row: starts it, and shows how far it is. [name]: what it does. [icon]: the arrow, one for all rows. */
 @Composable
-internal fun DeskArrow(arrow: ArrowState, name: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun DeskArrow(arrow: ArrowState, name: String, enabled: Boolean, icon: Painter, onClick: () -> Unit) {
     if (arrow is ArrowState.Done) return Icon(Icons.Rounded.Check, contentDescription = "Downloaded", tint = Palette.Mint, modifier = Modifier.size(18.dp))
     if (arrow is ArrowState.Starting) return CircularProgressIndicator(Modifier.size(17.dp).semantics { contentDescription = name }, color = Palette.Amber, strokeWidth = 2.dp)
     val can = enabled || arrow !is ArrowState.Idle
@@ -397,7 +400,7 @@ internal fun DeskArrow(arrow: ArrowState, name: String, enabled: Boolean, onClic
             }
             is ArrowState.Queued -> Icon(Icons.Rounded.Schedule, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(17.dp))
             is ArrowState.Failed -> Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Palette.Rose, modifier = Modifier.size(18.dp))
-            else -> Icon(Icons.Rounded.Download, contentDescription = null, tint = if (can) Palette.TextDim else Palette.Outline, modifier = Modifier.size(18.dp))
+            else -> Icon(icon, contentDescription = null, tint = if (can) Palette.TextDim else Palette.Outline, modifier = Modifier.size(18.dp))
         }
     }
 }

@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -74,7 +76,6 @@ import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.live.clockText
 import dev.streamdl.app.live.onNow
 import dev.streamdl.app.player.PlayerLauncher
-import dev.streamdl.app.player.releasedAt
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.common.MessageBox
@@ -103,9 +104,7 @@ import dev.streamdl.app.ui.desk.TopHeight
 import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.desk.pressWithMenu
 import dev.streamdl.app.ui.desk.scrolls
-import dev.streamdl.app.ui.episodes.DeviceOffset
-import dev.streamdl.app.ui.episodes.notOutYet
-import dev.streamdl.app.ui.episodes.releaseDay
+import dev.streamdl.app.ui.episodes.EpisodeDate
 import dev.streamdl.app.ui.icons.Add
 import dev.streamdl.app.ui.icons.ArrowBack
 import dev.streamdl.app.ui.icons.Check
@@ -134,7 +133,6 @@ import dev.streamdl.app.ui.streams.arrowState
 import dev.streamdl.app.ui.streams.bottomLine
 import dev.streamdl.app.ui.theme.Palette
 import kotlin.time.Clock
-import kotlin.time.Instant
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -518,9 +516,8 @@ private fun Episodes(app: AppViewModel, vm: DetailViewModel, streams: StreamsVie
         val files by app.offlineFiles.collectAsStateWithLifecycle()
         val picking by app.picking.collectAsStateWithLifecycle()
         val online by app.online.collectAsStateWithLifecycle()
-        // One moment for all rows: what is out does not change while the page is looked at.
-        val now = remember(meta.id) { Clock.System.now() }
-        val notOut = remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
+        // Drawn once for all rows.
+        val arrowIcon = rememberVectorPainter(Icons.Rounded.Download)
         // The one to go on with is in sight.
         val list = remember(state.season) {
             val next = state.episodes.indexOfFirst { it.id == (chosen ?: last ?: state.primaryVideoId) }
@@ -534,6 +531,8 @@ private fun Episodes(app: AppViewModel, vm: DetailViewModel, streams: StreamsVie
                 }
                 val file = files[offlineKey(meta.id, video.id)]
                 val item = queued[video.id]
+                val date = state.dates[video.id]
+                val notOut = date?.notOut == true
                 val target = { targetOf(meta, video) }
                 val download = {
                     app.smartDownload(target().snapshot, meta.runtime) { reason ->
@@ -544,9 +543,9 @@ private fun Episodes(app: AppViewModel, vm: DetailViewModel, streams: StreamsVie
                 }
                 val play = { if (file != null) PlayerLauncher.play(offlineRequest(target(), file)) }
                 EpisodeLine(
-                    if (video.id == last) Modifier.focusRequester(back) else Modifier, video, now, video.id in notOut, meta.background ?: meta.poster, on = video.id == chosen,
+                    if (video.id == last) Modifier.focusRequester(back) else Modifier, video, date, meta.background ?: meta.poster, on = video.id == chosen,
                     arrow = arrowState(item.takeIf { file == null }, done = file != null, starting = offlineKey(meta.id, video.id) in picking),
-                    canDownload = !state.fromDevice,
+                    canDownload = !state.fromDevice, arrowIcon = arrowIcon,
                     // Offline, a downloaded episode plays at once (its streams cannot be asked).
                     onClick = { if (file != null && (state.fromDevice || !online)) play() else streams.open(target()) },
                     onDownload = {
@@ -562,9 +561,9 @@ private fun Episodes(app: AppViewModel, vm: DetailViewModel, streams: StreamsVie
                             if (file != null) add(MenuLine("Play download", Icons.Rounded.PlayArrow) { play() })
                             if (!state.fromDevice) {
                                 add(MenuLine("Streams", Icons.AutoMirrored.Rounded.List) { streams.open(target()) })
-                                if (file == null && item == null && video.id !in notOut) add(MenuLine("Download", Icons.Rounded.Download) { download() })
+                                if (file == null && item == null && !notOut) add(MenuLine("Download", Icons.Rounded.Download) { download() })
                                 markChoices(vm.state.value.meta?.videos.orEmpty(), video, Clock.System.now()).forEach { choice ->
-                                    if (video.id !in notOut || video.watched || choice.videos.size > 1) add(MenuLine(choice.label, if (choice.watched) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff) { vm.setWatched(choice.videos, choice.watched, app::say) })
+                                    if (!notOut || video.watched || choice.videos.size > 1) add(MenuLine(choice.label, if (choice.watched) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff) { vm.setWatched(choice.videos, choice.watched, app::say) })
                                 }
                             }
                         }
@@ -577,8 +576,9 @@ private fun Episodes(app: AppViewModel, vm: DetailViewModel, streams: StreamsVie
 
 @Composable
 private fun EpisodeLine(
-    modifier: Modifier, video: Video, now: Instant, notOut: Boolean, showPicture: String?, on: Boolean, arrow: ArrowState, canDownload: Boolean, onClick: () -> Unit, onDownload: () -> Unit, menu: () -> List<MenuLine>,
+    modifier: Modifier, video: Video, date: EpisodeDate?, showPicture: String?, on: Boolean, arrow: ArrowState, canDownload: Boolean, arrowIcon: Painter, onClick: () -> Unit, onDownload: () -> Unit, menu: () -> List<MenuLine>,
 ) {
+    val notOut = date?.notOut == true
     Row(
         modifier.fillMaxWidth().pressWithMenu(menu, onClick = onClick).background(if (on) Palette.SlateHigh else Color.Transparent).padding(start = 8.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -591,12 +591,11 @@ private fun EpisodeLine(
         }
         Column(Modifier.weight(1f)) {
             Text(video.title, style = DeskText.Body, color = if (notOut) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val day = remember(video.released, now) { releasedAt(video.released)?.let { (if (it > now) "Out " else "") + releaseDay(it, now, DeviceOffset) } } ?: if (notOut) "Not out yet" else null
             if (arrow is ArrowState.Failed) Text("Download failed", style = DeskText.Small, color = Palette.Rose)
-            else if (day != null) Text(day, style = DeskText.Small, color = Palette.TextFaint, maxLines = 1)
+            else if (date?.day != null) Text(date.day, style = DeskText.Small, color = Palette.TextFaint, maxLines = 1)
         }
         Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-            if (arrow is ArrowState.Done || (canDownload && (!notOut || arrow !is ArrowState.Idle))) DeskArrow(arrow, "Download ${video.title}", enabled = true, onClick = onDownload)
+            if (arrow is ArrowState.Done || (canDownload && (!notOut || arrow !is ArrowState.Idle))) DeskArrow(arrow, "Download ${video.title}", enabled = true, arrowIcon, onClick = onDownload)
         }
     }
 }
