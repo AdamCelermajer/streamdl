@@ -289,6 +289,12 @@ class DetailViewModel : ViewModel() {
                 if (event is CoreEvent.LibraryChanged) {
                     if (visible) refreshLocal() else stale = true
                 }
+                // Another addon was quicker than the one whose details are to be shown: its own until then.
+                if (event is CoreEvent.MetaEarly && event.kind == kind && event.id == id && _state.value.meta == null) {
+                    seasonIsGuess = true
+                    show(event.meta, fromDevice = false)
+                    refreshLocal()
+                }
             }
         }
     }

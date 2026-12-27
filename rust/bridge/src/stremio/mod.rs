@@ -86,8 +86,8 @@ const SYNC_TIMEOUT: Duration = Duration::from_secs(25);
 const UNLOCK_TIMEOUT: Duration = Duration::from_secs(12);
 /// The account taking a new addon list: a little longer than one request may take (`env.rs`).
 const PUSH_TIMEOUT: Duration = Duration::from_secs(35);
-/// Once an addon gave a title's details, the ones before it in addon order get this much longer
-/// to give theirs (the first addon's details are the ones to show, if they come).
+/// Once an addon gave a title's details (they are shown), the ones before it in addon order get this much
+/// longer to give theirs, which take their place.
 const META_GRACE: Duration = Duration::from_secs(1);
 /// The home rows as they were loaded last (`saved_home`).
 const HOME_STORAGE_KEY: &str = "home_rows";
@@ -496,20 +496,27 @@ async fn rows_as_they_come(
 }
 
 /// Runs all `asks` at once and gives the first success in their order, not in time: when one
-/// succeeds, the ones before it that still run get `grace` to do so too. `Err`: none succeeded;
-/// the last failure in order that has a reason, if any (`Err(None)`: "I have nothing").
-async fn first_in_order<T, F>(asks: Vec<F>, grace: Duration) -> Result<T, Option<String>>
+/// succeeds, the ones before it that still run get `grace` to do so too; `early` has it meanwhile.
+/// `Err`: none succeeded; the last failure in order that has a reason, if any (`Err(None)`: "I have nothing").
+async fn first_in_order<T, F>(asks: Vec<F>, grace: Duration, early: impl FnOnce(&T)) -> Result<T, Option<String>>
 where
     F: std::future::Future<Output = Result<T, Option<String>>>,
 {
     let mut answers: Vec<Option<Result<T, Option<String>>>> = asks.iter().map(|_| None).collect();
     let mut pending: FuturesUnordered<_> = asks.into_iter().enumerate().map(|(i, ask)| async move { (i, ask.await) }).collect();
     let mut deadline: Option<tokio::time::Instant> = None;
+    let mut early = Some(early);
     loop {
         // The first success with nothing still running before it.
         let settled = answers.iter().position(|a| !matches!(a, Some(Err(_))));
         if let Some(i) = settled.filter(|i| answers[*i].is_some()) {
             return answers[i].take().expect("just checked");
+        }
+        if let Some(Ok(first)) = answers.iter().flatten().find(|a| a.is_ok()) {
+            if let Some(early) = early.take() {
+                early(first);
+                deadline = Some(tokio::time::Instant::now() + grace);
+            }
         }
         let next = match deadline {
             Some(at) => tokio::time::timeout_at(at, pending.next()).await.unwrap_or(None),
@@ -517,9 +524,6 @@ where
         };
         // All answered, or the grace is over: the best there is.
         let Some((i, answer)) = next else { break };
-        if answer.is_ok() && deadline.is_none() {
-            deadline = Some(tokio::time::Instant::now() + grace);
-        }
         answers[i] = Some(answer);
     }
     let mut reason = None;
@@ -533,9 +537,9 @@ where
 }
 
 /// Details of a title. Every addon that may have them is asked at once; the first one in addon
-/// order that has them wins, without waiting long for one that does not answer.
+/// order that has them wins, without waiting long for one that does not answer (`early`: another one's meanwhile).
 /// With the address of the addon that answered.
-async fn fetch_meta(addons: &[Descriptor], kind: &str, id: &str) -> CoreResult<(MetaItem, Url)> {
+async fn fetch_meta(addons: &[Descriptor], kind: &str, id: &str, early: impl FnOnce(&(MetaItem, Url))) -> CoreResult<(MetaItem, Url)> {
     let path = ResourcePath::without_extra(META_RESOURCE_NAME, kind, id);
     let asks = AggrRequest::AllOfResource(path)
         .plan(addons)
@@ -548,7 +552,7 @@ async fn fetch_meta(addons: &[Descriptor], kind: &str, id: &str) -> CoreResult<(
             }
         })
         .collect();
-    first_in_order(asks, META_GRACE).await.map_err(|reason| match reason {
+    first_in_order(asks, META_GRACE, early).await.map_err(|reason| match reason {
         Some(reason) => CoreError::network(format!("Cannot load the details: {reason}")),
         None => CoreError::not_found(format!("No details for {id}")),
     })
@@ -784,7 +788,7 @@ impl Stremio {
             return Ok(meta);
         }
         let uid = self.uid();
-        match fetch_meta(&self.askable(), kind, id).await {
+        match fetch_meta(&self.askable(), kind, id, |_| {}).await {
             _ if self.uid() != uid => Err(other_profile()),
             Ok((meta, addon)) => Ok(self.metas.keep(id, meta, addon)),
             Err(e) => self.metas.any(id).map(|kept| kept.meta).ok_or(e),
@@ -1270,11 +1274,20 @@ impl Stremio {
     // ---- meta ----
 
     /// Details from the first addon that has them, merged with library state
-    /// (`in_library`, watched flags, resume position).
+    /// (`in_library`, watched flags, resume position). While that one is waited for, another's
+    /// come as MetaEarly.
     pub async fn meta(&self, kind: String, id: String) -> CoreResult<MetaDetail> {
         // Always ask again (new episodes); the cache is the fallback when the addon is down.
         let uid = self.uid();
-        let meta = match fetch_meta(&self.askable(), &kind, &id).await {
+        let early = |(meta, addon): &(MetaItem, Url)| {
+            if self.uid() == uid {
+                // (For the streams that came with them.)
+                self.metas.keep_saved(&id, meta.clone(), addon.clone());
+                let meta = map::meta_detail(meta, self.library_item(&meta.preview.id).as_ref());
+                self.ctx.emit(CoreEvent::MetaEarly { kind: kind.clone(), id: id.clone(), meta });
+            }
+        };
+        let meta = match fetch_meta(&self.askable(), &kind, &id, early).await {
             _ if self.uid() != uid => return Err(other_profile()),
             Ok((meta, addon)) => {
                 let (ctx, asked, saved, from) = (self.ctx.clone(), id.clone(), meta.clone(), addon.clone());
@@ -1581,7 +1594,7 @@ impl Stremio {
             let (metas, addons, core) = (self.metas.clone(), self.askable(), self.core.clone());
             let (kind, id, uid) = (report.kind.clone(), report.meta_id.clone(), uid.clone());
             runtime().spawn(async move {
-                match fetch_meta(&addons, &kind, &id).await {
+                match fetch_meta(&addons, &kind, &id, |_| {}).await {
                     Ok((meta, addon)) if core.uid() == uid => drop(metas.keep(&id, meta, addon)),
                     _ => {}
                 }

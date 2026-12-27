@@ -377,7 +377,8 @@ impl Bridge {
     // Meta details
     // ---------------------------------------------------------------------------------------
 
-    /// Details of a title, with seasons/episodes and the user's watch state.
+    /// Details of a title, with seasons/episodes and the user's watch state: the first addon's, in addon
+    /// order, that has them. If another one was quicker, its details come first, as `MetaEarly`.
     /// Errors: `NotFound` (no addon has it), `Network`.
     pub async fn meta(&self, kind: String, id: String) -> Result<MetaDetail, CoreError> {
         let s = self.stremio.clone();

@@ -148,6 +148,7 @@ enum CoreEvent {
   AccountChanged { user: User? }
   AddonsChanged                      // reload addons(), home, discover catalogs
   LibraryChanged                     // reload library(), continue_watching()
+  MetaEarly       { kind, id: String, meta: MetaDetail }       // what meta(kind, id) will replace: another addon was quicker
   StreamsStarted  { request_id: i64, addon_names: [String], addon_urls: [String] }   // first event of a request
   StreamsLoaded   { request_id: i64, group: StreamGroup }      // one per addon
   StreamsFinished { request_id: i64 }                          // always last (also after cancel)
@@ -324,7 +325,7 @@ while `has_more`.
 ### 3.7 Meta
 
 ```
-meta(kind: String, id: String) async -> MetaDetail          // NotFound, Network
+meta(kind: String, id: String) async -> MetaDetail          // the first addon's, in addon order, that has it. NotFound, Network
 saved_meta(kind: String, id: String) async -> MetaDetail?   // as it was when it was opened last (the last 100, sealed); no network
 
 record MetaDetail {
@@ -348,6 +349,10 @@ record Video {
   watched: bool; progress: f32
 }
 ```
+
+Every addon that may have a title is asked at once. When a later one in addon order answers first, its details come as
+`MetaEarly`, and the ones before it get 1 s more: `meta` then returns the better ones. The app also calls `meta` when a
+finger goes down on a poster or the mouse stays on it: the page then joins that request.
 
 `MetaDetail.watched`: the library item of the title has `times_watched > 0` or
 `flagged_watched > 0`, i.e. it was marked watched (`mark_watched(id, default_video_id, true)`)

@@ -377,7 +377,8 @@ public interface BridgeInterface {
     suspend fun `markWatched`(`metaId`: kotlin.String, `videoId`: kotlin.String, `watched`: kotlin.Boolean)
     
     /**
-     * Details of a title, with seasons/episodes and the user's watch state.
+     * Details of a title, with seasons/episodes and the user's watch state: the first addon's, in addon
+     * order, that has them. If another one was quicker, its details come first, as `MetaEarly`.
      * Errors: `NotFound` (no addon has it), `Network`.
      */
     suspend fun `meta`(`kind`: kotlin.String, `id`: kotlin.String): MetaDetail
@@ -2542,6 +2543,21 @@ sealed class CoreEvent {
      */
     object LibraryChanged : CoreEvent()
     
+    
+    /**
+     * While `meta` waits for a better answer (it takes no more than a second): the details another
+     * addon gave, to be shown until it returns. `kind`, `id`: what `meta` was asked for.
+     */
+    data class MetaEarly(
+        val `kind`: kotlin.String, 
+        val `id`: kotlin.String, 
+        val `meta`: dev.streamdl.app.bridge.MetaDetail) : CoreEvent()
+        
+    {
+        
+
+        companion object
+    }
     
     /**
      * First event of a `request_streams`: the addons that are being asked, in display order.

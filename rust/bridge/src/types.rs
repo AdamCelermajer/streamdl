@@ -190,6 +190,9 @@ pub enum CoreEvent {
     AddonsChanged,
     /// Library or continue-watching changed (sync, progress, add, remove).
     LibraryChanged,
+    /// While `meta` waits for a better answer (it takes no more than a second): the details another
+    /// addon gave, to be shown until it returns. `kind`, `id`: what `meta` was asked for.
+    MetaEarly { kind: String, id: String, meta: MetaDetail },
     /// First event of a `request_streams`: the addons that are being asked, in display order.
     /// `addon_urls`: the addresses of the same addons, in the same order. Two of them can have the
     /// same name; `StreamGroup::addon_url` says whose answer a group is.

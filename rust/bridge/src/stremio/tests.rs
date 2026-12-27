@@ -19,6 +19,7 @@ mod browser_login;
 mod calendar;
 mod metas;
 mod profiles;
+mod waits;
 
 const SERIES: &str = "tt0944947"; // Game of Thrones
 const MOVIE: &str = "tt0111161"; // The Shawshank Redemption
@@ -727,7 +728,7 @@ fn the_first_addon_wins_unless_it_is_slow() {
     let grace = Duration::from_millis(300);
     let run = |asks: Vec<(u64, Answer)>| {
         let start = Instant::now();
-        let answer = runtime().block_on(first_in_order(asks.into_iter().map(|(ms, a)| ask(ms, a)).collect(), grace));
+        let answer = runtime().block_on(first_in_order(asks.into_iter().map(|(ms, a)| ask(ms, a)).collect(), grace, |_| {}));
         (answer, start.elapsed())
     };
     let ms = Duration::from_millis;
