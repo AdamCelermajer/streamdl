@@ -110,12 +110,16 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
     }
 
     fun isShown() = shown
+
+    /** Somebody did something just now, or looks at a video's bar that moves. */
+    fun isUsed() = monotonicMillis() - touchedAt <= SHOWN_MS + FADE_MS || shown && player.session.run { ui.playing && !live.sound }
     fun isWindow(component: Component) = component === dialog
 
     /** A key or the mouse: they come up, and stay for a while. */
     fun touched() {
         if (closed) return
         touchedAt = monotonicMillis()
+        player.stir()
         player.episodes.nextUp.touched()
         shown = true
         there(true)

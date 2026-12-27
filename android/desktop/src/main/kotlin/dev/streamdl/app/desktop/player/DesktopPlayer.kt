@@ -15,6 +15,7 @@ import dev.streamdl.app.player.PlayerHost
 import dev.streamdl.app.player.PlayerMenu
 import dev.streamdl.app.player.SubtitleStyle
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +36,8 @@ import java.awt.KeyboardFocusManager
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.KeyEvent
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import java.io.File
 import java.util.Locale
 import javax.swing.JLayeredPane
@@ -76,11 +79,20 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         }
     }
 
+    /** It is minimised, covered or in front again: whether its picture can be seen decides what is counted. */
+    private val covered = object : WindowAdapter() {
+        override fun windowActivated(e: WindowEvent) = stir()
+        override fun windowDeactivated(e: WindowEvent) = stir()
+        override fun windowStateChanged(e: WindowEvent) = stir()
+    }
+
     init {
         VideoQuality.weakGraphics = isWeakGraphics(window)
         mpv.setVolume(settings.getString(VOLUME)?.toIntOrNull() ?: 100)
         window.layeredPane.add(surface.component, JLayeredPane.PALETTE_LAYER as Any)
         window.layeredPane.addComponentListener(sized)
+        window.addWindowListener(covered)
+        window.addWindowStateListener(covered)
         fill()
         surface.whenReady { handle -> if (handle == VideoSurface.NONE) mpv.cannotDraw() else mpv.drawInto(handle, surface.mpvOptions) }
         surface.beforeItGoes {
@@ -94,7 +106,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         scope.launch { snapshotFlow { episodes.session }.collectLatest(::play) }
         scope.launch {
             while (isActive) {
-                delay(TICK_MS)
+                rest()
                 episodes.tick()
                 controls.tick()
                 val ui = session.ui
@@ -103,6 +115,29 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
                 mpv.setInSight(window.isActive && window.extendedState and Frame.ICONIFIED == 0)
             }
         }
+        // What mpv tells of (it pauses, it waits, it is over) does not wait for the next look.
+        scope.launch { mpv.state.collect { stir() } }
+    }
+
+    private var resting: CompletableJob? = null
+
+    /** The time until the next look at how it goes: short while something moves that is seen or waited for. */
+    private suspend fun rest() {
+        val ui = session.ui
+        val live = session.live
+        // (What it is that plays is found out in the first looks, and they are counted.)
+        val moves = controls.isUsed() || ui.waiting || ui.buffering || live.reconnecting || !live.decided || episodes.nextUp.state.value.card != null
+        mpv.often = moves
+        if (moves) return delay(TICK_MS)
+        val job = Job()
+        resting = job
+        withTimeoutOrNull(if (ui.playing) QUIET_TICK_MS else PAUSED_TICK_MS) { job.join() }
+        resting = null
+    }
+
+    /** Something happened: a long [rest] is over. */
+    fun stir() {
+        resting?.complete()
     }
 
     private suspend fun play(session: PlaybackSession) = coroutineScope {
@@ -221,6 +256,8 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         surface.close()
         mpv.close()
         window.layeredPane.removeComponentListener(sized)
+        window.removeWindowListener(covered)
+        window.removeWindowStateListener(covered)
         surface.component.isVisible = false
         window.focusScreens()
         ending = CoroutineScope(Dispatchers.Main).launch {
@@ -231,6 +268,10 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
 
     companion object {
         private const val TICK_MS = 250L
+
+        /** While it plays with nothing over the picture: for the intro, the next episode and the saved place. */
+        private const val QUIET_TICK_MS = 1_000L
+        private const val PAUSED_TICK_MS = 5_000L
         private const val STEP_MS = 10_000L
         private const val DOUBLE_CLICK_MS = 250L
         private const val VOLUME = "volume"

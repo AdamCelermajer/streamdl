@@ -71,6 +71,15 @@ internal class Mpv(
     @Volatile
     var watched = false
 
+    /** Whether [positionMs] is asked for four times a second, or once. */
+    @Volatile
+    var often = true
+        set(value) {
+            val wakes = value && !field
+            field = value
+            if (wakes) ask { }
+        }
+
     private val window = CompletableDeferred<Pair<Long, Map<String, String>>>()
     private val asked = ConcurrentLinkedQueue<() -> Unit>()
     private val stopped = CompletableDeferred<Unit>()
@@ -247,7 +256,7 @@ internal class Mpv(
     private fun loop(lib: LibMpv, made: Pointer) {
         while (!closed) {
             // It sleeps until something happens; the place in the video moves by itself.
-            var wait = if (now.value.started && !now.value.paused && !now.value.ended) EVERY_S else -1.0
+            var wait = if (now.value.started && !now.value.paused && !now.value.ended) (if (often) EVERY_S else SELDOM_S) else -1.0
             if (onWindow != null && ownWindow == 0L) wait = 0.02
             if (asked.isNotEmpty()) wait = 0.0
             while (true) {
@@ -403,6 +412,7 @@ internal class Mpv(
 
         /** How often it is asked where the video is. */
         const val EVERY_S = 0.25
+        const val SELDOM_S = 1.0
 
         /** What an addon links to opens nothing but itself: no file on this computer, no other film. */
         const val WHITELIST = "protocol_whitelist=[http,https,httpproxy,tcp,tls,crypto,data]"
