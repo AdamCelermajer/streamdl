@@ -13,7 +13,7 @@ jobs:
           cd ffmpeg-9.0.1 && ./configure --prefix=$HOME/ff --disable-programs --disable-doc --disable-everything --enable-decoder=h264,hevc,vp9,mpeg4,mpeg2video,libdav1d --enable-parser=h264,hevc,vp9,av1 --enable-demuxer=matroska --enable-protocol=file --enable-libdav1d --extra-cflags=-O3 >/dev/null && make -j4 >/dev/null 2>&1 && make install >/dev/null
       - run: |
           lscpu | grep -E "Model name|^CPU\(s\)"
-          mkdir clips; curl -fsSL -o src.mov https://download.blender.org/demo/movies/ToS/ToS-4k-1920.mov
+          mkdir clips; curl -fsSL -o s.zip https://download.blender.org/demo/movies/ToS/ToS-4k-1920.mov.zip; unzip -l s.zip; unzip -p s.zip '*.mov' > src.mov
           E="ffmpeg -v error -ss 60 -i src.mov -t 15 -an -sn"
           $E -c:v libx264 -preset medium -b:v 8M -pix_fmt yuv420p clips/h264-1080.mkv
           $E -c:v libx264 -preset medium -b:v 8M -pix_fmt yuv420p10le clips/h264-10b-1080.mkv
