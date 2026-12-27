@@ -162,6 +162,7 @@ class SubtitleTrackInfo(
     val label: String?,
     /** The subtitle addon the file comes from; null for a track inside the video. */
     val addon: String?,
+    val kind: SubtitleKind? = null,
 )
 
 /** A line of the subtitle menu: [index] is the track's place in the list given to [subtitleMenu]. */

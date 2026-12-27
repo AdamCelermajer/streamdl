@@ -1386,7 +1386,7 @@ class PlayerActivity : ComponentActivity() {
         val normalized = code?.let(Util::normalizeLanguageCode)
         val name = normalized?.let { lang ->
             val display = Locale.forLanguageTag(lang).getDisplayName(Locale.getDefault())
-            (display.takeIf { it.isNotBlank() && !it.equals(lang, ignoreCase = true) } ?: code)
+            (display.takeIf { it.isNotBlank() && !it.equals(lang, ignoreCase = true) } ?: languageName(code) ?: code)
                 .replaceFirstChar { it.titlecase(Locale.getDefault()) }
         }
         return SubtitleTrackInfo(
