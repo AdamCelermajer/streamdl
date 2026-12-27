@@ -101,6 +101,8 @@ internal class DesktopPlatform : AppPlatform {
             "(Apache 2.0), stremio-core (MIT), Skia (BSD). Licences: " +
             if (Os.current == Os.MAC) "StreamDL.app/Contents/app/resources/licenses" else "app\\resources\\licenses"
 
+    override val pictureFadeMillis: Int = 90
+
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(OnlyPictures)
         parts.add(SpentPictures)

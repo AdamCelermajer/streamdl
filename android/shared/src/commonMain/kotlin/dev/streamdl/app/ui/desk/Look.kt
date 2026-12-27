@@ -60,33 +60,35 @@ object DeskFonts {
 @Stable
 internal class Ground {
     private val shown = Animatable(Palette.Ink)
-    private var wanted by mutableStateOf(Palette.Ink)
+    private var wanted by mutableStateOf(Tone(Palette.Ink))
 
     /** To be read while something is drawn: it changes for a moment when another film comes. */
     val color: Color get() = shown.value
 
     fun plain() {
-        wanted = Palette.Ink
+        wanted = Tone(Palette.Ink)
     }
 
     /** The tone of [picture], the one at the address [source]. */
     fun of(source: Any, picture: Painter) {
-        wanted = known.getOrPut(source) {
-            if (known.size > MOST) known.clear()
-            toneOf(picture)
-        }
+        if (source in known) return of(source)
+        if (known.size > MOST) known.clear()
+        wanted = Tone(toneOf(picture).also { known[source] = it })
     }
 
     /** At once, when the tone of [source] is known from before. */
     fun of(source: Any?) {
-        known[source ?: return]?.let { wanted = it }
+        known[source ?: return]?.let { wanted = Tone(it, atOnce = true) }
     }
 
     @Composable
-    fun Follow() = LaunchedEffect(this, wanted) { shown.animateTo(wanted, tween(450)) }
+    fun Follow() = LaunchedEffect(this, wanted) { if (wanted.atOnce) shown.snapTo(wanted.color) else shown.animateTo(wanted.color, tween(COLOR_MS)) }
+
+    private data class Tone(val color: Color, val atOnce: Boolean = false)
 
     private companion object {
         const val MOST = 300
+        const val COLOR_MS = 180
         val known = HashMap<Any, Color>()
     }
 }

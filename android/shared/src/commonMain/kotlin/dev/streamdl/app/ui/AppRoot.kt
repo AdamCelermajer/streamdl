@@ -589,14 +589,14 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     route,
     enterTransition = {
         when (move(targetState)) {
-            Move.Fade -> if (onTv) fadeIn(tween(220, delayMillis = 60)) else fadeIn(tween(150))
+            Move.Fade -> if (onTv) fadeIn(tween(220, delayMillis = 60)) else fadeIn(tween(fadeMillis))
             Move.Push -> slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(200))
             Move.System -> null
         }
     },
     exitTransition = {
         when (move(targetState)) {
-            Move.Fade -> if (onTv) fadeOut(tween(120)) else fadeOut(tween(1, delayMillis = 150))
+            Move.Fade -> if (onTv) fadeOut(tween(120)) else fadeOut(tween(1, delayMillis = fadeMillis))
             Move.Push -> slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 12 }
             Move.System -> null
         }
@@ -610,7 +610,7 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     },
     popExitTransition = {
         when (move(initialState)) {
-            Move.Fade -> fadeOut(tween(120))
+            Move.Fade -> fadeOut(tween(minOf(120, fadeMillis)))
             Move.Push -> slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } + fadeOut(tween(180))
             Move.System -> null
         }
@@ -634,6 +634,9 @@ private val LocalFrontPage = compositionLocalOf<String?> { null }
 private val TitledPages = setOf(Tab.Home.route, Tab.Discover.route, Tab.Library.route, Routes.SEARCH, Routes.DETAIL)
 
 private enum class Move { Fade, Push, System }
+
+/** How long tabs take to change. A click on a computer wants its page now. */
+private val fadeMillis: Int get() = if (Platform.current.name == "iOS" || Platform.current.name == "Android") 150 else 60
 
 /** By the page [top] that comes or goes over the other. */
 private fun move(top: NavBackStackEntry): Move = when {
