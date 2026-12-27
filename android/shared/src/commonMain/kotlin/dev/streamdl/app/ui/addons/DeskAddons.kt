@@ -34,12 +34,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -66,6 +67,7 @@ import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.SmallWait
 import dev.streamdl.app.ui.desk.SquareButton
 import dev.streamdl.app.ui.desk.handOverLink
+import dev.streamdl.app.ui.desk.opensMenu
 import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.desk.rightClick
 import dev.streamdl.app.ui.desk.scrolls
@@ -147,7 +149,13 @@ private fun InstalledRow(addon: Addon, vm: AddonsViewModel, working: Boolean, dr
     val menu = rememberRowMenu(actions)
     // The ring is seen on the row that moves, also after a click.
     val input = LocalInputModeManager.current
-    val step: (Int) -> Boolean = { by -> input.requestInputMode(InputMode.Keyboard); go(url, by); true }
+    val focus = remember { FocusRequester() }
+    val step: (Int) -> Boolean = { by ->
+        input.requestInputMode(InputMode.Keyboard)
+        focus.requestFocus()
+        go(url, by)
+        true
+    }
     Row(
         Modifier.fillMaxWidth()
             .onKeyEvent { event ->
@@ -155,10 +163,11 @@ private fun InstalledRow(addon: Addon, vm: AddonsViewModel, working: Boolean, dr
                     event.type != KeyEventType.KeyDown -> false
                     event.isAltPressed && event.key == Key.DirectionUp -> step(-1)
                     event.isAltPressed && event.key == Key.DirectionDown -> step(1)
-                    event.key == Key.Menu || (event.isShiftPressed && event.key == Key.F10) -> { if (!working && menu.hasActions) menu.open(); true }
+                    event.opensMenu -> { if (!working && menu.hasActions) menu.open(); true }
                     else -> false
                 }
             }
+            .focusRequester(focus)
             .press(8.dp, label = "Show the addon") { vm.show(url, addon.host, addon) }
             .then(if (menu.hasActions && !working) Modifier.rightClick { menu.open(it) } else Modifier)
             .then(

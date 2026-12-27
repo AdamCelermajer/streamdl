@@ -49,7 +49,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -79,6 +78,7 @@ import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.SquareButton
 import dev.streamdl.app.ui.desk.hasFocusFirst
+import dev.streamdl.app.ui.desk.opensMenu
 import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.desk.rightClick
 import dev.streamdl.app.ui.desk.scrolls
@@ -239,7 +239,7 @@ private fun ListedAddon(addon: Addon, own: Addon?, working: Boolean, vm: AddonsV
     Row(
         Modifier.fillMaxWidth()
             .onKeyEvent { event ->
-                val asked = event.type == KeyEventType.KeyDown && (event.key == Key.Menu || (event.isShiftPressed && event.key == Key.F10))
+                val asked = event.type == KeyEventType.KeyDown && event.opensMenu
                 if (asked && menu.hasActions && !working) menu.open()
                 asked
             }
