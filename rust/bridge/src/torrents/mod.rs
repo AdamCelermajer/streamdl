@@ -421,7 +421,7 @@ impl Torrents {
             let added = session.add_torrent(AddTorrent::from_bytes(info), Some(options())).await;
             handle = added.ok().and_then(|a| a.into_handle()).filter(|h| h.info_hash().as_string() == hash);
             if handle.is_none() {
-                self.folders.remove(hash);
+                self.folders.forget_info(hash);
             }
         }
         let handle = match handle {

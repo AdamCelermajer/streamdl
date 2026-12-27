@@ -656,6 +656,45 @@ fn a_download_goes_on_where_it_was() {
     app.close();
 }
 
+/// The saved list of files is damaged: it is fetched again, what had arrived of the video is not.
+#[test]
+fn damaged_details_do_not_cost_what_has_arrived() {
+    const LEN: usize = 24_000_000;
+    let seeder = Seeder::new(&[("Movie.mkv", LEN)], Some(8_000_000));
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), rules());
+    let s = seeder.stream("Movie.mkv", "tt1:1:1");
+    let id = app.start(&s, 1);
+    wait_for("more than half of it", || app.item(&id).is_some_and(|i| i.downloaded_bytes > 14_000_000));
+    app.downloads.pause(id.clone());
+    wait_for("it is closed", || !app.is_open());
+    std::fs::write(app.folder(&s).join("info.torrent"), b"damaged").unwrap();
+    app.downloads.resume(id.clone());
+    wait_for("the video", || app.finished("tt1:1:1").is_some());
+    assert!(std::fs::read(app.finished("tt1:1:1").unwrap()).unwrap() == content(0, LEN));
+    assert!(seeder.sent() < LEN as u64 * 13 / 10, "sent {} for {LEN}", seeder.sent());
+    app.close();
+}
+
+/// Nobody has the video, but another file of the torrent arrives all the time: the player is told.
+#[test]
+fn a_video_that_nobody_has_is_not_waited_for_without_end() {
+    let seeder = Seeder::new(&[("Show.S01E01.mkv", 40_000_000), ("Show.S01E02.mkv", 5_000_003)], Some(2_000_000));
+    let missing = seeder.index("Show.S01E02.mkv");
+    seeder.handle.forget_files(&HashSet::from([missing])).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), Rules { silence: Duration::from_secs(2), ..rules() });
+    let id = app.start(&seeder.stream("Show.S01E01.mkv", "tt1:1:1"), 1);
+    wait_for("the other one arrives", || app.item(&id).is_some_and(|i| i.downloaded_bytes > 1_000_000));
+    let started = Instant::now();
+    let missing = seeder.stream("Show.S01E02.mkv", "tt1:1:2");
+    let watched = block_on(async { tokio::time::timeout(Duration::from_secs(15), app.downloads.resolve_stream(missing)).await });
+    assert!(watched.expect("an answer").is_err());
+    assert!(started.elapsed() >= Duration::from_secs(3), "{:?}", started.elapsed());
+    assert_eq!(app.item(&id).unwrap().state, DownloadState::Downloading, "the other one goes on");
+    app.close();
+}
+
 #[test]
 fn a_cancelled_download_leaves_nothing() {
     let seeder = Seeder::new(&[("Movie.mkv", 30_000_000)], Some(4_000_000));

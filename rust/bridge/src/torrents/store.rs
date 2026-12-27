@@ -68,6 +68,13 @@ impl Folders {
         std::fs::read(self.of(hash).join(INFO)).ok()
     }
 
+    /// The saved details are of no use: they are fetched again, and the data that is there is checked.
+    pub fn forget_info(&self, hash: &str) {
+        let dir = self.of(hash);
+        let _ = std::fs::remove_file(dir.join(INFO));
+        let _ = std::fs::remove_file(dir.join(HAVE));
+    }
+
     pub fn remove(&self, hash: &str) {
         let dir = self.of(hash);
         if dir.exists() {
