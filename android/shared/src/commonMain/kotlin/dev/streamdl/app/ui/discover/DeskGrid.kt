@@ -2,7 +2,6 @@ package dev.streamdl.app.ui.discover
 
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
@@ -14,24 +13,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,18 +68,13 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -105,10 +94,7 @@ import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.SideWidth
 import dev.streamdl.app.ui.desk.handOverLink
-import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.desk.scrolls
-import dev.streamdl.app.ui.icons.Check
-import dev.streamdl.app.ui.icons.ExpandMore
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Movie
 import dev.streamdl.app.ui.theme.Palette
@@ -185,6 +171,7 @@ internal fun <T> PosterGrid(
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     // The keys work at once.
+    val above = LocalFocusManager.current
     LaunchedEffect(focus) { focus.requestFocus() }
     val all by rememberUpdatedState(items)
     val click by rememberUpdatedState(onClick)
@@ -204,7 +191,9 @@ internal fun <T> PosterGrid(
                 }
                 else -> return@onKeyEvent false
             }
-            val next = step(place.index.coerceAtMost(items.lastIndex), items.size, state.layoutInfo.maxSpan, to) ?: return@onKeyEvent false
+            val next = step(place.index.coerceAtMost(items.lastIndex), items.size, state.layoutInfo.maxSpan, to)
+                // Above the grid is what is chosen from. (By itself the focus goes to what is over the grid's middle: the search.)
+                ?: return@onKeyEvent to == FocusDirection.Up && above.moveFocus(FocusDirection.Previous)
             // After a click the ring would not be seen.
             input.requestInputMode(InputMode.Keyboard)
             place.go(next)
@@ -330,55 +319,6 @@ private fun NameTile(name: String, kind: String, behind: String?) {
             tileText(name), style = DeskText.Under, color = Palette.Text, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, top = if (marked) 34.dp else 10.dp, bottom = 10.dp).semantics { contentDescription = name },
         )
-    }
-}
-
-/** A line of a [PickList]. [apart]: a rule is above it. */
-internal class Pick(val text: String, val chosen: Boolean, val apart: Boolean = false, val onPick: () -> Unit)
-
-/** What is chosen of a few or many things; a click shows all of them. [what]: what they are, for a screen reader. */
-@Composable
-internal fun PickList(what: String, text: String, modifier: Modifier = Modifier, picks: () -> List<Pick>) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        Row(
-            Modifier.height(32.dp).press(role = Role.DropdownList) { open = true }.background(Palette.Slate).padding(start = 12.dp, end = 8.dp).semantics { contentDescription = "$what: $text" },
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text, style = DeskText.Body, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics { })
-            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(18.dp))
-        }
-        if (open) Picks(remember { picks() }, onDismiss = { open = false })
-    }
-}
-
-private val PickHeight = 33.dp
-private val PicksMost = 420.dp
-
-@Composable
-private fun Picks(picks: List<Pick>, onDismiss: () -> Unit) {
-    // It opens where the chosen one is.
-    val chosen = picks.indexOfFirst { it.chosen }.coerceAtLeast(0)
-    val scroll = rememberScrollState(with(LocalDensity.current) { (PickHeight * chosen - PicksMost / 2).roundToPx().coerceAtLeast(0) })
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(focus) { focus.requestFocus() }
-    DropdownMenu(
-        expanded = true, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = PicksMost).widthIn(min = 150.dp, max = 380.dp), offset = DpOffset(0.dp, 4.dp), scrollState = scroll,
-        shape = RoundedCornerShape(9.dp), containerColor = Palette.Slate, border = BorderStroke(1.dp, Palette.Line), shadowElevation = 12.dp,
-    ) {
-        picks.forEachIndexed { index, pick ->
-            if (pick.apart) Box(Modifier.padding(horizontal = 9.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(Palette.Line))
-            Row(
-                Modifier.padding(horizontal = 5.dp).fillMaxWidth().heightIn(min = PickHeight).then(if (index == chosen) Modifier.focusRequester(focus) else Modifier).press(6.dp) {
-                    onDismiss()
-                    pick.onPick()
-                }.semantics { selected = pick.chosen }.padding(start = 10.dp, end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(pick.text, style = DeskText.Body, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 5.dp))
-                Box(Modifier.size(16.dp)) { if (pick.chosen) Icon(Icons.Rounded.Check, contentDescription = null, tint = Palette.Amber) }
-            }
-        }
     }
 }
 

@@ -19,9 +19,6 @@ internal val TopHeight = 56.dp
 /** A page with one list: wider than this its rows are hard to read across. */
 val ListWidth = 960.dp
 
-/** From here on there is room for two things beside each other. */
-private const val WIDE = 1000
-
 internal fun posterDp(desk: Boolean, window: Int): Int = when {
     !desk -> 116
     window < 700 -> 124
@@ -40,10 +37,6 @@ fun rowWidth(touch: Dp): Dp = if (LocalDesk.current == null) touch else touch * 
 /** The columns of a page full of posters. */
 @Composable
 fun posterCells(): GridCells = GridCells.Adaptive(if (LocalDesk.current == null) 108.dp else posterWidth() - 10.dp)
-
-/** A computer's window with room beside the page's main part. */
-@Composable
-fun isWideDesk(): Boolean = LocalDesk.current != null && windowDp().width >= WIDE
 
 /** What is free at each side of a page that is not to be wider than [most]. */
 @Composable

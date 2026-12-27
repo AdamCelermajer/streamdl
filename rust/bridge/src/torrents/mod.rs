@@ -393,7 +393,7 @@ impl Torrents {
                 // (No details of the torrent in the log.)
                 log::warn!("opening a torrent failed");
                 log::debug!("the reason: {}", e.root_cause());
-                Stage::Failed("This torrent cannot be opened. Try another stream".into())
+                Stage::Failed("This torrent cannot be opened".into())
             }
         };
         slot.stage.send_replace(stage);

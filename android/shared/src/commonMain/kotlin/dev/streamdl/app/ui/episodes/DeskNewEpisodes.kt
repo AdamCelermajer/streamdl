@@ -34,14 +34,14 @@ import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.episodeCode
+import dev.streamdl.app.ui.desk.MenuLine
+import dev.streamdl.app.ui.desk.Select
 import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.ListWidth
 import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.desk.scrolls
-import dev.streamdl.app.ui.discover.Pick
-import dev.streamdl.app.ui.discover.PickList
 import dev.streamdl.app.ui.discover.ScrolledLine
 import dev.streamdl.app.ui.icons.Check
 import dev.streamdl.app.ui.icons.CloudOff
@@ -60,7 +60,7 @@ internal fun DeskNewEpisodes(state: NewEpisodesState, online: Boolean, onRefresh
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = PageSide, end = PageSide, top = 6.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Text("New episodes", style = DeskText.Page, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (state.episodes.isNotEmpty()) PickList("Show", if (out) "Out now" else "Coming up") { listOf(Pick("Out now", chosen = out) { out = true }, Pick("Coming up", chosen = !out) { out = false }) }
+            if (state.episodes.isNotEmpty()) Select(if (out) "Out now" else "Coming up", name = "Show") { listOf(MenuLine("Out now", chosen = out) { out = true }, MenuLine("Coming up", chosen = !out) { out = false }) }
         }
         ScrolledLine(list)
         RefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {

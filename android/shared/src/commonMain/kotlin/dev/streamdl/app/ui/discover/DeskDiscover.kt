@@ -75,6 +75,8 @@ import dev.streamdl.app.ui.common.openOutside
 import dev.streamdl.app.ui.common.rememberDownloads
 import dev.streamdl.app.ui.common.showsAsText
 import dev.streamdl.app.ui.common.windowDp
+import dev.streamdl.app.ui.desk.MenuLine
+import dev.streamdl.app.ui.desk.Select
 import dev.streamdl.app.ui.desk.DeskButton
 import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.Hint
@@ -109,7 +111,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -248,12 +249,6 @@ internal fun DeskDiscover(
                 failed -> MessageBox(Icons.Rounded.CloudOff, "Could not load this catalog", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
                 nothing -> MessageBox(Icons.Rounded.Extension, "Nothing here")
                 else -> {
-                    // The next page is asked for two rows before the end of what is here.
-                    LaunchedEffect(state.nextSkip, state.items.size, state.hasMore) {
-                        if (!state.hasMore) return@LaunchedEffect
-                        snapshotFlow { grid.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) + 2 * it.maxSpan >= state.items.size } }.first { it }
-                        vm.loadMore()
-                    }
                     PosterGrid(
                         state.items, id = { it.id }, name = { it.name }, place, grid, marked = beside,
                         onClick = { index ->
@@ -295,17 +290,17 @@ private fun Lists(state: DiscoverState, vm: DiscoverViewModel, modifier: Modifie
     Row(modifier.height(32.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val catalog = state.catalog ?: return@Row
         val one = Modifier.weight(1f, fill = false)
-        if (state.kinds.size > 1) PickList("Type", Kinds.label(catalog.kind), one) { state.kinds.map { kind -> Pick(Kinds.label(kind), chosen = kind == state.kind) { vm.selectKind(kind) } } }
+        if (state.kinds.size > 1) Select(Kinds.label(catalog.kind), one, name = "Type") { state.kinds.map { kind -> MenuLine(Kinds.label(kind), chosen = kind == state.kind) { vm.selectKind(kind) } } }
         val catalogs = state.catalogsOfKind
         val labels = remember(catalogs) { chipLabels(catalogs) }
-        if (catalogs.size > 1 || catalogs.none { it.key() == catalog.key() }) PickList("Catalog", labels[catalog.key()] ?: catalog.name, one) {
-            catalogs.map { Pick(labels[it.key()] ?: it.name, chosen = it.key() == catalog.key()) { if (it.key() != catalog.key()) vm.selectCatalog(it) } }
+        if (catalogs.size > 1 || catalogs.none { it.key() == catalog.key() }) Select(labels[catalog.key()] ?: catalog.name, one, name = "Catalog") {
+            catalogs.map { MenuLine(labels[it.key()] ?: it.name, chosen = it.key() == catalog.key()) { if (it.key() != catalog.key()) vm.selectCatalog(it) } }
         }
         val genres = remember(catalog) { catalog.genres.distinct() }
-        if (genres.isNotEmpty()) PickList("Genre", state.genre ?: ALL_GENRES, one) {
+        if (genres.isNotEmpty()) Select(state.genre ?: ALL_GENRES, one, name = "Genre") {
             buildList {
-                if (!catalog.genreRequired) add(Pick(ALL_GENRES, chosen = state.genre == null) { vm.showGenre(null) })
-                genres.forEach { add(Pick(it, chosen = it == state.genre) { vm.showGenre(it) }) }
+                if (!catalog.genreRequired) add(MenuLine(ALL_GENRES, chosen = state.genre == null) { vm.showGenre(null) })
+                genres.forEach { add(MenuLine(it, chosen = it == state.genre) { vm.showGenre(it) }) }
             }
         }
     }

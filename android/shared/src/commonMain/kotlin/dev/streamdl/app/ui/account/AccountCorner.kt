@@ -48,6 +48,9 @@ internal fun AccountCorner(app: AppViewModel, onSignIn: () -> Unit) {
     }
 }
 
+/** Its middle is left out: a computer's text can only be cut at its end. */
+internal fun shortened(text: String, most: Int = 34): String = if (text.length <= most) text else text.take(most / 2 - 1) + "…" + text.takeLast(most - most / 2)
+
 @Composable
 private fun Circle(app: AppViewModel, user: User, vm: AccountViewModel = viewModel(key = "account") { AccountViewModel() }) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -67,7 +70,7 @@ private fun Circle(app: AppViewModel, user: User, vm: AccountViewModel = viewMod
         }
         Menu(expanded = open, onDismiss = { open = false }) {
             Text(
-                user.email, style = DeskText.Body, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                shortened(user.email), style = DeskText.Body, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(min = 180.dp, max = 300.dp).padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 12.dp),
             )
             HorizontalDivider(Modifier.padding(bottom = 6.dp), color = Palette.Line)

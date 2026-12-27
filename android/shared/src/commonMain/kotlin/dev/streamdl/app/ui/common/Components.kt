@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.common
 
+import dev.streamdl.app.ui.desk.DeskButton
 import dev.streamdl.app.ui.desk.rememberPartLight
 import dev.streamdl.app.ui.desk.lightsUp
 import dev.streamdl.app.ui.desk.PartLight
@@ -312,10 +313,15 @@ fun MessageBox(
             }
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(4.dp))
-                Button(onClick = onAction) { Text(actionLabel) }
+                MessageButton(actionLabel, onAction)
             }
         }
     }
+}
+
+@Composable
+private fun MessageButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    if (LocalDesk.current == null) Button(onClick, modifier) { Text(text) } else DeskButton(text, modifier, main = true, onClick = onClick)
 }
 
 /**
@@ -333,7 +339,7 @@ private fun CompactMessage(icon: ImageVector, title: String, modifier: Modifier,
             Text(title, style = MaterialTheme.typography.titleMedium)
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
             if (actionLabel != null && onAction != null) {
-                Button(onClick = onAction, modifier = Modifier.padding(top = 6.dp)) { Text(actionLabel) }
+                MessageButton(actionLabel, onAction, Modifier.padding(top = 6.dp))
             }
         }
     }

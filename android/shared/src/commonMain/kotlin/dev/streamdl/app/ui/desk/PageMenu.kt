@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,12 +27,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -42,32 +49,41 @@ import dev.streamdl.app.ui.theme.Palette
 
 // Menus on a computer: low lines, and one menu for a whole page that opens where it is asked for.
 
-/** A line of a menu. [danger]: it throws something away. */
-internal class MenuLine(val text: String, val icon: ImageVector? = null, val chosen: Boolean = false, val danger: Boolean = false, val run: () -> Unit)
+/** A line of a menu. [danger]: it throws something away. [apart]: a rule is above it. */
+internal class MenuLine(val text: String, val icon: ImageVector? = null, val chosen: Boolean = false, val danger: Boolean = false, val apart: Boolean = false, val run: () -> Unit)
 
-/** Opens under what it stands in. The arrow keys go through it. */
+private val LineHeight = 33.dp
+private val MostHeight = 420.dp
+
+/** Opens under what it stands in, at the line that is chosen. The arrow keys go through it. */
 @Composable
 internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, lines: () -> List<MenuLine>) {
     if (!expanded) return
+    val all = remember { lines() }
+    val first = all.indexOfFirst { it.chosen }.coerceAtLeast(0)
+    val scroll = rememberScrollState(with(LocalDensity.current) { (LineHeight * first - MostHeight / 2).roundToPx().coerceAtLeast(0) })
+    val focus = remember { FocusRequester() }
+    // (After a click of the mouse nothing takes the focus.)
+    LaunchedEffect(focus) { if (all.isNotEmpty()) focus.requestFocus() }
     DropdownMenu(
-        expanded = true, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = 340.dp).widthIn(min = 160.dp).padding(horizontal = 5.dp), offset = DpOffset(0.dp, 4.dp),
+        expanded = true, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = MostHeight).widthIn(min = 160.dp, max = 380.dp).padding(horizontal = 5.dp), offset = DpOffset(0.dp, 4.dp), scrollState = scroll,
         shape = RoundedCornerShape(9.dp), containerColor = Palette.Slate, border = BorderStroke(1.dp, Color(0x24F5F1EB)), shadowElevation = 12.dp,
     ) {
-        val all = remember { lines() }
         // A list of icons, or of what can be chosen: the text starts at the same place in all lines.
         val icons = all.any { it.icon != null }
         val choice = all.any { it.chosen }
-        all.forEach { line ->
+        all.forEachIndexed { index, line ->
+            if (line.apart) Box(Modifier.padding(horizontal = 4.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(Palette.Line))
             Row(
-                Modifier.fillMaxWidth().height(33.dp).press(6.dp) {
+                Modifier.fillMaxWidth().heightIn(min = LineHeight).then(if (index == first) Modifier.focusRequester(focus) else Modifier).press(6.dp) {
                     onDismiss()
                     line.run()
-                }.padding(start = 10.dp, end = 12.dp),
+                }.then(if (choice) Modifier.semantics { selected = line.chosen } else Modifier).padding(start = 10.dp, end = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (icons) Box(Modifier.size(17.dp)) { line.icon?.let { Icon(it, contentDescription = null, tint = if (line.danger) Palette.Rose else Palette.TextDim) } }
-                Text(line.text, style = DeskText.Body, color = if (line.danger) Palette.Rose else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (choice) Box(Modifier.size(16.dp)) { if (line.chosen) Icon(Icons.Rounded.Check, contentDescription = "Chosen", tint = Palette.Amber) }
+                Text(line.text, style = DeskText.Body, color = if (line.danger) Palette.Rose else Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 5.dp))
+                if (choice) Box(Modifier.size(16.dp)) { if (line.chosen) Icon(Icons.Rounded.Check, contentDescription = null, tint = Palette.Amber) }
             }
         }
     }
@@ -110,16 +126,17 @@ internal fun Modifier.pressWithMenu(
     return menuKey { page.show(it, menu) }.press(round, enabled, label, role, source, onClick).rightClick { page.show(it, menu) }
 }
 
-/** What is chosen, and all there is to choose from in a menu under it. */
+/** What is chosen, and all there is to choose from in a menu under it. [name]: what these are, for a screen reader. */
 @Composable
 internal fun Select(text: String, modifier: Modifier = Modifier, name: String? = null, quiet: Boolean = false, lines: () -> List<MenuLine>) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
-            Modifier.height(32.dp).press(role = Role.DropdownList, label = name) { open = true }.background(if (quiet) Color.Transparent else Palette.Slate).padding(start = 12.dp, end = 8.dp),
+            Modifier.height(32.dp).press(role = Role.DropdownList) { open = true }.background(if (quiet) Color.Transparent else Palette.Slate).padding(start = 12.dp, end = 8.dp)
+                .then(if (name == null) Modifier else Modifier.semantics { contentDescription = "$name: $text" }),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text, style = DeskText.Body, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text(text, style = DeskText.Body, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).then(if (name == null) Modifier else Modifier.clearAndSetSemantics { }))
             Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = if (quiet) Palette.TextDim else Palette.Text, modifier = Modifier.size(18.dp))
         }
         DeskMenu(open, onDismiss = { open = false }, lines)

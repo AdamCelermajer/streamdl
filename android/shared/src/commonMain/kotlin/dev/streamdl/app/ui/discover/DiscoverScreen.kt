@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import dev.streamdl.app.ui.common.retryOnReconnect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -282,6 +284,12 @@ fun DiscoverScreen(
     val light = rememberPulse(moving = asking || !state.ready)
     // Another catalog: from its top, also when the last one was scrolled far down.
     LaunchedEffect(gridState, state.loading) { if (state.loading) gridState.scrollToItem(0) }
+    // The next page is asked for two rows before the end of what is here.
+    LaunchedEffect(state.nextSkip, state.items.size, state.hasMore) {
+        if (!state.hasMore) return@LaunchedEffect
+        snapshotFlow { gridState.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) + 2 * it.maxSpan >= state.items.size } }.first { it }
+        vm.loadMore()
+    }
     if (LocalDesk.current != null) return DeskDiscover(app, state, vm, gridState, asking, reconnecting, light, onOpen, onOpenDownloads)
 
     Column(Modifier.fillMaxSize()) {
@@ -329,8 +337,6 @@ fun DiscoverScreen(
                         }
                         if (state.hasMore || state.loadingMore) {
                             item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
-                                // Composed when the user reaches the end: ask for the next page.
-                                LaunchedEffect(state.nextSkip, state.items.size) { vm.loadMore() }
                                 Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                                 }

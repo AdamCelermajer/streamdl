@@ -1,17 +1,12 @@
 package dev.streamdl.app.ui.detail
 
-import dev.streamdl.app.ui.desk.isWideDesk
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.OnDeskKey
 import dev.streamdl.app.ui.desk.DeskKeys
 import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.desk.rightClick
 import dev.streamdl.app.ui.desk.rowWidth
-import dev.streamdl.app.ui.desk.posterWidth
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.layout.fillMaxHeight
-import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.episodes.EpisodeDate
 import dev.streamdl.app.ui.episodes.episodeDates
 import dev.streamdl.app.ui.episodes.DeviceOffset
@@ -718,11 +713,9 @@ fun DetailScreen(
             val markIcons = rememberMarkIcons()
             val arrowIcon = rememberVectorPainter(Icons.Rounded.Download)
             val light = rememberPulse(moving = !ready)
-            // Room for two things beside each other: what the title is about, and its episodes.
-            val wide = isWideDesk()
             val about: LazyListScope.() -> Unit = {
                 item(key = "hero", contentType = "hero") {
-                    if (wide) WideHead(meta, state.channel) else Hero(meta, state.backdrop, waiting = !ready, onBack, state.channel, vm::backdropFailed)
+                    Hero(meta, state.backdrop, waiting = !ready, onBack, state.channel, vm::backdropFailed)
                 }
                 if (fromDevice) {
                     item(key = "saved", contentType = "saved") {
@@ -849,8 +842,7 @@ fun DetailScreen(
             }
             val episodes: LazyListScope.() -> Unit = {
                 if (!ready && kind == "series") item(key = "blank", contentType = "blank") { BlankEpisodes(Modifier.pulse(light)) }
-                // Beside the rest of the page they stay above the list.
-                if (hasSeasons && !wide) item(key = "seasons", contentType = "seasons") { seasons(Modifier.padding(top = 8.dp)) }
+                if (hasSeasons) item(key = "seasons", contentType = "seasons") { seasons(Modifier.padding(top = 8.dp)) }
                 items(state.episodes, key = { it.id }, contentType = { "episode" }) { video ->
                     val file = offlineFiles[offlineKey(meta.id, video.id)]
                     EpisodeRow(
@@ -880,13 +872,9 @@ fun DetailScreen(
                 }
             }
             OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true) }
-            if (wide) {
-                WidePage(meta, state.backdrop, waiting = !ready, onBack, state.channel, vm::backdropFailed, beside = isSeries || (!ready && kind == "series"), about, list, seasons.takeIf { hasSeasons }, episodes)
-            } else {
-                LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
-                    about()
-                    episodes()
-                }
+            LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
+                about()
+                episodes()
             }
             // The page does not run into the clock when it is scrolled.
             Box(
@@ -943,51 +931,6 @@ private fun BlankEpisodes(modifier: Modifier = Modifier) = Column(modifier.paddi
                 BlankLine(MaterialTheme.typography.bodySmall, 150.dp)
             }
         }
-    }
-}
-
-/**
- * The page in a computer's wide window: the picture behind all of it, what the title is about at the
- * left, and [beside] it the episodes in a list of their own.
- */
-@Composable
-private fun WidePage(
-    meta: MetaDetail, backdrop: String?, waiting: Boolean, onBack: () -> Unit, channel: Boolean, onBackdropFailed: () -> Unit,
-    beside: Boolean, about: LazyListScope.() -> Unit, list: LazyListState,
-    seasons: (@Composable (Modifier) -> Unit)?, episodes: LazyListScope.() -> Unit,
-) {
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().fillMaxHeight(0.72f)) {
-            WidePicture(
-                meta.kind, backdrop, meta.poster ?: meta.logo, meta.name, Modifier.fillMaxSize(), logo = channel || Kinds.hasLogo(meta.kind),
-                soft = true, waiting = waiting, onFailed = onBackdropFailed,
-            )
-            // Dark where there is text on it.
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.35f), 0.3f to Palette.Ink.copy(alpha = 0.45f), 1f to Palette.Ink)))
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Palette.Ink.copy(alpha = 0.75f), 0.7f to Color.Transparent)))
-        }
-        Row(Modifier.fillMaxSize()) {
-            val left = rememberLazyListState()
-            LazyColumn(
-                (if (beside) Modifier.weight(0.42f) else Modifier.widthIn(max = 760.dp)).fillMaxHeight().scrolls(left),
-                state = left, contentPadding = PaddingValues(top = 64.dp, bottom = 32.dp), content = about,
-            )
-            if (beside) Column(Modifier.weight(0.58f).fillMaxHeight().background(Palette.Ink.copy(alpha = 0.72f))) {
-                if (seasons != null) seasons(Modifier.padding(top = 8.dp, bottom = 4.dp))
-                LazyColumn(Modifier.fillMaxSize().clipToBounds().scrolls(list), state = list, contentPadding = PaddingValues(top = if (seasons == null) 8.dp else 0.dp, bottom = 32.dp), content = episodes)
-            }
-        }
-        OverPicture(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.padding(8.dp), onBack)
-        TitleMenu(meta, Modifier.align(Alignment.TopStart).padding(start = 56.dp, top = 8.dp))
-    }
-}
-
-/** The cover, the name and the facts, in place of the [Hero]. */
-@Composable
-private fun WideHead(meta: MetaDetail, channel: Boolean) {
-    Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.Bottom) {
-        if (meta.poster != null && !channel && !Kinds.hasLogo(meta.kind)) Artwork(meta.poster, meta.name, Modifier.width(posterWidth()).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { NameAndFacts(meta, channel, lines = 4) }
     }
 }
 

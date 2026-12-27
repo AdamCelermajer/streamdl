@@ -2,7 +2,7 @@ package dev.streamdl.app.ui.home
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -66,11 +66,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -115,8 +111,6 @@ import dev.streamdl.app.ui.common.BlankPoster
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.NoPicture
 import dev.streamdl.app.ui.common.PosterCard
-import dev.streamdl.app.ui.common.RowAction
-import dev.streamdl.app.ui.common.RowMenuPopup
 import dev.streamdl.app.ui.common.ThinProgress
 import dev.streamdl.app.ui.common.TitlePicture
 import dev.streamdl.app.ui.common.WidePicture
@@ -126,14 +120,16 @@ import dev.streamdl.app.ui.common.kindIcon
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.pulse
 import dev.streamdl.app.ui.common.rememberPulse
-import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.common.retryOnReconnect
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.desk.DeskButton
 import dev.streamdl.app.ui.desk.DeskLight
 import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.KeptFocus
+import dev.streamdl.app.ui.desk.LocalPageMenu
+import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.PageSide
+import dev.streamdl.app.ui.desk.menuKey
 import dev.streamdl.app.ui.desk.Prose
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.SideRow
@@ -201,14 +197,14 @@ internal fun DeskHome(
         }
         RefreshBox(isRefreshing = state.refreshing, onRefresh = { home.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
             when {
-                state.error != null && state.rows.isEmpty() -> Message {
+                state.error != null && state.rows.isEmpty() && state.continueWatching.isEmpty() -> Message {
                     if (!online) MessageBox(Icons.Rounded.CloudOff, "You are offline", actionLabel = "Open downloads", onAction = onOpenDownloads)
                     else MessageBox(Icons.Rounded.CloudOff, "Could not load the catalog", detail = state.error, actionLabel = "Try again", onAction = home::load)
                 }
                 state.rows.isEmpty() && state.continueWatching.isEmpty() -> Message {
                     MessageBox(Icons.Rounded.Extension, "Nothing to show yet", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
                 }
-                else -> Rows(app, vm, streams, state, online, list, kept, widths, onOpen, onSeeAll)
+                else -> Rows(app, vm, streams, state, online, list, kept, widths, onOpen, onSeeAll, home::load)
             }
         }
     }
@@ -247,7 +243,7 @@ private fun Message(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize(
 @Composable
 private fun Rows(
     app: AppViewModel, vm: DeskHomeViewModel, streams: StreamsViewModel, state: HomeState, online: Boolean, list: LazyListState, kept: KeptFocus, widths: Widths,
-    onOpen: (kind: String, id: String) -> Unit, onSeeAll: (DiscoverQuery) -> Unit,
+    onOpen: (kind: String, id: String) -> Unit, onSeeAll: (DiscoverQuery) -> Unit, onRetry: () -> Unit,
 ) {
     val open = { item: MetaPreview ->
         TitleCache.tapped(item)
@@ -303,6 +299,12 @@ private fun Rows(
                             PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) widths.card else widths.poster, onClick = { open(item) }, modifier = Modifier.keepsFocus(kept, "${row.id} ${item.id}"))
                         }
                     }
+                }
+            }
+            if (state.error != null && state.rows.isEmpty()) item(key = "error", contentType = "error") {
+                Box(Modifier.fillMaxWidth().height(240.dp)) {
+                    if (!online) MessageBox(Icons.Rounded.CloudOff, "You are offline")
+                    else MessageBox(Icons.Rounded.CloudOff, "Could not load the catalog", detail = state.error, actionLabel = "Try again", onAction = onRetry)
                 }
             }
             if (state.filling) item(key = "filling", contentType = "filling") {
@@ -475,9 +477,6 @@ private fun Facts(facts: TopFacts) {
 
 // ---- Continue watching --------------------------------------------------------------------------
 
-/** The key beside the right Ctrl. Compose has no name for it on a computer ([Key.Menu] is another): 525 is Java's VK_CONTEXT_MENU. */
-private val Key.isMenu: Boolean get() = keyCode.toInt() == 525
-
 /** A title in progress. [look]: null until it is known. [starting]: the video that is about to play. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -485,24 +484,19 @@ private fun WideCard(item: LibraryItem, look: CardLook?, starting: State<String?
     val source = remember { MutableInteractionSource() }
     val showDetails by rememberUpdatedState(onDetails)
     val remove by rememberUpdatedState(onRemove)
-    val menu = rememberRowMenu(remember { listOf(RowAction("Open details") { showDetails() }, RowAction("Remove from Continue watching") { remove() }) })
+    val page = LocalPageMenu.current
+    val menu = remember { { listOf(MenuLine("Open details") { showDetails() }, MenuLine("Remove from Continue watching") { remove() }) } }
     val plays = item.stoppedIn != null
     Column(
-        modifier.onKeyEvent {
-            val asks = it.type == KeyEventType.KeyDown && (it.key.isMenu || (it.key == Key.F10 && it.isShiftPressed))
-            if (asks) menu.open()
-            asks
-        }.combinedClickable(
-            source, indication = null, role = Role.Button, onClickLabel = if (plays) "Play ${item.name}" else "Open ${item.name}",
-            onLongClickLabel = "More", onLongClick = { menu.open() }, onClick = onPlay,
-        ).rightClick { menu.open(it) }.handOverLink(),
+        modifier.menuKey { page.show(it, menu) }
+            .clickable(source, indication = null, role = Role.Button, onClickLabel = if (plays) "Play ${item.name}" else "Open ${item.name}", onClick = onPlay)
+            .rightClick { page.show(it, menu) }.handOverLink(),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(7.dp)).background(Palette.Slate).indication(source, DeskLight(7.dp))) {
             if (look != null) CardPicture(item, look)
             if (plays) PlayMark(item, source, starting)
             ThinProgress(item.progress, Modifier.align(Alignment.BottomCenter), height = 4.dp)
             NewMark(item.newEpisodes, Modifier.align(Alignment.TopEnd))
-            RowMenuPopup(menu)
         }
         Row(Modifier.fillMaxWidth().padding(top = 7.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

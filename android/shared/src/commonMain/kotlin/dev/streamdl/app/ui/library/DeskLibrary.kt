@@ -23,14 +23,14 @@ import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.Routes
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.rememberPulse
+import dev.streamdl.app.ui.desk.MenuLine
+import dev.streamdl.app.ui.desk.Select
 import dev.streamdl.app.ui.desk.DeskButton
 import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.discover.GridPlace
-import dev.streamdl.app.ui.discover.Pick
-import dev.streamdl.app.ui.discover.PickList
 import dev.streamdl.app.ui.discover.PosterGrid
 import dev.streamdl.app.ui.discover.ScrolledLine
 import dev.streamdl.app.ui.discover.TitlePoster
@@ -84,17 +84,17 @@ internal fun DeskLibrary(
             Text("Library", style = DeskText.Page, maxLines = 1, modifier = Modifier.weight(1f))
             if (episodes) DeskButton("New episodes", Modifier.height(32.dp), onClick = onNewEpisodes)
             if (state.items.size > 1) {
-                PickList("Show", filter.label()) {
+                Select(filter.label(), name = "Show") {
                     buildList {
-                        add(Pick(EVERYTHING, chosen = filter.kind == null && filter.watched == null) { change(filter.copy(kind = null, watched = null)) })
-                        if (kinds.size > 1) kinds.forEach { kind -> add(Pick(kindPlural(kind), chosen = filter.kind == kind) { change(filter.copy(kind = kind)) }) }
+                        add(MenuLine(EVERYTHING, chosen = filter.kind == null && filter.watched == null) { change(filter.copy(kind = null, watched = null)) })
+                        if (kinds.size > 1) kinds.forEach { kind -> add(MenuLine(kindPlural(kind), chosen = filter.kind == kind) { change(filter.copy(kind = kind)) }) }
                         // With a type or without one; again takes it off.
                         for ((label, watched) in listOf("Not watched" to false, "Watched" to true)) {
-                            add(Pick(label, chosen = filter.watched == watched, apart = !watched) { change(filter.copy(watched = if (filter.watched == watched) null else watched)) })
+                            add(MenuLine(label, chosen = filter.watched == watched, apart = !watched) { change(filter.copy(watched = if (filter.watched == watched) null else watched)) })
                         }
                     }
                 }
-                PickList("Order", filter.sort.label) { LibrarySort.entries.map { Pick(it.label, chosen = it == filter.sort) { change(filter.copy(sort = it)) } } }
+                Select(filter.sort.label, name = "Order") { LibrarySort.entries.map { MenuLine(it.label, chosen = it == filter.sort) { change(filter.copy(sort = it)) } } }
             }
         }
         ScrolledLine(grid)
