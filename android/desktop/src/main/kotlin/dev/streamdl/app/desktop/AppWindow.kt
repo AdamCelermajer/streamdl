@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -93,7 +94,16 @@ internal object AppWindow {
             snapshotFlow { quitting to open }.combine(platform.downloads.busy) { (quitting, open), busy -> quitting || (!open && !busy) }.first { it }
             exitApplication()
         }
-        LaunchedEffect(Unit) { snapshotFlow { open && !state.isMinimized }.collect { platform.inSight.value = it } }
+        LaunchedEffect(Unit) {
+            snapshotFlow { open && !state.isMinimized }.collect { inSight ->
+                platform.inSight.value = inSight
+                // What moves on a page (a ring that turns) would be drawn while it is minimised, too. (The player hides the screens itself.)
+                val window = platform.window as? ComposeWindow ?: return@collect
+                if (platform.playing.value != null || window.contentPane.isVisible == inSight) return@collect
+                window.contentPane.isVisible = inSight
+                if (inSight) window.focusScreens()
+            }
+        }
         if (withTray) {
             val busy by platform.downloads.busy.collectAsState()
             if (!open || (busy && state.isMinimized)) TrayIcon(platform, icon)
