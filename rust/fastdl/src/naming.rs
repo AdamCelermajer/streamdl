@@ -6,8 +6,9 @@ use reqwest::Url;
 /// Longest name we create, in UTF-16 units. Leaves room for " (123)" and ".part.meta.tmp"
 /// within Windows' 255-unit limit for a single path component.
 const MAX_NAME: usize = 180;
-/// The same in bytes: elsewhere a name may have 255 of them, and one of these letters takes up to 3.
-const MAX_BYTES: usize = 240;
+/// The same in bytes, where the system counts those: a name may have 255, and one letter takes up to 4.
+/// (Not on Windows: a half-finished file with a long name in another script would lose its name.)
+const MAX_BYTES: usize = if cfg!(windows) { usize::MAX } else { 240 };
 
 /// The endings of videos and sound: a finished file has one of these, or `.bin`.
 const MEDIA: [&str; 96] = [
@@ -109,7 +110,7 @@ pub fn sanitize(name: &str) -> String {
     if is_reserved(&s) {
         s.insert(0, '_');
     }
-    limit_len(s)
+    limit_len(s, MAX_BYTES)
 }
 
 /// `name`, or `name (i).ext` for i > 0.
@@ -155,8 +156,8 @@ pub fn is_reserved(name: &str) -> bool {
         && (chars[3].is_ascii_digit() || matches!(chars[3], '¹' | '²' | '³'))
 }
 
-fn limit_len(name: String) -> String {
-    if name.encode_utf16().count() <= MAX_NAME && name.len() <= MAX_BYTES {
+fn limit_len(name: String, max_bytes: usize) -> String {
+    if name.encode_utf16().count() <= MAX_NAME && name.len() <= max_bytes {
         return name;
     }
     let (stem, ext) = split_ext(&name);
@@ -164,7 +165,7 @@ fn limit_len(name: String) -> String {
     let mut out = String::new();
     let mut used = 0;
     for c in stem.chars() {
-        if used + c.len_utf16() > budget || out.len() + c.len_utf8() + ext.len() > MAX_BYTES {
+        if used + c.len_utf16() > budget || out.len() + c.len_utf8() + ext.len() > max_bytes {
             break;
         }
         out.push(c);
@@ -315,8 +316,12 @@ mod tests {
         let s = sanitize(&long);
         assert!(s.encode_utf16().count() <= MAX_NAME);
         assert!(s.ends_with(".rar"));
-        let s = sanitize(&format!("{}.mkv", "映".repeat(100)));
-        assert!(s.len() <= MAX_BYTES && s.starts_with("映映") && s.ends_with("映.mkv"));
+        let name = format!("{}.mkv", "映".repeat(100));
+        let s = limit_len(name.clone(), 240);
+        assert!(s.len() <= 240 && s.starts_with("映映") && s.ends_with("映.mkv"));
+        // Windows counts letters.
+        assert_eq!(limit_len(name.clone(), usize::MAX), name);
+        assert_eq!(sanitize(&name) == name, cfg!(windows));
     }
 
     #[test]

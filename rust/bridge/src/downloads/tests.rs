@@ -451,6 +451,45 @@ fn a_download_waits_for_its_drive() {
     d.shutdown();
 }
 
+/// Another stream is picked while the drive is unplugged: that one goes on when the drive is back.
+#[test]
+fn another_stream_picked_while_the_drive_is_away_goes_on() {
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (drive, unplugged) = (tmp.path().join("drive"), tmp.path().join("unplugged"));
+    std::fs::create_dir_all(&drive).unwrap();
+    let open = |folder: Option<&Path>| {
+        let (ctx, _) = test_ctx_config(tmp.path(), |c| {
+            c.library_roots = vec![drive.to_string_lossy().into_owned(), c.downloads_dir.clone()];
+            c.downloads_dir = folder.map_or(c.downloads_dir.clone(), |f| f.to_string_lossy().into_owned());
+        });
+        let offline = Offline::open(ctx.clone()).unwrap();
+        (Downloads::with_refetch(ctx, offline.clone(), fresh(None)).unwrap(), offline)
+    };
+    let pick = |d: &Downloads, name: &str| start(d, url_stream(&server.url(&format!("/live/{name}.mkv"))), snapshot("tt9", "movie", "Picked again", None, None, None)).unwrap();
+    let (d, _) = open(Some(&drive));
+    let id = pick(&d, "first");
+    wait_for("a part", 30, || item_of(&d, &id).downloaded_bytes > 2 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    std::fs::rename(&drive, &unplugged).unwrap();
+    let (d, _) = open(None);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Failed));
+    assert_eq!(pick(&d, "second"), id);
+    wait_for("much of the second", 30, || item_of(&d, &id).downloaded_bytes > 14 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    std::fs::rename(&unplugged, &drive).unwrap();
+    let served = server.live_bytes.load(SeqCst);
+    let (d, offline) = open(Some(&drive));
+    wait_for("the end", 60, || d.list().is_empty());
+    let again = server.live_bytes.load(SeqCst) - served;
+    assert!(again < 14 * 1024 * 1024, "{again} bytes were asked for");
+    assert_eq!(std::fs::read(&offline.library().movies[0].file_path).unwrap(), *content);
+    d.shutdown();
+}
+
 /// The server says what the file is called: no program gets into the library under a film's name.
 /// A part that an earlier version began under such a name is continued.
 #[test]
@@ -1798,6 +1837,31 @@ fn external_transfer_finishing_after_a_relaunch_is_taken() {
 
 /// The app ended after its transfer was complete, before the file was in the library: it is not
 /// downloaded again. Nor is one whose way into the library failed.
+/// Its way into the library failed, and the same stream is picked again.
+#[test]
+fn a_complete_transfer_is_not_downloaded_again_when_its_stream_is_picked_again() {
+    let content = test_content(256 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, events) = test_ctx_full(tmp.path(), true, Some(vec![7u8; 32]), true);
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    std::fs::write(ctx.downloads_dir.join("Movies"), b"").unwrap();
+    let (s, m) = (url_stream(&server.url("/live/film.mkv")), snapshot("tt35", "movie", "Picked twice", None, None, None));
+    let id = start(&d, s.clone(), m.clone()).unwrap();
+    wait_for("the transfer", 20, || !transfers(&events).is_empty());
+    let t = transfers(&events).remove(0);
+    fetch_to_staging(&ctx, &t);
+    d.transfer_finished(id.clone(), t.staging_path.clone()).unwrap();
+    wait_for("the move to fail", 10, || state_of(&d, &id) == Some(DownloadState::Failed));
+    std::fs::remove_file(ctx.downloads_dir.join("Movies")).unwrap();
+    assert_eq!(start(&d, s, m).unwrap(), id);
+    wait_for("the film", 10, || d.list().is_empty());
+    assert_eq!(std::fs::read(&offline.library().movies[0].file_path).unwrap(), *content);
+    assert_eq!(transfers(&events).len(), 1);
+    d.shutdown();
+}
+
 #[test]
 fn a_complete_transfer_is_not_downloaded_again() {
     let server = serve(test_content(256 * 1024), 0);

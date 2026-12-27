@@ -306,6 +306,26 @@ fn a_copy_that_was_cut_off_does_not_stay() {
     assert_eq!((a.ids(), left(&a)), (vec!["tt1".to_string()], 0));
 }
 
+/// The app can end at any moment: a note is the old one or the new one, never half of it.
+#[test]
+fn a_note_is_replaced_in_one_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = app(tmp.path(), "a", None, &[], None);
+    let (note, same) = (a.offline.new_note(), tmp.path().join("same"));
+    let of = |name: &str| Note { made: vec![name.into()], ..Note::default() };
+    let read = |p: &Path| serde_json::from_slice::<Note>(&std::fs::read(p).unwrap()).unwrap();
+    a.offline.write_note(&note, of("one"));
+    std::fs::hard_link(&note, &same).unwrap();
+    a.offline.write_note(&note, of("two"));
+    assert_eq!((read(&same), read(&note)), (of("one"), of("two")));
+    // Cut off before it took the place of the old one.
+    std::fs::write(note.with_extension("tmp"), b"{\"ma").unwrap();
+    let copies = a.offline.copies_dir();
+    drop(a);
+    app(tmp.path(), "a", None, &[], None);
+    assert_eq!(std::fs::read_dir(copies).unwrap().count(), 0);
+}
+
 #[test]
 fn a_copy_that_is_done_leaves_no_note() {
     let _one = one_card();

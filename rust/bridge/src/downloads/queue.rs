@@ -608,8 +608,9 @@ impl Downloads {
     fn folder_of(&self, row: &Row) -> PathBuf {
         let own = &self.ctx.downloads_dir;
         let begun = row.folder.as_deref().filter(|f| self.ctx.config.library_roots.iter().any(|root| root == f));
-        match begun {
-            Some(folder) if !paths::staging_dir(own, &row.id).exists() => PathBuf::from(folder),
+        // (Both can have something: of a stream that another one took the place of while the drive was unplugged.)
+        match begun.map(PathBuf::from) {
+            Some(f) if paths::staging_dir(&f, &row.id).exists() || !paths::staging_dir(own, &row.id).exists() => f,
             _ => own.clone(),
         }
     }
@@ -721,6 +722,15 @@ impl Downloads {
         let len = std::fs::metadata(finished_file(&e.staging())?).ok()?.len();
         // (The app's own transfers put a file there only when it is whole, also one of unknown size.)
         (self.external.is_some() || e.live.total == Some(len)).then_some(len)
+    }
+
+    /// A failed download of which only the way into the library failed (no space, the card was
+    /// out): it is tried again. False: the file is not whole.
+    fn finalize_whole(&self, e: &mut Entry) -> bool {
+        let (Some(len), Some(me)) = (self.whole(e), self.me.upgrade()) else { return false };
+        e.phase = Phase::Finalizing;
+        runtime().spawn(me.finalize_task(e.finalize_job(len)));
+        true
     }
 
     /// Staging folders of downloads that are no longer in the queue (cancelled or finished
@@ -1044,7 +1054,9 @@ impl Downloads {
         e.tried = 0;
         e.refetch_bytes = None;
         self.save_stream(e);
-        self.enqueue(e);
+        if !self.finalize_whole(e) {
+            self.enqueue(e);
+        }
         self.persist(e);
         Ok(Some((e.id.clone(), true)))
     }
@@ -1184,10 +1196,8 @@ impl Downloads {
         {
             let mut st = self.lock();
             if let Some(e) = st.entries.iter_mut().find(|e| e.id == id && matches!(e.phase, Phase::Failed(_))) {
-                if let (Some(len), Some(me)) = (self.whole(e), self.me.upgrade()) {
-                    // Only its way into the library failed (no space, the card was out).
-                    e.phase = Phase::Finalizing;
-                    runtime().spawn(me.finalize_task(e.finalize_job(len)));
+                if self.finalize_whole(e) {
+                    // Nothing is fetched.
                 } else if stored::is_torrent(&e.stream) {
                     // There is no link to expire: people who share it are looked for again.
                     self.enqueue(e);

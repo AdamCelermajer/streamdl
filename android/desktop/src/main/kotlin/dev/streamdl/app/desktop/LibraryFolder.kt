@@ -49,8 +49,8 @@ internal class LibraryFolder(
     /** For `BridgeConfig.libraryDir`. (One that is not there now, on a drive that is unplugged, stays the chosen one.) */
     fun dir(): String = dir.path
 
-    /** For `BridgeConfig.libraryRoots`. */
-    fun roots(): List<String> = (before + usual.path + ownDir.path).distinct()
+    /** For `BridgeConfig.libraryRoots`. (With the folder of unfinished ones also while its drive is unplugged: what was begun there waits for it.) */
+    fun roots(): List<String> = (before + usual.path + ownDir.path + listOfNotNull(settings.getString(KEY_UNFINISHED))).distinct()
 
     /**
      * For `BridgeConfig.downloadsDir`, at the start: on the drive of the library, so that a finished

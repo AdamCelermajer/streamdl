@@ -392,6 +392,9 @@ fn a_schema_2_database_gets_the_byte_counts() {
     assert!(offline.db().mark_completed("d8", "x.mkv", 1500, Some("addon|1080p")).unwrap());
     assert_eq!(offline.db().last_group("tt8").as_deref(), Some("addon|1080p"));
     offline.db().set_bytes("d8", 7, None).unwrap();
+    // The queue notes its state a moment after the file was recorded.
+    offline.db().set_state("d8", RowState::Queued, None).unwrap();
+    assert_eq!(offline.db().get("d8").unwrap().unwrap().state, RowState::Completed);
     assert_eq!(offline.db().get("d8").unwrap().unwrap().downloaded_bytes, 1200);
 }
 

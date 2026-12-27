@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -75,9 +77,9 @@ impl Folders {
         let _ = std::fs::remove_file(dir.join(HAVE));
     }
 
+    /// (Everywhere: downloads of one torrent can have begun on two drives.)
     pub fn remove(&self, hash: &str) {
-        let dir = self.of(hash);
-        if dir.exists() {
+        for dir in std::iter::once(&self.root).chain(&self.before).map(|root| root.join(hash)).filter(|dir| dir.exists()) {
             if let Err(e) = std::fs::remove_dir_all(&dir) {
                 log::warn!("removing the data of a torrent failed: {}", e.kind());
             }
@@ -158,6 +160,38 @@ impl Store {
             std::fs::create_dir_all(dir)?;
         }
         fastdl::platform::rename(&self.path(file), to)
+    }
+
+    /// `move_out` to another drive: a whole copy is made there, and the file stays (`delete`). Takes
+    /// minutes. `stop`: true ends it, with nothing left.
+    pub fn copy_out(&self, file: usize, to: &Path, stop: &AtomicBool) -> std::io::Result<()> {
+        // One at a time: the one before, for the same file, may only just have been told to stop.
+        static COPYING: Mutex<()> = Mutex::new(());
+        let _one = COPYING.lock().unwrap_or_else(|e| e.into_inner());
+        let go_on = || if stop.load(SeqCst) { Err(std::io::Error::from(std::io::ErrorKind::Interrupted)) } else { Ok(()) };
+        go_on()?;
+        if let Some(dir) = to.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut part = to.as_os_str().to_owned();
+        part.push(".part");
+        let copy = || {
+            let (mut from, mut out) = (File::open(self.path(file))?, File::create(&part)?);
+            let mut buf = vec![0u8; 1024 * 1024];
+            loop {
+                go_on()?;
+                match from.read(&mut buf)? {
+                    0 => break,
+                    n => out.write_all(&buf[..n])?,
+                }
+            }
+            out.sync_all()?;
+            drop(out);
+            fastdl::platform::rename(part.as_ref(), to)
+        };
+        copy().inspect_err(|_| {
+            let _ = std::fs::remove_file(&part);
+        })
     }
 
     /// Deletes the data of a file that nobody needs any more.
