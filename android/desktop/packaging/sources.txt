@@ -135,6 +135,8 @@ macos   | LuaJIT              | MIT | https://github.com/LuaJIT/LuaJIT.git | 246
 #
 all     | stremio-core        | MIT | https://github.com/Stremio/stremio-core.git | 2a96b5560ed846f237bc884a906508a8fce1dbea
 all     | UniFFI              | MPL-2.0 | https://github.com/mozilla/uniffi-rs.git | v0.33.0
+all     | option-ext          | MPL-2.0 | https://github.com/soc/option-ext.git | 272f22fc9ea1ac6b08f01704af52c4ac338df4e2
+all     | OkHttp, with the Public Suffix List | Apache-2.0, the list MPL-2.0 | https://github.com/square/okhttp.git | parent-4.12.1
 all     | stremio-official-addons | MIT | https://github.com/Stremio/stremio-official-addons.git | v2.1.2
 all     | governor            | MIT | https://github.com/boinkor-net/governor.git | v0.10.4
 all     | JNA                 | Apache-2.0 or LGPL-2.1-or-later | https://github.com/java-native-access/jna.git | 5.19.1

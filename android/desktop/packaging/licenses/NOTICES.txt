@@ -5609,7 +5609,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ====================================================================================================
-OpenCL ICD Loader 5192c84f8059e5f703e5452929b613f9487f6e4c, Vulkan-Headers v1.4.366, shaderc 2737994b552137a85545f956e303d620e6ff232c, SPIRV-Cross 300681bbcb8365a8d1eacdacdbdd0249bbf1d6b1, LV2 3c57dae600a5ad8d05acd53ee3490f7d91cb7be6, MoltenVK v1.4.2, shaderc v2025.5, SPIRV-Cross vulkan-sdk-1.4.309.0
+OpenCL ICD Loader 5192c84f8059e5f703e5452929b613f9487f6e4c, Vulkan-Headers v1.4.366, shaderc 2737994b552137a85545f956e303d620e6ff232c, SPIRV-Cross 300681bbcb8365a8d1eacdacdbdd0249bbf1d6b1, LV2 3c57dae600a5ad8d05acd53ee3490f7d91cb7be6, MoltenVK v1.4.2, shaderc v2025.5, SPIRV-Cross vulkan-sdk-1.4.309.0, OkHttp, with the Public Suffix List parent-4.12.1
 ====================================================================================================
 
                                  Apache License
@@ -8312,7 +8312,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
-Public Suffix List 8437e5262f13305f94087abe699b4fe2be1d1de8, subrandr a41311bb5e382abcc47ef141e2ea1098d22a8d58
+Public Suffix List 8437e5262f13305f94087abe699b4fe2be1d1de8, subrandr a41311bb5e382abcc47ef141e2ea1098d22a8d58, option-ext 272f22fc9ea1ac6b08f01704af52c4ac338df4e2
 ====================================================================================================
 
 Mozilla Public License Version 2.0

@@ -5,6 +5,7 @@ It comes with the work of others. Each part stays under its own licence:
 
 SOURCES.txt      every part of libmpv, Java and more: its licence, its exact version, and where its source is
 NOTICES.txt      their licence texts and copyright notices
+NOTICES-MORE.txt the same for what is inside Skia, the Java libraries and parts of libmpv
 NOTICES-RUST.txt the Rust libraries, with theirs
 BUILD.txt        what exactly this build was made of, with checksums
 

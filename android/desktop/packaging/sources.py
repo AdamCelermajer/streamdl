@@ -3,9 +3,9 @@
 
     sources.py notices                  writes licenses/NOTICES.txt, after a change of sources.txt
     sources.py rust <target> <file>     the licence texts of the Rust libraries (pack.py calls it)
-    sources.py collect <folder>         the exact sources of all parts under a GPL, LGPL or MPL licence, to go with a release
+    sources.py collect <folder>         the exact sources of all parts under a GPL, LGPL or MPL licence, to go with a release (git, svn)
 """
-import hashlib, json, re, subprocess, sys, tarfile, tempfile, urllib.request
+import hashlib, json, re, shutil, subprocess, sys, tarfile, tempfile, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -99,14 +99,18 @@ def rust(target, file):
 def collect(folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    missing = []
     for system, name, licence, address, version in parts():
-        # (JNA is taken under the Apache licence, and GCC's exception asks for nothing.)
-        if not re.search("GPL|MPL", licence) or name == "JNA" or "GCC Runtime" in licence:
+        # (With what they are built by. JNA is taken under the Apache licence, and GCC's exception asks for nothing.)
+        if not re.search("GPL|MPL", licence) and not re.search("-builds?$", name, re.I) or name == "JNA" or "GCC Runtime" in licence:
             continue
         file = folder / (re.sub(r"[^A-Za-z0-9.]+", "-", f"{name}-{version.split(':')[-1][:40]}") + ".tar.gz")
         if name == "Java":
             file = folder / address.rsplit("/", 1)[1]
         if file.exists():
+            continue
+        if address.startswith("https://svn.") and not shutil.which("svn"):
+            missing.append(f"{name}: svn export -r {version} {address}")
             continue
         new = file.with_suffix(".new")
         if name == "Java":
@@ -125,6 +129,8 @@ def collect(folder):
                     out.add(source, source.name, filter=lambda entry: None if entry.name.endswith("/.git") else entry)
         new.rename(file)
         print(f"{file.stat().st_size / 1e6:8.1f} MB  {file.name}", flush=True)
+    if missing:
+        sys.exit("Not collected, svn is needed:\n" + "\n".join(missing))
 
 
 {"notices": notices, "rust": rust, "collect": collect}[sys.argv[1]](*sys.argv[2:])

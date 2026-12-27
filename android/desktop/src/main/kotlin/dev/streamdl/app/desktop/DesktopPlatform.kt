@@ -83,8 +83,9 @@ internal class DesktopPlatform : AppPlatform {
     override val downloadFolder: DownloadFolder get() = library
 
     override val licenceNotice: String =
-        "GNU GPL, version 3. Uses mpv and FFmpeg (LGPL), librqbit by Igor Katson, modified (Apache License 2.0), " +
-            "stremio-core (MIT), and Compose Multiplatform (Apache License 2.0)."
+        "GNU GPL, version 3. Uses mpv and FFmpeg (LGPL), Java (GPL 2, Classpath Exception), librqbit by Igor Katson, modified, Compose and JNA " +
+            "(Apache 2.0), stremio-core (MIT), Skia (BSD). Licences: " +
+            if (Os.current == Os.MAC) "StreamDL.app/Contents/app/resources/licenses" else "app\\resources\\licenses"
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(OnlyPictures)
