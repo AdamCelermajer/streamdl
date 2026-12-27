@@ -157,12 +157,12 @@ internal class GridPlace(index: Int = 0) {
     var index by mutableIntStateOf(index)
         private set
 
-    /** The mouse chose it: not one of many that are passed. */
-    var clicked = false
+    /** The keys went there: it may be one of many that are passed. */
+    var passing = false
         private set
 
-    fun go(to: Int, clicked: Boolean = false) {
-        this.clicked = clicked
+    fun go(to: Int, passing: Boolean = false) {
+        this.passing = passing
         index = to
     }
 
@@ -226,7 +226,7 @@ internal fun <T> PosterGrid(
                 ?: return@onKeyEvent to == FocusDirection.Up && above.moveFocus(FocusDirection.Previous)
             // After a click the ring would not be seen.
             input.requestInputMode(InputMode.Keyboard)
-            place.go(next)
+            place.go(next, passing = true)
             scope.launch { state.bringIn(next) }
             true
         }.focusRequester(focus).onFocusChanged { focused = it.isFocused }.focusTarget()
