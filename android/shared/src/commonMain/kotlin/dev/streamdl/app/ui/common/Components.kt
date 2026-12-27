@@ -153,6 +153,8 @@ fun Artwork(
                 model = when {
                     first -> small
                     small != null -> remember(model) { ImageRequest.Builder(context).data(model).placeholderMemoryCacheKey(small).crossfade(200).build() }
+                    // (The same one that is in memory for a smaller place.)
+                    large -> remember(model) { ImageRequest.Builder(context).data(model).placeholderMemoryCacheKey(source).build() }
                     else -> model
                 },
                 contentDescription = title,

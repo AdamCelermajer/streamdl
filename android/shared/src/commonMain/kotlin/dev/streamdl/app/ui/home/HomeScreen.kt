@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.home
 
+import dev.streamdl.app.ui.common.expectPictures
 import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.scrolls
@@ -139,6 +140,7 @@ import dev.streamdl.app.ui.tv.TvBlankHome
 import dev.streamdl.app.ui.tv.TvHome
 import dev.streamdl.app.ui.tv.TvTile
 import dev.streamdl.app.ui.tv.front
+import dev.streamdl.app.ui.tv.stillOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -587,7 +589,7 @@ private fun ContinueCard(item: LibraryItem, width: Dp, onOpen: () -> Unit, onRem
     val left = remainingText(item)
     Column(Modifier.width(width)) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small)
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small).expectPictures(item.poster, stillOf(item.id, item.kind))
                 .combinedClickable(
                     onClickLabel = "Play ${item.name}",
                     onLongClickLabel = if (onRemove != null) "More options" else null,

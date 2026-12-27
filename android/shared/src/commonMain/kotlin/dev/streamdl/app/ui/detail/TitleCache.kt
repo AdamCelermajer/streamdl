@@ -4,6 +4,7 @@ import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.platform.monotonicMillis
+import dev.streamdl.app.ui.tv.stillOf
 
 /**
  * What the app knows of a title before its addons are asked: the poster that was tapped (name,
@@ -39,7 +40,7 @@ object TitleCache {
     /** A poster of the library or of Continue watching was tapped. */
     fun tapped(item: LibraryItem) = hint(
         MetaDetail(
-            id = item.id, kind = item.kind, name = item.name, poster = item.poster, background = null, logo = null,
+            id = item.id, kind = item.kind, name = item.name, poster = item.poster, background = stillOf(item.id, item.kind), logo = null,
             description = null, releaseInfo = null, year = null, runtime = null,
             imdbRating = null, genres = emptyList(), cast = emptyList(), directors = emptyList(),
             videos = emptyList(), defaultVideoId = null, inLibrary = false, watched = false,

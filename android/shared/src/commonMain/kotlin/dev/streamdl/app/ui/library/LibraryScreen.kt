@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.library
 
 import androidx.compose.foundation.lazy.grid.GridCells
+import dev.streamdl.app.ui.common.expectPictures
 import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.RefreshBox
@@ -75,6 +76,7 @@ import dev.streamdl.app.ui.tv.TvStrip
 import dev.streamdl.app.ui.tv.TvTile
 import dev.streamdl.app.ui.tv.front
 import dev.streamdl.app.ui.tv.rememberSpotlight
+import dev.streamdl.app.ui.tv.stillOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -242,7 +244,7 @@ fun LibraryScreen(
                             PosterTile(item.poster, item.name, item.posterShape, onClick = {
                                 TitleCache.tapped(item)
                                 onOpen(item.kind, item.id)
-                            }, progress = item.progress.takeIf { it > 0f }, kind = item.kind)
+                            }, modifier = Modifier.expectPictures(item.poster, stillOf(item.id, item.kind)), progress = item.progress.takeIf { it > 0f }, kind = item.kind)
                             NewMark(item.newEpisodes, Modifier.align(Alignment.TopEnd))
                         }
                     }

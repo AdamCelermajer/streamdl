@@ -97,7 +97,8 @@ fun WidePicture(
     if (soft && !logo && !poster.isNullOrBlank()) {
         val picture = background?.takeIf { it.isNotBlank() } ?: poster.takeIf { !waiting }
         var shown by remember(picture) { mutableStateOf(false) }
-        var covered by remember(picture) { mutableStateOf(false) }
+        val context = LocalPlatformContext.current
+        var covered by remember(picture) { mutableStateOf(picture != null && isInMemory(context, picture)) }
         // (The soft one goes when the picture over it has faded in, not before.)
         if (shown) LaunchedEffect(picture) {
             delay(COVERED_MS)
