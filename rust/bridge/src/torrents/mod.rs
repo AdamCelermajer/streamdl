@@ -18,6 +18,8 @@
 
 mod engine;
 mod pick;
+#[cfg(not(target_os = "android"))]
+mod read;
 mod server;
 mod store;
 mod watch;
@@ -51,6 +53,8 @@ use crate::types::*;
 
 pub(crate) use engine::{TorrentEngine, FIRST_ID};
 use pick::TorrentFile;
+#[cfg(not(target_os = "android"))]
+pub(crate) use read::{is_ours, read};
 use store::{Folders, HaveFiles, Store};
 
 /// Said when no one was found, or no one sends anything.

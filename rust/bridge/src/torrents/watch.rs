@@ -40,6 +40,9 @@ pub(super) struct Watch {
     pub silent: AtomicBool,
     /// The start of the video, asked for until the player reads by itself.
     head: Mutex<Option<FileStream>>,
+    /// The video, while the player reads it without the server.
+    #[cfg(not(target_os = "android"))]
+    reader: Mutex<Option<super::read::Open>>,
     /// True: it was given back.
     pub ended: signal::Sender<bool>,
 }
@@ -66,18 +69,29 @@ impl Watch {
         lock(&self.head).take();
     }
 
+    #[cfg(not(target_os = "android"))]
+    pub fn reader(&self) -> MutexGuard<'_, Option<super::read::Open>> {
+        lock(&self.reader)
+    }
+
+    /// Nothing is read of it any more.
+    fn close(&self) {
+        self.started();
+        #[cfg(not(target_os = "android"))]
+        self.reader().take();
+        lock(&self.lease).take();
+    }
+
     /// Its connections end, and the torrent is not needed for it any more.
     pub fn end(&self) {
         self.ended.send_replace(true);
-        lock(&self.head).take();
-        lock(&self.lease).take();
+        self.close();
     }
 
     /// A player that is paused for long needs nobody to be connected meanwhile.
     pub fn rest_if_idle(&self, limit: Duration) {
         if self.open.load(SeqCst) == 0 && lock(&self.used).elapsed() >= limit {
-            lock(&self.head).take();
-            lock(&self.lease).take();
+            self.close();
         }
     }
 }
@@ -160,7 +174,12 @@ impl Torrents {
             Some(Err(_)) => return Err(internal("the video cannot be read")),
             Some(Ok(_)) => {}
         }
-        let server = self.server.get_or_try_init(|| server::start(self.clone())).await.map_err(|_| internal("no local address"))?;
+        let start = || async {
+            #[cfg(not(target_os = "android"))]
+            super::read::serves(self);
+            server::start(self.clone()).await
+        };
+        let server = self.server.get_or_try_init(start).await.map_err(|_| internal("no local address"))?;
         let extension = ready.files[file].extension();
         let watch = Arc::new(Watch {
             hash,
@@ -175,6 +194,8 @@ impl Torrents {
             from: AtomicU64::new(0),
             silent: AtomicBool::new(false),
             head: Mutex::new(Some(head)),
+            #[cfg(not(target_os = "android"))]
+            reader: Mutex::new(None),
             ended: signal::channel(false).0,
         });
         let id = {

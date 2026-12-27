@@ -45,22 +45,34 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         fun open(url: String, headers: List<Pair<String, String>>) {
             this.video = mpv.open(url, headers, video.startMs, options + ("speed" to rate.toString()))
         }
+        fun openByItself() {
+            if (video.local || video.headers.none { isSecretHeader(it.first) }) return open(video.url, video.headers)
+            this.video = 0
+            mpv.stop()
+            checking = scope.launch { SecretHeaders.check(video.url, video.headers).let { open(it.url, it.headers) } }
+        }
         checking?.cancel()
-        if (video.local || video.headers.none { isSecretHeader(it.first) }) return open(video.url, video.headers)
-        this.video = 0
-        mpv.stop()
-        checking = scope.launch { SecretHeaders.check(video.url, video.headers).let { open(it.url, it.headers) } }
+        FilmBytes.stop(film)
+        film = if (video.local) 0 else FilmBytes.open(video.url, video.headers)
+        this.openByItself = ::openByItself
+        if (film == 0L) openByItself() else open(FilmBytes.address(film), emptyList())
     }
 
     private var checking: Job? = null
+    private var film = 0L
+    private var openByItself: (() -> Unit)? = null
     private var rate = 1f
 
     override fun play() = whileOpen { mpv.setPaused(false) }
     override fun pause() = whileOpen { mpv.setPaused(true) }
-    override fun stop() = whileOpen { mpv.stop() }
+    override fun stop() = whileOpen {
+        FilmBytes.stop(film)
+        mpv.stop()
+    }
 
     override fun dispose() {
         if (disposed) return
+        FilmBytes.stop(film)
         mpv.stop()
         disposed = true
         checking?.cancel()
@@ -78,6 +90,10 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
 
     override fun state(): EngineState {
         showWanted()
+        if (now.failed && FilmBytes.isPlaylist(film)) {
+            film = 0
+            openByItself?.invoke()
+        }
         val now = now
         return when {
             now.failed || now.missing != null || isStuck() -> EngineState.ERROR
@@ -214,18 +230,20 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         /** Long enough for one that is asked a second time. */
         const val STUCK_MS = 45_000L
 
-        /** A file on the disk is read as it is played: next to nothing is kept of it. */
+        /** A file on the disk is read as it is played, 4 s ahead: a slow disk may make a pause. Next to nothing is kept of it. */
         val FILE = mapOf(
-            "cache" to "no", "demuxer-max-bytes" to "64MiB", "demuxer-max-back-bytes" to "16MiB",
+            "cache" to "no", "demuxer-readahead-secs" to "4", "demuxer-max-bytes" to "64MiB", "demuxer-max-back-bytes" to "16MiB",
             "access-references" to "no",
         )
 
         /**
-         * 16 s of the largest films (100 Mbit/s) ahead, and a step or two back; what is not needed ahead goes to the part behind.
-         * Half of it where memory is short: there the rest of the computer would become slow.
+         * Two minutes ahead, or of the largest films (80 Mbit/s) 16 s, and of those 10 s behind: a step back is not loaded again.
+         * (What is not needed ahead is not given to the part behind, so that a small film takes little memory.) Where memory is
+         * short about half of it: there the rest of the computer would become slow.
          */
         val NETWORK = mapOf(
-            "cache" to "yes", "demuxer-max-bytes" to if (Memory.isShort) "100MiB" else "200MiB", "demuxer-max-back-bytes" to if (Memory.isShort) "32MiB" else "64MiB",
+            "cache" to "yes", "cache-secs" to "120", "demuxer-donate-buffer" to "no",
+            "demuxer-max-bytes" to if (Memory.isShort) "96MiB" else "160MiB", "demuxer-max-back-bytes" to if (Memory.isShort) "32MiB" else "96MiB",
             "access-references" to "yes",
         )
 

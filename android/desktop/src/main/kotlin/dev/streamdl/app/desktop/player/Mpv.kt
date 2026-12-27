@@ -262,6 +262,7 @@ internal class Mpv(
         lib.mpv_set_option_string(made, "wid", handle.toString())
         for ((name, value) in options + DEVELOPER) lib.mpv_set_option_string(made, name, value)
         if (lib.mpv_initialize(made) < 0) error("mpv cannot start")
+        FilmBytes.opener?.let { lib.mpv_stream_cb_add_ro(made, "streamdl", null, it) }
         Watched.entries.forEach { lib.mpv_observe_property(made, it.ordinal.toLong(), it.property, it.format) }
         Times.mark("mpv ready")
         synchronized(lock) { if (!closed) mpv = made }

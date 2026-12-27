@@ -437,6 +437,75 @@ fn a_paused_player_needs_nobody() {
     app.close();
 }
 
+/// The player of a computer takes the bytes without the server on this device.
+#[test]
+#[cfg(not(target_os = "android"))]
+fn a_player_without_the_server() {
+    let seeder = Seeder::new(FILES, None);
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), Rules { idle_player: Duration::from_millis(700), ..rules() });
+    let s = seeder.stream("Show.S01E02.mkv", "tt1:1:2");
+    let url = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+    let want = content(1, 5_000_003);
+    assert!(is_ours(&url) && !is_ours(&url.replace("/video", "9/video").replace("127.0.0.1", "127.0.0.2")));
+    let video = read(&url).unwrap();
+    assert_eq!(video.len(), Some(5_000_003));
+    let check = |from: usize, n: usize| {
+        assert!(video.seek(from as u64));
+        let mut got = Vec::new();
+        let mut buf = vec![0; 100_000];
+        while got.len() < n {
+            let k = video.read(&mut buf);
+            assert!(k > 0, "{k} at {}", from + got.len());
+            got.extend_from_slice(&buf[..k as usize]);
+        }
+        assert!(got[..n] == want[from..from + n], "at {from}");
+    };
+    check(0, 200_000);
+    check(4_900_000, 100_003);
+    assert_eq!(video.read(&mut [0; 10]), 0);
+    check(200_000, 1_000_000);
+    // Paused for long: the torrent is closed, and opened again when it reads on.
+    wait_for("the torrent is closed", || !app.is_open());
+    check(3_000_000, 500_000);
+    assert!(app.is_open());
+    // Given back: it ends, wherever it is.
+    app.downloads.release_stream(&url, false);
+    assert_eq!(video.read(&mut [0; 10]), -1);
+    assert!(read(&url).is_none());
+    wait_for("the torrent is closed", || !app.is_open());
+    app.close();
+}
+
+/// Whoever sends goes away: at the start that is an error, in the middle the player waits until it is closed.
+#[test]
+#[cfg(not(target_os = "android"))]
+fn a_player_without_the_server_waits() {
+    let seeder = Seeder::new(&[("Movie.mkv", 40_000_000)], Some(3_000_000));
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), Rules { silence: Duration::from_millis(500), ..rules() });
+    let url = block_on(app.downloads.resolve_stream(seeder.stream("Movie.mkv", "tt1"))).unwrap().url;
+    let video = read(&url).unwrap();
+    assert!(video.read(&mut [0; 1000]) > 0);
+    seeder.stop();
+    assert!(video.seek(36_000_000));
+    let closes = {
+        let video = video.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            video.cancel();
+        })
+    };
+    let begun = Instant::now();
+    assert_eq!(video.read(&mut [0; 1000]), -1);
+    assert!(begun.elapsed() > Duration::from_millis(2800), "{:?}", begun.elapsed());
+    closes.join().unwrap();
+    let late = read(&url).unwrap();
+    assert!(late.seek(36_000_000));
+    assert_eq!(late.read(&mut [0; 1000]), -1);
+    app.close();
+}
+
 #[test]
 fn nobody_shares_it() {
     let tmp = tempfile::tempdir().unwrap();
