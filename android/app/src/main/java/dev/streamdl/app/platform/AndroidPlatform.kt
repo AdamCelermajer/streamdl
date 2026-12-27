@@ -155,6 +155,9 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     // (More than 3 GB: Android itself says less than what is printed on the box.)
     override val picturesAhead: Boolean by lazy { !isTv && memory > 3L shl 30 }
 
+    // Pictures do not count to what Android lets an app use: more where there is plenty.
+    override val pictureMemory: Long? get() = (160L shl 20).takeIf { !isTv && memory > 5L shl 30 }
+
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(pictureFetcher())
     }

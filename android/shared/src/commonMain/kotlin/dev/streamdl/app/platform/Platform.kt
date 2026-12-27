@@ -136,6 +136,9 @@ interface AppPlatform {
     /** There is room to have the pictures of a page ready before they are scrolled to. */
     val picturesAhead: Boolean get() = false
 
+    /** How many bytes of pictures are kept in memory. Null: a quarter of what the app may use. */
+    val pictureMemory: Long? get() = null
+
     /** Adds to the app's image loader what this platform needs (Android: no download of a huge picture). */
     fun setUpPictures(parts: ComponentRegistry.Builder) = Unit
 
