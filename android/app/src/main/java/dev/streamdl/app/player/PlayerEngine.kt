@@ -1,8 +1,12 @@
 package dev.streamdl.app.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -27,8 +31,12 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.mediacodec.DefaultMediaCodecAdapterFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -69,6 +77,17 @@ private const val HTTP_TIMEOUT_MS = 30_000
 /** A server that is there accepts the connection in a moment. */
 private const val CONNECT_TIMEOUT_MS = 10_000
 
+/** How much of a video is loaded ahead, if the buffer holds that much. */
+private const val BUFFER_MS = 50_000
+
+/** How much there must be to start, and to go on after it ran out: more, or a line that is just too slow stops it every few seconds. */
+private const val START_MS = 1_000
+private const val START_AGAIN_MS = 4_000
+
+/** The memory of the device. */
+private fun memoryOf(context: Context): Long =
+    ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem
+
 /** For subtitle files: the video waits for the one that is shown. */
 private const val SUBTITLE_TIMEOUT_MS = 5_000
 
@@ -88,19 +107,17 @@ private const val TORRENT_TIMEOUT_MS = 75_000
  */
 @OptIn(UnstableApi::class)
 private class PlayerRenderers(
-    context: Context,
+    private val app: Context,
     private val ffmpeg: Boolean,
     failedDecoders: Set<String>,
-) : DefaultRenderersFactory(context) {
+) : DefaultRenderersFactory(app) {
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
         // A device decoder that fails to start: try the next one for the same format.
         setEnableDecoderFallback(true)
         // A device decoder that started and then failed on this video ([failedDecoders], filled
         // by the activity) is not offered again: the next one takes over, or FFmpeg.
-        setMediaCodecSelector { mimeType, secure, tunneling ->
-            MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling).filter { it.name !in failedDecoders }
-        }
+        setMediaCodecSelector(chipFirst(failedDecoders))
     }
 
     override fun buildAudioRenderers(
@@ -133,9 +150,22 @@ private class PlayerRenderers(
             context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
         )
         if (ffmpeg) {
-            out += FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+            out += OnTheProcessor(context, mediaCodecSelector, FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY))
         }
     }
+
+    /** Subtitles that are pictures come as they are in the file ([TextSubtitles]): the renderer unpacks them, on a thread of its own. */
+    @Suppress("DEPRECATION")
+    override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
+        out += TextRenderer(output, outputLooper).apply { experimentalSetLegacyDecodingEnabled(true) }
+    }
+
+    /** The threads that carry a film to the chip and back go before those that load, unpack and check: each picture waits for them. */
+    override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory = DefaultMediaCodecAdapterFactory(
+        app,
+        { HandlerThread("StreamDL:decoded", Process.THREAD_PRIORITY_AUDIO) },
+        { HandlerThread("StreamDL:decode", Process.THREAD_PRIORITY_AUDIO) },
+    )
 }
 
 /** True if the FFmpeg decoder libraries of this build load on this device. */
@@ -203,11 +233,19 @@ internal fun buildPlayer(
     val media = DefaultDataSource.Factory(context, http)
     val plain = DefaultDataSource.Factory(context, httpFactory(SUBTITLE_TIMEOUT_MS).setConnectTimeoutMs(SUBTITLE_TIMEOUT_MS))
     val silent = ConcurrentHashMap.newKeySet<String>()
+    val bufferBytes = playerBufferBytes(Runtime.getRuntime().maxMemory(), memoryOf(context))
+    val little = bufferBytes < LITTLE_BUFFER
     val mediaSources = DefaultMediaSourceFactory(
         DataSource.Factory {
-            SubtitleAwareDataSource(media.createDataSource(), plain.createDataSource(), subtitleLinks, silent, stream)
+            val video = media.createDataSource()
+            SubtitleAwareDataSource(if (stream == null) ReadAhead(video) else video, plain.createDataSource(), subtitleLinks, silent, stream)
         },
-    ).setLoadErrorHandlingPolicy(SomeAreFinal(closed))
+        FilmExtractors(oneLayer = !takesBothLayers()),
+    )
+        .setSubtitleParserFactory(TextSubtitles())
+        // The other languages of a film take a part of the buffer. Where that is large it is worth it: a change of the language needs no new request.
+        .setLoadOnlySelectedTracks(little)
+        .setLoadErrorHandlingPolicy(SomeAreFinal(closed))
 
     val languages = deviceLanguages(context).toTypedArray()
     val selector = DefaultTrackSelector(context)
@@ -226,8 +264,15 @@ internal fun buildPlayer(
     return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders))
         .setMediaSourceFactory(mediaSources)
         .setTrackSelector(selector)
-        // From the key frame before it: the picture of a jump back is there without a request.
-        .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0).build())
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                // (For a file on this device too: Media3 would read on only when a second is left.)
+                .setBufferDurationsMs(BUFFER_MS, BUFFER_MS, START_MS, START_AGAIN_MS)
+                .setTargetBufferBytes(bufferBytes)
+                // From the key frame before it: the picture of a jump back is there without a request.
+                .setBackBuffer(if (little) 0 else backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0 && !little)
+                .build(),
+        )
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,

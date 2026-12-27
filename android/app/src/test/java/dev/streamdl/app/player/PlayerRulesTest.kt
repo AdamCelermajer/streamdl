@@ -152,8 +152,19 @@ class PlayerRulesTest {
         assertEquals(0, backBufferMs(12 * gb, movie = false, text = ""))
         // No size named: by the format.
         assertTrue(backBufferMs(null, movie = true, text = "Addon 1080p") > 0)
+        assertEquals(0, backBufferMs(null, movie = true, text = "Addon"))
         assertEquals(0, backBufferMs(null, movie = true, text = "Addon 4K"))
         assertEquals(0, backBufferMs(null, movie = true, text = "Movie.1080p.BluRay.REMUX"))
+    }
+
+    @Test
+    fun `what is loaded ahead fits into the memory of the device`() {
+        val mib = 1024 * 1024L
+        // A TV box with 1 GB (its system leaves 960 MB): well below the 96 MB an app may use.
+        assertEquals(40 * mib, playerBufferBytes(96 * mib, 960 * mib).toLong())
+        assertTrue(playerBufferBytes(192 * mib, 1900 * mib) in 100 * mib..136 * mib)
+        assertEquals(160 * mib, playerBufferBytes(256 * mib, 7600 * mib).toLong())
+        assertEquals(24 * mib, playerBufferBytes(64 * mib, 480 * mib).toLong())
     }
 
     @Test
@@ -166,5 +177,18 @@ class PlayerRulesTest {
         assertFalse(lateSubtitlesHelp("pl", listOf("en"), preferred))
         assertFalse(lateSubtitlesHelp(null, listOf("de", null), preferred))
         assertFalse(lateSubtitlesHelp(null, emptyList(), preferred))
+    }
+
+    @Test
+    fun `a chip that names 10-bit films takes them in HDR too`() {
+        val hevc = "video/hevc"
+        val main = 1
+        val main10 = 2
+        val main10Hdr = 4096
+        assertTrue(takesProfile(hevc, main10Hdr, listOf(main, main10)))
+        assertTrue(takesProfile(hevc, main10, listOf(main, main10Hdr)))
+        assertFalse(takesProfile(hevc, main10Hdr, listOf(main)))
+        // 10-bit H.264: hardly any chip has it.
+        assertFalse(takesProfile("video/avc", 16, listOf(1, 2, 8)))
     }
 }

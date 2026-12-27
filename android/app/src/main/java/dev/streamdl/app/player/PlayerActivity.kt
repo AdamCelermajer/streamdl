@@ -264,6 +264,8 @@ class PlayerActivity : ComponentActivity() {
     /** Left out for this video, and the video has not played with another decoder yet. */
     private val blamedDecoders = ArrayList<String>()
     private var decoderRetries = 0
+    private var hiccups = 0            // how often a decoder that had played well was started again
+    private var hiccupAtMs: Long? = null
     private var openedAtMs = 0L       // when the player was told to open the video
     private var resumedAtMs = 0L      // the saved position the video was opened at
     private var resumeChecked = false // [resumedAtMs] was compared with the length of the video
@@ -1055,6 +1057,8 @@ class PlayerActivity : ComponentActivity() {
         failedDecoders.clear()
         blamedDecoders.clear()
         decoderRetries = 0
+        hiccups = 0
+        hiccupAtMs = null
         openedAtMs = 0
         resumedAtMs = 0
         resumeChecked = false
@@ -1720,6 +1724,10 @@ class PlayerActivity : ComponentActivity() {
                 Log.w(TAG, "player: no track of this video can be decoded on this device")
                 fail("This device cannot play this format.")
             }
+            if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && playing) {
+                Log.w(TAG, "player: the picture of this video cannot be decoded on this device")
+                fail("This device cannot show the picture of this video.")
+            }
         }
 
         override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) = noteSubtitleChoice(parameters)
@@ -2023,9 +2031,18 @@ class PlayerActivity : ComponentActivity() {
             }
             cause = cause.cause
         }
-        // The system took the decoder away for another app: nothing is wrong with it.
-        if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) return false
-        if (name == null || decoderRetries >= MAX_FAILED_DECODERS || !failedDecoders.add(name)) return false
+        // One that played well until here met a damaged piece, or the system took it away for another app: nothing is wrong
+        // with it. It goes on, unless it fails at the same place again. (What comes after a chip is a slide show for a large film.)
+        val at = player.currentPosition
+        val taken = error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
+        if ((taken || started && name != null) && hiccups < MAX_HICCUPS && hiccupAtMs.let { it == null || abs(at - it) > SAME_PLACE_MS }) {
+            hiccups++
+            hiccupAtMs = at
+            Log.w(TAG, "player: the decoder stopped, it is started again")
+            if (foreground) player.prepare() else pendingPrepare = true
+            return true
+        }
+        if (taken || name == null || decoderRetries >= MAX_FAILED_DECODERS || !failedDecoders.add(name)) return false
         decoderRetries++
         // Only a decoder that never showed a picture of this video is a candidate for being left
         // out of later videos: one that fails in the middle may have met a damaged piece.
@@ -2056,6 +2073,15 @@ class PlayerActivity : ComponentActivity() {
             initializationDurationMs: Long,
         ) {
             Log.i(TAG, "player: audio decoder $decoderName")
+        }
+
+        /** (With much loaded ahead the decoder or the screen was late, with nothing the source.) */
+        override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+            Log.i(TAG, "player: $droppedFrames pictures left out in $elapsedMs ms, ${eventTime.totalBufferedDurationMs} ms loaded ahead")
+        }
+
+        override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+            Log.i(TAG, "player: the sound ran out, ${eventTime.totalBufferedDurationMs} ms loaded ahead")
         }
 
         override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
@@ -2208,6 +2234,8 @@ class PlayerActivity : ComponentActivity() {
 
         /** After this many decoders failed on one video, the next failure is shown. */
         private const val MAX_FAILED_DECODERS = 4
+        private const val MAX_HICCUPS = 10
+        private const val SAME_PLACE_MS = 10_000L
 
         private const val PLACEHOLDER_MESSAGE =
             "The video is not ready yet. Try again in a few minutes."
