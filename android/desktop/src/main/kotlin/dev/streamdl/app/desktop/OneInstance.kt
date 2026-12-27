@@ -47,6 +47,15 @@ internal class OneInstance(folder: File) {
         return false
     }
 
+    /** Asks the first one, if there is one, to end itself, and waits until it has. */
+    fun endOther() {
+        repeat(END_MS / LOOK_MS) {
+            if (tryLock()) return
+            handOver(QUIT)
+            Thread.sleep(LOOK_MS.toLong())
+        }
+    }
+
     private fun tryLock(): Boolean {
         lockFile.parentFile.mkdirs()
         val channel = FileChannel.open(lockFile.toPath(), CREATE, WRITE)
@@ -96,9 +105,14 @@ internal class OneInstance(folder: File) {
         }
     }.getOrDefault(false)
 
-    private companion object {
-        const val WAIT_MS = 10_000
-        const val LOOK_MS = 250
-        const val ANSWER_MS = 2_000
+    companion object {
+        /** `StreamDL.exe --quit`, from the installer: whatever runs ends as it does from its menu. */
+        const val QUIT = "--quit"
+
+        /** Longer than an app that hangs is given (main). */
+        private const val END_MS = 15_000
+        private const val WAIT_MS = 10_000
+        private const val LOOK_MS = 250
+        private const val ANSWER_MS = 2_000
     }
 }

@@ -6,6 +6,7 @@ import dev.streamdl.app.desktop.CrashLog
 import dev.streamdl.app.desktop.Folders
 import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.player.Chapter
+import dev.streamdl.app.player.isSecretHeader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,7 +16,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 internal data class MpvTrack(
     val id: Int, val kind: String, val title: String?, val language: String?, val selected: Boolean,
     /** The file it was added from; null: it is in the video. */
-    val file: String?, val codec: String?, val channels: String?,
+    val file: String?, val codec: String?, val channels: Int?,
     val width: Int, val height: Int, val fps: Double,
     /** A cover, not a video. */
     val still: Boolean,
@@ -108,7 +109,10 @@ internal class Mpv(
     private fun command(vararg args: String) = ask { run(*args) }
     private fun set(name: String, value: String) = command("set", name, value)
 
-    /** Opens [url] with these [options]. [headers] are safe to send (`sanitizeHeaders`). Returns the number of the video. */
+    /**
+     * Opens [url] with these [options]. [headers] are safe to send (`sanitizeHeaders`); with a secret one among them no
+     * redirect is followed: it would go along. Returns the number of the video.
+     */
     fun open(url: String, headers: List<Pair<String, String>>, startMs: Long, options: Map<String, String>): Int {
         val number = ++videos
         ask {
@@ -120,6 +124,8 @@ internal class Mpv(
             // (One by one: a comma would end a header in a list.)
             run("change-list", "http-header-fields", "clr", "")
             for ((name, value) in headers) run("change-list", "http-header-fields", "append", "$name: $value")
+            val secret = headers.any { isSecretHeader(it.first) }
+            for ((name, value) in if (secret) NO_REDIRECTS else REDIRECTS) run("set", name, value)
             run("set", "start", if (startMs > 0) seconds(startMs) else "none")
             run("set", "pause", "no")
             run("loadfile", url)
@@ -134,8 +140,9 @@ internal class Mpv(
     fun seekTo(ms: Long, exact: Boolean) {
         positionMs = ms
         ask {
-            positionMs = ms
-            file.jumping = true
+            // A server that cannot do it: mpv only goes where it has loaded the video, and says itself where it is.
+            file.jumping = property("seekable") != "no"
+            positionMs = if (file.jumping) ms else maxOf(place() ?: 0, 1)
             Times.mark("jump asked for")
             run("seek", seconds(ms), if (exact) "absolute+exact" else "absolute+keyframes")
         }
@@ -190,6 +197,7 @@ internal class Mpv(
 
     private var file = OpenFile(0)
     private val number = Memory(8)
+    private val node = Memory(LibMpv.NODE_SIZE)
     private val quality = VideoQuality(::property) { options -> for ((name, value) in options) run("set", name, value) }
 
     private fun changed(change: (MpvState) -> MpvState) {
@@ -261,7 +269,8 @@ internal class Mpv(
             LibMpv.EVENT_START_FILE -> file.begun = true
             LibMpv.EVENT_FILE_LOADED -> {
                 file.error = false
-                changed { it.copy(loaded = true, fileSize = property("file-size")?.toLongOrNull()) }
+                // (mpv tells of the tracks a little later.)
+                changed { it.copy(loaded = true, fileSize = property("file-size")?.toLongOrNull(), tracks = tracks()) }
                 lasts(double("duration") ?: 0.0)
                 quality.opened(now.value.tracks)
             }
@@ -319,27 +328,40 @@ internal class Mpv(
         }
     }
 
+    private fun place(): Long? = double("time-pos")?.let { (it * 1000).toLong().coerceAtLeast(0) }
+
     /** What moves by itself. */
     private fun look() {
         val state = now.value
         if (!state.started) return
-        if (!file.jumping) double("time-pos")?.let { positionMs = (it * 1000).toLong().coerceAtLeast(0) }
+        if (!file.jumping) place()?.let { positionMs = it }
         if (watched || state.starved || state.seeking) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
         quality.look(playing = !state.paused && !state.seeking && !state.starved && !state.ended)
     }
 
-    private fun tracks(): List<MpvTrack> = List(property("track-list/count")?.toIntOrNull() ?: 0) { i ->
-        fun of(what: String) = property("track-list/$i/$what")
+    private fun tracks(): List<MpvTrack> = list("track-list").mapNotNull { of ->
+        fun number(what: String) = (of[what] as? Number)?.toInt()
         MpvTrack(
-            of("id")?.toIntOrNull() ?: -1, of("type").orEmpty(), of("title"), of("lang"), of("selected") == "yes",
-            of("external-filename"), of("codec"), of("demux-channel-count"),
-            of("demux-w")?.toIntOrNull() ?: 0, of("demux-h")?.toIntOrNull() ?: 0, of("demux-fps")?.toDoubleOrNull() ?: 0.0,
-            still = of("albumart") == "yes" || of("image") == "yes",
+            number("id") ?: return@mapNotNull null, of["type"] as? String ?: "", of["title"] as? String, of["lang"] as? String, of["selected"] == true,
+            of["external-filename"] as? String, of["codec"] as? String, number("demux-channel-count"),
+            number("demux-w") ?: 0, number("demux-h") ?: 0, (of["demux-fps"] as? Number)?.toDouble() ?: 0.0,
+            still = of["albumart"] == true || of["image"] == true,
         )
-    }.filter { it.id >= 0 }
+    }
 
-    private fun chapters(): List<Chapter> = List(property("chapter-list/count")?.toIntOrNull() ?: 0) { i ->
-        Chapter(((property("chapter-list/$i/time")?.toDoubleOrNull() ?: 0.0) * 1000).toLong(), property("chapter-list/$i/title"))
+    private fun chapters(): List<Chapter> = list("chapter-list").map { of ->
+        Chapter((((of["time"] as? Number)?.toDouble() ?: 0.0) * 1000).toLong(), of["title"] as? String)
+    }
+
+    /** All of it at once: each question waits until mpv has a moment, and a film can have hundreds of answers. */
+    private fun list(name: String): List<Map<*, *>> {
+        val lib = LibMpv.instance
+        if (lib.mpv_get_property(mpv ?: return emptyList(), name, LibMpv.FORMAT_NODE, node) < 0) return emptyList()
+        return try {
+            (LibMpv.read(node) as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+        } finally {
+            lib.mpv_free_node_contents(node)
+        }
     }
 
     /** A command for mpv. (An answer is not waited for; none is needed.) */
@@ -382,18 +404,26 @@ internal class Mpv(
         /** How often it is asked where the video is. */
         const val EVERY_S = 0.25
 
+        /** What an addon links to opens nothing but itself: no file on this computer, no other film. */
+        const val WHITELIST = "protocol_whitelist=[http,https,httpproxy,tcp,tls,crypto,data]"
+
+        /** (Two ways lead to a server, FFmpeg's own and, on Windows, libcurl; and FFmpeg asks for the pieces of a playlist by itself.) */
+        val REDIRECTS = mapOf("curl-max-redirects" to "16", "stream-lavf-o" to "", "demuxer-lavf-o" to WHITELIST)
+        val NO_REDIRECTS = mapOf("curl-max-redirects" to "0", "stream-lavf-o" to "max_redirects=0", "demuxer-lavf-o" to "$WHITELIST,max_redirects=0")
+
         val BASE = mapOf(
             // Nothing of the user's own mpv, no scripts, no keys, nothing written on the video.
             "config" to "no", "load-scripts" to "no", "ytdl" to "no", "osc" to "no", "osd-level" to "0", "osd-bar" to "no",
             "input-default-bindings" to "no", "input-vo-keyboard" to "no", "input-cursor" to "no", "cursor-autohide" to "no",
             // (Its messages have addresses in them.)
             "terminal" to "no", "msg-level" to "all=no",
-            // What an addon links to opens nothing but itself: no file on this computer, no other film.
-            "demuxer-lavf-o" to "protocol_whitelist=[http,https,httpproxy,tcp,tls,crypto,data]",
+            "demuxer-lavf-o" to WHITELIST,
             "load-unsafe-playlists" to "no", "autoload-files" to "no", "ordered-chapters" to "no", "resume-playback" to "no",
             // A server has to be the one its address says. (Not every build of mpv looks at that by itself.)
             "tls-verify" to "yes",
             "vo" to "gpu-next,gpu",
+            // (The app alone says when the screen stays on: Awake.)
+            "stop-screensaver" to "no",
             // Pictures stay in the memory of the graphics card, from the decoder to the screen.
             "hwdec" to "auto-safe",
             // HDR goes to a screen that can show it; else its colours are fitted to the screen. (Older versions do not know "auto".)

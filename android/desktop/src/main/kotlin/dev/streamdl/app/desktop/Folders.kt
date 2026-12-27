@@ -19,7 +19,8 @@ internal enum class Os {
 /** The app's folders, where each system expects them. `-Dstreamdl.home=<folder>` puts all of them in one place (tests). */
 internal object Folders {
     private val home = File(System.getProperty("user.home"))
-    private val all = System.getProperty("streamdl.home")?.let(::File)
+    /** All of them in one place (tests). */
+    val all: File? = System.getProperty("streamdl.home")?.let(::File)
 
     private fun env(name: String) = System.getenv(name)?.takeIf { it.isNotBlank() }?.let(::File)
 
@@ -44,7 +45,14 @@ internal object Folders {
     /** Where the Rust bridge and libmpv are. */
     val natives: File? = (System.getProperty("compose.application.resources.dir") ?: System.getProperty("streamdl.natives"))?.let(::File)
 
-    /** The path of a library that came with the app, or its plain name: then the system looks for it. */
-    fun library(vararg names: String): String =
-        names.firstNotNullOfOrNull { name -> natives?.resolve(System.mapLibraryName(name))?.takeIf { it.isFile }?.absolutePath } ?: names.first()
+    /**
+     * The path of a library that came with the app. Without one, where the app was built from its source or on Linux, its plain
+     * name: then the system looks for it. (What people get never takes one from elsewhere.)
+     */
+    fun library(vararg names: String): String = library(natives, isWhole = Os.current != Os.LINUX && System.getProperty("jpackage.app-version") != null, *names)
+
+    internal fun library(folder: File?, isWhole: Boolean, vararg names: String): String {
+        val files = names.mapNotNull { folder?.resolve(System.mapLibraryName(it)) }
+        return (files.firstOrNull { it.isFile } ?: files.firstOrNull()?.takeIf { isWhole })?.absolutePath ?: names.first()
+    }
 }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.Frame
 import java.io.File
 import java.util.TimeZone
@@ -64,7 +65,8 @@ internal class DesktopPlatform : AppPlatform {
 
     // A link is copied, and a video shown where it lies: from there it goes anywhere.
     override val shareVideoLabel: String = if (Os.current == Os.MAC) "Show in Finder" else "Show in folder"
-    override fun shareVideo(request: PlayRequest): String? = LibraryFolder.show(File(request.url))
+    // (A disk that has gone to sleep, or a server that is away, takes its time to say so.)
+    override suspend fun shareVideo(request: PlayRequest): String? = withContext(Dispatchers.IO) { LibraryFolder.show(File(request.url)) }
 
     override val openDownloadsRequest = MutableStateFlow(false)
     override fun downloadsShown() {
