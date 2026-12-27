@@ -297,7 +297,14 @@ impl Offline {
     pub fn storage_stats(&self) -> StorageStats {
         let own = Place::Plain(self.ctx.downloads_dir.clone());
         let library = self.library_place();
+        // 0 when it cannot be read (the app then shows no bar).
+        let (free, mut total) = library.as_ref().unwrap_or(&own).space();
         let mut downloads_bytes = disk_usage(&self.ctx.downloads_dir) as i64;
+        // What lies on another drive than the library, told by its size (which can differ a little
+        // by the way it is asked).
+        let same = |place: &Place| place.space().1.abs_diff(total) <= total / 50;
+        let mut other_drive = if same(&own) { 0 } else { downloads_bytes };
+        let mut places: Vec<(Place, bool)> = Vec::new();
         let mut elsewhere = 0;
         let rows = self.db().completed().unwrap_or_default();
         for row in rows {
@@ -306,12 +313,26 @@ impl Offline {
             if own.rel_of(&file).is_none() {
                 downloads_bytes += row.size_bytes;
             }
-            if library.as_ref().is_some_and(|l| l.rel_of(&file).is_none()) && self.place_of(&file).is_some() {
-                elsewhere += 1;
+            if library.as_ref().is_some_and(|l| l.rel_of(&file).is_none()) {
+                let known = places.iter().position(|(p, _)| p.rel_of(&file).is_some());
+                let known = known.or_else(|| {
+                    let (place, _) = self.place_of(&file)?;
+                    let same = same(&place);
+                    places.push((place, same));
+                    Some(places.len() - 1)
+                });
+                if let Some(i) = known {
+                    elsewhere += 1;
+                    if own.rel_of(&file).is_none() && !places[i].1 {
+                        other_drive += row.size_bytes;
+                    }
+                }
             }
         }
-        // 0 when it cannot be read (the app then shows no bar).
-        let (free, total) = library.unwrap_or(own).space();
+        // One bar cannot show two drives. (Less than a hundredth would not be seen in it.)
+        if other_drive.max(0) as u64 > total / 100 {
+            total = 0;
+        }
         StorageStats {
             downloads_bytes,
             free_bytes: free.min(i64::MAX as u64) as i64,

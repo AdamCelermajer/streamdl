@@ -165,6 +165,25 @@ fn a_picked_folder_whose_card_is_taken_out() {
     assert!(b.ids().is_empty() && !card.dir.join("Movies/Film (2008)").exists() && !card.dir.join("Shows/Show (2019)").exists());
 }
 
+/// One bar cannot show what lies on two drives: none is shown then.
+#[test]
+fn no_bar_for_two_drives() {
+    let tmp = tempfile::tempdir().unwrap();
+    let card = FakeFolders::new(&tmp.path().join("card"));
+    let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
+    a.finish("d1", &snapshot("tt3", "movie", "Two drives", Some(2008), None, None), b"film");
+    let all = a.offline.storage_stats();
+    assert!(all.total_bytes > 0 && all.elsewhere == 0);
+    // Unfinished downloads are in the app's own folder. A little of them does not matter.
+    let part = a.offline.ctx.downloads_dir.join("big.mkv");
+    std::fs::write(&part, b"part").unwrap();
+    assert_eq!(a.offline.storage_stats().total_bytes, all.total_bytes);
+    std::fs::OpenOptions::new().write(true).open(&part).unwrap().set_len(100_000_000_000).unwrap();
+    let both = a.offline.storage_stats();
+    assert_eq!((both.total_bytes, both.downloads_bytes), (0, 100_000_000_004));
+    assert!(both.free_bytes > 0);
+}
+
 #[test]
 fn everything_moves_when_the_folder_is_another_one() {
     let tmp = tempfile::tempdir().unwrap();
