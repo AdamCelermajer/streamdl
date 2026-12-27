@@ -3,25 +3,26 @@ package dev.streamdl.app.ui.desk
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,7 +40,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.icons.Close
-import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Ph
+import dev.streamdl.app.ui.settings.WordOnly
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.launch
 
@@ -85,13 +87,12 @@ fun Sheet(onClose: () -> Unit, side: Boolean = false, content: @Composable Colum
                         }
                         .then(if (side) Modifier.widthIn(max = 540.dp).fillMaxWidth().fillMaxHeight() else Modifier.padding(24.dp).widthIn(max = 560.dp).fillMaxWidth().heightIn(max = (windowDp().height * 0.86f).dp))
                         .pointerInput(Unit) { detectTapGestures { } },
-                    color = Palette.Night, contentColor = Palette.Text, shadowElevation = 16.dp, border = BorderStroke(1.dp, Palette.Line),
-                    shape = if (side) RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp) else MaterialTheme.shapes.large,
+                    color = Palette.Slate, contentColor = Palette.Text, shadowElevation = 16.dp, shape = if (side) RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp) else RoundedCornerShape(12.dp),
                 ) {
                     Box(propagateMinConstraints = true) {
                         Column(Modifier.padding(top = 20.dp), content = content)
                         Box(Modifier.matchParentSize(), contentAlignment = Alignment.TopEnd) {
-                            IconButton(onClick = leave, Modifier.padding(6.dp).size(40.dp)) { Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Palette.TextDim) }
+                            SquareButton(Ph.Close, "Close", Modifier.padding(8.dp), tint = Palette.TextDim, onClick = leave)
                         }
                     }
                 }
@@ -103,3 +104,35 @@ fun Sheet(onClose: () -> Unit, side: Boolean = false, content: @Composable Colum
 /** What the first line of a [Sheet] leaves free at its end for the button that closes it. */
 @Composable
 fun closeRoom(): Dp = if (LocalDesk.current == null || windowDp().width < 600) 0.dp else 32.dp
+
+/** A small window that asks: [yes] does [run], [no] is the way out. [danger]: it throws something away. */
+@Composable
+internal fun Question(title: String, text: String?, yes: String, no: String, danger: Boolean, onClose: () -> Unit, run: () -> Unit) {
+    val desk = LocalDesk.current
+    if (desk == null) {
+        AlertDialog(
+            onDismissRequest = onClose, title = { Text(title) }, text = text?.let { { Text(it) } }, containerColor = Palette.Slate,
+            confirmButton = { TextButton(onClick = { run(); onClose() }) { if (danger) Text(yes, color = Palette.Rose) else Text(yes) } },
+            dismissButton = { TextButton(onClick = onClose) { Text(no, color = Palette.TextDim) } },
+        )
+        return
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        desk.Around {
+            Surface(Modifier.padding(24.dp).widthIn(max = 460.dp).arrowKeysMoveFocus(), color = Palette.Slate, contentColor = Palette.Text, shape = RoundedCornerShape(12.dp), shadowElevation = 16.dp) {
+                Column(Modifier.padding(start = 26.dp, end = 26.dp, top = 24.dp, bottom = 22.dp)) {
+                    Text(title, style = DeskText.Head)
+                    if (text != null) Text(text, style = DeskText.Body, color = Palette.TextDim, modifier = Modifier.padding(top = 8.dp))
+                    // The keys are on the way out first.
+                    Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                        WordOnly(no, Modifier.hasFocusFirst().padding(horizontal = 12.dp), color = Palette.TextDim, onClick = onClose)
+                        DeskButton(yes, Modifier.height(44.dp), main = true) {
+                            run()
+                            onClose()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,6 +23,7 @@ import dev.streamdl.app.platform.DownloadFolder
 import dev.streamdl.app.platform.DownloadFolder.Usual
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.desk.Question
 import dev.streamdl.app.ui.settings.MenuItem
 import dev.streamdl.app.ui.settings.MenuRow
 import dev.streamdl.app.ui.theme.Palette
@@ -70,14 +70,10 @@ internal fun MoveQuestion(app: AppViewModel, folder: DownloadFolder, stats: Stor
         answered = true
         if (move) app.moveLibrary()
     }
-    AlertDialog(
-        onDismissRequest = { answer(false) },
-        title = { Text("Move ${videos(stats.elsewhere)}?") },
-        text = { Text(if (now.usual == Usual.APP_ONLY) "Downloads are now kept in the app only." else "Downloads now go to ${now.name}.") },
-        confirmButton = { TextButton(onClick = { answer(true) }) { Text("Move") } },
-        dismissButton = { TextButton(onClick = { answer(false) }) { Text("Not now", color = Palette.TextDim) } },
-        containerColor = Palette.Slate,
-    )
+    Question(
+        "Move ${videos(stats.elsewhere)}?", if (now.usual == Usual.APP_ONLY) "Downloads are now kept in the app only." else "Downloads now go to ${now.name}.",
+        yes = "Move", no = "Not now", danger = false, onClose = { if (!answered) answer(false) },
+    ) { answer(true) }
 }
 
 private const val KEY_ASKED = "asked-to-move"

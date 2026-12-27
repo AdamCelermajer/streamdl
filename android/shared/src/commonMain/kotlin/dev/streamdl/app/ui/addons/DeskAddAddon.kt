@@ -1,7 +1,6 @@
 package dev.streamdl.app.ui.addons
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -44,13 +42,11 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
@@ -62,30 +58,28 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.MessageBox
-import dev.streamdl.app.ui.common.RowAction
-import dev.streamdl.app.ui.common.RowMenuPopup
 import dev.streamdl.app.ui.common.Tag
-import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.common.retryOnReconnect
 import dev.streamdl.app.ui.desk.DeskButton
 import dev.streamdl.app.ui.desk.DeskText
+import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.PageSide
+import dev.streamdl.app.ui.desk.Raised
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.SquareButton
+import dev.streamdl.app.ui.desk.WordButton
 import dev.streamdl.app.ui.desk.hasFocusFirst
-import dev.streamdl.app.ui.desk.opensMenu
-import dev.streamdl.app.ui.desk.press
-import dev.streamdl.app.ui.desk.rightClick
+import dev.streamdl.app.ui.desk.pressWithMenu
 import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.icons.Check
 import dev.streamdl.app.ui.icons.Close
-import dev.streamdl.app.ui.icons.CloudOff
-import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.icons.Search
 import dev.streamdl.app.ui.settings.PageHead
 import dev.streamdl.app.ui.settings.Pick
@@ -121,24 +115,24 @@ internal fun DeskAddAddon(app: AppViewModel, vm: AddonsViewModel, provides: Prov
     Column(Modifier.fillMaxSize()) {
         PageHead("Add addon")
         FlowRow(
-            Modifier.fillMaxWidth().padding(start = PageSide, end = PageSide, top = 14.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(start = PageSide, end = PageSide, top = 22.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(32.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Find(query, { query = it }, onEnter = install, Modifier.widthIn(max = 320.dp).fillMaxWidth())
-            FlowRow(Modifier.selectableGroup()) {
+            Find(query, { query = it }, onEnter = install, Modifier.widthIn(max = 400.dp).fillMaxWidth())
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                 (listOf<Provides?>(null) + Provides.entries).forEach { choice -> Pick(choice?.label ?: "All", on = choice?.name == filterName) { filterName = choice?.name } }
             }
         }
         RefreshBox(isRefreshing = state.refreshing, onRefresh = { list.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 GridCells.Adaptive(480.dp), Modifier.fillMaxSize().scrolls(grid), state = grid,
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = PageSide - Around, end = PageSide - Around, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(56.dp - Around * 2),
             ) {
                 if (address) wide("address") { Address(query, working = addonAddress(query) in busy, problem, install) }
                 if (looksLikeAddress(query)) return@LazyVerticalGrid
                 val part = { name: String, addons: List<Addon> ->
                     if (addons.isNotEmpty()) {
-                        wide(name) { Text(name, style = DeskText.Head, color = Palette.Text, modifier = Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp).semantics { heading() }) }
+                        wide(name) { Text(name, style = DeskText.Head, color = Palette.Text, modifier = Modifier.padding(start = Around, top = 22.dp, bottom = 6.dp).semantics { heading() }) }
                         items(addons, key = { it.transportUrl }, contentType = { "addon" }) { addon ->
                             val own = remember(addon, installed) { installedAs(addon, installed) }
                             ListedAddon(addon, own, working = addon.transportUrl in busy || own?.transportUrl in busy, vm)
@@ -153,20 +147,23 @@ internal fun DeskAddAddon(app: AppViewModel, vm: AddonsViewModel, provides: Prov
                     }
                     state.addons.isEmpty() -> wide("failed") {
                         MessageBox(
-                            Icons.Rounded.CloudOff, if (online) "Could not load the addons" else "You are offline",
+                            Ph.Offline, if (online) "Could not load the addons" else "You are offline",
                             detail = if (online) state.error else null, actionLabel = "Try again", onAction = list::load, compact = true,
                         )
                     }
                     // The list from before stays when asking again failed.
-                    state.error != null -> wide("error") { Text("Could not refresh: ${state.error}", style = DeskText.Under, color = Palette.Rose, modifier = Modifier.padding(10.dp)) }
+                    state.error != null -> wide("error") { Text("Could not refresh: ${state.error}", style = DeskText.Under, color = Palette.Rose, modifier = Modifier.padding(Around)) }
                     official.isEmpty() && community.isEmpty() && !address -> wide("none") {
-                        MessageBox(Icons.Rounded.Search, "No addons found", actionLabel = "Show all", onAction = { query = ""; filterName = null }, compact = true)
+                        MessageBox(Ph.Search, "No addons found", actionLabel = "Show all", onAction = { query = ""; filterName = null }, compact = true)
                     }
                 }
             }
         }
     }
 }
+
+/** Between the edge of a line, seen under the mouse, and what is in it. */
+private val Around = 12.dp
 
 /** As wide as the page. */
 private fun LazyGridScope.wide(key: String, content: @Composable () -> Unit) = item(key = key, span = { GridItemSpan(maxLineSpan) }) { content() }
@@ -183,7 +180,7 @@ private fun Find(text: String, onText: (String) -> Unit, onEnter: () -> Unit, mo
         text, onText, singleLine = true, textStyle = DeskText.Body.copy(color = Palette.Text), cursorBrush = SolidColor(Palette.Amber),
         // An address can carry the user's keys: nothing must learn it.
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false), keyboardActions = KeyboardActions(onSearch = { onEnter() }),
-        modifier = modifier.height(36.dp).hasFocusFirst().focusRequester(field).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = hint }.onPreviewKeyEvent { event ->
+        modifier = modifier.height(42.dp).hasFocusFirst().focusRequester(field).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = hint }.onPreviewKeyEvent { event ->
             when {
                 event.type != KeyEventType.KeyDown -> false
                 event.key == Key.Escape && text.isNotEmpty() -> { onText(""); true }
@@ -192,17 +189,16 @@ private fun Find(text: String, onText: (String) -> Unit, onEnter: () -> Unit, mo
             }
         },
         decorationBox = { inner ->
-            val shape = RoundedCornerShape(8.dp)
             Row(
-                Modifier.clip(shape).background(Palette.Slate).border(if (focused) 2.dp else 1.dp, if (focused) Palette.Amber else Palette.Line, shape).padding(start = 12.dp, end = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                Modifier.clip(RoundedCornerShape(21.dp)).background(if (focused) Palette.Text.copy(alpha = 0.2f) else Raised).padding(start = 18.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                Icon(Ph.Search, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                 Box(Modifier.weight(1f)) {
                     if (text.isEmpty()) Text(hint, style = DeskText.Body, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     inner()
                 }
-                if (text.isNotEmpty()) SquareButton(Icons.Rounded.Close, "Clear", size = 30.dp, iconSize = 16.dp, tint = Palette.TextDim) {
+                if (text.isNotEmpty()) SquareButton(Ph.Close, "Clear", size = 34.dp, iconSize = 18.dp, tint = Palette.TextDim) {
                     onText("")
                     field.requestFocus()
                 }
@@ -214,7 +210,7 @@ private fun Find(text: String, onText: (String) -> Unit, onEnter: () -> Unit, mo
 /** The address in the search: install from there. */
 @Composable
 private fun Address(query: String, working: Boolean, problem: String?, onInstall: () -> Unit) = Column(
-    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+    Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = Around, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         // Only the server: what follows can hold keys.
@@ -231,30 +227,18 @@ private fun ListedAddon(addon: Addon, own: Addon?, working: Boolean, vm: AddonsV
     val page = own ?: addon
     val actions = remember(page) {
         listOfNotNull(
-            if (page.configureUrl != null) RowAction("Configure") { vm.configure(page, browser) } else null,
-            if (own != null && !own.`protected`) RowAction("Remove", danger = true) { vm.askRemove(own) } else null,
+            if (page.configureUrl != null) MenuLine("Configure") { vm.configure(page, browser) } else null,
+            if (own != null && !own.`protected`) MenuLine("Remove", danger = true) { vm.askRemove(own) } else null,
         )
     }
-    val menu = rememberRowMenu(actions)
     Row(
-        Modifier.fillMaxWidth()
-            .onKeyEvent { event ->
-                val asked = event.type == KeyEventType.KeyDown && event.opensMenu
-                if (asked && menu.hasActions && !working) menu.open()
-                asked
-            }
-            .press(8.dp, label = "Show the addon") { vm.show(page.transportUrl, addon.host, page) }
-            .then(if (menu.hasActions && !working) Modifier.rightClick { menu.open(it) } else Modifier)
-            .heightIn(min = 60.dp).padding(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().pressWithMenu({ if (working) emptyList() else actions }, 8.dp, label = "Show the addon") { vm.show(page.transportUrl, addon.host, page) }.padding(Around),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Box {
-            AddonPicture(addon, 40)
-            RowMenuPopup(menu)
-        }
+        AddonPicture(addon, 44)
         Column(Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(addon.name, style = DeskText.Strong, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(addon.name, style = DeskText.Strong.copy(fontSize = 18.sp), color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (addon.adult) Tag("For adults", Palette.Rose)
             }
             AddonFacts(addon)
@@ -264,12 +248,12 @@ private fun ListedAddon(addon: Addon, own: Addon?, working: Boolean, vm: AddonsV
             }
         }
         when {
-            own != null -> Row(Modifier.height(32.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Check, contentDescription = null, tint = Palette.Mint, modifier = Modifier.size(16.dp))
-                Text("Installed", style = DeskText.Under, color = Palette.Mint, maxLines = 1)
+            own != null -> Row(Modifier.height(44.dp).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Ph.Check, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(24.dp))
+                Text("Installed", style = DeskText.Body, color = Palette.TextDim, maxLines = 1)
             }
-            addon.configurationRequired -> DeskButton("Configure", Modifier.height(32.dp)) { vm.configure(addon, browser) }
-            else -> DeskButton("Install", Modifier.height(32.dp), busy = working) { vm.installFromList(addon) }
+            addon.configurationRequired -> WordButton("Configure", Ph.Settings, high = 44.dp) { vm.configure(addon, browser) }
+            else -> WordButton("Install", Ph.Add, busy = working, high = 44.dp) { vm.installFromList(addon) }
         }
     }
 }
