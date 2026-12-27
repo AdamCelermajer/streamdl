@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plays a video in the finished app and uses it as a person would: play.py <system> <the app's program> <folder for logs and screenshots>
+"""Plays a video in the finished app and uses it as a person would: play.py <system> <the app's program> <folder for logs and screenshots> [play|tray]
 
 With the mouse and the keys of the system itself, so the computer must not be used meanwhile. The clip (HEVC, 10 bits) is
 made by clip.py. On Windows it also looks at the icon beside the clock and the notification of a finished download.
@@ -16,7 +16,7 @@ failed = []
 
 FFMPEG = ffmpeg()
 CLIP = work / "clip.mkv"
-clip(FFMPEG, CLIP)
+shutil.copy(clip(), CLIP)
 print(f"the clip: {CLIP.stat().st_size / 1e6:.1f} MB", flush=True)
 
 
@@ -417,7 +417,8 @@ def tray():
         failed.append("the app does not end after the download")
 
 
-for part in (player,) + ((tray,) if windows and not quick else ()):
+wanted = {"play": (player,), "tray": (tray,)}.get(next(iter(sys.argv[4:]), ""), (player,) + ((tray,) if windows and not quick else ()))
+for part in wanted:
     print(f"--- {part.__name__}", flush=True)
     try:
         part()

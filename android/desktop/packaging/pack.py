@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Turns the app that Gradle's `createReleaseDistributable` made into what is given to people.
+"""Makes the finished app of the jars that Gradle's `releaseJars` made (on any system), and what is given to people.
 
     pack.py windows-x64 | macos-arm64 | macos-x64 | linux-x64      (linux only to try it: no installer)
 
 In build/dist: StreamDL-<version>-<system>.dmg, or -setup.exe and .zip; the finished app itself in build/dist/app.
+Needs the libraries in natives/<system>, and the Java that goes with it in JAVA_HOME.
 With QUICK=true in the environment it is packed fast and larger, and without the .zip.
 Nothing is signed with a certificate. On a Mac the app gets an ad hoc signature: without one it does not start there.
 """
@@ -35,7 +36,6 @@ def size(path):
 shutil.rmtree(dist, ignore_errors=True)
 name = "StreamDL.app" if mac else "StreamDL"
 app = dist / "app" / name
-shutil.copytree(desktop / "build/compose/binaries/main-release/app" / name, app, symlinks=True)
 if mac:
     jars, launcher = app / "Contents/app", app / "Contents/MacOS/StreamDL"
 elif windows:
@@ -43,16 +43,24 @@ elif windows:
 else:
     jars, launcher = app / "lib/app", app / "bin/StreamDL"
 resources = jars / "resources"
+JAVA_HOME = Path(os.environ["JAVA_HOME"])
+JAVA = int(re.search(r'JAVA_VERSION="(\d+)', (JAVA_HOME / "release").read_text(encoding="utf-8"))[1])
 
-# What exactly the app is made of.
-made_of = sorted(jars.glob("*.jar"))
+# What exactly the app is made of. (The program itself first: Java takes the first class of a name.)
+made_of = sorted((desktop / "build/jars").glob("*.jar"), key=lambda jar: (not jar.name.startswith("StreamDL-"), jar.name))
 sums = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in made_of]
+# The libraries inside the jars that this system needs lie beside them: nothing is unpacked at a start.
+skia = {"windows-x64": ["skiko-windows-x64.dll", "icudtl.dat"], "linux-x64": ["libskiko-linux-x64.so"]}.get(system, [f"libskiko-{system}.dylib"])
+jna = {"windows-x64": "win32-x86-64/jnidispatch.dll", "macos-arm64": "darwin-aarch64/libjnidispatch.jnilib",
+       "macos-x64": "darwin-x86-64/libjnidispatch.jnilib", "linux-x64": "linux-x86-64/libjnidispatch.so"}[system]
+BESIDE = {name: name for name in (*skia, skia[0] + ".sha256")} | {"com/sun/jna/" + jna: "resources/" + Path(jna).name}
+OF_A_SYSTEM = re.compile(r"(lib)?skiko-[^/]+$|icudtl\.dat$|com/sun/jna/.*jnidispatch")
 
 
 def join(parts, out):
     """[parts], in the order Java looks through them, as one jar without compression: at a start Java opens one file in place of
     75 (a virus scanner reads each), nothing has to be unpacked, and the installer packs it all together, much smaller."""
-    seen, services = set(), {}
+    seen, services, beside = set(), {}, dict(BESIDE)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as whole:
         for part in parts:
             with zipfile.ZipFile(part) as jar:
@@ -63,9 +71,9 @@ def join(parts, out):
                     if (m := re.match(r"META-INF/versions/(\d+)/(.+)", name)) and int(m[1]) <= JAVA:
                         newest[m[2]] = max(newest.get(m[2], (0, "")), (int(m[1]), name))
                 for name in dict.fromkeys([*files, *newest]):
-                    if name == "com/sun/jna/" + jna:
-                        (resources / Path(jna).name).write_bytes(jar.read(files[name]))
-                    if name in seen or name.startswith("META-INF/versions/") or "jnidispatch" in name or \
+                    if name in beside:
+                        (out.parent / beside.pop(name)).write_bytes(jar.read(files[name]))
+                    if name in seen or name.startswith("META-INF/versions/") or OF_A_SYSTEM.match(name) or \
                             name.endswith((".kotlin_module", "module-info.class", "META-INF/MANIFEST.MF", ".SF", ".RSA", ".DSA")):
                         continue
                     data = jar.read(files[newest[name][1]] if name in newest else files[name])
@@ -80,25 +88,55 @@ def join(parts, out):
             lost = [one for one in wanted if one and one.replace(".", "/") + ".class" not in seen]
             assert not lost, f"{name} names what is not in the app: {lost}"
             whole.writestr(zipfile.ZipInfo(name), data)
+    assert not beside, f"not in the jars: {beside}"
 
 
-# JNA's own library lies beside the others, for this system only: it is not unpacked at each start.
-jna = {"windows-x64": "win32-x86-64/jnidispatch.dll", "macos-arm64": "darwin-aarch64/libjnidispatch.jnilib",
-       "macos-x64": "darwin-x86-64/libjnidispatch.jnilib", "linux-x64": "linux-x86-64/libjnidispatch.so"}[system]
-JAVA = int(re.search(r'JAVA_VERSION="(\d+)', next(app.rglob("release")).read_text(encoding="utf-8"))[1])
+def make_app(temp):
+    """The program that starts it, a Java with only the modules that are used, and the jars."""
+    inside = temp / "inside"
+    (inside / "resources").mkdir(parents=True)
+    join(made_of, inside / "StreamDL.jar")
+    shutil.copytree(desktop / "natives" / system, inside / "resources", dirs_exist_ok=True)
+    # (jdk.accessibility: where a screen reader is set up, Java on Windows does not start without it.
+    # java.management: what is measured with -Dstreamdl.times=true.)
+    run(JAVA_HOME / "bin/jlink", "--add-modules", "java.desktop,java.logging,jdk.crypto.ec,jdk.unsupported,jdk.accessibility,java.management",
+        "--strip-debug", "--no-header-files", "--no-man-pages", "--strip-native-commands", "--exclude-files=glob:/java.desktop/lib/fonts/**", "--output", temp / "runtime")
+    fixed = [line for line in (packaging / "java-options.txt").read_text(encoding="utf-8").splitlines() if line.startswith("-")]
+    options = [f"-Dcompose.application.resources.dir=$APPDIR{os.sep}resources", "-Dcompose.application.configure.swing.globals=true", *fixed,
+               "-Djna.boot.library.path=$APPDIR/resources", "-Dskiko.library.path=$APPDIR", *(["-Xdock:name=StreamDL"] if mac else []),
+               f"-Dstreamdl.jarDate={DATE * 1000}"]
+    more = [] if not (mac or windows) else ["--icon", packaging / ("StreamDL.icns" if mac else "StreamDL.ico")]
+    if mac:
+        more += ["--mac-package-identifier", "io.github.adamcelermajer.streamdl"]
+    # (A version of macOS apps may not begin with 0 when jpackage makes them: it is set right below.)
+    run(JAVA_HOME / "bin/jpackage", "--type", "app-image", "--name", "StreamDL", "--input", inside, "--runtime-image", temp / "runtime",
+        "--main-jar", "StreamDL.jar", "--main-class", "dev.streamdl.app.desktop.MainKt", "--copyright", "GPL-3.0",
+        "--app-version", "1.0.0" if mac and version.startswith("0.") else version, "--dest", app.parent, *more,
+        *(word for option in options for word in ("--java-options", option)))
+
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
+    make_app(Path(temp))
+os.utime(jars / "StreamDL.jar", (DATE, DATE))
 cfg = jars / "StreamDL.cfg"
-settings = cfg.read_text(encoding="utf-8")
-CLASSES = re.compile(r"^app\.classpath=\$APPDIR[/\\](.+)\n", re.M)
-parts = [jars / name for name in CLASSES.findall(settings)]
-assert sorted(parts) == made_of, f"not the jars of StreamDL.cfg: {set(parts) ^ set(made_of)}"
-joined = jars / "app.new"
-join(parts, joined)
-for part in parts:
-    part.unlink()
-jar = joined.rename(jars / "StreamDL.jar")
-os.utime(jar, (DATE, DATE))
-settings = CLASSES.sub("", settings).replace("[Application]\n", "[Application]\napp.classpath=$APPDIR/StreamDL.jar\n", 1)
-assert "StreamDL.jar" in settings
+settings = re.sub(r"(java-options=-Djpackage.app-version=).*", rf"\g<1>{version}", cfg.read_text(encoding="utf-8")).rstrip("\n") + "\n"
+cfg.write_text(settings, encoding="utf-8", newline="\n")
+if mac:
+    # Java's own libraries: without the signature of who built them, and signed anew where macOS starts nothing without (Apple's chips).
+    java_code = [*app.rglob("runtime/**/*.dylib"), *app.rglob("jspawnhelper"), *resources.glob("*.jnilib")]
+    run("codesign", "--remove-signature", *java_code, launcher)
+    shutil.rmtree(app / "Contents/runtime/Contents/_CodeSignature", ignore_errors=True)
+    if system == "macos-arm64":
+        run("codesign", "--force", "--sign", "-", *java_code, app / "Contents/runtime")
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleName": "StreamDL", "CFBundleExecutable": "StreamDL", "CFBundleIconFile": "StreamDL.icns", "CFBundlePackageType": "APPL",
+        "CFBundleIdentifier": "io.github.adamcelermajer.streamdl", "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleShortVersionString": version, "CFBundleVersion": version, "NSHumanReadableCopyright": "GPL-3.0",
+        "CFBundleDevelopmentRegion": "English", "CFBundleAllowMixedLocalizations": "true",
+        "LSApplicationCategoryType": "public.app-category.entertainment", "LSMinimumSystemVersion": "12.0",
+        "NSHighResolutionCapable": "true", "NSSupportsAutomaticGraphicsSwitching": "true",
+        "CFBundleURLTypes": [{"CFBundleURLName": "Addon links", "CFBundleURLSchemes": ["stremio"]}],
+    }))
 
 licenses = resources / "licenses"
 shutil.copytree(packaging / "licenses", licenses, dirs_exist_ok=True)
@@ -120,15 +158,6 @@ fetched = [f"{address} {sum_}" for address, sum_ in re.findall(r"fetch (https://
     (packaging / "mpvkit.txt").read_text(encoding="utf-8").splitlines() if mac else []
 (licenses / "BUILD.txt").write_text("\n".join([f"StreamDL {version} for {system}, commit {commit}", "", "Java:", java.strip(), "",
     "Fetched for libmpv (sha256):", *fetched, "", "Files (sha256):", *sums, ""]), encoding="utf-8", newline="\n")
-
-settings = re.sub(r"(java-options=-Djpackage.app-version=).*", rf"\g<1>{version}", settings)
-settings = settings.rstrip("\n") + f"\njava-options=-Dstreamdl.jarDate={DATE * 1000}\n"
-cfg.write_text(settings, encoding="utf-8", newline="\n")
-if mac:
-    info = app / "Contents/Info.plist"
-    plist = plistlib.loads(info.read_bytes())
-    plist["CFBundleShortVersionString"] = plist["CFBundleVersion"] = version
-    info.write_bytes(plistlib.dumps(plist))
 
 
 def sign():

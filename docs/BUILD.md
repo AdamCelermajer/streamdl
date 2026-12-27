@@ -284,15 +284,17 @@ cd android && ./gradlew -p desktop run
 What people get (the installer and a zip for Windows 10 1809 and newer, a disk image for macOS 12 and newer):
 
 ```bash
-./gradlew -p desktop createReleaseDistributable && python3 desktop/packaging/pack.py macos-arm64   # in desktop/build/dist
+./gradlew -p desktop releaseJars && python3 desktop/packaging/pack.py macos-arm64                  # in desktop/build/dist; JAVA_HOME: a JDK 25
 python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                                   # installs, starts and removes it
 ```
 
-- ProGuard takes out what no code uses; what is called by its name alone is in `packaging/shrink.pro`.
+- `releaseJars` makes the jars, the same for all systems, on any of them. ProGuard takes out what no code uses; what is called by
+  its name alone is in `packaging/shrink.pro`.
 - libmpv for Windows is a build that only plays. After a change of it, `packaging/formats.py` plays small clips in all usual
-  formats with it (`smoke.py` runs it, too), and `natives.sh` refuses one with parts under the GPL version 2 only.
-- `pack.py` joins all jars into one, `StreamDL.jar`, which is quicker to open, and starts the app once to make Java's start-up
-  cache (`start.aot`). Java takes it only with the same jar, its date included, and the same Java, so it is made for each build.
+  formats with it, and `natives.sh` refuses one with parts under the GPL version 2 only.
+- `pack.py` joins all jars into one, `StreamDL.jar`, which is quicker to open, makes the app with `jlink` and `jpackage`, and
+  starts it once to make Java's start-up cache (`start.aot`). Java takes it only with the same jar, its date included, and the
+  same Java, so it is made for each build. How Java is started is in `packaging/java-options.txt`, also for `run`.
 - `smoke.py` and `play.py` are for a computer that is there for it: they end every StreamDL that runs, use the mouse and the
   keys, take pictures of the screen, install and remove the app, and change the time zone while they run. Without `--here`
   (or on CI) they do nothing.
@@ -313,7 +315,8 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                
 - `.github/workflows/desktop.yml` does this in two ways. A push to `master` or a branch `desktop-**` makes it **quickly**: Windows
   and Macs with an Apple chip, packed fast (larger, no zip), and a short check of the finished app. **Everything**, as people get it
   and with all checks, is made for a version's tag, by hand, and on the branch `desktop-release`. Only what `master` has cached
-  is there for tags and new branches. The bridge has a job of its own (both Mac libraries are built on Apple's processor); it is
+  is there for tags and new branches. The jars (once, on Linux), both libraries and the tests are made side by side; then each
+  system makes its app of them, and fresh computers try it. Both Mac bridges are built on Apple's processor. The bridge is
   built, and the Rust tests run, only when `rust/` changed.
 
 ## Emulator
