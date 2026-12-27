@@ -59,6 +59,12 @@ impl App {
     }
 }
 
+/// The names being written are those of the whole process, and every test has a card of the same name.
+fn one_card() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn film() -> MetaSnapshot {
     snapshot("tt1", "movie", "Film", Some(2008), None, None)
 }
@@ -126,6 +132,7 @@ fn what_is_done_outside_the_app_is_noticed() {
 
 #[test]
 fn a_picked_folder_whose_card_is_taken_out() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
@@ -168,6 +175,7 @@ fn a_picked_folder_whose_card_is_taken_out() {
 /// One bar cannot show what lies on two drives: none is shown then.
 #[test]
 fn no_bar_for_two_drives() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
@@ -186,6 +194,7 @@ fn no_bar_for_two_drives() {
 
 #[test]
 fn everything_moves_when_the_folder_is_another_one() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let a = app(tmp.path(), "a", None, &[], None);
     let own = a.offline.ctx.downloads_dir.clone();
@@ -225,6 +234,7 @@ fn everything_moves_when_the_folder_is_another_one() {
 
 #[test]
 fn moving_stops_where_it_cannot_go_on() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let a = app(tmp.path(), "a", None, &[], None);
     a.finish("d1", &film(), b"film");
@@ -246,6 +256,7 @@ fn before_files_exist(a: &App) -> bool {
 
 #[test]
 fn the_same_folder_picked_by_the_user_is_not_another_one() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let public = tmp.path().join("StreamDL");
     let card = FakeFolders::new(&public);
@@ -264,6 +275,7 @@ fn the_same_folder_picked_by_the_user_is_not_another_one() {
 
 #[test]
 fn a_copy_that_was_cut_off_does_not_stay() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let public = tmp.path().join("StreamDL");
@@ -296,6 +308,7 @@ fn a_copy_that_was_cut_off_does_not_stay() {
 
 #[test]
 fn a_copy_that_is_done_leaves_no_note() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
@@ -310,6 +323,7 @@ fn a_copy_that_is_done_leaves_no_note() {
 fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
     // (A name of its own: the names of files being written count for all tests at once.)
     let unread = |n| snapshot("tt2", "series", "Unread", Some(2019), Some((1, n)), Some("Part"));
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
@@ -339,6 +353,7 @@ fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
 
 #[test]
 fn an_info_file_that_cannot_be_read_costs_no_video() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
@@ -365,7 +380,8 @@ fn an_info_file_that_cannot_be_read_costs_no_video() {
 #[test]
 fn two_titles_of_one_name_that_finish_at_once_keep_their_files() {
     for picked in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
+        let _one = one_card();
+    let tmp = tempfile::tempdir().unwrap();
         let card = FakeFolders::new(&tmp.path().join("card"));
         let public = tmp.path().join("StreamDL");
         let a = app(tmp.path(), "a", Some(if picked { ROOT } else { public.to_str().unwrap() }), &[], Some(&card));
@@ -437,6 +453,7 @@ fn a_video_deleted_outside_the_app_is_told_once() {
 #[test]
 fn what_is_not_the_apps_in_a_titles_folder_stays() {
     let kept = snapshot("tt2", "series", "Kept", Some(2019), Some((1, 1)), Some("Part"));
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let public = tmp.path().join("StreamDL");
