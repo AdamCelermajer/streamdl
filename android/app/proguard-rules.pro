@@ -19,3 +19,4 @@
 -keep class io.github.anilbeesetti.nextlib.media3ext.** { *; }
 # libstreamdl_film.so finds its methods by these names.
 -keepclasseswithmembernames class dev.streamdl.app.player.Film { native <methods>; }
+-keepclasseswithmembernames class dev.streamdl.app.player.FilmBytes { native <methods>; }
