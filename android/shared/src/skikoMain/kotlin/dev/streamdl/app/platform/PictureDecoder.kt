@@ -27,7 +27,7 @@ import org.jetbrains.skia.impl.use
  */
 class PictureDecoder(private val source: ImageSource, private val options: Options) : Decoder {
     override suspend fun decode(): DecodeResult = withContext(few) {
-        Image.makeFromEncoded(source.source().use { it.readByteArray() }).use { image ->
+        Image.makeFromEncoded(source.source().readByteArray()).use { image ->
             val wanted = DecodeUtils.computeDstSize(image.width, image.height, options.size, options.scale, options.maxBitmapSize)
             val scale = DecodeUtils.computeSizeMultiplier(image.width, image.height, wanted.first, wanted.second, options.scale, options.maxBitmapSize)
                 .let { if (options.precision == Precision.INEXACT) it.coerceAtMost(1.0) else it }
