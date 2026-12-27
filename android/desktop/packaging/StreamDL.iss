@@ -37,7 +37,7 @@ Source: "{#App}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ign
 
 [Icons]
 Name: "{autoprograms}\StreamDL"; Filename: "{app}\StreamDL.exe"
-Name: "{autodesktop}\StreamDL"; Filename: "{app}\StreamDL.exe"; Tasks: desktopicon
+Name: "{autodesktop}\StreamDL"; Filename: "{app}\StreamDL.exe"; Tasks: desktopicon; Check: WantsIcon
 
 [Run]
 Filename: "{app}\StreamDL.exe"; Description: "{cm:LaunchProgram,StreamDL}"; Flags: nowait postinstall skipifsilent
@@ -61,7 +61,21 @@ Root: HKCU; Subkey: "Software\Classes\stremio\shell\open\command"; ValueType: st
 const
   Files = '{app}\app\files.txt';
 var
+  { What the version before consists of. }
   Before: TStringList;
+  Done: Boolean;
+
+{ The app started this installer to bring itself up to date (Installation.kt): the program to open at the end. }
+function Reopen: String;
+begin
+  Result := ExpandConstant('{param:reopen|}');
+end;
+
+{ An update does not bring back an icon that was thrown away. }
+function WantsIcon: Boolean;
+begin
+  Result := (Reopen = '') or FileExists(ExpandConstant('{autodesktop}\StreamDL.lnk'));
+end;
 
 { A folder of its own, whatever is chosen: nothing of the user's lies between the app's files. }
 function NextButtonClick(Page: Integer): Boolean;
@@ -90,34 +104,70 @@ begin
   Result := '';
 end;
 
-{ What the version before had and this one has not (its jars have other names) goes, and nothing else. }
-procedure DeleteOld;
+{ Moves what the version before consists of, and nothing else, from one folder to another. False: a file is held by something. }
+function MoveBefore(Source, Target: String): Boolean;
 var
-  Now: TStringList;
   I: Integer;
-  Path: String;
+  Folder: String;
 begin
-  Now := TStringList.Create;
-  Now.LoadFromFile(ExpandConstant(Files));
+  Result := True;
   for I := 0 to Before.Count - 1 do
-    if (Before[I] <> '') and (Now.IndexOf(Before[I]) < 0) and (Pos('..', Before[I]) = 0) then
+    if (Before[I] <> '') and (Pos('..', Before[I]) = 0) and FileExists(Source + Before[I]) then
     begin
-      Path := ExpandConstant('{app}\') + Before[I];
-      DeleteFile(Path);
-      { (Only when it is empty.) }
-      RemoveDir(ExtractFileDir(Path));
+      ForceDirectories(ExtractFileDir(Target + Before[I]));
+      { (The new version may have left one of its own there.) }
+      DeleteFile(Target + Before[I]);
+      if not RenameFile(Source + Before[I], Target + Before[I]) then Result := False;
+      { (Only what is empty.) }
+      Folder := ExtractFileDir(Source + Before[I]);
+      while (Length(Folder) > Length(Source)) and RemoveDir(Folder) do Folder := ExtractFileDir(Folder);
     end;
-  Now.Free;
+end;
+
+function Aside: String;
+begin
+  Result := ExpandConstant('{app}\StreamDL.before\');
+end;
+
+{ The version before waits beside the new one until that is whole, and comes back when it is not. }
+procedure PutAside;
+begin
+  Before := TStringList.Create;
+  { (An installation that was cut off left it there.) }
+  if FileExists(Aside + 'files.txt') then
+  begin
+    Before.LoadFromFile(Aside + 'files.txt');
+    MoveBefore(Aside, ExpandConstant('{app}\'));
+  end;
+  Before.Clear;
+  if not FileExists(ExpandConstant(Files)) then Exit;
+  Before.LoadFromFile(ExpandConstant(Files));
+  ForceDirectories(Aside);
+  CopyFile(ExpandConstant(Files), Aside + 'files.txt', False);
+  if not MoveBefore(ExpandConstant('{app}\'), Aside) then
+    RaiseException('StreamDL is still running');
 end;
 
 procedure CurStepChanged(Step: TSetupStep);
 begin
-  if Step = ssInstall then
+  if Step = ssInstall then PutAside;
+  if Step = ssPostInstall then
   begin
-    Before := TStringList.Create;
-    if FileExists(ExpandConstant(Files)) then Before.LoadFromFile(ExpandConstant(Files));
+    Done := True;
+    if Before.Count > 0 then DelTree(Aside, True, True, True);
   end;
-  if Step = ssPostInstall then DeleteOld;
+end;
+
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+begin
+  if not Done and (Before <> nil) and (Before.Count > 0) then
+  begin
+    if MoveBefore(Aside, ExpandConstant('{app}\')) then DelTree(Aside, True, True, True);
+  end;
+  if (Reopen <> '') and FileExists(Reopen) then
+    Exec(Reopen, '', ExtractFileDir(Reopen), SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 function LinksAreOurs: Boolean;
@@ -130,7 +180,8 @@ end;
 
 function LinksAreFree: Boolean;
 begin
-  Result := LinksAreOurs or not RegKeyExists(HKCR, 'stremio\shell\open\command');
+  { (An update leaves them with whom they are.) }
+  Result := LinksAreOurs or ((Reopen = '') and not RegKeyExists(HKCR, 'stremio\shell\open\command'));
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);

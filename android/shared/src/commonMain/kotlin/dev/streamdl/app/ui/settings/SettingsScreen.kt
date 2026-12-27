@@ -39,6 +39,7 @@ import dev.streamdl.app.ui.common.Tag
 import dev.streamdl.app.ui.downloads.FolderSettings
 import dev.streamdl.app.ui.downloads.MoveQuestion
 import dev.streamdl.app.ui.streams.SmartPrefs
+import dev.streamdl.app.ui.desk.UpdateRow
 import dev.streamdl.app.ui.theme.Palette
 
 @Composable
@@ -94,6 +95,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
             item(key = "about") {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("StreamDL ${Platform.current.appVersion}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    Platform.current.updates?.let { UpdateRow(it) }
                     Platform.current.licenceNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint) }
                     if (isFake) Tag("Sample data build (no Rust core)", Palette.Amber)
                 }

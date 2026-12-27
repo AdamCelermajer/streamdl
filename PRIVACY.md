@@ -36,6 +36,7 @@ The folder of the downloads has the names and descriptions of the videos, no lin
   account has a picture, it is loaded from the address Stremio gives for it. To delete that account and its
   data, use Stremio's own site.
 - **Servers of videos, pictures and subtitles:** a normal request for the file.
+- **GitHub**, only on Windows and macOS: once a day the app asks there whether it has a new version, and gets it when you want it.
 - **Torrents** (Android, Windows and Mac), only if you play or download one: everybody who shares or gets the same
   torrent, and the public servers and directory through which they find each other (trackers, DHT), can see your internet
   address, and parts of the video are sent to them while it arrives.

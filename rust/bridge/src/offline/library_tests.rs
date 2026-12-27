@@ -186,7 +186,10 @@ fn no_bar_for_two_drives() {
     let part = a.offline.ctx.downloads_dir.join("big.mkv");
     std::fs::write(&part, b"part").unwrap();
     assert_eq!(a.offline.storage_stats().total_bytes, all.total_bytes);
-    std::fs::OpenOptions::new().write(true).open(&part).unwrap().set_len(100_000_000_000).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&part).unwrap();
+    // (Windows would take all that space.)
+    fastdl::platform::set_sparse(&file, true).unwrap();
+    file.set_len(100_000_000_000).unwrap();
     let both = a.offline.storage_stats();
     assert_eq!((both.total_bytes, both.downloads_bytes), (0, 100_000_000_004));
     assert!(both.free_bytes > 0);

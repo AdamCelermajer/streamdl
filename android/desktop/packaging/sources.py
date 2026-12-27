@@ -5,7 +5,7 @@
     sources.py rust <target> <file>     the licence texts of the Rust libraries (pack.py calls it)
     sources.py collect <folder>         the exact sources of all parts under a GPL, LGPL or MPL licence, to go with a release
 """
-import hashlib, json, re, subprocess, sys, tarfile, tempfile, urllib.request
+import hashlib, io, json, re, subprocess, sys, tarfile, tempfile, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -37,6 +37,14 @@ def fetch(address, version, folder, *options):
         return version
 
 
+def archive(address, version):
+    """The bytes of a source that is given out as an archive; [version] is its checksum."""
+    data = urllib.request.urlopen(address).read()
+    if hashlib.sha256(data).hexdigest() != version.removeprefix("sha256:"):
+        sys.exit("wrong checksum: " + address)
+    return data
+
+
 def write(file, head, texts):
     """[texts]: (part, text). The same text comes once, under all its parts."""
     by_text = {}
@@ -53,8 +61,12 @@ def write(file, head, texts):
 def notices():
     def texts(part):
         system, name, licence, address, version = part
-        if not address.endswith(".git") and "googlesource" not in address and "code.sf.net/p/" not in address or address.startswith("https://svn."):
+        if name == "Java":  # (Its texts are in the runtime.)
             return []
+        if address.endswith(".tar.gz"):
+            with tarfile.open(fileobj=io.BytesIO(archive(address, version))) as files:
+                return [(name, files.extractfile(f).read().decode("utf-8", "replace")) for f in files if f.isfile() and f.name.count("/") == 1 and TEXT.search(f.name.split("/")[1])
+                        and not NO_TEXT.search(f.name)]
         with tempfile.TemporaryDirectory() as folder:
             commit = fetch(address, version, folder, "--filter=blob:none")
             files = [f for f in git(folder, "ls-tree", "--name-only", commit).decode().splitlines() if TEXT.search(f) and not NO_TEXT.search(f)]
@@ -100,27 +112,23 @@ def collect(folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     for system, name, licence, address, version in parts():
-        # (JNA is taken under the Apache licence, and GCC's exception asks for nothing.)
-        if not re.search("GPL|MPL", licence) or name == "JNA" or "GCC Runtime" in licence:
+        # (With what they are built by. JNA is taken under the Apache licence.)
+        if not re.search("GPL|MPL", licence) and not re.search("-build$|-cmake$", name) or name == "JNA":
             continue
         file = folder / (re.sub(r"[^A-Za-z0-9.]+", "-", f"{name}-{version.split(':')[-1][:40]}") + ".tar.gz")
-        if name == "Java":
+        if address.endswith(".tar.gz"):
             file = folder / address.rsplit("/", 1)[1]
         if file.exists():
             continue
         new = file.with_suffix(".new")
-        if name == "Java":
-            urllib.request.urlretrieve(address, new)
-            assert hashlib.sha256(new.read_bytes()).hexdigest() == version.removeprefix("sha256:"), "wrong checksum: " + address
+        if address.endswith(".tar.gz"):
+            new.write_bytes(archive(address, version))
         else:
             with tempfile.TemporaryDirectory(dir=folder) as temp:
                 source = Path(temp) / file.name.removesuffix(".tar.gz")
                 source.mkdir()
-                if address.startswith("https://svn."):
-                    subprocess.run(["svn", "export", "-q", "--force", "-r", version, address, str(source)], check=True)
-                else:
-                    git(source, "checkout", "-q", fetch(address, version, source))
-                    git(source, "submodule", "update", "-q", "--init", "--recursive", "--depth", "1")
+                git(source, "checkout", "-q", fetch(address, version, source))
+                git(source, "submodule", "update", "-q", "--init", "--recursive", "--depth", "1")
                 with tarfile.open(new, "w:gz") as out:
                     out.add(source, source.name, filter=lambda entry: None if entry.name.endswith("/.git") else entry)
         new.rename(file)
