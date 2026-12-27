@@ -386,8 +386,8 @@ def tray():
     left, top, width, height = place()
     shot("tray-1-page")
     # The arrows of two episodes, one after the other.
-    for y in (186, 186 + 75):
-        mouse(left + width - 66, top + y)
+    for y in (204, 204 + 103):
+        mouse(left + width - 53, top + y)
         time.sleep(0.2)
         click()
         time.sleep(4)
