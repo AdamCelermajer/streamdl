@@ -66,6 +66,7 @@ import dev.streamdl.app.player.MenuBackHandler
 import dev.streamdl.app.ui.common.Blank
 import dev.streamdl.app.ui.common.Button
 import dev.streamdl.app.ui.common.Lit
+import dev.streamdl.app.ui.common.RemoteStays
 import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.RowMenuPopup
 import dev.streamdl.app.ui.common.hasRemote
@@ -76,6 +77,7 @@ import dev.streamdl.app.ui.common.pulse
 import dev.streamdl.app.ui.common.rememberPulse
 import dev.streamdl.app.ui.common.rememberRemotePlace
 import dev.streamdl.app.ui.common.rememberRowMenu
+import dev.streamdl.app.ui.common.remotePlace
 import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.icons.House
 import dev.streamdl.app.ui.search.SearchState
@@ -109,8 +111,17 @@ internal fun TvSearch(
     if (below) MenuBackHandler {
         scope.launch {
             list.scrollToItem(0)
+            withFrameNanos { }
             runCatching { top.requestFocus() }
         }
+    }
+    // A recent search is gone from the page as soon as it is chosen: the remote goes to what it finds, unless somebody used it.
+    var chosenAt by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(chosenAt, state.rows.isNotEmpty()) {
+        if (chosenAt == null || state.rows.isEmpty()) return@LaunchedEffect
+        withFrameNanos { }
+        if (chosenAt == Scene.presses) runCatching { top.requestFocus() }
+        chosenAt = null
     }
     val remote = rememberRemotePlace(state.resultQuery)
     CompositionLocalProvider(LocalSpotlight provides spotlight) {
@@ -122,7 +133,7 @@ internal fun TvSearch(
                 state.loading -> Waiting()
                 state.error != null -> Sentence("Search failed", state.error) { Button(onRetry, Modifier.padding(top = 20.dp)) { Text("Try again") } }
                 state.searched -> Sentence("No results", "Nothing matches \"${state.resultQuery}\" in your addons.")
-                recent.isNotEmpty() -> Recent(recent, onRecent, onForget)
+                recent.isNotEmpty() -> Recent(recent, { chosenAt = Scene.presses; onRecent(it) }, onForget)
             }
             val seen by animateFloatAsState(if (below) 0f else 1f, tween(160))
             TvField(state.query, onQuery, onDone, { state.rows.isNotEmpty() && runCatching { top.requestFocus() }.isSuccess }, !below, Modifier.padding(start = TvSide, top = 76.dp).graphicsLayer { alpha = seen }, field)
@@ -218,6 +229,8 @@ internal fun TvField(
 /** What was searched for lately. One is taken off the list by holding OK on it. */
 @Composable
 private fun Recent(searches: List<String>, onSearch: (String) -> Unit, onForget: (String?) -> Unit) = Column(Modifier.padding(start = TvSide, top = 148.dp)) {
+    val remote = rememberRemotePlace()
+    RemoteStays(remote, searches)
     Text("Recent searches", style = MaterialTheme.typography.titleLarge, color = Stage.Mid)
     LazyColumn(Modifier.padding(top = 10.dp).width(420.dp).fillMaxHeight(), contentPadding = PaddingValues(bottom = 40.dp)) {
         items(searches, key = { "s:$it" }) { search ->
@@ -225,7 +238,7 @@ private fun Recent(searches: List<String>, onSearch: (String) -> Unit, onForget:
             val on = touches.hasRemote()
             val menu = rememberRowMenu(remember(search) { listOf(RowAction("Remove", icon = House.close) { onForget(search) }, RowAction("Remove all", icon = House.close) { onForget(null) }) }, search)
             Row(
-                Modifier.fillMaxWidth().height(48.dp).lit(on).pressed(touches, menu) { onSearch(search) }.padding(horizontal = 16.dp),
+                Modifier.fillMaxWidth().height(48.dp).lit(on).remotePlace(remote, search).pressed(touches, menu) { onSearch(search) }.padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Lit(on) {

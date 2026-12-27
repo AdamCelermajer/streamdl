@@ -140,6 +140,7 @@ import dev.streamdl.app.ui.tv.givesWay
 import dev.streamdl.app.ui.tv.isTelevision
 import dev.streamdl.app.ui.tv.watched
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -423,8 +424,8 @@ fun StreamDlRoot(startRoute: String? = null) {
                             )
                             // An addon that brings channels: they are what it was installed for, and they have their own page.
                             if (channels != null) LaunchedEffect(channels) {
-                                addons.added.collect { url ->
-                                    val brought = withTimeoutOrNull(3_000) { channels.state.mapNotNull { s -> s.catalogs.firstOrNull { it.addonUrl == url } }.first() } ?: return@collect
+                                addons.added.collectLatest { url ->
+                                    val brought = withTimeoutOrNull(3_000) { channels.state.mapNotNull { s -> s.catalogs.firstOrNull { it.addonUrl == url } }.first() } ?: return@collectLatest
                                     channels.selectCatalog(brought)
                                     nav.goTab(Routes.LIVE)
                                 }

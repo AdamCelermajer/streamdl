@@ -81,6 +81,7 @@ import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.live.continuesAsSound
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.platform.fileAddress
 import dev.streamdl.app.platform.isDownloadedFile
@@ -296,6 +297,11 @@ class PlayerActivity : ComponentActivity() {
     // Life cycle
     // ------------------------------------------------------------------------------------
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        tvScreen(newBase)?.let(::applyOverrideConfiguration)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Made again by the system: with the episode that played last, not the one it was opened with.
@@ -504,9 +510,7 @@ class PlayerActivity : ComponentActivity() {
                 subtitleButton.alpha = 1f
             }
             val alpha = if (view.useController && controller?.visibility == View.VISIBLE) (scrim?.alpha ?: 1f).coerceIn(0f, 1f) else 0f
-            if (ui.controlsAlpha != alpha) {
-                ui.controlsAlpha = alpha
-            }
+            if (ui.controlsAlpha != alpha) ui.controlsAlpha = alpha
             true
         }
         installTapGestures(view)
@@ -883,7 +887,7 @@ class PlayerActivity : ComponentActivity() {
         val item = mediaItem(request, subtitleFiles + lateSubtitles)
         lateSubtitles = emptyList()
         // An open menu lists the tracks of before.
-        ui.menu = null
+        closePanels()
         // The picture stays on screen until the next one is there, instead of turning black.
         playerView?.setKeepContentOnPlayerReset(true)
         // Playing goes on by itself once it is loaded; a paused video stays paused.
@@ -1083,7 +1087,7 @@ class PlayerActivity : ComponentActivity() {
         ui.title = next.title
         ui.subtitle = next.subtitle
         ui.film.shows(next)
-        ui.menu = null
+        closePanels()
         ui.error = null
         ui.waiting = true
         view.hideController()
@@ -1126,7 +1130,7 @@ class PlayerActivity : ComponentActivity() {
         ended = true
         report(PlaybackEvent.ENDED)
         // Nothing to control any more; the card has its own buttons.
-        ui.menu = null
+        closePanels()
         playerView?.let { view ->
             view.hideController()
             view.useController = false
@@ -1189,8 +1193,10 @@ class PlayerActivity : ComponentActivity() {
             step = { forward -> playerView?.player?.let { if (forward) it.seekForward() else it.seekBack() } },
             fit = ::nextFit,
             episodes = {
-                ui.film.episodesOpen = true
-                hideControls()
+                if (!failed && !ui.inPip) {
+                    ui.film.episodesOpen = true
+                    hideControls()
+                }
             },
             leaveEpisodes = {
                 ui.film.episodesOpen = false
@@ -1220,6 +1226,14 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** What lies beside the film goes, and the subtitles have its place again. */
+    private fun closePanels() {
+        ui.menu = null
+        if (!onTv) return
+        ui.film.episodesOpen = false
+        placeSubtitles()
+    }
+
     /** Closed without a choice: the remote is back on the key that opened it. */
     private fun closeMenu() {
         val menu = ui.menu
@@ -1241,12 +1255,12 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun remoteWithoutControls(event: KeyEvent): Boolean {
         val view = playerView ?: return false
-        if (event.keyCode !in REMOTE_KEYS || !view.useController || ui.menu != null || ui.film.episodesOpen || ui.inPip || failed || !loaded || ended) return false
-        if (if (onTv) ui.controlsVisible else view.isControllerFullyVisible) return false
+        if (!onTv || event.keyCode !in REMOTE_KEYS || !view.useController || ui.menu != null || ui.film.episodesOpen || ui.inPip || failed || !loaded || ended) return false
+        if (ui.controlsVisible) return false
         // The card of the next episode has keys of its own.
-        if (onTv && nextUp.state.value.card != null && (event.keyCode in OK_KEYS || event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) return false
+        if (nextUp.state.value.card != null && (event.keyCode in OK_KEYS || event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) return false
         if (event.action != KeyEvent.ACTION_DOWN) return true
-        if (onTv && event.keyCode in OK_KEYS && skipIntro.fresh && skipIntro.offered) {
+        if (event.keyCode in OK_KEYS && skipIntro.fresh && skipIntro.offered) {
             skipIntro.skip()?.let { player?.seekTo(it) }
             return true
         }
@@ -1255,12 +1269,7 @@ class PlayerActivity : ComponentActivity() {
         val back = seeks && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
         val forward = seeks && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
         if (back) player?.seekBack() else if (forward) player?.seekForward()
-        if (onTv) {
-            showControls(if (back || forward) TvKey.Line else TvKey.Play)
-            return true
-        }
-        view.showController()
-        view.findViewById<View>(if (back || forward) androidx.media3.ui.R.id.exo_progress else androidx.media3.ui.R.id.exo_play_pause)?.requestFocus()
+        showControls(if (back || forward) TvKey.Line else TvKey.Play)
         return true
     }
 
@@ -1343,7 +1352,10 @@ class PlayerActivity : ComponentActivity() {
         ui.inPip = isInPictureInPictureMode
         screenAndSound.small(isInPictureInPictureMode)
         nextUp.small = isInPictureInPictureMode
-        if (isInPictureInPictureMode) ui.menu = null
+        if (isInPictureInPictureMode) {
+            ui.menu = null
+            ui.film.episodesOpen = false
+        }
         // The small window shows the video only; its play/pause button is the system's.
         playerView?.let { view ->
             view.useController = !isInPictureInPictureMode && !failed && loaded && !ended
@@ -1553,6 +1565,7 @@ class PlayerActivity : ComponentActivity() {
     /** A line of the audio menu: -1 is "Auto" (the device's languages first). */
     private fun chooseAudio(id: Int) {
         ui.menu = null
+        placeSubtitles()
         val player = player ?: return
         val parameters = player.trackSelectionParameters.buildUpon()
         val track = menuAudio.getOrNull(id)
@@ -1567,6 +1580,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun chooseSpeed(speed: Float) {
         ui.menu = null
+        placeSubtitles()
         player?.setPlaybackSpeed(speed)
     }
 
@@ -1648,7 +1662,7 @@ class PlayerActivity : ComponentActivity() {
         notePosition()
         val startMs = if (ui.live) 0 else lastPositionMs.takeIf { started }
         player?.pause()
-        ui.menu = null
+        closePanels()
         lifecycleScope.launch {
             val problem = try {
                 OtherPlayer.open(request, startMs)
@@ -2096,7 +2110,7 @@ class PlayerActivity : ComponentActivity() {
         ui.waiting = false
         ui.buffering = false
         ui.controlsVisible = false
-        ui.menu = null
+        closePanels()
         ui.error = request?.let { HomeNetwork.explained(message, it.url) } ?: message
         ui.canRetry = canRetry
     }

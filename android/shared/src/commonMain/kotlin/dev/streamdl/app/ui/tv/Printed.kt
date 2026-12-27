@@ -54,9 +54,12 @@ internal fun inkOf(name: String): Ink {
     return Inks[(hash ushr 8) % Inks.size]
 }
 
+/** More do not fit on a poster. */
+private const val MOST_LETTERS = 120
+
 /** The lines of a printed name: one word each, a short one with the next; what is long is set in more words a line. */
 internal fun printedLines(name: String): List<String> {
-    val words = name.trim().uppercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val words = name.trim().take(MOST_LETTERS).uppercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     val lines = mutableListOf<String>()
     for (word in words) if (lines.isNotEmpty() && lines.last().length < 4) lines[lines.lastIndex] = "${lines.last()} $word" else lines += word
     while (lines.size > 4) {
@@ -81,6 +84,7 @@ internal fun PrintedPoster(name: String, modifier: Modifier = Modifier) {
     val lines = remember(name) { printedLines(name) }
     Box(
         modifier.fillMaxSize().drawWithCache {
+            if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind { }
             val unit = size.width / 112.dp()
             val paper = Brush.linearGradient(listOf(ink.top, ink.foot), Offset(size.width * 0.37f, 0f), Offset(size.width * 0.63f, size.height))
             val room = size.width - 2 * 7 * unit * density
@@ -88,7 +92,7 @@ internal fun PrintedPoster(name: String, modifier: Modifier = Modifier) {
             val sizes = lines.map { line -> (40f * room / measurer.line(line, 40f, this, Stage.Paper).size.width).coerceIn(9f, 56f * unit) }
             // Four short words would be higher than the paper.
             val high = sizes.sumOf { (it * CAPS * density).toDouble() }.toFloat()
-            val less = ((size.height * 0.88f - between * (lines.size - 1)) / high).coerceAtMost(1f)
+            val less = ((size.height * 0.88f - between * (lines.size - 1)) / high).coerceIn(0.1f, 1f)
             val set = lines.mapIndexed { i, line -> measurer.line(line, sizes[i] * less, this, Stage.Paper) to sizes[i] * less * CAPS * density }
             onDrawBehind {
                 drawRect(paper)

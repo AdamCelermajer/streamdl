@@ -45,7 +45,7 @@
   offered as a download.
 - **Television** (Android TV): pages of their own for a remote, sign-in with a QR code, and a Live page as
   soon as an addon brings channels. Addons served by another app on the same device
-  (`http://127.0.0.1:<port>`) work too. How it looks and why: [tv/DESIGN.md](tv/DESIGN.md).
+  (`http://127.0.0.1:<port>`) work too.
 - **Radio, music and podcasts**: streams without a picture play with the
   station's logo and the name of the song. On Android they go on in the background and with the
   screen off, with controls in the notification, on the lock screen and on a headset, and with a bar

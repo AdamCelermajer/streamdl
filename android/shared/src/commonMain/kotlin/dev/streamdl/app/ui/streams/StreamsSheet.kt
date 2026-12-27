@@ -1,6 +1,5 @@
 package dev.streamdl.app.ui.streams
 
-import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy

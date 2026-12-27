@@ -79,7 +79,7 @@ android {
             if (releaseBuild && signing == null && !debugKey) {
                 throw GradleException("No android/signing.properties (docs/BUILD.md). To try a release build: -PdebugSigned")
             }
-            signingConfig = signingConfigs.getByName(if (signing != null) "release" else "debug")
+            signingConfig = signingConfigs.getByName(if (signing != null && !debugKey) "release" else "debug")
         }
     }
     compileOptions {

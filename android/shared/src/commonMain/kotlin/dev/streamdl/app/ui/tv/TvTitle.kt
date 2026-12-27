@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,15 +41,28 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +87,7 @@ import dev.streamdl.app.ui.common.ModalBottomSheet
 import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.Titled
 import dev.streamdl.app.ui.common.hasRemote
+import dev.streamdl.app.ui.common.isAppPage
 import dev.streamdl.app.ui.common.lit
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.openOutside
@@ -88,6 +104,7 @@ import dev.streamdl.app.ui.theme.Stage
 import dev.streamdl.app.ui.theme.poster
 import dev.streamdl.app.ui.theme.posterFor
 import kotlin.time.Clock
+import kotlinx.coroutines.launch
 
 /** What can be done with an episode, and what there is to say of it. */
 internal class EpisodeState(val day: String?, val note: String?, val notOut: Boolean, val actions: List<RowAction>)
@@ -268,21 +285,38 @@ private fun AboutPanel(meta: MetaDetail, onDismiss: () -> Unit) {
     val links = remember(meta) { listOf(meta.linksOf("directors", "director"), meta.linksOf("cast"), meta.linksOf("genres"), meta.linksOf("similar")) }
     ModalBottomSheet(onDismiss, rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val scroll = rememberScrollState()
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 54.dp).fillMaxWidth().verticalScroll(scroll).padding(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        val scope = rememberCoroutineScope()
+        val focus = LocalFocusManager.current
+        val touches = remember { MutableInteractionSource() }
+        val reading = touches.hasRemote()
+        val step = with(LocalDensity.current) { 90.dp.toPx() }
+        var wordsEnd by remember { mutableFloatStateOf(0f) }
+        // Up and down go from name to name; where there is none, and in words longer than the panel, they move the page.
+        fun moves(event: KeyEvent): Boolean {
+            val down = event.key == Key.DirectionDown
+            if ((!down && event.key != Key.DirectionUp) || event.type != KeyEventType.KeyDown) return false
+            val unread = reading && if (down) wordsEnd > scroll.value + scroll.viewportSize else scroll.value > 0
+            if (unread || !focus.moveFocus(if (down) FocusDirection.Down else FocusDirection.Up)) scope.launch { scroll.animateScrollBy(if (down) step else -step) }
+            return true
+        }
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 54.dp).fillMaxWidth().onPreviewKeyEvent(::moves).verticalScroll(scroll).padding(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("About", style = MaterialTheme.typography.headlineMedium)
-            if (!meta.description.isNullOrBlank()) Text(meta.description.orEmpty().trim(), style = MaterialTheme.typography.bodyLarge, color = Stage.Read)
-            if (meta.directors.isNotEmpty()) Fact(if (meta.directors.size > 1) "Directors" else "Director", meta.directors, links[0])
-            if (meta.cast.isNotEmpty()) Fact("Cast", meta.cast.take(12), links[1])
-            if (meta.genres.isNotEmpty()) Fact(if (meta.genres.size > 1) "Genres" else "Genre", meta.genres, links[2])
-            if (links[3].isNotEmpty()) Fact("Similar", links[3].keys.take(8), links[3])
+            Text(
+                meta.description.orEmpty().trim(), Modifier.onPlaced { wordsEnd = it.boundsInParent().bottom }.focusable(true, touches),
+                style = MaterialTheme.typography.bodyLarge, color = if (reading) Stage.Paper else Stage.Read,
+            )
+            if (meta.directors.isNotEmpty()) Fact(if (meta.directors.size > 1) "Directors" else "Director", meta.directors, links[0], onDismiss)
+            if (meta.cast.isNotEmpty()) Fact("Cast", meta.cast.take(12), links[1], onDismiss)
+            if (meta.genres.isNotEmpty()) Fact(if (meta.genres.size > 1) "Genres" else "Genre", meta.genres, links[2], onDismiss)
+            if (links[3].isNotEmpty()) Fact("Similar", links[3].keys.take(8), links[3], onDismiss)
         }
     }
 }
 
-/** [names], each of them a key when it leads somewhere ([links]). */
+/** [names], each of them a key when it leads somewhere ([links]). [onLeave]: it was to another page of the app. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Fact(label: String, names: List<String>, links: Map<String, String>) = Column {
+private fun Fact(label: String, names: List<String>, links: Map<String, String>, onLeave: () -> Unit) = Column {
     val uriHandler = LocalUriHandler.current
     Text(label, style = MaterialTheme.typography.bodySmall, color = Stage.Mid)
     // The words stand in line with the rest, their light reaches past them.
@@ -292,7 +326,10 @@ private fun Fact(label: String, names: List<String>, links: Map<String, String>)
             val touches = remember { MutableInteractionSource() }
             val on = touches.hasRemote()
             Lit(on) {
-                Box(Modifier.height(34.dp).then(if (url == null) Modifier else Modifier.lit(on, corner = 17.dp).pressed(touches, null) { uriHandler.openOutside(url) }).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.height(34.dp).then(if (url == null) Modifier else Modifier.lit(on, corner = 17.dp).pressed(touches, null) {
+                    if (isAppPage(url)) onLeave()
+                    uriHandler.openOutside(url)
+                }).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                     Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

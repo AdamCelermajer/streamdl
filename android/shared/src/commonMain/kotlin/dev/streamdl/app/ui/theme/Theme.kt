@@ -88,13 +88,11 @@ private fun colors() = darkColorScheme(
     inversePrimary = Palette.Amber,
 )
 
-private val Display: FontFamily get() = Platform.current.lettering ?: FontFamily.SansSerif
-
 private val PhoneType = Typography().let { base ->
     base.copy(
-        displaySmall = base.displaySmall.copy(fontFamily = Display, fontWeight = FontWeight.Black, letterSpacing = (-0.02).em),
-        headlineMedium = base.headlineMedium.copy(fontFamily = Display, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.02).em),
-        headlineSmall = base.headlineSmall.copy(fontFamily = Display, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.01).em),
+        displaySmall = base.displaySmall.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Black, letterSpacing = (-0.02).em),
+        headlineMedium = base.headlineMedium.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.02).em),
+        headlineSmall = base.headlineSmall.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.01).em),
         titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em),
         titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -109,7 +107,7 @@ private val PhoneType = Typography().let { base ->
  */
 private fun tvType(): Typography {
     fun poster(size: Int, line: Int, weight: Int = 700) = TextStyle(fontFamily = PosterFace, fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(weight))
-    fun words(size: Int, line: Int, weight: Int) = TextStyle(fontFamily = Display, fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(weight))
+    fun words(size: Int, line: Int, weight: Int) = TextStyle(fontFamily = SentenceFace, fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(weight))
     return Typography(
         displayLarge = poster(60, 52), displayMedium = poster(52, 45), displaySmall = poster(48, 41),
         headlineLarge = poster(44, 38), headlineMedium = poster(34, 36), headlineSmall = poster(26, 28, 600),
@@ -120,6 +118,7 @@ private fun tvType(): Typography {
     )
 }
 
+private val SentenceFace: FontFamily get() = Platform.current.lettering ?: FontFamily.SansSerif
 private val PosterFace: FontFamily get() = Platform.current.posterLettering ?: FontFamily.SansSerif
 
 /** The narrow face in a size of its own: a number on a picture, the names under a film, the clock. */

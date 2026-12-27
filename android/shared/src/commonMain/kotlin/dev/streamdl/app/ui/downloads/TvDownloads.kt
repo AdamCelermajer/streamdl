@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -42,6 +43,7 @@ import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.Button
 import dev.streamdl.app.ui.common.FromTop
+import dev.streamdl.app.ui.common.RemoteStays
 import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.formatBytes
 import dev.streamdl.app.ui.common.formatEta
@@ -74,6 +76,7 @@ internal fun TvDownloads(
     val remote = rememberRemotePlace()
     val list = rememberLazyListState()
     val first = downloads.firstOrNull()?.let { "q:${it.id}" } ?: shows.firstOrNull()?.let { "show:${it.metaId}" } ?: movies.firstOrNull()?.let { "movie:${it.downloadId}" }
+    RemoteStays(remote, remember(downloads, shows, movies) { downloads.map { "q:${it.id}" } + shows.map { "show:${it.metaId}" } + movies.map { "movie:${it.downloadId}" } })
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = TvSide, top = 79.dp).width(204.dp)) {
             Text("Downloads", style = MaterialTheme.typography.displayMedium, maxLines = 1, softWrap = false)
@@ -167,6 +170,7 @@ internal fun TvOfflineShow(
     val remote = rememberRemotePlace()
     val list = rememberLazyListState()
     val first = show.seasons.firstOrNull()?.episodes?.firstOrNull { !it.watched } ?: show.seasons.firstOrNull()?.episodes?.firstOrNull()
+    RemoteStays(remote, remember(show) { show.seasons.flatMap { it.episodes }.map { "ep:${it.downloadId}" } })
     ClockText(Modifier.align(Alignment.TopEnd).padding(end = TvSide, top = 28.dp))
     Column(Modifier.padding(start = TvSide, top = 88.dp).width(230.dp)) {
         Text(show.name, style = posterFor(show.name, MaterialTheme.typography.headlineLarge), maxLines = 3, overflow = TextOverflow.Ellipsis)

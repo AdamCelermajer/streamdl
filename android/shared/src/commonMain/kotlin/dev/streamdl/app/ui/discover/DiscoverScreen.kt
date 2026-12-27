@@ -104,7 +104,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private fun DiscoverCatalog.key() = "$addonUrl|$catalogId|$kind"
+internal fun DiscoverCatalog.key() = "$addonUrl|$catalogId|$kind"
 
 /**
  * What the chip of each catalog says, by [key]. `DiscoverCatalog.name` is meant to be ready to
@@ -176,7 +176,12 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
                 when {
                     wanted != null -> apply(wanted)
                     old.catalog != null && catalogs.any { it.key() == old.catalog.key() } -> if (old.items.isEmpty()) loadPage(reset = true)
-                    else -> catalogs.firstOrNull()?.let(::selectCatalog) ?: _state.update { it.copy(kind = null, catalog = null, items = emptyList(), hasMore = false) }
+                    catalogs.isNotEmpty() -> selectCatalog(catalogs.first())
+                    else -> {
+                        // (Also what is on its way from one that is gone.)
+                        pageJob?.cancel()
+                        _state.update { it.copy(kind = null, catalog = null, genre = null, items = emptyList(), hasMore = false, loading = false, loadingMore = false, error = null) }
+                    }
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t

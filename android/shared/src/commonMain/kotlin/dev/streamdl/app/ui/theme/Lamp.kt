@@ -8,7 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -154,10 +156,12 @@ class Shade(
 ) {
     class Words(val x: Float, val y: Float, val across: Float, val down: Float, val most: Float)
 
-    private val picture: ImageBitmap? by lazy { baked()?.let { Platform.current.mask(WIDTH, HEIGHT, it) } }
+    private var picture by mutableStateOf<ImageBitmap?>(null)
 
-    /** Makes it before it is needed. */
-    fun make() { picture }
+    /** It takes too long for the thread that draws: until then there is none. */
+    fun make() {
+        if (picture == null) picture = Platform.current.mask(WIDTH, HEIGHT, baked())
+    }
 
     fun drawOn(scope: DrawScope, alpha: Float) {
         val picture = picture ?: return

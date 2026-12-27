@@ -60,7 +60,7 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
     private val _removing = MutableStateFlow<Addon?>(null)
     val removing: StateFlow<Addon?> = _removing
 
-    /** The address of each addon that the sheet has installed as a new one. */
+    /** The address of each addon that was installed as a new one. */
     private val _added = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val added: SharedFlow<String> = _added
 
@@ -184,34 +184,37 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
      * Installs the addon at [url] when there is nothing to ask the user; else (it must be
      * configured first, it is installed with other settings, it is on the internet without
      * encryption) the sheet opens. Says so when it was
-     * installed: the new addon is at the end of the list. Throws what the core says when it cannot be.
+     * installed: the new addon is at the end of the list. Throws what the core says when it cannot be. False: it asks.
      */
-    suspend fun installOrAsk(url: String) {
+    suspend fun installOrAsk(url: String): Boolean {
         val offer = look(url)
         val choice = choiceFor(offer)
         if ((choice != SheetChoice.Install && choice != SheetChoice.Update) || offer.addon.notEncrypted) {
             checkJob?.cancel()
             present(offer)
-            return
+            return false
         }
         CoreProvider.await().installAddon(offer.addon.transportUrl)
         reload()
         say("${offer.addon.name} was installed.")
+        if (choice == SheetChoice.Install) _added.tryEmit(offer.addon.transportUrl)
+        return true
     }
 
-    /** An address that was typed or pasted. [onDone]: null, or what went wrong. */
-    fun installAddress(typed: String, onDone: (String?) -> Unit) {
+    /** An address that was typed or pasted. [onDone]: null, or what went wrong; and whether it is installed now, or the sheet asks first. */
+    fun installAddress(typed: String, onDone: (problem: String?, installed: Boolean) -> Unit) {
         val url = addonAddress(typed)
         change(url) {
+            var installed = false
             val problem = try {
                 // Opens the sheet instead when there is something to ask.
-                installOrAsk(url)
+                installed = installOrAsk(url)
                 null
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 HomeNetwork.explained(t.userMessage(), url)
             }
-            onDone(problem)
+            onDone(problem, installed)
         }
     }
 

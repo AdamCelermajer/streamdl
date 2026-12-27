@@ -14,7 +14,7 @@ import kotlin.math.sin
 /**
  * What a television page is painted with. The app's sign is a lit window in a dark room, with a cat in it, and the pages
  * are that room: nearly black and without a colour of their own, so that every picture keeps its own. Only what the
- * remote is on is lit (see Lamp.kt). docs/tv/DESIGN.md.
+ * remote is on is lit (see Lamp.kt).
  */
 object Stage {
     /** The only ground there is, and the colour of every shade over a picture. */
@@ -107,12 +107,19 @@ internal fun glowOf(pixels: IntArray): Color? {
 /** How a title's own lettering is shown. */
 enum class Letters { AsDrawn, Brighter, InPaper }
 
+private fun solid(pixels: IntArray): IntArray {
+    val out = IntArray(pixels.size)
+    var n = 0
+    for (pixel in pixels) if ((pixel ushr 24) > 128) out[n++] = pixel
+    return out.copyOf(n)
+}
+
 /** Whether lettering of these pixels can be read in the dark, and what has to be done for it; null: there is none. */
 internal fun lettersOf(pixels: IntArray): Letters? {
-    val ink = pixels.filter { (it ushr 24) > 128 }
+    val ink = solid(pixels)
     if (ink.isEmpty()) return null
     val room = Stage.Room.luminance() + 0.05f
-    val contrast = ink.map { (Color(it or (0xFF shl 24)).luminance() + 0.05f) / room }.sorted()
+    val contrast = FloatArray(ink.size) { (Color(ink[it] or (0xFF shl 24)).luminance() + 0.05f) / room }.apply { sort() }
     val seen = contrast.count { it >= 3f } / contrast.size.toFloat()
     val chroma = ink.sumOf { toneOf(it).chroma } / ink.size
     return when {
@@ -126,7 +133,7 @@ internal fun lettersOf(pixels: IntArray): Letters? {
 
 /** Whether a drawing is black, white or grey, and see-through where nothing is. */
 internal fun isPlain(pixels: IntArray): Boolean {
-    val ink = pixels.filter { (it ushr 24) > 128 }
+    val ink = solid(pixels)
     return ink.isNotEmpty() && ink.size < pixels.size * 0.8f && ink.count { toneOf(it).chroma > 0.05 } < ink.size * 0.12f
 }
 

@@ -84,7 +84,7 @@ fun PosterShape.ratio(): Float = when (this) {
     PosterShape.SQUARE -> 1f
 }
 
-private val PlaceholderBrush get() = Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate))
+private val PlaceholderBrush by lazy { Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate)) }
 
 /**
  * An image over a tinted placeholder that shows the title while (or if) there is no picture.

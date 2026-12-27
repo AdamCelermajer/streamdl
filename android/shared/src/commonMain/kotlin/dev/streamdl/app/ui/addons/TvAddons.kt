@@ -6,6 +6,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -117,6 +119,8 @@ internal fun TvAddons(
     val field = remember { FocusRequester() }
     val list = rememberLazyListState()
     var inDetails by remember { mutableStateOf(false) }
+    // The one that is being removed, with the remote on it.
+    var leaving by remember { mutableStateOf<String?>(null) }
     // Another page asked for one kind only: that is said, and can be undone.
     val picks = remember { filter != null }
     val scope = rememberCoroutineScope()
@@ -130,7 +134,8 @@ internal fun TvAddons(
         if (searching || shown.isEmpty() || (under != null && shown.any { it.transportUrl == under })) return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
-        if (under == null || inDetails) runCatching { row.requestFocus() }
+        if (under == null || inDetails || under == leaving) runCatching { row.requestFocus() }
+        leaving = null
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -139,8 +144,8 @@ internal fun TvAddons(
                 query, onQuery, onDone = {}, down = { runCatching { (if (address) first else row).requestFocus() }.isSuccess }, there = true, Modifier.padding(start = TvSide - 10.dp, top = 78.dp), field,
                 hint = "Search or paste an address", width = 424.dp, secret = true, icon = House.search,
             )
-            // Left empty, the page is as it was.
-            MenuBackHandler {
+            // Left empty, the page is as it was. (From the details back to the list first.)
+            if (!inDetails) MenuBackHandler {
                 onQuery("")
                 searching = false
                 scope.launch {
@@ -194,7 +199,7 @@ internal fun TvAddons(
             }
         }
         TopFade(list, 16.dp, 186.dp, 484.dp)
-        if (addon != null && !address) Details(addon, installedAs(addon, installed), busy, signedIn, vm, first, Modifier.padding(start = 520.dp, top = 190.dp).width(384.dp).onFocusChanged { inDetails = it.hasFocus }, ::back)
+        if (addon != null && !address) Details(addon, installedAs(addon, installed), busy, signedIn, vm, first, Modifier.padding(start = 520.dp, top = 190.dp).width(384.dp).onFocusChanged { inDetails = it.hasFocus }, onRemove = { leaving = addon.transportUrl }, ::back)
     }
 }
 
@@ -238,8 +243,9 @@ internal fun AddonTile(addon: Addon, size: Dp, corner: Dp) {
 
 private val Breaks = Regex("\\s+")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Details(addon: Addon, own: Addon?, busy: Set<String>, signedIn: Boolean, vm: AddonsViewModel, first: FocusRequester, modifier: Modifier, onClose: () -> Unit) = Column(modifier) {
+private fun Details(addon: Addon, own: Addon?, busy: Set<String>, signedIn: Boolean, vm: AddonsViewModel, first: FocusRequester, modifier: Modifier, onRemove: () -> Unit, onClose: () -> Unit) = Column(modifier) {
     val browser = LocalUriHandler.current
     val page = own ?: addon
     Row(Modifier.heightIn(min = 76.dp), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -261,7 +267,7 @@ private fun Details(addon: Addon, own: Addon?, busy: Set<String>, signedIn: Bool
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
-    Row(Modifier.padding(top = 24.dp).onFocusChanged { here = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    FlowRow(Modifier.padding(top = 24.dp).onFocusChanged { here = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val begin = Modifier.focusRequester(first)
         val sets = page.configureUrl != null
         if (own == null) {
@@ -275,6 +281,7 @@ private fun Details(addon: Addon, own: Addon?, busy: Set<String>, signedIn: Bool
             if (!own.`protected`) Button(
                 {
                     if (sure) {
+                        onRemove()
                         onClose()
                         vm.remove(own)
                     } else sure = true
@@ -299,7 +306,7 @@ private fun AddressDetails(query: String, busy: Set<String>, vm: AddonsViewModel
     Column(Modifier.padding(start = TvSide, top = 160.dp).width(410.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(addonHost(query).ifEmpty { "An address" }, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(problem ?: if (whole) "Install the addon from this address?" else "This address is not complete.", style = MaterialTheme.typography.bodyLarge, color = Stage.Read)
-        if (whole) Button({ if (!working) vm.installAddress(query) { problem = it; if (it == null) onInstalled() } }, Modifier.focusRequester(first)) {
+        if (whole) Button({ if (!working) vm.installAddress(query) { why, installed -> problem = why; if (installed) onInstalled() } }, Modifier.focusRequester(first)) {
             Icon(if (working) House.clock else House.plus, null, Modifier.padding(end = 10.dp).size(20.dp))
             Text(if (working) "Installing" else "Install", maxLines = 1)
         }

@@ -82,8 +82,8 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         LaunchedEffect(view) { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f) }
     }
 
-    override val lettering: FontFamily by lazy { family(R.font.albertsans, 400, 500, 600, 700) }
-    override val posterLettering: FontFamily by lazy { family(R.font.alumnisans, 400, 500, 600, 700, 800) }
+    override val lettering: FontFamily? by lazy { if (isTv) family(R.font.albertsans, 400, 500, 600, 700) else null }
+    override val posterLettering: FontFamily? by lazy { if (isTv) family(R.font.alumnisans, 400, 500, 600, 700, 800) else null }
 
     /** Both files hold every weight. */
     @OptIn(ExperimentalTextApi::class)

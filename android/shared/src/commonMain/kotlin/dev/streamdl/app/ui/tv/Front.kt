@@ -29,11 +29,13 @@ import dev.streamdl.app.ui.theme.lettersOf
 import dev.streamdl.app.ui.theme.poster
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** "S1 E2", as a television says it from afar. */
@@ -133,6 +135,8 @@ internal fun letteringOf(source: String, sample: Sample): Lettering? {
     if (right < left) return null
     val width = right - left + 1
     val height = bottom - top + 1
+    // A speck in an empty picture would be drawn many times the size of the screen.
+    if (width * 16 < sample.width || height * 16 < sample.height || width * height * 33 < sample.pixels.size) return null
     return Lettering(
         source, letters, width / height.toFloat(), left / sample.width.toFloat(), top / sample.height.toFloat(), 1 - (right + 1) / sample.width.toFloat(), 1 - (bottom + 1) / sample.height.toFloat(),
         filled / (width * height).toFloat(), isPlain(sample.pixels), solid = filled > sample.pixels.size * 0.97f, ground = groundOf(sample.width, sample.height, sample.pixels),
@@ -182,7 +186,7 @@ internal fun shotOf(front: Front, sample: Sample?): Shot {
 
 private suspend fun letteringOf(logo: String?): Lettering? {
     if (logo.isNullOrBlank()) return null
-    if (logo !in letterings) sample(logo, 160, 80)?.let { letterings[logo] = letteringOf(logo, it) } ?: return null
+    if (logo !in letterings) sample(logo, 160, 80)?.let { letterings[logo] = withContext(Dispatchers.Default) { letteringOf(logo, it) } } ?: return null
     return letterings[logo]
 }
 
@@ -202,7 +206,7 @@ private suspend fun shotOf(front: Front): Shot {
     shots[key]?.let { return it }
     val still = sample(front.still, 32, 18)
     // (No still, or an address where there is none.)
-    val shot = if (still != null) shotOf(front, still) else Shot(null, front.poster, glow = if (front.poster == null) inkOf(front.name).window else sample(front.poster, 32, 32)?.let { glowOf(it.pixels) })
+    val shot = if (still != null) withContext(Dispatchers.Default) { shotOf(front, still) } else Shot(null, front.poster, glow = if (front.poster == null) inkOf(front.name).window else sample(front.poster, 32, 32)?.let { withContext(Dispatchers.Default) { glowOf(it.pixels) } })
     return shot.also { shots[key] = it }
 }
 

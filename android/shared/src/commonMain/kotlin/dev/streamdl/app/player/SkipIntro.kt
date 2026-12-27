@@ -91,10 +91,10 @@ class SkipIntro {
     }
 }
 
-/** The button of [SkipIntro], at the bottom right, above the seek bar. [side]: the width of a camera cut-out. */
+/** The button of [SkipIntro], at the bottom right, above the seek bar. [side]: the width of a camera cut-out. [onGone]: it had the remote and is no longer there. */
 @Composable
-fun BoxScope.SkipIntroLayer(skipIntro: SkipIntro, controls: Boolean, onSeekTo: (Long) -> Unit, side: Dp = 0.dp) {
-    if (onTv) return TvSkip(skipIntro, controls, onSeekTo)
+fun BoxScope.SkipIntroLayer(skipIntro: SkipIntro, controls: Boolean, onSeekTo: (Long) -> Unit, side: Dp = 0.dp, onGone: () -> Unit = {}) {
+    if (onTv) return TvSkip(skipIntro, controls, onSeekTo, onGone)
     AnimatedVisibility(
         visible = skipIntro.offered && (skipIntro.fresh || controls),
         enter = fadeIn(), exit = fadeOut(),

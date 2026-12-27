@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.common
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.border
@@ -21,6 +22,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -65,6 +67,7 @@ val ButtonSide: Dp get() = if (onTv) PageSide else 4.dp
 val PageSide: Dp get() = if (onTv) 56.dp else 20.dp
 val PageTop: Dp get() = if (onTv) 28.dp else 8.dp
 
+@OptIn(ExperimentalFoundationApi::class)
 private class TopSpec(private val above: Float) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
         offset - above.coerceAtMost(containerSize - size).coerceAtLeast(0f)
@@ -75,6 +78,7 @@ private class TopSpec(private val above: Float) : BringIntoViewSpec {
  * of the way down, leaves the lower half of the row before it over it.
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun FromTop(above: Dp = 0.dp, content: @Composable () -> Unit) {
     if (!onTv) return content()
     val px = with(LocalDensity.current) { above.toPx() }
@@ -83,6 +87,7 @@ fun FromTop(above: Dp = 0.dp, content: @Composable () -> Unit) {
 
 /** A heading with what is under it, in one: the remote brings all of it into view, not just what it is on. */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun Titled(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     if (!onTv) return Column(modifier, content = content)
     // The row moves under the remote, which stays at its left end for as long as there is more to come.
@@ -119,6 +124,35 @@ class RemotePlace internal constructor(private val saved: MutableState<String?>)
     internal var key: String?
         get() = saved.value
         set(value) { saved.value = value }
+    /** One of its places has the remote now. */
+    internal var held = false
+    internal var turn by mutableIntStateOf(0)
+}
+
+/**
+ * [keys]: the places of a list, in its order. When the one the remote is on leaves the list (deleted, finished), the
+ * remote goes to the one that has moved up; [orElse]: where to when the list is empty.
+ */
+@Composable
+fun RemoteStays(place: RemotePlace, keys: List<String>, orElse: String? = null) {
+    if (!onTv) return
+    val memory = remember(place) { object { var keys = keys; var heir: String? = null } }
+    // Seen here and not after: once the line is off the screen nobody knows any more that the remote was on it.
+    if (memory.keys != keys) {
+        val at = memory.keys.indexOf(place.key)
+        if (place.held && at >= 0 && place.key !in keys) memory.heir = keys.getOrNull(at.coerceAtMost(keys.lastIndex)) ?: orElse
+        memory.keys = keys
+    }
+    LaunchedEffect(place, keys) {
+        val heir = memory.heir ?: return@LaunchedEffect
+        memory.heir = null
+        withFrameNanos { }
+        place.key = heir
+        place.asked = false
+        place.turn++
+        repeat(4) { withFrameNanos { } }
+        place.asked = true
+    }
 }
 
 @Composable
@@ -132,7 +166,7 @@ fun rememberRemotePlace(vararg inputs: Any?): RemotePlace {
 fun Modifier.remotePlace(place: RemotePlace, key: String, first: Boolean = false): Modifier {
     if (!onTv) return this
     val requester = remember { FocusRequester() }
-    LaunchedEffect(place, key, first) {
+    LaunchedEffect(place, key, first, place.turn) {
         if (place.asked) return@LaunchedEffect
         val left = place.key
         if (left != key) {
@@ -145,6 +179,7 @@ fun Modifier.remotePlace(place: RemotePlace, key: String, first: Boolean = false
         requester.requestFocus()
     }
     return focusRequester(requester).onFocusChanged {
+        if (it.hasFocus) place.held = true else if (place.key == key) place.held = false
         // (Not what has the focus by chance while the page comes back.)
         if (it.hasFocus && (place.asked || place.key == null)) {
             place.asked = true

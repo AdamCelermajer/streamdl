@@ -51,6 +51,7 @@ import dev.streamdl.app.player.MenuBackHandler
 import dev.streamdl.app.ui.common.Blank
 import dev.streamdl.app.ui.common.FromTop
 import dev.streamdl.app.ui.common.RemotePlace
+import dev.streamdl.app.ui.common.RemoteStays
 import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.Titled
 import dev.streamdl.app.ui.common.loading
@@ -103,6 +104,7 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
     if (below) MenuBackHandler {
         scope.launch {
             list.scrollToItem(0)
+            withFrameNanos { }
             runCatching { top.requestFocus() }
         }
     }
@@ -118,6 +120,7 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
         withFrameNanos { }
         runCatching { top.requestFocus() }
     }
+    RemoteStays(remote, remember(going) { going.map { "continue:${it.first.id}" } }, orElse = state.rows.firstOrNull()?.let { row -> row.items.firstOrNull()?.let { "${row.id}:${it.id}" } })
     CompositionLocalProvider(LocalSpotlight provides spotlight) {
         TvRows(list) {
                 if (going.isNotEmpty()) item(key = "continue", contentType = "continue") {

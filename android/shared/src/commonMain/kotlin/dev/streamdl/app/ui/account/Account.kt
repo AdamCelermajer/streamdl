@@ -73,6 +73,8 @@ import kotlin.math.sign
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -96,7 +98,7 @@ data class AccountState(
 )
 
 /** Stremio's page in the browser: its address, and a short one to type on another device. */
-class BrowserPage(val url: String, val short: String, val register: Boolean = false)
+class BrowserPage(val url: String, val short: String)
 
 /** Signing in and out, and "Sync now": for the sign-in page, the account sheet and Settings. Who is signed in: [AppViewModel.user]. */
 class AccountViewModel : ViewModel() {
@@ -134,13 +136,14 @@ class AccountViewModel : ViewModel() {
             try {
                 val core = CoreProvider.await()
                 val login = core.startBrowserLogin()
-                val page = BrowserPage(if (register) login.registerPage else login.loginPage, "link.stremio.com/${login.code}", register)
+                val page = BrowserPage(if (register) login.registerPage else login.loginPage, "link.stremio.com/${login.code}")
                 _state.update { it.copy(opening = false, page = page, pageError = if (open(page.url)) null else NO_BROWSER) }
                 val user = core.finishBrowserLogin(login.code)
                 // [page] stays: the way out is from the waiting, not over the choice.
                 _state.update { it.copy(pageError = null, signedIn = user) }
             } catch (t: Throwable) {
-                if (t is CancellationException) throw t
+                // (One that was ended says nothing any more: another may have begun.)
+                currentCoroutineContext().ensureActive()
                 val why = if (t is CoreException.Auth) "Stremio did not accept the sign-in." else t.userMessage()
                 _state.update { it.copy(opening = false, page = null, pageError = why) }
             }
@@ -154,6 +157,7 @@ class AccountViewModel : ViewModel() {
     fun loginOnPhone(register: Boolean = false) {
         browsing?.cancel()
         browsing = null
+        _state.update { it.copy(page = null) }
         loginInBrowser(register) { true }
     }
 

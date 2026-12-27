@@ -11,7 +11,6 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,8 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawScope
+import androidx.compose.ui.draw.DrawResult
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -54,7 +57,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -106,7 +108,7 @@ enum class TvKey { Line, StartOver, Episodes, Back, Play, Forward, Next, Subtitl
 enum class PictureFit(val words: String) { Whole("Whole picture"), Fill("Fill the screen"), Stretch("Stretch") }
 
 /** Where the film is, asked for while the controls are shown. */
-class TvPlace(val positionMs: Long, val bufferedMs: Long, val durationMs: Long, val playing: Boolean, val speed: Float)
+data class TvPlace(val positionMs: Long, val bufferedMs: Long, val durationMs: Long, val playing: Boolean, val speed: Float)
 
 /** What the player says of itself to its controls. Main thread only. */
 class TvFilm {
@@ -159,10 +161,14 @@ private val KeyPaper = Color(0xFFE9E1D6)
 private val Quiet = Color(0xFFD8D0C5)
 
 /** Dark enough under the words over any film, and nothing of it where the faces are. */
-private fun DrawScope.shades() {
-    drawRect(Brush.verticalGradient(0f to Night.copy(alpha = 0.77f), 0.2f to Night.copy(alpha = 0.77f), 1f to Night.copy(alpha = 0f), startY = 0f, endY = 120.dp.toPx()), size = Size(size.width, 120.dp.toPx()))
+private fun CacheDrawScope.shades(): DrawResult {
+    val above = Brush.verticalGradient(0f to Night.copy(alpha = 0.77f), 0.2f to Night.copy(alpha = 0.77f), 1f to Night.copy(alpha = 0f), startY = 0f, endY = 120.dp.toPx())
     val top = 200.dp.toPx()
-    drawRect(Brush.verticalGradient(0f to Night.copy(alpha = 0f), 240f / 340 to Night.copy(alpha = 0.93f), 1f to Night.copy(alpha = 0.93f), startY = top, endY = size.height), topLeft = Offset(0f, top), size = Size(size.width, size.height - top))
+    val below = Brush.verticalGradient(0f to Night.copy(alpha = 0f), 240f / 340 to Night.copy(alpha = 0.93f), 1f to Night.copy(alpha = 0.93f), startY = top, endY = size.height)
+    return onDrawBehind {
+        drawRect(above, size = Size(size.width, 120.dp.toPx()))
+        drawRect(below, topLeft = Offset(0f, top), size = Size(size.width, size.height - top))
+    }
 }
 
 private const val STEP_MS = 10_000L
@@ -179,13 +185,17 @@ fun TvControls(film: TvFilm, does: TvDoes, alpha: () -> Float, live: Boolean, se
             delay(250)
         }
     }
+    val moved = remember { MovedLine() }
+    fun settle() = moved.take(film)?.let(does.seekTo)
     LaunchedEffect(target) {
-        val to = target ?: return@LaunchedEffect
+        if (target == null) return@LaunchedEffect
         delay(280)
-        does.seekTo(to)
+        settle()
         delay(600)
         target = null
     }
+    // The controls go before it stopped: the film follows all the same.
+    DisposableEffect(does) { onDispose { settle() } }
     val spots = remember { TvKey.entries.associateWith { FocusRequester() } }
     LaunchedEffect(film.asked) {
         for (i in 0 until 6) {
@@ -194,7 +204,7 @@ fun TvControls(film: TvFilm, does: TvDoes, alpha: () -> Float, live: Boolean, se
         }
     }
     fun Modifier.at(key: TvKey) = focusRequester(spots.getValue(key))
-    Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha() }.drawBehind { shades() }) {
+    Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha() }.drawWithCache { shades() }) {
         ClockText(Modifier.align(Alignment.TopEnd).padding(end = 56.dp, top = 28.dp))
         // The name and what is known of it, bottom to the line.
         Box(Modifier.padding(start = 56.dp).height(if (seeks) 372.dp else 412.dp), contentAlignment = Alignment.BottomStart) { FilmName(film) }
@@ -215,7 +225,12 @@ fun TvControls(film: TvFilm, does: TvDoes, alpha: () -> Float, live: Boolean, se
             }
         }
         if (seeks) {
-            TimeLine(place, target, Modifier.at(TvKey.Line)) { by -> target = ((target ?: place.positionMs) + by).coerceIn(0, (place.durationMs - 1000).coerceAtLeast(0)) }
+            TimeLine(place, target, Modifier.at(TvKey.Line), onOk = { if (settle() == null) does.playPause() }) { by ->
+                if (place.durationMs <= 0) return@TimeLine does.step(by > 0)
+                val to = ((target ?: place.positionMs) + by).coerceIn(0, (place.durationMs - 1000).coerceAtLeast(0))
+                moved.to(to, film)
+                target = to
+            }
             if (!live && place.durationMs > 0) Row(Modifier.fillMaxWidth().padding(start = 56.dp, end = 56.dp, top = 426.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 val at = target ?: place.positionMs
                 Text(clockOf(at), style = MaterialTheme.typography.labelMedium, maxLines = 1)
@@ -224,16 +239,17 @@ fun TvControls(film: TvFilm, does: TvDoes, alpha: () -> Float, live: Boolean, se
         }
         // The three groups keep their places: a key that opens to its word moves only its own neighbours.
         Row(Modifier.padding(start = 47.dp, top = 458.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (onGoLive != null) FilmKey(House.live, "Go live", onGoLive, Modifier.at(TvKey.StartOver))
+            if (onGoLive != null) FilmKey(House.live, "Go live", { onGoLive(); film.goTo(TvKey.Play) }, Modifier.at(TvKey.StartOver))
             else if (seeks && !live) FilmKey(House.restart, "Start over", { does.seekTo(0) }, Modifier.at(TvKey.StartOver))
             if (hasEpisodes) FilmKey(House.episodes, "Episodes", does.episodes, Modifier.at(TvKey.Episodes))
+            // (Here and not after "Forward": the words of the keys at the right open over that place.)
+            if (hasNext) FilmKey(House.next, "Next episode", onNext, Modifier.at(TvKey.Next))
         }
         if (seeks) FilmKey(House.back10, "Back 10 seconds", { does.step(false) }, Modifier.padding(start = 374.dp, top = 458.dp).at(TvKey.Back), sign = 30.dp, opens = false)
         FilmKey(
             if (film.playing) House.pause else House.play, if (film.playing) "Pause" else "Play", does.playPause, Modifier.padding(start = 450.dp, top = 450.dp).at(TvKey.Play), size = 60.dp, sign = 32.dp, opens = false,
         )
         if (seeks) FilmKey(House.forward10, "Forward 10 seconds", { does.step(true) }, Modifier.padding(start = 542.dp, top = 458.dp).at(TvKey.Forward), sign = 30.dp, opens = false)
-        if (hasNext) FilmKey(House.next, "Next episode", onNext, Modifier.padding(start = 606.dp, top = 458.dp).at(TvKey.Next), opens = false)
         Row(Modifier.align(Alignment.TopEnd).padding(end = 47.dp, top = 458.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilmKey(if (film.subtitlesOn) House.subtitlesOn else House.subtitles, "Subtitles", does.subtitles, Modifier.at(TvKey.Subtitles))
             if (film.sounds) FilmKey(House.audio, "Sound", does.sound, Modifier.at(TvKey.Sound))
@@ -272,9 +288,22 @@ private fun FilmKey(icon: ImageVector, word: String, onClick: () -> Unit, modifi
     }
 }
 
+/** Where the line was moved to and the film is not yet, of the video it was moved in. */
+private class MovedLine {
+    private var to: Long? = null
+    private var code: String? = null
+
+    fun to(ms: Long, film: TvFilm) {
+        to = ms
+        code = film.code
+    }
+
+    fun take(film: TvFilm): Long? = to.takeIf { code == film.code }.also { to = null }
+}
+
 /** How far the film is. Left and right move it, faster the longer they are held. */
 @Composable
-private fun TimeLine(place: TvPlace, target: Long?, modifier: Modifier, onMove: (Long) -> Unit) {
+private fun TimeLine(place: TvPlace, target: Long?, modifier: Modifier, onOk: () -> Unit, onMove: (Long) -> Unit) {
     val touches = remember { MutableInteractionSource() }
     val on = touches.hasRemote()
     var held by remember { mutableIntStateOf(0) }
@@ -295,7 +324,7 @@ private fun TimeLine(place: TvPlace, target: Long?, modifier: Modifier, onMove: 
                 }
                 true
             }
-            .focusable(true, touches).semantics { contentDescription = "Position" }
+            .clickable(touches, null, onClick = onOk).semantics { contentDescription = "Position" }
             .drawBehind {
                 val high = 4.dp.toPx()
                 val top = (size.height - high) / 2
@@ -422,18 +451,22 @@ fun TvEpisodesPanel(videos: List<Video>, season: Int?, playingId: String, onChoo
 
 /** Over the film for as long as the opening titles run. Without the controls OK is enough. */
 @Composable
-internal fun BoxScope.TvSkip(skipIntro: SkipIntro, controls: Boolean, onSeekTo: (Long) -> Unit) = AnimatedVisibility(
-    skipIntro.offered && (skipIntro.fresh || controls), Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = if (controls) 176.dp else 56.dp), enter = fadeIn(tween(200)), exit = fadeOut(tween(140)),
-) {
+internal fun BoxScope.TvSkip(skipIntro: SkipIntro, controls: Boolean, onSeekTo: (Long) -> Unit, onGone: () -> Unit) {
     val touches = remember { MutableInteractionSource() }
-    val on = touches.hasRemote() || !controls
-    Row(
-        Modifier.height(44.dp).lit(on, Color(0xD9282320), 22.dp).clickable(touches, null, role = Role.Button) { skipIntro.skip()?.let(onSeekTo) }.padding(horizontal = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+    val held = touches.hasRemote()
+    LaunchedEffect(skipIntro.offered) { if (!skipIntro.offered && controls && held) onGone() }
+    AnimatedVisibility(
+        skipIntro.offered && (skipIntro.fresh || controls), Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = if (controls) 176.dp else 56.dp), enter = fadeIn(tween(200)), exit = fadeOut(tween(140)),
     ) {
-        Lit(on) {
-            Icon(House.next, null, Modifier.size(22.dp))
-            Text("Skip intro", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        val on = held || !controls
+        Row(
+            Modifier.height(44.dp).lit(on, Color(0xD9282320), 22.dp).clickable(touches, null, role = Role.Button) { skipIntro.skip()?.let(onSeekTo) }.padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Lit(on) {
+                Icon(House.next, null, Modifier.size(22.dp))
+                Text("Skip intro", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
         }
     }
 }

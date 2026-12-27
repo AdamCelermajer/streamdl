@@ -20,14 +20,14 @@
          permission for that. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
 
-    <!-- "Open in another app": to know whether there is an app for videos. With the scheme of a
-         link and of a downloaded file: without one, Android shows only apps that take any scheme,
-         and VLC, for one, names those it takes. -->
     <!-- TVs: no touch screen, a remote, and a launcher that only lists LEANBACK_LAUNCHER. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
 
+    <!-- "Open in another app": to know whether there is an app for videos. With the scheme of a
+         link and of a downloaded file: without one, Android shows only apps that take any scheme,
+         and VLC, for one, names those it takes. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -66,7 +66,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

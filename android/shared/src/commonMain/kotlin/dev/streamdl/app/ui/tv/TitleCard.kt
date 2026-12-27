@@ -57,8 +57,8 @@ internal fun letteringSize(lettering: Lettering, area: Float, mostWide: Float, m
     return width * less to height * less
 }
 
-private val Brighter = ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(1.6f, 1.6f, 1.6f, 1f) })
-private val InPaper = ColorFilter.tint(Stage.Paper)
+private val Brighter by lazy { ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(1.6f, 1.6f, 1.6f, 1f) }) }
+private val InPaper by lazy { ColorFilter.tint(Stage.Paper) }
 
 /** A title's own lettering, without the empty edge its file may have. */
 @Composable

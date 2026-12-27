@@ -242,7 +242,7 @@ private fun AddressCard(query: String, busy: Set<String>, addons: AddonsViewMode
             // Only the server: what follows can hold keys.
             Text(addonHost(query), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (working) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-            Button(onClick = { addons.installAddress(query) { problem = it; if (it == null) onInstalled() } }, enabled = !working) { Text("Install") }
+            Button(onClick = { addons.installAddress(query) { why, _ -> problem = why; if (why == null) onInstalled() } }, enabled = !working) { Text("Install") }
         }
         problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose) }
     }

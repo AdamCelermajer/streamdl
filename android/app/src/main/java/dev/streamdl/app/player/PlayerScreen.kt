@@ -77,7 +77,6 @@ internal fun PlayerScreen(
     state: PlayerUiState,
     videoView: View?,
     onBack: () -> Unit,
-    onHideControls: () -> Unit,
     /** "Try again" on the error screen. */
     onRetry: () -> Unit,
     /** "Other streams" on the error screen, and while a stream ([hasOthers]) takes long to start. */
@@ -103,6 +102,7 @@ internal fun PlayerScreen(
     hasOthers: Boolean = false,
     /** On a television: what its controls do. */
     tv: TvDoes? = null,
+    onHideControls: () -> Unit = {},
     playingId: () -> String = { "" },
     season: () -> Int? = { null },
 ) {
@@ -177,11 +177,11 @@ internal fun PlayerScreen(
 
             SwipeHint(state.swipe, Modifier.align(Alignment.TopCenter).padding(top = 72.dp))
 
-            if (state.error == null && !state.waiting && !state.inPip) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side)
+            if (state.error == null && !state.waiting && !state.inPip) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side, onGone = { state.film.goTo(TvKey.Play) })
             if (state.error == null) NextUpLayer(next, nextUp, small = state.inPip, side = side, controls = barShown)
 
             val menu = state.menu
-            if (tv != null && state.film.episodesOpen && state.error == null) TvEpisodesPanel(
+            if (tv != null && state.film.episodesOpen && !state.inPip && state.error == null) TvEpisodesPanel(
                 next.episodes, season(), playingId(),
                 onChoose = {
                     state.film.episodesOpen = false
@@ -189,7 +189,7 @@ internal fun PlayerScreen(
                 },
                 onDismiss = tv.leaveEpisodes,
             )
-            if (menu != null && tv != null && state.error == null) TvPlayerPanel(
+            if (menu != null && tv != null && !state.inPip && state.error == null) TvPlayerPanel(
                 menu, state.menuContent, state.film.forSpeed, state.subtitleStyle, onSubtitleStyle, onSubtitleChoice, onAudioChoice, onSpeedChoice, otherPlayer, onOtherPlayer, onCloseMenu,
             )
             else if (menu != null && !state.inPip && state.error == null) {

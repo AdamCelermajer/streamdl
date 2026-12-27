@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.ui.common.OutlinedButton
 import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.rememberRemotePlace
+import dev.streamdl.app.ui.common.remotePlace
 import kotlinx.coroutines.delay
 
 /** A way out while a stream does not start: not at once, most need a moment. */
@@ -30,7 +32,7 @@ fun BoxScope.OthersAfterAWhile(onOtherStreams: () -> Unit) {
     if (shown) {
         OutlinedButton(
             onClick = onOtherStreams,
-            modifier = if (onTv) Modifier.align(Alignment.BottomEnd).padding(48.dp) else Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 24.dp),
+            modifier = if (onTv) Modifier.align(Alignment.BottomEnd).padding(48.dp).remotePlace(rememberRemotePlace(), "others", first = true) else Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 24.dp),
         ) { Text("Other streams") }
     }
 }

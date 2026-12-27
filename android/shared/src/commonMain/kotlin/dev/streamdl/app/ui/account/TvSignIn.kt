@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,40 +73,42 @@ internal fun TvSignIn(vm: AccountViewModel, state: AccountState, typing: Boolean
 
 @Composable
 private fun WithPhone(vm: AccountViewModel, state: AccountState, onPassword: () -> Unit, onGuest: (() -> Unit)?) {
-    LaunchedEffect(Unit) { if (state.page == null && state.pageError == null) vm.loginOnPhone() }
+    var register by rememberSaveable { mutableStateOf(false) }
+    // Not while an answer to the password is awaited: nothing is begun then.
+    LaunchedEffect(state.busy) { if (!state.busy && state.signedIn == null && state.page == null && state.pageError == null) vm.loginOnPhone(register) }
     val page = state.page
     val failed = state.pageError
-    val register = page?.register == true
-    // The last code stays, faint, once it is no longer good.
-    var last by remember { mutableStateOf<BrowserPage?>(null) }
-    if (page != null) last = page
-    val remote = rememberRemotePlace()
+    // The keys are others once it failed: the remote begins anew.
+    val remote = rememberRemotePlace(failed != null)
+    val begin = Modifier.remotePlace(remote, "first", first = true)
     Text(if (register) "Create an account with your phone" else "Sign in with your phone", Modifier.padding(top = 82.dp), style = poster(if (register) 36 else 44, 42), maxLines = 1, softWrap = false)
     val code by animateFloatAsState(if (page != null) 1f else 0.25f, tween(220), label = "code")
-    if (failed == null) Box(Modifier.padding(top = 152.dp).size(196.dp).clip(RoundedCornerShape(12.dp)).graphicsLayer { alpha = code }.background(Stage.Paper), contentAlignment = Alignment.Center) {
-        last?.let { QrCode(it.url, "QR code of ${it.short}", Modifier.fillMaxSize()) }
+    if (failed != null) return Column(Modifier.padding(top = 140.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(asSentence(failed), Modifier.widthIn(max = 380.dp).heightIn(min = 56.dp), style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp), color = Stage.Paper, maxLines = 6, overflow = TextOverflow.Ellipsis)
+        Button({ vm.loginOnPhone(register) }, begin) { Text("Try again", maxLines = 1) }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onPassword) { Text("Use email and password", maxLines = 1) }
+            if (onGuest != null) Button(onGuest) { Text("Skip", maxLines = 1) }
+        }
     }
-    Column(Modifier.padding(start = if (failed != null) 0.dp else 220.dp, top = if (failed != null) 140.dp else 158.dp).height(190.dp).fillMaxWidth()) {
-        if (failed != null) Text(asSentence(failed), Modifier.widthIn(max = 380.dp), style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp), color = Stage.Paper, maxLines = 6, overflow = TextOverflow.Ellipsis)
-        else if (page != null) {
+    Box(Modifier.padding(top = 152.dp).size(196.dp).clip(RoundedCornerShape(12.dp)).graphicsLayer { alpha = code }.background(Stage.Paper), contentAlignment = Alignment.Center) {
+        page?.let { QrCode(it.url, "QR code of ${it.short}", Modifier.fillMaxSize()) }
+    }
+    Column(Modifier.padding(start = 220.dp, top = 158.dp).height(190.dp).fillMaxWidth()) {
+        if (page != null) {
             Text("Scan the code with the camera, or open", style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp), color = Stage.Read)
             Text(page.short, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge.copy(fontSize = 17.sp, lineHeight = 24.sp), maxLines = 2)
         }
         Spacer(Modifier.weight(1f))
-        if (failed == null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).pulse(rememberPulse()).drawBehind { drawCircle(Stage.Lamp) })
             Text(if (page != null) "Waiting for your phone" else "Getting a code", style = MaterialTheme.typography.bodyMedium, color = Stage.Mid, maxLines = 1)
         }
     }
-    Column(Modifier.padding(top = if (failed != null) 210.dp else 388.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        val begin = Modifier.remotePlace(remote, "first", first = true)
-        if (failed != null) Button({ vm.loginOnPhone(register) }, begin) { Text("Try again", maxLines = 1) }
-        else if (onGuest != null) Button(onGuest, begin) { Text("Continue without an account", maxLines = 1) }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onPassword, if (failed == null && onGuest == null) begin else Modifier) { Text("Use email and password", maxLines = 1) }
-            if (failed != null && onGuest != null) Button(onGuest) { Text("Skip", maxLines = 1) }
-        }
-        if (failed == null && onGuest == null) Button({ vm.loginOnPhone(register = !register) }) { Text(if (register) "I have an account" else "Create a Stremio account", maxLines = 1) }
+    Column(Modifier.padding(top = 388.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (onGuest != null) Button(onGuest, begin) { Text("Continue without an account", maxLines = 1) }
+        Button(onPassword, if (onGuest == null) begin else Modifier) { Text("Use email and password", maxLines = 1) }
+        if (onGuest == null) Button({ register = !register; vm.loginOnPhone(register) }) { Text(if (register) "I have an account" else "Create a Stremio account", maxLines = 1) }
     }
 }
 
