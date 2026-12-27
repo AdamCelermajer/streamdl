@@ -125,7 +125,7 @@ class IosPlatform private constructor(
 
     override fun share(text: String) = openShareSheet(text)
 
-    override fun shareVideo(request: PlayRequest): String? {
+    override suspend fun shareVideo(request: PlayRequest): String? {
         if (!NSFileManager.defaultManager.fileExistsAtPath(request.url)) return "This file is no longer there"
         openShareSheet(NSURL.fileURLWithPath(request.url))
         return null

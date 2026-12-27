@@ -35,6 +35,10 @@ internal object Cocoa {
     fun long(target: Pointer, message: String): Long = send.invokeLong(arguments(target, message, emptyArray()))
     fun double(target: Pointer, message: String): Double = send.invokeDouble(arguments(target, message, emptyArray()))
 
+    /** An object that is used later: it stays until it is let go ([release]), whatever happens to it meanwhile. */
+    fun retain(target: Pointer): Pointer = target.also { pointer(it, "retain") }
+    fun release(target: Pointer) = send(target, "release")
+
     /** (BOOL is one byte: the rest of what comes back means nothing.) */
     fun flag(target: Pointer, message: String): Boolean = send.invokeInt(arguments(target, message, emptyArray())) and 0xFF != 0
 

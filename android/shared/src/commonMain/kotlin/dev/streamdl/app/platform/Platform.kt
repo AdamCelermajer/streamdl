@@ -79,7 +79,7 @@ interface AppPlatform {
      * shows the file in its folder.
      * Returns what went wrong, in words, or null.
      */
-    fun shareVideo(request: PlayRequest): String? = null
+    suspend fun shareVideo(request: PlayRequest): String? = null
 
     /** True when a download notification asked to open the Downloads tab. */
     val openDownloadsRequest: StateFlow<Boolean>
@@ -98,6 +98,9 @@ interface AppPlatform {
 
     /** The user can choose where finished downloads go. Null: not on this platform. */
     val downloadFolder: DownloadFolder? get() = null
+
+    /** The app brings itself up to date. Null: not on this platform. */
+    val updates: Updates? get() = null
 
     /** Licence notes of the libraries this platform ships, for Settings -> About. Null: none shown. */
     val licenceNotice: String? get() = null

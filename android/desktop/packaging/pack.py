@@ -6,7 +6,7 @@
 In build/dist: StreamDL-<version>-<system>.dmg, or -setup.exe and .zip; the finished app itself in build/dist/app.
 Nothing is signed with a certificate. On a Mac the app gets an ad hoc signature: without one it does not start there.
 """
-import os, plistlib, re, shutil, subprocess, sys, tempfile, time, zipfile
+import hashlib, os, plistlib, re, shutil, subprocess, sys, tempfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -61,6 +61,20 @@ for jar in jars.glob("*.jar"):
 licenses = resources / "licenses"
 shutil.copytree(packaging / "licenses", licenses, dirs_exist_ok=True)
 shutil.copy(root / "LICENSE", licenses / "StreamDL-GPL-3.0.txt")
+shutil.copy(packaging / "sources.txt", licenses / "SOURCES.txt")
+if mac or windows:
+    target = {"windows-x64": "x86_64-pc-windows-msvc", "macos-arm64": "aarch64-apple-darwin", "macos-x64": "x86_64-apple-darwin"}[system]
+    run(sys.executable, packaging / "sources.py", "rust", target, licenses / "NOTICES-RUST.txt")
+# What exactly this build is made of.
+java = next(app.rglob("release")).read_text(encoding="utf-8")
+fixed = re.search(r"/jdk-([\d.]+)%2B", (packaging / "java.sh").read_text(encoding="utf-8"))[1]
+assert not (mac or windows) or f'JAVA_VERSION="{fixed}"' in java, f"another Java than {fixed}: {java}"
+commit = os.environ.get("GITHUB_SHA") or subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+sums = [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in sorted([*jars.glob("*.jar"), *resources.glob("*")]) if f.is_file()]
+fetched = [f"{address} {sum_}" for address, sum_ in re.findall(r"fetch (https://\S+) \\\n\s+(\w{64})", (packaging / "natives.sh").read_text(encoding="utf-8"))] if windows else \
+    (packaging / "mpvkit.txt").read_text(encoding="utf-8").splitlines() if mac else []
+(licenses / "BUILD.txt").write_text("\n".join([f"StreamDL {version} for {system}, commit {commit}", "", "Java:", java.strip(), "",
+    "Fetched for libmpv (sha256):", *fetched, "", "Files (sha256):", *sums, ""]), encoding="utf-8", newline="\n")
 
 cfg = jars / "StreamDL.cfg"
 settings = cfg.read_text(encoding="utf-8")
@@ -125,6 +139,9 @@ if mac:
     shutil.rmtree(disk)
 elif windows:
     inside = sorted(app.rglob("*"))
+    # (By this list the next version finds what it has no more use for. Not in the zip: that is unpacked anew.)
+    files = [str(file.relative_to(app)) for file in inside if file.is_file()]
+    (jars / "files.txt").write_text("\n".join([*files, str((jars / "files.txt").relative_to(app))]), encoding="utf-8")
     # Both at once: each of them uses one processor.
     inno = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
     with ThreadPoolExecutor() as side:

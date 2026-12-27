@@ -42,7 +42,7 @@ internal object Check {
     /** Throws when one of them is missing or does not fit. Ends the program when nothing else is to be checked. */
     fun libraries() {
         for (name in listOf(Folders.library("stremio_bridge"), Folders.library("libmpv-2", "mpv"))) {
-            check(File(name).isAbsolute) { "$name did not come with the app (${Folders.natives})" }
+            check(File(name).isFile) { "$name did not come with the app (${Folders.natives})" }
         }
         // The first call also compares the checksums of all functions with the library's.
         System.setProperty("uniffi.component.stremio_bridge.libraryOverride", Folders.library("stremio_bridge"))

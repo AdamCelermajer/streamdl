@@ -8,6 +8,8 @@ import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.FakeCore
 import dev.streamdl.app.core.RustCore
 import dev.streamdl.app.core.StreamCore
+import dev.streamdl.app.desktop.update.Installation
+import dev.streamdl.app.desktop.update.Updater
 import dev.streamdl.app.platform.AppPlatform
 import dev.streamdl.app.platform.DownloadFolder
 import dev.streamdl.app.platform.KeyValueStore
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.Frame
 import java.io.File
 import java.util.TimeZone
@@ -64,7 +67,8 @@ internal class DesktopPlatform : AppPlatform {
 
     // A link is copied, and a video shown where it lies: from there it goes anywhere.
     override val shareVideoLabel: String = if (Os.current == Os.MAC) "Show in Finder" else "Show in folder"
-    override fun shareVideo(request: PlayRequest): String? = LibraryFolder.show(File(request.url))
+    // (A disk that has gone to sleep, or a server that is away, takes its time to say so.)
+    override suspend fun shareVideo(request: PlayRequest): String? = withContext(Dispatchers.IO) { LibraryFolder.show(File(request.url)) }
 
     override val openDownloadsRequest = MutableStateFlow(false)
     override fun downloadsShown() {
@@ -80,9 +84,15 @@ internal class DesktopPlatform : AppPlatform {
     private val library = LibraryFolder(settings("library"), Folders.downloads, Folders.unfinished) { start -> pickFolder(window, start) }
     override val downloadFolder: DownloadFolder get() = library
 
+    /** Only in what people get: not where it was built from its source, and not in tests. */
+    override val updates: Updater? = System.getProperty("jpackage.app-path")?.takeIf { Folders.all == null && !Check.wanted }?.let { program ->
+        Updater.system()?.let { Updater(appVersion, it, Installation.of(File(program)), Folders.data.resolve("update"), appScope, quit = AppWindow::quit) }
+    }
+
     override val licenceNotice: String =
-        "GNU GPL, version 3. Uses mpv and FFmpeg (LGPL), librqbit by Igor Katson, modified (Apache License 2.0), " +
-            "stremio-core (MIT), and Compose Multiplatform (Apache License 2.0)."
+        "GNU GPL, version 3. Uses mpv and FFmpeg (LGPL), Java (GPL 2, Classpath Exception), librqbit by Igor Katson, modified, Compose and JNA " +
+            "(Apache 2.0), stremio-core (MIT), Skia (BSD). Licences: " +
+            if (Os.current == Os.MAC) "StreamDL.app/Contents/app/resources/licenses" else "app\\resources\\licenses"
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(OnlyPictures)

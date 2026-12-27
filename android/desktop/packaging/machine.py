@@ -1,6 +1,10 @@
 """What the checks of the finished app (smoke.py, play.py) need of the computer they run on: machine.py is no program."""
-import ctypes, functools, hashlib, json, os, re, subprocess, sys, tempfile, urllib.request, zipfile
+import atexit, ctypes, functools, hashlib, json, os, re, subprocess, sys, tempfile, urllib.request, zipfile
 from pathlib import Path
+
+if not os.environ.get("CI") and "--here" not in sys.argv:
+    sys.exit("On this computer? It installs and removes StreamDL, ends every StreamDL that runs, moves the mouse, takes pictures of the "
+             "screen and changes the time zone for a while. With --here at the end it does.")
 
 system = sys.argv[1]
 windows = system.startswith("windows")
@@ -39,6 +43,13 @@ def processes():
     if not windows:
         return ask("pgrep", "-f", "Contents/MacOS/StreamDL").split()
     return re.findall(r'^"StreamDL.exe","(\d+)"', ask("tasklist", "/FI", "IMAGENAME eq StreamDL.exe", "/FO", "CSV", "/NH"), re.M)
+
+
+def another_time_zone():
+    """Until the program ends."""
+    before = ask("tzutil", "/g").strip()
+    atexit.register(ask, "tzutil", "/s", before)
+    subprocess.run(["tzutil", "/s", "Tokyo Standard Time"], check=True)
 
 
 def start(launcher, log, options, *args):

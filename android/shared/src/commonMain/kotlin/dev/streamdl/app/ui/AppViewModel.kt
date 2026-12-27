@@ -336,7 +336,7 @@ class AppViewModel : ViewModel() {
 
     /** A download's menu, "Share". */
     fun shareVideo(request: PlayRequest) {
-        Platform.current.shareVideo(request)?.let(::say)
+        viewModelScope.launch { Platform.current.shareVideo(request)?.let(::say) }
     }
 
     fun deleteTitle(metaId: String) {

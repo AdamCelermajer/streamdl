@@ -1,5 +1,7 @@
 package dev.streamdl.app.desktop
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -7,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowState
 import dev.streamdl.app.desktop.mac.MacApp
@@ -14,6 +17,7 @@ import dev.streamdl.app.desktop.player.DesktopPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.StreamDlRoot
 import dev.streamdl.app.ui.addons.AppLinks
+import dev.streamdl.app.ui.desk.UpdateBar
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -30,7 +34,12 @@ fun main(args: Array<String>) {
     val argument = args.firstOrNull()
     val link = argument?.takeIf(::isAppLink)
     val one = OneInstance(Folders.data)
+    if (argument == OneInstance.QUIT) {
+        one.endOther()
+        exitProcess(0)
+    }
     val first = one.claim(link) { other ->
+        if (other == OneInstance.QUIT) return@claim AppWindow.quit()
         other?.takeIf(::isAppLink)?.let(AppLinks::open)
         AppWindow.show()
     }
@@ -47,6 +56,7 @@ fun main(args: Array<String>) {
         // The place in a video that was open to the last.
         runBlocking { withTimeoutOrNull(1500) { DesktopPlayer.finish() } }
         platform.closeCore()
+        Times.mark("ended")
     }
     // Also when the user signs out, or the system ends the app.
     Runtime.getRuntime().addShutdownHook(thread(start = false) { end.once() })
@@ -68,6 +78,7 @@ private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowSta
         withFrameNanos { }
         Times.mark("window")
         JarDates.repair()
+        platform.updates?.begin(platform.observeOnline())
     }
     val fullScreen = remember(window) { FullScreen(state, window) }
     LaunchedEffect(Unit) {
@@ -78,7 +89,12 @@ private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowSta
     }
     val playing by platform.playing.collectAsState()
     val shown = Check.page(AppWindow::quit) ?: page
-    key(shown) { AtTheDesk(window, keys = playing == null, fullScreen) { StreamDlRoot(shown) } }
+    key(shown) { AtTheDesk(window, keys = playing == null, fullScreen) {
+        Column {
+            Box(Modifier.weight(1f)) { StreamDlRoot(shown) }
+            if (playing == null) platform.updates?.let { UpdateBar(it) }
+        }
+    } }
 }
 
 /** The only links the app takes. (They are never logged: an addon's address can hold the user's keys.) */

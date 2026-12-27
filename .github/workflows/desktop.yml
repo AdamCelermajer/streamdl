@@ -84,11 +84,16 @@ jobs:
       - name: cargo test
         working-directory: rust
         run: cargo test --locked --no-fail-fast -p bridge -p fastdl
+      - name: Java
+        id: java
+        if: ${{ !cancelled() }}
+        run: android/desktop/packaging/java.sh ${{ matrix.system }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         if: ${{ !cancelled() }}
         with:
-          distribution: temurin
-          java-version: 25
+          distribution: jdkfile
+          jdkFile: ${{ steps.java.outputs.file }}
+          java-version: 25.0.5
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         if: ${{ !cancelled() }}
         with:
@@ -193,10 +198,14 @@ jobs:
         with:
           path: android/desktop/build/libmpv
           key: ${{ steps.libmpv.outputs.cache-primary-key }}
+      - name: Java
+        id: java
+        run: android/desktop/packaging/java.sh "$SYSTEM"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
-          distribution: temurin
-          java-version: 25
+          distribution: jdkfile
+          jdkFile: ${{ steps.java.outputs.file }}
+          java-version: 25.0.5
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
           cache-read-only: false

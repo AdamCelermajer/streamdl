@@ -5,7 +5,7 @@ Fails when a library does not load, the window does not come, the start-up cache
 """
 import os, re, subprocess, sys, time, zipfile
 from pathlib import Path
-from machine import memory, processes, screenshot, start, stop, system, windows, work
+from machine import another_time_zone, memory, processes, screenshot, start, stop, system, windows, work
 
 out = Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
@@ -59,9 +59,13 @@ if not windows:
     apps = {"disk-image": work / "StreamDL.app/Contents/MacOS/StreamDL"}
 else:
     # In another time zone than the one it was packed in: the jars must keep their dates.
-    subprocess.run(["tzutil", "/s", "Tokyo Standard Time"], check=True)
+    another_time_zone()
     installer = next(dist.glob("*-setup.exe"))
-    subprocess.run([installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={out / 'install.txt'}"], check=True)
+
+    def install(name, *options):
+        subprocess.run([installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={out / name}.txt", *options], check=True, timeout=300)
+
+    install("install")
     installed = Path(os.environ["LOCALAPPDATA"]) / "Programs/StreamDL"
     with zipfile.ZipFile(next(dist.glob("*.zip"))) as file:
         file.extractall(work / "portable")
@@ -81,7 +85,7 @@ window(launcher, f"{name}-no-cache", "-Dstreamdl.fake=true -XX:AOTMode=off", "ho
 player = next((launcher.parent if windows else launcher.parent.parent).glob("app/resources/libmpv*"))
 if subprocess.run([sys.executable, Path(__file__).with_name("formats.py"), system, player]).returncode != 0:
     failed.append("the usual formats: see above")
-if subprocess.run([sys.executable, Path(__file__).with_name("play.py"), system, launcher, out]).returncode != 0:
+if subprocess.run([sys.executable, Path(__file__).with_name("play.py"), system, launcher, out, *sys.argv[3:]]).returncode != 0:
     failed.append("playing a video: see above")
 
 if windows:
@@ -91,6 +95,21 @@ if windows:
     link = ["reg", "query", r"HKCU\Software\Classes\stremio\shell\open\command", "/ve"]
     if str(launcher) not in subprocess.run(link, capture_output=True, text=True).stdout:
         failed.append("stremio links do not open it")
+    # Once more over a running one, which ends by itself; what an older version had goes, and what is the user's stays.
+    listed, old, own = installed / "app/files.txt", installed / "app/old/old.jar", [installed / "mine.txt", installed / "app/mine.txt"]
+    old.parent.mkdir()
+    for file in [old, *own]:
+        file.write_text("x")
+    listed.write_text("app\\old\\old.jar\n" + listed.read_text(encoding="utf-8"), encoding="utf-8")
+    start(launcher, out / "ended.txt", options_of("ended", "-Dstreamdl.fake=true"), "home")
+    time.sleep(8)
+    install("install-again")
+    if processes() or "TIME ended" not in written("ended"):
+        failed.append("the installer does not end the app as it should")
+    if old.parent.exists() or not all(file.exists() for file in own) or not (installed / "StreamDL.exe").exists():
+        failed.append("the installer does not leave the right files")
+    for file in own:
+        file.unlink()
     subprocess.run([installed / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
     for _ in range(20):
         if not installed.exists():

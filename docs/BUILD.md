@@ -274,7 +274,7 @@ What people get (the installer and a zip for Windows 10 1809 and newer, a disk i
 
 ```bash
 ./gradlew -p desktop createReleaseDistributable && python3 desktop/packaging/pack.py macos-arm64   # in desktop/build/dist
-python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke                                   # installs and starts it
+python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                                   # installs, starts and removes it
 ```
 
 - ProGuard takes out what no code uses; what is called by its name alone is in `packaging/shrink.pro`.
@@ -282,8 +282,22 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke                       
   formats with it (`smoke.py` runs it, too), and `natives.sh` refuses one with parts under the GPL version 2 only.
 - `pack.py` starts the app once to make Java's start-up cache (`start.aot`). Java takes it only with the same jars, dates
   included, and the same Java, so it is made for each build.
-- The installer is made with Inno Setup 6: for one user, without administrator rights. Its `AppId` never changes.
+- `smoke.py` and `play.py` are for a computer that is there for it: they end every StreamDL that runs, use the mouse and the
+  keys, take pictures of the screen, install and remove the app, and change the time zone while they run. Without `--here`
+  (or on CI) they do nothing.
+- The installer is made with Inno Setup 6: for one user, without administrator rights. Its `AppId` never changes. It always
+  takes a folder named `StreamDL`, ends a running app with `StreamDL.exe --quit`, and deletes only what is in the version
+  before's list (`app/files.txt`).
+- Everything that is fetched has a fixed version and a checksum: Java in `java.sh`, libmpv in `natives.sh` and `mpvkit.txt`.
+  When one changes, change `sources.txt` too and run `sources.py notices`; both go with the app (`licenses`).
+- With each release go the sources of the parts under the GPL, LGPL and MPL:
+  `python3 desktop/packaging/sources.py collect <folder>`. Attach the files to the release, or keep them at a release of their
+  own that its notes link to; they stay the same until `sources.txt` changes.
 - Nothing is signed with a certificate: Windows (SmartScreen) and macOS (Privacy & Security, "Open Anyway") ask at the first start.
+- **Updates:** the app on Windows and macOS looks for `desktop.json` at the newest release and takes what it names, when the
+  signature (Ed25519) fits the key in `Updater.kt`. `tools/release.sh finish` writes and signs it (`packaging/update.py`). The key
+  stays on one computer, with a copy in a safe place, and never goes to GitHub: with it lost, nobody gets an update by itself
+  any more. A release without the two files offers no update.
 - The version is Android's (`versionName`), the icons come from `docs/icon`.
 - `.github/workflows/desktop.yml` does all of this for `master`, branches `desktop-**`, a version's tag, and by hand. Only what
   `master` has cached is there for tags and new branches. The bridge has a job of its own (both Mac libraries are built on

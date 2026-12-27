@@ -19,6 +19,7 @@ import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.StdCallLibrary
 import com.sun.jna.win32.W32APIOptions
+import java.awt.Rectangle
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
@@ -102,7 +103,14 @@ internal object Windows {
         // (No longer maximised either: Windows + Down would first make it small.)
         user.SetWindowLong(handle, WinUser.GWL_STYLE, before and (FRAME or WinUser.WS_MAXIMIZE).inv())
         moveTo(handle, screen.rcMonitor)
-        return { if (window.isDisplayable) uncoverScreen(handle, before, rect, place) }
+        val screens = screens()
+        return {
+            if (window.isDisplayable) {
+                // The screen it was on can be gone by now.
+                screens().takeIf { it != screens }?.let { left -> for (at in listOf(rect, place.rcNormalPosition)) move(at, left) }
+                uncoverScreen(handle, before, rect, place)
+            }
+        }
     }
 
     private fun uncoverScreen(handle: WinDef.HWND, style: Int, rect: WinDef.RECT, place: WinUser.WINDOWPLACEMENT) {
@@ -129,6 +137,26 @@ internal object Windows {
             }
             else -> moveTo(handle, rect)
         }
+    }
+
+    /** The screens there are, in Windows' own points; the first is the one where windows open. */
+    internal fun screens(): List<Rectangle> {
+        val all = ArrayList<Rectangle>()
+        User32.INSTANCE.EnumDisplayMonitors(null, null, { monitor, _, _, _ ->
+            val info = WinUser.MONITORINFO()
+            if (User32.INSTANCE.GetMonitorInfo(monitor, info).booleanValue()) {
+                all.add(if (info.dwFlags and WinUser.MONITORINFOF_PRIMARY != 0) 0 else all.size, info.rcMonitor.toRectangle())
+            }
+            1
+        }, WinDef.LPARAM(0))
+        return all
+    }
+
+    internal fun move(rect: WinDef.RECT, screens: List<Rectangle>) = WindowPlace.onScreen(rect.toRectangle(), screens).let { to ->
+        rect.left = to.x
+        rect.top = to.y
+        rect.right = to.x + to.width
+        rect.bottom = to.y + to.height
     }
 
     /** The window has the edges of its new style. */
