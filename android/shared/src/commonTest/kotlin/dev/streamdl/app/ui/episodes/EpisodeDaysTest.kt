@@ -103,4 +103,26 @@ class EpisodeDaysTest {
         assertEquals(false, video("The Return", null).notOutYet(listOf(old), now))
         assertEquals(false, video("Episode 3", null).notOutYet(listOf(unknown), now))
     }
+
+    /** The list says the same as each episode by itself. */
+    @Test
+    fun theDatesOfAWholeSeries() {
+        fun video(id: String, title: String, released: String?) = Video(id, title, 4, 1, released, null, null, false, 0f)
+        val videos = listOf(
+            video("old", "Farewell", "2020-09-04T00:00:00Z"), video("yesterday", "x", "2026-12-22T03:00:00Z"), video("soon", "x", "2026-12-25T02:00:00Z"),
+            video("unknown", "TBA", null), video("untold", "The Return", null), video("old", "TBA", null),
+        )
+        val dates = episodeDates(videos, now, utc)
+        assertEquals(
+            mapOf(
+                "old" to EpisodeDate("Fri 4 Sep 2020", false), "yesterday" to EpisodeDate("yesterday", false), "soon" to EpisodeDate("Out Fri 25 Dec", true),
+                "unknown" to EpisodeDate("Not out yet", true), "untold" to EpisodeDate(null, false),
+            ),
+            dates,
+        )
+        for (video in videos.dropLast(1)) assertEquals(video.notOutYet(videos, now), dates.getValue(video.id).notOut)
+        assertEquals(EpisodeDate(null, false), episodeDates(videos.subList(3, 4), now, utc)["unknown"])
+        // The device's day.
+        assertEquals("Out tomorrow", episodeDates(videos, now, UtcOffset { -5 * 3600 })["soon"]?.day)
+    }
 }

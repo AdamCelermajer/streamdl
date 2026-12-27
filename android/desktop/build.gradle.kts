@@ -1,6 +1,12 @@
 // StreamDL for Windows and macOS: the shared screens in a window, with mpv as the player.
 // Needs two libraries in natives/<system> (windows-x64, macos-arm64, macos-x64): the Rust bridge, and libmpv from
 // packaging/natives.sh. -Pnatives=<folder>: another folder, for `run`.
+import java.net.URI
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
 plugins {
     kotlin("multiplatform") version "2.5.0"
     id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
@@ -57,17 +63,51 @@ kotlin {
     }
 }
 
+// Never "passed before" from the build cache: they also try the system they run on.
+tasks.withType<Test>().configureEach { outputs.cacheIf { false } }
+
 composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("../compose-stability.conf"))
 }
 
+// Java's own classes, which ProGuard has to know: a JDK no longer has them as files.
+val javaClasses = tasks.register("javaClasses") {
+    val rules = layout.buildDirectory.file("java-classes/java.pro")
+    inputs.property("java", System.getProperty("java.version"))
+    outputs.file(rules)
+    doLast {
+        val jar = rules.get().asFile.resolveSibling("java.jar")
+        val modules = FileSystems.getFileSystem(URI("jrt:/")).getPath("/modules")
+        ZipOutputStream(jar.outputStream().buffered()).use { out ->
+            for (module in listOf("java.base", "java.datatransfer", "java.desktop", "java.logging", "java.management", "java.xml", "jdk.unsupported")) {
+                val top = modules.resolve(module)
+                Files.walk(top).filter { it.toString().endsWith(".class") && it.fileName.toString() != "module-info.class" }.forEach {
+                    out.putNextEntry(ZipEntry(top.relativize(it).toString()))
+                    Files.copy(it, out)
+                }
+            }
+        }
+        rules.get().asFile.writeText("-libraryjars '${jar.invariantSeparatorsPath}'\n")
+    }
+}
+
 compose.desktop.application {
     mainClass = "dev.streamdl.app.desktop.MainKt"
-    // (Without -Xms Java takes a 64th of the computer's memory at once, and the screens need less.)
-    jvmArgs("-Xms64m", "-Xmx512m", "-XX:+UseG1GC", "--enable-native-access=ALL-UNNAMED")
+    // The screens need about 20 MB of Java's memory: the simple collector is as quick with that, and takes about 30 MB less for itself.
+    // (Without -Xms Java takes a 64th of the computer's memory at once; without MetaspaceSize it stops twice to clean up while the
+    // first pages are opened.)
+    jvmArgs("-Xms32m", "-Xmx512m", "-XX:+UseSerialGC", "-XX:MetaspaceSize=64m", "--enable-native-access=ALL-UNNAMED")
     // JNA's own library lies there in the finished app (packaging/pack.py).
     jvmArgs("-Djna.boot.library.path=\$APPDIR/resources")
     natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }
+    // The finished app: only what is used of all libraries. Names and code stay as they are: a crash can be read, and
+    // ProGuard is done in a minute.
+    buildTypes.release.proguard {
+        version = "7.10.0"
+        optimize = false
+        obfuscate = false
+        configurationFiles.from("packaging/shrink.pro", javaClasses)
+    }
     nativeDistributions {
         packageName = "StreamDL"
         packageVersion = appVersion
