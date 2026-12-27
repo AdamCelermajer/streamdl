@@ -5,9 +5,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.awt.ComposeWindow
+import dev.streamdl.app.desktop.AtTheDesk
 import dev.streamdl.app.desktop.comeForward
 import dev.streamdl.app.desktop.takesKeys
 import dev.streamdl.app.platform.monotonicMillis
+import dev.streamdl.app.player.PlaybackSession
 import dev.streamdl.app.player.PlayerMenu
 import dev.streamdl.app.ui.theme.StreamDlTheme
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +19,7 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.Cursor
 import java.awt.Dialog
+import java.awt.EventQueue
 import java.awt.KeyboardFocusManager
 import java.awt.MouseInfo
 import java.awt.Point
@@ -43,16 +46,39 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
     /** The bars are shown. */
     var shown by mutableStateOf(true)
         private set
-    private var openMenu by mutableStateOf<PlayerMenu?>(null)
+
+    /** The menu that is open above its button. */
+    var open by mutableStateOf<BarMenu?>(null)
+        private set
+
+    /** It was opened with a key. */
+    var openedByKey = false
+        private set
+
+    /** The key that has opened it was let go: from then on it closes it. */
+    private var letGo = true
+
+    fun open(menu: BarMenu?, byKey: Boolean = false) {
+        openedByKey = byKey
+        letGo = !byKey
+        open = menu
+        touched()
+    }
+
+    /** [open] as the keys of the player know it. */
     var menu: PlayerMenu?
-        get() = openMenu
+        get() = open?.of
         set(value) {
-            openMenu = value
-            touched()
+            // (Sound alone has no subtitles.)
+            if (value != null && player.session.live.sound) return
+            open(BarMenu.entries.firstOrNull { it.of == value }, byKey = true)
         }
 
-    /** Moves the choice in the open menu to the next one (true) or the one before. */
-    var step: (Boolean) -> Unit = {}
+    /** A key that moves about in the open menu. It goes there as it is: the menu knows what each of them does. */
+    @Suppress("UNUSED_PARAMETER")
+    fun step(forward: Boolean) {
+        (EventQueue.getCurrentEvent() as? KeyEvent)?.let(::pass)
+    }
 
     /** Something in them is being dragged. */
     var held = false
@@ -60,6 +86,25 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
             field = value
             touched()
         }
+
+    /** The mouse is on them. */
+    var under = false
+        set(value) {
+            if (field == value) return
+            field = value
+            touched()
+        }
+
+    /** How much later than the picture the subtitles come. It is of one video: the next one begins without. */
+    var subtitleDelayMs by mutableStateOf(0)
+        private set
+    private var delayOf: PlaybackSession? = null
+
+    fun delaySubtitles(ms: Int) {
+        delayOf = player.session
+        subtitleDelayMs = ms.coerceIn(-MOST_DELAY_MS, MOST_DELAY_MS)
+        player.mpv.setAll(mapOf("sub-delay" to (subtitleDelayMs / 1000.0).toString()))
+    }
 
     private val picture = surface.component
     private val dialog = ComposeDialog(owner, Dialog.ModalityType.MODELESS)
@@ -97,7 +142,7 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         dialog.isUndecorated = true
         dialog.isTransparent = true
         dialog.focusableWindowState = false
-        dialog.setContent { StreamDlTheme { PlayerControls(player, this@ControlsWindow) } }
+        dialog.setContent { AtTheDesk(window = null, keys = false) { StreamDlTheme { PlayerControls(player, this@ControlsWindow) } } }
         surface.controls(dialog, owner)
         picture.addComponentListener(placed)
         picture.addHierarchyBoundsListener(moved)
@@ -137,17 +182,24 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         val rests = ui.playing && !ui.waiting && ui.error == null && !session.live.sound
         // (A sound has no picture they could be in the way of.)
         if (session.live.sound) shown = true
-        if (shown && rests && openMenu == null && !held && monotonicMillis() - touchedAt > SHOWN_MS) shown = false
-        if (player.mpv.watched != shown) {
-            player.mpv.watched = shown
-            // (Subtitles make room for the bar.)
-            player.mpv.setAll(mapOf("sub-pos" to if (shown) "88" else "100"))
+        if (shown && rests && open == null && !held && !under && monotonicMillis() - touchedAt > SHOWN_MS) shown = false
+        if (delayOf != null && delayOf !== session) {
+            delaySubtitles(0)
+            delayOf = null
+        }
+        player.mpv.watched = shown
+        // (Subtitles make room for the bar.)
+        val place = if (shown) (100 - 100 * SUBTITLE_ROOM / picture.height.coerceAtLeast(1)).coerceIn(60, 100) else 100
+        if (place != subtitlePlace) {
+            subtitlePlace = place
+            player.mpv.setAll(mapOf("sub-pos" to place.toString()))
         }
         // What shows without the bars.
         val other = !rests || ui.buffering || player.episodes.nextUp.state.value.card != null || player.episodes.skipIntro.run { offered && fresh }
         there(shown || other)
     }
 
+    private var subtitlePlace = 100
     private var isThere = false
 
     private fun there(wanted: Boolean) {
@@ -183,6 +235,11 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
 
     /** A key that is not the player's own is for what has the focus in here. */
     fun pass(e: KeyEvent) {
+        if (open != null && e.keyCode == KeyEvent.VK_C) {
+            if (e.id == KeyEvent.KEY_RELEASED) letGo = true
+            else if (e.id == KeyEvent.KEY_PRESSED && letGo) if (open == BarMenu.Subtitles) open(null) else menu = PlayerMenu.SUBTITLES
+            return
+        }
         val to = target ?: dialog.takesKeys()?.also { target = it } ?: return
         KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(to, KeyEvent(to, e.id, e.`when`, e.modifiersEx, e.keyCode, e.keyChar, e.keyLocation))
     }
@@ -199,6 +256,10 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
 
     private companion object {
         const val SHOWN_MS = 2500L
+
+        /** What the bar takes of the picture's height, with the time over the mouse. */
+        const val SUBTITLE_ROOM = 96
+        const val MOST_DELAY_MS = 600_000
 
         /** The bars fade away before their window goes. */
         const val FADE_MS = 300L
