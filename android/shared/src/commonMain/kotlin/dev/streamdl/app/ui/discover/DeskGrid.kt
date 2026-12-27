@@ -91,6 +91,7 @@ import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.ui.common.TitlePicture
+import dev.streamdl.app.ui.common.asksAhead
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.pulse
@@ -290,7 +291,7 @@ private const val BLANKS = 40
 /** A title of a catalog. */
 @Composable
 internal fun TitlePoster(item: MetaPreview, onClick: () -> Unit, modifier: Modifier = Modifier, ring: () -> Boolean = NoRing, keys: Boolean = false) = TitlePoster(
-    item.poster, item.name, item.kind, item.posterShape, onClick, modifier, ring, asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }, keys = keys,
+    item.poster, item.name, item.kind, item.posterShape, onClick, modifier.asksAhead(item.kind, item.id), ring, asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }, keys = keys,
 )
 
 private val NoRing = { false }

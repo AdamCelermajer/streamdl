@@ -129,7 +129,7 @@ internal class ChosenViewModel : ViewModel() {
             if (!clicked) delay(PICTURES_MS)
             _state.update { it.copy(pictures = true) }
             lookInLibrary()
-            delay(DETAILS_MS)
+            if (!clicked) delay(DETAILS_MS)
             load(item)
         }
     }
@@ -194,7 +194,7 @@ internal fun DeskDiscover(
     val beside = windowDp().width >= BESIDE
     val place = rememberSaveable(saver = GridPlace.Saver) { GridPlace() }
     // Another catalog starts with its first title.
-    LaunchedEffect(state.loading) { if (state.loading) place.go(0) }
+    OnNewList(state.lists) { place.go(0) }
     LaunchedEffect(state.items, beside) {
         if (beside) snapshotFlow { state.items.getOrNull(place.index) }.collect { chosen.choose(it, place.clicked) }
     }

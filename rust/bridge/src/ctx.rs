@@ -5,6 +5,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Duration;
 
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
@@ -117,7 +118,12 @@ impl Ctx {
     pub fn new(config: BridgeConfig, listener: Box<dyn EventListener>) -> CoreResult<Arc<Ctx>> {
         let http = fastdl::net::client_builder_h2()
             .user_agent(format!("StreamDL/{} ({})", config.app_version, SYSTEM))
-            .connect_timeout(std::time::Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(30))
+            // The next page is often asked for minutes later, of the same servers.
+            .pool_idle_timeout(Duration::from_secs(5 * 60))
+            // One connection carries all requests to a server: a dead one is noticed.
+            .http2_keep_alive_interval(Duration::from_secs(5))
+            .http2_keep_alive_timeout(Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 // A server on the internet does not send the app to the router. (A server at home may.)
                 let from_outside = attempt.previous().first().is_some_and(|first| !crate::stremio::is_local(first));

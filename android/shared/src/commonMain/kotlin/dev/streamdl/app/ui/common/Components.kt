@@ -264,7 +264,7 @@ private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, sou
 fun PosterCard(item: MetaPreview, width: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (onTv) return TvTile(remember(item) { item.front() }, item.posterShape, onClick, modifier, width = PosterWidth, asText = remember(item) { item.showsAsText() })
     val light = rememberPartLight()
-    Column(modifier.width(width).clickable(light, onClick)) {
+    Column(modifier.width(width).asksAhead(item.kind, item.id).clickable(light, onClick)) {
         val asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }
         Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText, light)
     }
