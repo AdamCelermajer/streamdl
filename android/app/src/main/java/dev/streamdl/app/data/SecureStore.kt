@@ -57,7 +57,6 @@ object SecureStore {
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
 
-    private const val NAME_STREMIO_AUTH = "stremio_auth_key"
     private const val NAME_STORAGE_KEY = "storage_key"
     private const val STORAGE_KEY_BYTES = 32
 
@@ -85,12 +84,6 @@ object SecureStore {
     /** name -> decrypted value ("" = known to be absent or lost). */
     private val cache = ConcurrentHashMap<String, String>()
     private val lock = Any()
-
-    /** The saved Stremio auth key, or null. */
-    fun stremioAuthKey(context: Context): String? = secret(context, NAME_STREMIO_AUTH)
-
-    /** Saves the Stremio auth key; null or blank removes it. */
-    fun setStremioAuthKey(context: Context, key: String?): Boolean = setSecret(context, NAME_STREMIO_AUTH, key)
 
     /**
      * The app's data key for what the Rust core keeps on disk (`BridgeConfig.storageKey`): 32

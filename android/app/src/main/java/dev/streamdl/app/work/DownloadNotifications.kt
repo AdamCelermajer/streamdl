@@ -136,13 +136,13 @@ internal object DownloadNotifications {
 
     /**
      * Builds the notification for the current queue (`items` = `DownloadsChanged.items`).
-     * [ongoing]: it belongs to a running job or service and cannot be swiped away while
-     * something is active. [moving]: nothing downloads, finished videos go to another folder.
+     * It belongs to a running job or service and cannot be swiped away while something is active.
+     * [moving]: nothing downloads, finished videos go to another folder.
      */
-    fun build(context: Context, items: List<DownloadItem>, ongoing: Boolean = true, moving: Boolean = false): Notification {
+    fun build(context: Context, items: List<DownloadItem>, moving: Boolean = false): Notification {
         val look = if (moving) Look("Moving videos", "", null, bar = true, paused = false, cancelLabel = "", moving = true) else lookOf(items)
         // Nothing to show yet (the job or the service has just started and must show something).
-        return build(context, look ?: Look("Downloads", "Preparing", null, bar = true, paused = false, cancelLabel = "Cancel"), ongoing)
+        return build(context, look ?: Look("Downloads", "Preparing", null, bar = true, paused = false, cancelLabel = "Cancel"), ongoing = true)
     }
 
     private fun build(context: Context, look: Look, ongoing: Boolean): Notification {

@@ -159,33 +159,6 @@ val Icons.Rounded.ArrowDownward: ImageVector
 
 private var _arrowDownward: ImageVector? = null
 
-val Icons.Rounded.Audiotrack: ImageVector
-    get() {
-        if (_audiotrack != null) {
-            return _audiotrack!!
-        }
-        _audiotrack = materialIcon(name = "Rounded.Audiotrack") {
-            materialPath {
-                moveTo(12.0f, 5.0f)
-                verticalLineToRelative(8.55f)
-                curveToRelative(-0.94f, -0.54f, -2.1f, -0.75f, -3.33f, -0.32f)
-                curveToRelative(-1.34f, 0.48f, -2.37f, 1.67f, -2.61f, 3.07f)
-                curveToRelative(-0.46f, 2.74f, 1.86f, 5.08f, 4.59f, 4.65f)
-                curveToRelative(1.96f, -0.31f, 3.35f, -2.11f, 3.35f, -4.1f)
-                verticalLineTo(7.0f)
-                horizontalLineToRelative(2.0f)
-                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
-                reflectiveCurveToRelative(-0.9f, -2.0f, -2.0f, -2.0f)
-                horizontalLineToRelative(-2.0f)
-                curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
-                close()
-            }
-        }
-        return _audiotrack!!
-    }
-
-private var _audiotrack: ImageVector? = null
-
 val Icons.Rounded.Check: ImageVector
     get() {
         if (_check != null) {
@@ -593,46 +566,6 @@ val Icons.Rounded.Extension: ImageVector
 
 private var _extension: ImageVector? = null
 
-val Icons.Rounded.FormatSize: ImageVector
-    get() {
-        if (_formatSize != null) {
-            return _formatSize!!
-        }
-        _formatSize = materialIcon(name = "Rounded.FormatSize") {
-            materialPath {
-                moveTo(9.0f, 5.5f)
-                curveToRelative(0.0f, 0.83f, 0.67f, 1.5f, 1.5f, 1.5f)
-                horizontalLineTo(14.0f)
-                verticalLineToRelative(10.5f)
-                curveToRelative(0.0f, 0.83f, 0.67f, 1.5f, 1.5f, 1.5f)
-                reflectiveCurveToRelative(1.5f, -0.67f, 1.5f, -1.5f)
-                verticalLineTo(7.0f)
-                horizontalLineToRelative(3.5f)
-                curveToRelative(0.83f, 0.0f, 1.5f, -0.67f, 1.5f, -1.5f)
-                reflectiveCurveTo(21.33f, 4.0f, 20.5f, 4.0f)
-                horizontalLineToRelative(-10.0f)
-                curveTo(9.67f, 4.0f, 9.0f, 4.67f, 9.0f, 5.5f)
-                close()
-                moveTo(4.5f, 12.0f)
-                horizontalLineTo(6.0f)
-                verticalLineToRelative(5.5f)
-                curveToRelative(0.0f, 0.83f, 0.67f, 1.5f, 1.5f, 1.5f)
-                reflectiveCurveTo(9.0f, 18.33f, 9.0f, 17.5f)
-                verticalLineTo(12.0f)
-                horizontalLineToRelative(1.5f)
-                curveToRelative(0.83f, 0.0f, 1.5f, -0.67f, 1.5f, -1.5f)
-                reflectiveCurveTo(11.33f, 9.0f, 10.5f, 9.0f)
-                horizontalLineToRelative(-6.0f)
-                curveTo(3.67f, 9.0f, 3.0f, 9.67f, 3.0f, 10.5f)
-                reflectiveCurveTo(3.67f, 12.0f, 4.5f, 12.0f)
-                close()
-            }
-        }
-        return _formatSize!!
-    }
-
-private var _formatSize: ImageVector? = null
-
 val Icons.Rounded.Forward10: ImageVector
     get() {
         if (_forward10 != null) {
@@ -990,50 +923,6 @@ val Icons.Rounded.Pause: ImageVector
     }
 
 private var _pause: ImageVector? = null
-
-val Icons.Rounded.PictureInPictureAlt: ImageVector
-    get() {
-        if (_pictureInPictureAlt != null) {
-            return _pictureInPictureAlt!!
-        }
-        _pictureInPictureAlt = materialIcon(name = "Rounded.PictureInPictureAlt") {
-            materialPath {
-                moveTo(18.0f, 11.0f)
-                horizontalLineToRelative(-6.0f)
-                curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
-                verticalLineToRelative(4.0f)
-                curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
-                horizontalLineToRelative(6.0f)
-                curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
-                verticalLineToRelative(-4.0f)
-                curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
-                close()
-                moveTo(23.0f, 19.0f)
-                lineTo(23.0f, 4.98f)
-                curveTo(23.0f, 3.88f, 22.1f, 3.0f, 21.0f, 3.0f)
-                lineTo(3.0f, 3.0f)
-                curveToRelative(-1.1f, 0.0f, -2.0f, 0.88f, -2.0f, 1.98f)
-                lineTo(1.0f, 19.0f)
-                curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
-                horizontalLineToRelative(18.0f)
-                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
-                close()
-                moveTo(20.0f, 19.02f)
-                lineTo(4.0f, 19.02f)
-                curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
-                lineTo(3.0f, 5.97f)
-                curveToRelative(0.0f, -0.55f, 0.45f, -1.0f, 1.0f, -1.0f)
-                horizontalLineToRelative(16.0f)
-                curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
-                verticalLineToRelative(12.05f)
-                curveToRelative(0.0f, 0.55f, -0.45f, 1.0f, -1.0f, 1.0f)
-                close()
-            }
-        }
-        return _pictureInPictureAlt!!
-    }
-
-private var _pictureInPictureAlt: ImageVector? = null
 
 val Icons.Rounded.PlayArrow: ImageVector
     get() {

@@ -12,11 +12,9 @@ import dev.streamdl.app.bridge.EventListener
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.RustCore
 import dev.streamdl.app.core.StreamCore
-import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.player.IosPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.VideoEngineFactory
-import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.ui.common.uriEncode
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers

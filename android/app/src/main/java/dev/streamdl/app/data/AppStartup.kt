@@ -9,7 +9,6 @@ import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.platform.AndroidPlatform
 import dev.streamdl.app.platform.Platform
-import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.ui.common.pictureLoader
 import dev.streamdl.app.work.DownloadNotifications
 import dev.streamdl.app.work.DownloadWork
