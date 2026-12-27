@@ -17,6 +17,11 @@ lto = true
 codegen-units = 1
 strip = true
 
+# The library of the finished desktop app: small, as for Android below.
+[profile.desktop]
+inherits = "release"
+opt-level = "s"
+
 # Used by the Gradle build for the Android .so of debug APKs: optimized, but no
 # LTO and many codegen units, so rebuilds stay fast.
 [profile.android]
@@ -45,3 +50,8 @@ strip = "debuginfo"
 debug = false
 # UniFFI turns a Rust panic into a Kotlin exception (catch_unwind); "abort" would kill the app.
 panic = "unwind"
+
+# Pieces of torrents are checked with it. Built for size it takes 1.7 times as long on processors
+# without instructions for SHA (Macs with Intel, older laptops).
+[profile.desktop.package.sha1]
+opt-level = 3
