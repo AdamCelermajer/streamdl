@@ -53,6 +53,7 @@ import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.Hint
 import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.SmallWait
+import dev.streamdl.app.ui.desk.UpdateRow
 import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.downloads.MoveQuestion
@@ -192,5 +193,6 @@ private fun Player() {
 private fun About(app: AppViewModel) {
     val isFake by app.isFake.collectAsStateWithLifecycle()
     Setting("StreamDL ${Platform.current.appVersion}") { if (isFake) Tag("Sample data build (no Rust core)", Palette.Amber) }
+    Platform.current.updates?.let { UpdateRow(it) }
     Platform.current.licenceNotice?.let { Text(it, style = DeskText.Under, color = Palette.TextDim, modifier = Modifier.padding(top = 14.dp)) }
 }
