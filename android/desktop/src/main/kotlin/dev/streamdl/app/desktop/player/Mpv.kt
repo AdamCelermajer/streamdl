@@ -6,6 +6,7 @@ import dev.streamdl.app.desktop.CrashLog
 import dev.streamdl.app.desktop.Folders
 import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.player.Chapter
+import dev.streamdl.app.player.isSecretHeader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -108,7 +109,10 @@ internal class Mpv(
     private fun command(vararg args: String) = ask { run(*args) }
     private fun set(name: String, value: String) = command("set", name, value)
 
-    /** Opens [url] with these [options]. [headers] are safe to send (`sanitizeHeaders`). Returns the number of the video. */
+    /**
+     * Opens [url] with these [options]. [headers] are safe to send (`sanitizeHeaders`); with a secret one among them no
+     * redirect is followed: it would go along. Returns the number of the video.
+     */
     fun open(url: String, headers: List<Pair<String, String>>, startMs: Long, options: Map<String, String>): Int {
         val number = ++videos
         ask {
@@ -120,6 +124,8 @@ internal class Mpv(
             // (One by one: a comma would end a header in a list.)
             run("change-list", "http-header-fields", "clr", "")
             for ((name, value) in headers) run("change-list", "http-header-fields", "append", "$name: $value")
+            val secret = headers.any { isSecretHeader(it.first) }
+            for ((name, value) in if (secret) NO_REDIRECTS else REDIRECTS) run("set", name, value)
             run("set", "start", if (startMs > 0) seconds(startMs) else "none")
             run("set", "pause", "no")
             run("loadfile", url)
@@ -382,14 +388,20 @@ internal class Mpv(
         /** How often it is asked where the video is. */
         const val EVERY_S = 0.25
 
+        /** What an addon links to opens nothing but itself: no file on this computer, no other film. */
+        const val WHITELIST = "protocol_whitelist=[http,https,httpproxy,tcp,tls,crypto,data]"
+
+        /** (Two ways lead to a server, FFmpeg's own and, on Windows, libcurl; and FFmpeg asks for the pieces of a playlist by itself.) */
+        val REDIRECTS = mapOf("curl-max-redirects" to "16", "stream-lavf-o" to "", "demuxer-lavf-o" to WHITELIST)
+        val NO_REDIRECTS = mapOf("curl-max-redirects" to "0", "stream-lavf-o" to "max_redirects=0", "demuxer-lavf-o" to "$WHITELIST,max_redirects=0")
+
         val BASE = mapOf(
             // Nothing of the user's own mpv, no scripts, no keys, nothing written on the video.
             "config" to "no", "load-scripts" to "no", "ytdl" to "no", "osc" to "no", "osd-level" to "0", "osd-bar" to "no",
             "input-default-bindings" to "no", "input-vo-keyboard" to "no", "input-cursor" to "no", "cursor-autohide" to "no",
             // (Its messages have addresses in them.)
             "terminal" to "no", "msg-level" to "all=no",
-            // What an addon links to opens nothing but itself: no file on this computer, no other film.
-            "demuxer-lavf-o" to "protocol_whitelist=[http,https,httpproxy,tcp,tls,crypto,data]",
+            "demuxer-lavf-o" to WHITELIST,
             "load-unsafe-playlists" to "no", "autoload-files" to "no", "ordered-chapters" to "no", "resume-playback" to "no",
             // A server has to be the one its address says. (Not every build of mpv looks at that by itself.)
             "tls-verify" to "yes",
