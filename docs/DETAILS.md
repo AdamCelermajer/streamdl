@@ -104,7 +104,10 @@ leaves the videos.
 - **Player**: AndroidX Media3 1.11.1 (`media3-exoplayer`, `-ui`, `-session`, `-hls`, `-dash`).
   The device's own decoders are used first; FFmpeg decoders from
   `io.github.anilbeesetti:nextlib-media3ext` take what the device cannot decode (AC-3, E-AC-3,
-  DTS, TrueHD sound, 10-bit H.264 and the like).
+  DTS, TrueHD sound, 10-bit H.264 and the like). On ARM they use the app's own build of FFmpeg, with NEON code for 10-bit
+  HEVC and H.264 ([patches](../android/ffmpeg/patches)). For video FFmpeg only decodes: `android/app/src/main/cpp/film.cpp`
+  gives its pictures to the graphics chip, which makes the colours (HDR as well) and shows each one at its time. Where the
+  processor is too slow, the decoder leaves out what is seen least, step by step (`Pace.kt`).
 
 - **iOS**: the same screens and view models, shared as Compose Multiplatform
   (`android/shared`). The same Rust library, a static library linked into
@@ -180,10 +183,15 @@ below, which keep their own licence:
   [librqbit](https://github.com/ikatson/rqbit) by Igor Katson, Apache-2.0
   ([licence](../rust/librqbit/LICENSE), [changes](../rust/librqbit/CHANGES.md)).
 
+- `android/app/src/main/cpp/ffmpeg`: headers of [FFmpeg](https://ffmpeg.org), LGPL-2.1 or later.
+
 Used, not copied: [stremio-core](https://github.com/Stremio/stremio-core) (MIT; the code taken from it is
 MIT too), AndroidX Media3 and Compose (Apache-2.0),
 [nextlib](https://github.com/anilbeesetti/nextlib) with FFmpeg and libass (GPL-3.0; the texts are in the APK
-under `assets/native-dependencies`), on iOS MobileVLCKit (LGPL-2.1). Whoever gets the app can get
+under `assets/native-dependencies`), on ARM instead of nextlib's FFmpeg our own build of [FFmpeg](https://ffmpeg.org) 9.1
+(LGPL-2.1 or later, as our [patches](../android/ffmpeg/patches) for it are; [how it is built](../android/ffmpeg/build.sh), with
+the addresses of the source) with [dav1d](https://code.videolan.org/videolan/dav1d) (BSD-2-Clause) inside; their texts are in
+the APK under `assets/licences`. On iOS MobileVLCKit (LGPL-2.1). Whoever gets the app can get
 the source of exactly that version here: every release has a tag.
 
 The app for Windows and macOS comes with more, each part under its own licence:

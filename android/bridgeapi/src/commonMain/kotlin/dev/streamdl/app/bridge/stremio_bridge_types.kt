@@ -310,14 +310,14 @@ public interface BridgeInterface {
     suspend fun `finishBrowserLogin`(`code`: kotlin.String): User
     
     /**
+     * Everything is asked of the addons again: streams, details, catalogs.
+     */
+    fun `forgetAnswers`()
+    
+    /**
      * Takes one search out of `recent_searches`, or with None all of them.
      */
     fun `forgetSearch`(`query`: kotlin.String?)
-    
-    /**
-     * The next `request_streams` asks every addon again.
-     */
-    fun `forgetStreams`()
     
     /**
      * For "Try again": `stream` as its addon gives it now. Links of addons expire, and
@@ -377,7 +377,8 @@ public interface BridgeInterface {
     suspend fun `markWatched`(`metaId`: kotlin.String, `videoId`: kotlin.String, `watched`: kotlin.Boolean)
     
     /**
-     * Details of a title, with seasons/episodes and the user's watch state.
+     * Details of a title, with seasons/episodes and the user's watch state: the first addon's, in addon
+     * order, that has them. If another one was quicker, its details come first, as `MetaEarly`.
      * Errors: `NotFound` (no addon has it), `Network`.
      */
     suspend fun `meta`(`kind`: kotlin.String, `id`: kotlin.String): MetaDetail
@@ -499,7 +500,7 @@ public interface BridgeInterface {
      * `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
      * counter) and starts listening for it BEFORE this call, so no event can be missed.
      * For a movie, `video_id` is `MetaDetail.default_video_id`.
-     * What an addon answered a moment ago is used again if the addon allows it (`forget_streams`).
+     * What an addon answered a moment ago is used again if the addon allows it (`forget_answers`).
      */
     fun `requestStreams`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String)
     
@@ -588,6 +589,12 @@ public interface BridgeInterface {
      * downloads wait; back online: they continue.
      */
     fun `setOnline`(`online`: kotlin.Boolean)
+    
+    /**
+     * The player says what plays: downloads and copies make room for a film (`Playing`), and go on
+     * with `Nothing`.
+     */
+    fun `setPlaying`(`playing`: Playing)
     
     /**
      * What Settings say about torrents from now on (Android; `BridgeConfig.torrents` at the next
@@ -2544,6 +2551,21 @@ sealed class CoreEvent {
     
     
     /**
+     * While `meta` waits for a better answer (it takes no more than a second): the details another
+     * addon gave, to be shown until it returns. `kind`, `id`: what `meta` was asked for.
+     */
+    data class MetaEarly(
+        val `kind`: kotlin.String, 
+        val `id`: kotlin.String, 
+        val `meta`: dev.streamdl.app.bridge.MetaDetail) : CoreEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * First event of a `request_streams`: the addons that are being asked, in display order.
      * `addon_urls`: the addresses of the same addons, in the same order. Two of them can have the
      * same name; `StreamGroup::addon_url` says whose answer a group is.
@@ -2761,6 +2783,28 @@ enum class PlaybackEvent {
      * Played to the end.
      */
     ENDED;
+
+    
+
+
+    companion object
+}
+
+/**
+ * What plays in the app now (`Bridge.set_playing`).
+ */
+
+enum class Playing {
+    
+    NOTHING,
+    /**
+     * A film: no finished file is copied meanwhile.
+     */
+    FILM,
+    /**
+     * A film that needs the whole line: the downloads wait too.
+     */
+    NEEDS_ALL;
 
     
 

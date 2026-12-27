@@ -37,7 +37,7 @@ use crate::types::*;
 
 use db::{Db, Row};
 use info::Files;
-use place::{Note, PickedFolders, Place};
+use place::{Note, PickedFolders, Place, COPY_LATER};
 
 pub struct Offline {
     ctx: Arc<Ctx>,
@@ -794,9 +794,11 @@ impl Offline {
         places.dedup_by(|a, b| a.same_as(b));
         let mut failed = String::new();
         let mut put = None;
+        // (A copy reads and writes for minutes: not beside a film.)
+        let copies = self.ctx.playing() == Playing::Nothing;
         for place in places {
             let note = self.new_note();
-            match place.put(&from_text, size, &rel, self.folders.as_ref(), &|n| self.write_note(&note, n)) {
+            match place.put(&from_text, size, &rel, self.folders.as_ref(), copies, &|n| self.write_note(&note, n)) {
                 Ok(done) => {
                     put = Some((place, done, note));
                     break;
@@ -804,6 +806,9 @@ impl Offline {
                 Err(e) => failed = e,
             }
             self.settle(&note);
+            if failed == COPY_LATER {
+                break;
+            }
         }
         let Some((place, put, note)) = put else { return Err(failed) };
         // (Not while it is copied: that can take minutes.)
@@ -962,6 +967,10 @@ impl Offline {
         // (A statement of its own: the loop must not hold the database.)
         let ids: Vec<String> = self.db().completed()?.into_iter().map(|r| r.id).collect();
         for id in ids {
+            // (Not beside a film: most of them have to be copied.)
+            while self.ctx.playing() != Playing::Nothing && !self.stop_moving.load(SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
             if self.stop_moving.load(SeqCst) {
                 break;
             }
@@ -972,7 +981,7 @@ impl Offline {
             let ext = paths::pick_extension(place::split(&old_rel).1, None);
             // (One for each file: what cannot be settled now is still known at the next start.)
             let note = self.new_note();
-            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref(), &|n| self.write_note(&note, n));
+            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref(), true, &|n| self.write_note(&note, n));
             let put = put.map_err(|e| { self.settle(&note); CoreError::storage(e) })?;
             let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
             // Deleted while it was copied: the copy goes too.

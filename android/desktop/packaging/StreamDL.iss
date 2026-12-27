@@ -28,6 +28,9 @@ Compression=lzma2/max
 SolidCompression=yes
 TimeStampsInUTC=yes
 LZMAUseSeparateProcess=yes
+; (In parts of 128 MB, side by side: a third quicker, and 0.1 MB larger.)
+LZMANumBlockThreads=4
+LZMABlockSize=131072
 CloseApplications=force
 ChangesAssociations=yes
 RestartApplications=no

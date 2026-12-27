@@ -12,6 +12,7 @@ mod profiles;
 
 use super::*;
 use crate::offline::db::RowState;
+use crate::offline::place::fake;
 use crate::offline::{paths, subs};
 use crate::offline::tests::{snapshot, test_ctx, test_ctx_config, test_ctx_full, test_ctx_with, Events};
 
@@ -1471,6 +1472,61 @@ fn a_network_drop_waits_instead_of_failing() {
 }
 
 // ---- subtitles saved with a download ------------------------------------------------------------
+
+/// A film that needs the whole line holds the downloads. A finished file that has to be copied waits
+/// for the end of any film, one that is only renamed does not.
+#[test]
+fn downloads_make_room_for_a_film() {
+    let content = test_content(8 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx_config(tmp.path(), |c| c.library_dir = Some(fake::ROOT.into()));
+    let card = fake::FakeFolders::new(&tmp.path().join("card"));
+    let offline = Offline::open_with(ctx.clone(), Some(card.clone())).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let play = |playing: Playing| {
+        ctx.set_playing(playing);
+        d.online_changed();
+    };
+    let id = start(&d, url_stream(&server.url("/live/one.mkv")), snapshot("tt46", "movie", "Beside One", None, None, None)).unwrap();
+    let state = || {
+        let item = item_of(&d, &id);
+        (item.state, item.error)
+    };
+    let held = (DownloadState::Queued, Some("Goes on after the film".to_string()));
+    play(Playing::Film);
+    wait_for("it runs beside a film", 30, || item_of(&d, &id).downloaded_bytes > 0);
+    play(Playing::NeedsAll);
+    assert_eq!(state(), held);
+    d.pause(id.clone());
+    d.resume(id.clone());
+    std::thread::sleep(Duration::from_millis(600));
+    let sent = server.live_bytes.load(SeqCst);
+    assert!(sent < content.len() as u64);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!((state(), server.live_bytes.load(SeqCst)), (held.clone(), sent));
+
+    play(Playing::Film);
+    wait_for("the whole file", 30, || item_of(&d, &id).downloaded_bytes == content.len() as i64 && state() == held);
+    let on_card = card.dir.join("Movies/Beside One/Beside One.mkv");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!on_card.exists() && d.has_active());
+    play(Playing::Nothing);
+    wait_for("the copy", 30, || d.list().is_empty());
+    assert_eq!(std::fs::read(&on_card).unwrap(), *content);
+
+    play(Playing::Film);
+    offline.set_library(ctx.downloads_dir.to_string_lossy().into_owned());
+    start(&d, url_stream(&server.url("/live/two.mkv")), snapshot("tt47", "movie", "Beside Two", None, None, None)).unwrap();
+    wait_for("the rename", 30, || d.list().is_empty());
+    // What is on the card is copied after the film.
+    let mover = std::thread::spawn({ let offline = offline.clone(); move || offline.move_all().unwrap() });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(offline.is_moving() && on_card.exists());
+    play(Playing::Nothing);
+    assert_eq!((mover.join().unwrap(), on_card.exists()), (1, false));
+    d.shutdown();
+}
 
 fn subtitle(lang: &str, url: String) -> SubtitleTrack {
     SubtitleTrack { id: url.clone(), lang: lang.into(), label: None, url, addon_name: "Subs".into() }

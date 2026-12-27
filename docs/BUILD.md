@@ -30,7 +30,10 @@ decoders for Media3, GPL-3.0; the AAR contains `libmedia3ext.so`, `libavcodec.so
 arm64-v8a, armeabi-v7a, x86, x86_64, all aligned for 16 KB pages; classes in package
 `io.github.anilbeesetti.nextlib.media3ext`). The first part of its version is the Media3
 version it was built against: change the two together. The app packages only the ABIs the Rust
-library is built for (`abiFilters`): arm64-v8a + x86_64, a release arm64-v8a only.
+library is built for (`abiFilters`): arm64-v8a + x86_64, a release arm64-v8a only. For ARM, the app's own build of FFmpeg
+takes the place of the five FFmpeg libraries in it, see "FFmpeg" below. FFmpeg also decodes for `src/main/cpp/film.cpp`,
+which Gradle builds with the NDK's clang (`buildFilm-<abi>`) against the headers in `src/main/cpp/ffmpeg`. With another
+major version of `libavcodec` those headers must change too: until then the app falls back to nextlib's own video renderer.
 
 `org.jellyfin.media3:media3-ffmpeg-decoder` (audio only, about 1.5 MB per ABI) would be the
 smaller choice, but its newest version on Maven Central is 1.9.0+1, built against Media3 1.9.0.
@@ -89,6 +92,21 @@ codegen units, incremental, `strip = "debuginfo"`. Do **not** set `strip = true`
 reads the API metadata from the library's symbol table and fails with "No UniFFI metadata
 found". The Android Gradle plugin strips the `.so` when it packages the APK.
 
+## FFmpeg
+
+`android/ffmpeg/build.sh` builds FFmpeg 9.1 for arm64-v8a and armeabi-v7a into `android/ffmpeg/out` (gitignored), with the
+patches of `android/ffmpeg/patches`: films with 10-bit colours in HEVC and H.264, which many devices have no video chip for,
+are decoded much faster. `copyRust` packs what is there in place of nextlib's libraries; without it the app has nextlib's and
+does the same, slower. It needs Linux or macOS, an NDK, make, meson and ninja (`pipx install meson`, `pipx install ninja`) and
+takes a few minutes. Run it again when the script or a patch has changed. GitHub keeps the result in its cache.
+
+- The addresses and checksums of FFmpeg and dav1d are in the script. Only the decoders nextlib has are built in; no demuxers,
+  parsers or protocols, because Media3 reads the files.
+- The libraries must have the major versions nextlib was built with (libavcodec 63). A new nextlib: look at its FFmpeg first.
+- The patches give exactly the pictures of FFmpeg's C code. To check a change: FFmpeg's own `tests/checkasm/checkasm`
+  (`--test=hevc_pel`, `hevc_deblock`, `hevc_sao`, `hevc_pred`, `hevc_idct`, `hevc_dequant`, `h264dsp`, `h264qpel`, `h264chroma`)
+  for both processors, and `-f framemd5` of whole films with and without `-cpuflags 0`.
+
 ## Release build
 
 ```bash
@@ -112,7 +130,8 @@ Differences from the debug build:
   UniFFI turns a Rust panic into a Kotlin exception, `abort` would kill the app.
 - **R8** minification and resource shrinking, with `android/app/proguard-rules.pro`. The rules
   keep everything in `com.sun.jna`, `dev.streamdl.app.bridge` (the UniFFI bindings) and
-  `io.github.anilbeesetti.nextlib.media3ext` (the player's FFmpeg decoders): these are reached
+  `io.github.anilbeesetti.nextlib.media3ext` (the player's FFmpeg decoders), and the native methods of
+  `dev.streamdl.app.player.Film`: these are reached
   by name from native code or by reflection. The JNA AAR ships no rules of its own, and the
   decoder AAR's rules keep only its native method names. Media3 itself ships its own rules. A
   missing rule shows up only at run time (`UnsatisfiedLinkError`, `NoSuchMethodError`), so
@@ -259,9 +278,13 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
   against a fresh UniFFI run, and the Kotlin/Native and iOS-klib compiles.
 - **macOS jobs, side by side:** `Unsigned IPA` (its artifact is there as soon as that job is done), the
   logic tests on the simulator, and the UI tests on an iPhone and on an iPad simulator. By hand
-  (Actions -> iOS -> Run workflow) and for a version's tag (`v*`); pushes to `master` only compile,
-  which also fills the caches other branches use.
-- **A tag builds nothing again** when a run by hand of the same commit has passed: it takes that IPA.
+  (Actions -> iOS -> Run workflow). A version's tag (`v*`) runs no tests; pushes to `master` only
+  compile, which also fills the caches other branches use.
+- **Quick, to try a change** (Run workflow with "quick", or `gh workflow run ios.yml -f quick=true`): the
+  Linux jobs, the logic tests and `StreamDL-quick-ipa`, whose Kotlin framework is the debug one: slower on a
+  phone, and Settings has the developer card. No UI tests; a release never takes this IPA.
+- **A tag builds nothing again** when a complete run by hand of the same commit has passed: it takes that
+  IPA. Else it builds the IPA alone.
 - **Release job:** only for a version's tag. When everything passed it adds
   `StreamDL-ios-<version>.ipa` to the draft of that release (see "A release"). The tag must be the
   version in `ios/project.yml`.
@@ -284,15 +307,17 @@ cd android && ./gradlew -p desktop run
 What people get (the installer and a zip for Windows 10 1809 and newer, a disk image for macOS 12 and newer):
 
 ```bash
-./gradlew -p desktop createReleaseDistributable && python3 desktop/packaging/pack.py macos-arm64   # in desktop/build/dist
+./gradlew -p desktop releaseJars && python3 desktop/packaging/pack.py macos-arm64                  # in desktop/build/dist; JAVA_HOME: a JDK 25
 python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                                   # installs, starts and removes it
 ```
 
-- ProGuard takes out what no code uses; what is called by its name alone is in `packaging/shrink.pro`.
+- `releaseJars` makes the jars, the same for all systems, on any of them. ProGuard takes out what no code uses; what is called by
+  its name alone is in `packaging/shrink.pro`.
 - libmpv for Windows is a build that only plays. After a change of it, `packaging/formats.py` plays small clips in all usual
-  formats with it (`smoke.py` runs it, too), and `natives.sh` refuses one with parts under the GPL version 2 only.
-- `pack.py` joins all jars into one, `StreamDL.jar`, which is quicker to open, and starts the app once to make Java's start-up
-  cache (`start.aot`). Java takes it only with the same jar, its date included, and the same Java, so it is made for each build.
+  formats with it, and `natives.sh` refuses one with parts under the GPL version 2 only.
+- `pack.py` joins all jars into one, `StreamDL.jar`, which is quicker to open, makes the app with `jlink` and `jpackage`, and
+  starts it once to make Java's start-up cache (`start.aot`). Java takes it only with the same jar, its date included, and the
+  same Java, so it is made for each build. How Java is started is in `packaging/java-options.txt`, also for `run`.
 - `smoke.py` and `play.py` are for a computer that is there for it: they end every StreamDL that runs, use the mouse and the
   keys, take pictures of the screen, install and remove the app, and change the time zone while they run. Without `--here`
   (or on CI) they do nothing.
@@ -313,7 +338,8 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                
 - `.github/workflows/desktop.yml` does this in two ways. A push to `master` or a branch `desktop-**` makes it **quickly**: Windows
   and Macs with an Apple chip, packed fast (larger, no zip), and a short check of the finished app. **Everything**, as people get it
   and with all checks, is made for a version's tag, by hand, and on the branch `desktop-release`. Only what `master` has cached
-  is there for tags and new branches. The bridge has a job of its own (both Mac libraries are built on Apple's processor); it is
+  is there for tags and new branches. The jars (once, on Linux), both libraries and the tests are made side by side; then each
+  system makes its app of them, and fresh computers try it. Both Mac bridges are built on Apple's processor. The bridge is
   built, and the Rust tests run, only when `rust/` changed.
 
 ## Emulator

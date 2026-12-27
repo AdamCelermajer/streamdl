@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.OnDeskKey
 import dev.streamdl.app.ui.desk.DeskKeys
@@ -289,6 +290,12 @@ class DetailViewModel : ViewModel() {
                 if (event is CoreEvent.LibraryChanged) {
                     if (visible) refreshLocal() else stale = true
                 }
+                // Another addon was quicker than the one whose details are to be shown: its own until then.
+                if (event is CoreEvent.MetaEarly && event.kind == kind && event.id == id && _state.value.meta == null) {
+                    seasonIsGuess = true
+                    show(event.meta, fromDevice = false)
+                    refreshLocal()
+                }
             }
         }
     }
@@ -338,7 +345,8 @@ class DetailViewModel : ViewModel() {
     /** [DetailState.backdrop] cannot be loaded. */
     fun backdropFailed() = _state.update { it.copy(backdrop = it.meta?.background) }
 
-    fun load(quiet: Boolean = false) {
+    /** [fresh]: not what the addons answered a while ago. */
+    fun load(quiet: Boolean = false, fresh: Boolean = false) {
         loadJob?.cancel()
         stale = false
         loadJob = viewModelScope.launch {
@@ -346,6 +354,7 @@ class DetailViewModel : ViewModel() {
             try {
                 val marksBefore = marks.snapshot()
                 val core = CoreProvider.await()
+                if (fresh) core.forgetAnswers()
                 val place = withContext(ioDispatcher) { core.titleState(id) }.item
                 placeAtLoad = stopOf(place)
                 val meta = core.meta(kind, id)
@@ -937,18 +946,20 @@ fun DetailScreen(
                     )
                 }
             }
-            OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true) }
-            LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
-                about()
-                episodes()
+            if (!onTv) {
+                OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true, fresh = true) }
+                LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp), cacheWindow = picturesAhead(list)) {
+                    about()
+                    episodes()
+                }
+                // The page does not run into the clock when it is scrolled.
+                Box(
+                    Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).drawBehind {
+                        val scrolled = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / 96.dp.toPx()).coerceAtMost(1f)
+                        drawRect(Palette.Ink, alpha = 0.9f * scrolled)
+                    },
+                )
             }
-            // The page does not run into the clock when it is scrolled.
-            Box(
-                Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).drawBehind {
-                    val scrolled = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / 96.dp.toPx()).coerceAtMost(1f)
-                    drawRect(Palette.Ink, alpha = 0.9f * scrolled)
-                },
-            )
         }
     }
 

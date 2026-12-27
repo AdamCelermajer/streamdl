@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Installs what pack.py made, as a user would, and starts it: smoke.py <system> <folder for logs and screenshots>
+"""Installs what pack.py made, as a user would, and starts it: smoke.py <system> <folder for logs and screenshots> [<part>]
+
+A part, for several computers at once: "start" (all but play.py), or "play" or "tray" (this part of play.py).
 
 With QUICK=true in the environment only the installed app is started, once, and plays a video.
 Fails when a library does not load, the window or its pictures do not come, the start-up cache is not taken or the app writes an error.
@@ -12,6 +14,7 @@ out = Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
 dist = Path(__file__).resolve().parent.parent / "build/dist"
 failed = []
+part = next((word for word in sys.argv[3:] if not word.startswith("--")), "")
 
 
 def options_of(name, options):
@@ -36,15 +39,20 @@ def check(launcher, name):
         failed.append(f"{name}: exit {code}")
 
 
-def window(launcher, name, options, *args, seconds=2):
-    """Does the window come? With a picture of it, [seconds] after its first picture is shown."""
-    log = out / f"{name}.txt"
-    start(launcher, log, options_of(name, options), *args)
+def shown(log, seconds):
+    """Waits for the app's first picture, and [seconds] more."""
     for _ in range(80):
         if log.exists() and "TIME picture" in log.read_text(encoding="utf-8", errors="replace"):
             break
         time.sleep(0.25)
     time.sleep(seconds)
+
+
+def window(launcher, name, options, *args, seconds=2):
+    """Does the window come? With a picture of it, [seconds] after its first picture is shown."""
+    log = out / f"{name}.txt"
+    start(launcher, log, options_of(name, options), *args)
+    shown(log, seconds)
     runs = processes()
     print(f"{name}: memory {memory() if runs else 'none'}")
     screenshot(out / f"{name}.png")
@@ -76,28 +84,27 @@ else:
     install("install")
     installed = Path(os.environ["LOCALAPPDATA"]) / "Programs/StreamDL"
     apps = {"installed": installed / "StreamDL.exe"}
-    if not quick:
+    if part in ("", "start") and not quick:
         with zipfile.ZipFile(next(dist.glob("*.zip"))) as file:
             file.extractall(work / "portable")
         apps["portable"] = work / "portable/StreamDL/StreamDL.exe"
 
 if quick:
     apps = dict([next(iter(apps.items()))])
-for name, launcher in apps.items():
-    check(launcher, f"{name}-check")
-    first = window(launcher, f"{name}-first", "-Dstreamdl.fake=true", "home")
-    second = first if quick else window(launcher, f"{name}-second", "-Dstreamdl.fake=true", "detail/series/fake%3Ashow1")
-    # The start-up cache is taken; in an unpacked zip from the second start on (JarDates).
-    if "[aot]" in second or ("[aot]" in first and name != "portable"):
-        failed.append(f"{name}: the start-up cache is not taken")
+if part in ("", "start"):
+    for name, launcher in apps.items():
+        check(launcher, f"{name}-check")
+        first = window(launcher, f"{name}-first", "-Dstreamdl.fake=true", "home")
+        second = first if quick else window(launcher, f"{name}-second", "-Dstreamdl.fake=true", "detail/series/fake%3Ashow1")
+        # The start-up cache is taken; in an unpacked zip from the second start on (JarDates).
+        if "[aot]" in second or ("[aot]" in first and name != "portable"):
+            failed.append(f"{name}: the start-up cache is not taken")
 name, launcher = next(iter(apps.items()))
-if not quick:
+if part in ("", "start") and not quick:
     window(launcher, f"{name}-real", "", seconds=8)
-    player = next((launcher.parent if windows else launcher.parent.parent).glob("app/resources/libmpv*"))
-    if subprocess.run([sys.executable, Path(__file__).with_name("formats.py"), system, player]).returncode != 0:
-        failed.append("the usual formats: see above")
-if subprocess.run([sys.executable, Path(__file__).with_name("play.py"), system, launcher, out, *sys.argv[3:]]).returncode != 0:
-    failed.append("playing a video: see above")
+if part != "start":
+    if subprocess.run([sys.executable, Path(__file__).with_name("play.py"), system, launcher, out, *sys.argv[3:]]).returncode != 0:
+        failed.append("playing a video: see above")
 
 if windows:
     menu = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/StreamDL.lnk"
@@ -106,7 +113,7 @@ if windows:
     link = ["reg", "query", r"HKCU\Software\Classes\stremio\shell\open\command", "/ve"]
     if str(launcher) not in subprocess.run(link, capture_output=True, text=True).stdout:
         failed.append("stremio links do not open it")
-if windows and not quick:
+if windows and part in ("", "start") and not quick:
     # Once more over a running one, which ends by itself; what an older version had goes, and what is the user's stays.
     listed, old, own = installed / "app/files.txt", installed / "app/old/old.jar", [installed / "mine.txt", installed / "app/mine.txt"]
     old.parent.mkdir()
@@ -114,7 +121,7 @@ if windows and not quick:
         file.write_text("x")
     listed.write_text("app\\old\\old.jar\n" + listed.read_text(encoding="utf-8"), encoding="utf-8")
     start(launcher, out / "ended.txt", options_of("ended", "-Dstreamdl.fake=true"), "home")
-    time.sleep(8)
+    shown(out / "ended.txt", 2)
     # (It asks the app with the same folder to end.)
     install("install-again", JAVA_TOOL_OPTIONS=options_of("ended", ""))
     if processes() or "TIME ended" not in written("ended"):

@@ -8,6 +8,7 @@ import org.junit.Test
 class PaceTest {
     private class Run(val pace: Pace, val costMs: (step: Int, atMs: Long) -> Double) {
         var changes = 0
+        var laterChanges = 0
         var lateAfter = 0
         val steps = ArrayList<Int>()
 
@@ -24,7 +25,12 @@ class PaceTest {
                 val early = due - ready
                 if (early < -500) ready = due // (the player jumps to a key frame)
                 if (early < -30 && due > countLateFromMs) lateAfter++
-                if (pace.picture((early * 1000).toLong(), due.toLong())) changes++
+                // (As many are ready then as it would have made since this one, if there was room.)
+                val ahead = (early / costMs(pace.step, due.toLong())).toInt().coerceIn(0, AHEAD)
+                if (pace.picture((early * 1000).toLong(), ahead, AHEAD, due.toLong())) {
+                    changes++
+                    if (due > 30_000) laterChanges++
+                }
                 steps += pace.step
             }
         }
@@ -43,7 +49,7 @@ class PaceTest {
         val run = Run(Pace(3)) { step, _ -> listOf(60.0, 52.0, 38.0, 25.0)[step] }
         run.play(900, countLateFromMs = 15_000)
         assertEquals(2, run.steps.last { true }.coerceIn(1, 2))
-        assertTrue("${run.changes} changes in 15 minutes", run.changes <= 14)
+        assertTrue("${run.laterChanges} changes in 15 minutes", run.laterChanges <= 10)
         assertTrue("${run.lateAfter} late", run.lateAfter <= 60)
     }
 
@@ -53,6 +59,14 @@ class PaceTest {
         run.play(240)
         assertTrue(run.steps.any { it == 2 })
         assertEquals(0, run.steps.last())
+    }
+
+    @Test
+    fun `one that is only a little too slow leaves something out before a picture is late`() {
+        val run = Run(Pace(3)) { step, _ -> listOf(43.0, 39.0, 36.0, 25.0)[step] }
+        run.play(120)
+        assertEquals(0, run.lateAfter)
+        assertTrue(run.steps.none { it == 3 })
     }
 
     private companion object {

@@ -100,17 +100,9 @@ val javaClasses = tasks.register("javaClasses") {
 
 compose.desktop.application {
     mainClass = "dev.streamdl.app.desktop.MainKt"
-    // The screens need about 20 MB of Java's memory: the simple collector is as quick with that, and takes about 30 MB less for itself.
-    // (Without -Xms Java takes a 64th of the computer's memory at once; without MetaspaceSize it stops twice to clean up while the
-    // first pages are opened.)
-    jvmArgs("-Xms32m", "-Xmx512m", "-XX:+UseSerialGC", "-XX:MetaspaceSize=64m", "--enable-native-access=ALL-UNNAMED")
-    // Only Java's quick compiler: the slow, thorough one never earns back its work here (a start takes half the processor time).
-    jvmArgs("-XX:TieredStopAtLevel=1")
-    // Java looks after its locks and tables every ten seconds, not five times a second: an app nobody uses sleeps.
-    jvmArgs("-XX:+UnlockDiagnosticVMOptions", "-XX:AsyncDeflationInterval=10000", "-XX:ServiceThreadCleanupInterval=10000")
-    // JNA's own library lies there in the finished app (packaging/pack.py).
-    jvmArgs("-Djna.boot.library.path=\$APPDIR/resources")
+    jvmArgs(*file("packaging/java-options.txt").readLines().filter { it.startsWith("-") }.toTypedArray())
     natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }
+    nativeDistributions { appResourcesRootDir = layout.projectDirectory.dir("natives") }
     // The finished app: only what is used of all libraries. Names and code stay as they are: a crash can be read, and
     // ProGuard is done in a minute.
     buildTypes.release.proguard {
@@ -119,35 +111,15 @@ compose.desktop.application {
         obfuscate = false
         configurationFiles.from("packaging/shrink.pro", javaClasses)
     }
-    nativeDistributions {
-        packageName = "StreamDL"
-        packageVersion = appVersion
-        copyright = "GPL-3.0"
-        // (jdk.accessibility: where a screen reader is set up, Java on Windows does not start without it.)
-        // (java.management: what is measured with -Dstreamdl.times=true.)
-        modules("jdk.unsupported", "jdk.accessibility", "java.management")
-        appResourcesRootDir = layout.projectDirectory.dir("natives")
-        windows {
-            iconFile = file("packaging/StreamDL.ico")
-        }
-        macOS {
-            iconFile = file("packaging/StreamDL.icns")
-            bundleID = "io.github.adamcelermajer.streamdl"
-            minimumSystemVersion = "12.0"
-            appCategory = "public.app-category.entertainment"
-            infoPlist {
-                extraKeysRawXml = """
-                    <key>CFBundleURLTypes</key>
-                    <array><dict>
-                        <key>CFBundleURLName</key><string>Addon links</string>
-                        <key>CFBundleURLSchemes</key><array><string>stremio</string></array>
-                    </dict></array>
-                """
-            }
-            // A version of macOS apps may not begin with 0 when jpackage makes them.
-            packageVersion = if (appVersion.startsWith("0.")) "1.0.0" else appVersion
-        }
-    }
+}
+
+// build/jars: the program and its libraries, only what is used of them: the same for all systems. packaging/pack.py makes the
+// finished apps of them.
+tasks.register<Sync>("releaseJars") {
+    from(tasks.named("proguardReleaseJars")) { include("**/*.jar") }
+    includeEmptyDirs = false
+    eachFile { path = name }
+    into(layout.buildDirectory.dir("jars"))
 }
 
 // build/app: the program and its libraries as plain jars, to start it without Gradle.

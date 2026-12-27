@@ -1082,6 +1082,7 @@ pub(super) enum Read {
 
 impl Film {
     /// Waits for the first answer, at most until then.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn answer(&self, until: Instant) -> (Answer, Problem) {
         let mut s = self.lock();
         while s.answer == Answer::Waiting && !s.closed && Instant::now() < until {
@@ -1105,6 +1106,7 @@ impl Film {
     }
 
     /// How long the film is, in seconds: how fast it has to come follows from that.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn lasts(&self, secs: f64) {
         let mut s = self.lock();
         s.rate = s.len.filter(|_| secs > 0.).map_or(0., |len| len as f64 / secs);
@@ -1135,6 +1137,7 @@ impl Film {
     }
 
     /// There is more memory for the film now, or less: then what is needed last goes at once.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn set_room(&self, room: Room) {
         let mut s = self.lock();
         s.room = room;

@@ -41,8 +41,8 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_downloaded_group(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_downloaded_group().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_downloads(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_finish_browser_login(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_finish_browser_login().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_forget_answers(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_forget_answers().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_forget_search(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_forget_search().toInt()
-    fun uniffi_stremio_bridge_checksum_method_bridge_forget_streams(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_forget_streams().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_fresh_stream(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_fresh_stream().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_hello(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_hello().toInt()
@@ -88,6 +88,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_set_library_dir(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_library_dir().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_metered(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_metered().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_online(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_online().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_set_playing(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_playing().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_start_best_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_best_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_start_browser_login(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_browser_login().toInt()
@@ -154,8 +155,8 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_downloaded_group(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_downloaded_group(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_downloads(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_finish_browser_login(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_finish_browser_login(p0.toULong(), p1).toLong()
+    fun uniffi_stremio_bridge_fn_method_bridge_forget_answers(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_forget_answers(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_forget_search(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_forget_search(p0.toULong(), p1, p2)
-    fun uniffi_stremio_bridge_fn_method_bridge_forget_streams(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_forget_streams(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_fresh_stream(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_fresh_stream(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_has_active_downloads(p0: Long, p1: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_has_active_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_hello(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_hello(p0.toULong(), p1).toLong()
@@ -201,6 +202,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_set_metered(p0: Long, p1: Byte, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_metered(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_online(p0: Long, p1: Byte, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_online(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_set_playing(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_playing(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0.toULong()).toLong()
@@ -369,10 +371,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_finish_browser_login() and 0xFFFF) != 41544) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_forget_search() and 0xFFFF) != 44006) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_forget_answers() and 0xFFFF) != 59808) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_forget_streams() and 0xFFFF) != 48178) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_forget_search() and 0xFFFF) != 44006) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_fresh_stream() and 0xFFFF) != 39537) {
@@ -405,7 +407,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_mark_watched() and 0xFFFF) != 18864) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_meta() and 0xFFFF) != 58391) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_meta() and 0xFFFF) != 3622) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_move_library() and 0xFFFF) != 25269) {
@@ -465,7 +467,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_search() and 0xFFFF) != 28207) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams() and 0xFFFF) != 26584) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams() and 0xFFFF) != 61177) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_resolve_stream() and 0xFFFF) != 44410) {
@@ -508,6 +510,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_online() and 0xFFFF) != 14283) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_playing() and 0xFFFF) != 64862) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options() and 0xFFFF) != 42315) {
@@ -1146,6 +1151,21 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * Everything is asked of the addons again: streams, details, catalogs.
+     */override fun `forgetAnswers`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_forget_answers(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
      * Takes one search out of `recent_searches`, or with None all of them.
      */override fun `forgetSearch`(`query`: kotlin.String?)
         = 
@@ -1155,21 +1175,6 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         it,
         
         FfiConverterOptionalString.lower(`query`),_status)
-}
-    }
-    
-    
-
-    
-    /**
-     * The next `request_streams` asks every addon again.
-     */override fun `forgetStreams`()
-        = 
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_forget_streams(
-        it,
-        _status)
 }
     }
     
@@ -1409,7 +1414,8 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
-     * Details of a title, with seasons/episodes and the user's watch state.
+     * Details of a title, with seasons/episodes and the user's watch state: the first addon's, in addon
+     * order, that has them. If another one was quicker, its details come first, as `MetaEarly`.
      * Errors: `NotFound` (no addon has it), `Network`.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -1820,7 +1826,7 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
      * `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
      * counter) and starts listening for it BEFORE this call, so no event can be missed.
      * For a movie, `video_id` is `MetaDetail.default_video_id`.
-     * What an addon answered a moment ago is used again if the addon allows it (`forget_streams`).
+     * What an addon answered a moment ago is used again if the addon allows it (`forget_answers`).
      */override fun `requestStreams`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String)
         = 
     callWithHandle {
@@ -2124,6 +2130,23 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         it,
         
         FfiConverterBoolean.lower(`online`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The player says what plays: downloads and copies make room for a film (`Playing`), and go on
+     * with `Nothing`.
+     */override fun `setPlaying`(`playing`: Playing)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_set_playing(
+        it,
+        
+        FfiConverterTypePlaying.lower(`playing`),_status)
 }
     }
     
@@ -4606,49 +4629,54 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 )
             3 -> CoreEvent.AddonsChanged
             4 -> CoreEvent.LibraryChanged
-            5 -> CoreEvent.StreamsStarted(
+            5 -> CoreEvent.MetaEarly(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterTypeMetaDetail.read(buf),
+                )
+            6 -> CoreEvent.StreamsStarted(
                 FfiConverterLong.read(buf),
                 FfiConverterSequenceString.read(buf),
                 FfiConverterSequenceString.read(buf),
                 )
-            6 -> CoreEvent.StreamsLoaded(
+            7 -> CoreEvent.StreamsLoaded(
                 FfiConverterLong.read(buf),
                 FfiConverterTypeStreamGroup.read(buf),
                 )
-            7 -> CoreEvent.StreamsFinished(
+            8 -> CoreEvent.StreamsFinished(
                 FfiConverterLong.read(buf),
                 )
-            8 -> CoreEvent.SearchRowLoaded(
+            9 -> CoreEvent.SearchRowLoaded(
                 FfiConverterLong.read(buf),
                 FfiConverterInt.read(buf),
                 FfiConverterTypeCatalogRow.read(buf),
                 )
-            9 -> CoreEvent.SearchFinished(
+            10 -> CoreEvent.SearchFinished(
                 FfiConverterLong.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            10 -> CoreEvent.DownloadsChanged(
+            11 -> CoreEvent.DownloadsChanged(
                 FfiConverterSequenceTypeDownloadItem.read(buf),
                 )
-            11 -> CoreEvent.OfflineLibraryChanged
-            12 -> CoreEvent.TransferReady(
+            12 -> CoreEvent.OfflineLibraryChanged
+            13 -> CoreEvent.TransferReady(
                 FfiConverterTypeTransfer.read(buf),
                 )
-            13 -> CoreEvent.TransferControl(
+            14 -> CoreEvent.TransferControl(
                 FfiConverterString.read(buf),
                 FfiConverterTypeTransferAction.read(buf),
                 )
-            14 -> CoreEvent.HomeRowLoaded(
+            15 -> CoreEvent.HomeRowLoaded(
                 FfiConverterLong.read(buf),
                 FfiConverterInt.read(buf),
                 FfiConverterTypeCatalogRow.read(buf),
                 )
-            15 -> CoreEvent.HomeFinished(
+            16 -> CoreEvent.HomeFinished(
                 FfiConverterLong.read(buf),
                 FfiConverterSequenceInt.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            16 -> CoreEvent.ProfilesChanged
+            17 -> CoreEvent.ProfilesChanged
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -4678,6 +4706,15 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
+            )
+        }
+        is CoreEvent.MetaEarly -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`kind`)
+                + FfiConverterString.allocationSize(value.`id`)
+                + FfiConverterTypeMetaDetail.allocationSize(value.`meta`)
             )
         }
         is CoreEvent.StreamsStarted -> {
@@ -4795,73 +4832,80 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 buf.putInt(4)
                 Unit
             }
-            is CoreEvent.StreamsStarted -> {
+            is CoreEvent.MetaEarly -> {
                 buf.putInt(5)
+                FfiConverterString.write(value.`kind`, buf)
+                FfiConverterString.write(value.`id`, buf)
+                FfiConverterTypeMetaDetail.write(value.`meta`, buf)
+                Unit
+            }
+            is CoreEvent.StreamsStarted -> {
+                buf.putInt(6)
                 FfiConverterLong.write(value.`requestId`, buf)
                 FfiConverterSequenceString.write(value.`addonNames`, buf)
                 FfiConverterSequenceString.write(value.`addonUrls`, buf)
                 Unit
             }
             is CoreEvent.StreamsLoaded -> {
-                buf.putInt(6)
+                buf.putInt(7)
                 FfiConverterLong.write(value.`requestId`, buf)
                 FfiConverterTypeStreamGroup.write(value.`group`, buf)
                 Unit
             }
             is CoreEvent.StreamsFinished -> {
-                buf.putInt(7)
+                buf.putInt(8)
                 FfiConverterLong.write(value.`requestId`, buf)
                 Unit
             }
             is CoreEvent.SearchRowLoaded -> {
-                buf.putInt(8)
+                buf.putInt(9)
                 FfiConverterLong.write(value.`requestId`, buf)
                 FfiConverterInt.write(value.`index`, buf)
                 FfiConverterTypeCatalogRow.write(value.`row`, buf)
                 Unit
             }
             is CoreEvent.SearchFinished -> {
-                buf.putInt(9)
+                buf.putInt(10)
                 FfiConverterLong.write(value.`requestId`, buf)
                 FfiConverterOptionalString.write(value.`error`, buf)
                 Unit
             }
             is CoreEvent.DownloadsChanged -> {
-                buf.putInt(10)
+                buf.putInt(11)
                 FfiConverterSequenceTypeDownloadItem.write(value.`items`, buf)
                 Unit
             }
             is CoreEvent.OfflineLibraryChanged -> {
-                buf.putInt(11)
+                buf.putInt(12)
                 Unit
             }
             is CoreEvent.TransferReady -> {
-                buf.putInt(12)
+                buf.putInt(13)
                 FfiConverterTypeTransfer.write(value.`transfer`, buf)
                 Unit
             }
             is CoreEvent.TransferControl -> {
-                buf.putInt(13)
+                buf.putInt(14)
                 FfiConverterString.write(value.`downloadId`, buf)
                 FfiConverterTypeTransferAction.write(value.`action`, buf)
                 Unit
             }
             is CoreEvent.HomeRowLoaded -> {
-                buf.putInt(14)
+                buf.putInt(15)
                 FfiConverterLong.write(value.`requestId`, buf)
                 FfiConverterInt.write(value.`index`, buf)
                 FfiConverterTypeCatalogRow.write(value.`row`, buf)
                 Unit
             }
             is CoreEvent.HomeFinished -> {
-                buf.putInt(15)
+                buf.putInt(16)
                 FfiConverterLong.write(value.`requestId`, buf)
                 FfiConverterSequenceInt.write(value.`failed`, buf)
                 FfiConverterOptionalString.write(value.`error`, buf)
                 Unit
             }
             is CoreEvent.ProfilesChanged -> {
-                buf.putInt(16)
+                buf.putInt(17)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -4898,6 +4942,23 @@ public object FfiConverterTypePlaybackEvent: FfiConverterRustBuffer<PlaybackEven
     override fun allocationSize(value: PlaybackEvent) = 4UL
 
     override fun write(value: PlaybackEvent, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePlaying: FfiConverterRustBuffer<Playing> {
+    override fun read(buf: ByteBuffer) = try {
+        Playing.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: Playing) = 4UL
+
+    override fun write(value: Playing, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }

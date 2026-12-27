@@ -80,6 +80,8 @@ class IosPlatform private constructor(
         parts.add(PictureDecoder.Factory)
     }
 
+    override val picturesAhead: Boolean get() = true
+
     override val appVersion: String =
         NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: "0.0.0"
     @OptIn(kotlin.experimental.ExperimentalNativeApi::class)

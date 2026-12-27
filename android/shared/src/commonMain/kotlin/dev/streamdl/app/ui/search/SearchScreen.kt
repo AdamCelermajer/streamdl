@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.search
 
+import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.posterWidth
 import dev.streamdl.app.ui.desk.rowWidth
@@ -318,7 +319,7 @@ fun SearchScreen(
                 val remote = rememberRemotePlace()
                 val posters = posterWidth()
                 val wides = rowWidth(200.dp)
-                FromTop { LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                FromTop { LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 24.dp), cacheWindow = picturesAhead(list)) {
                     items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
                         Titled {
                             SectionLabel(row.title)

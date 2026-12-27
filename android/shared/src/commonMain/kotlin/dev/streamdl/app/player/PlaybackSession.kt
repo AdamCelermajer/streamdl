@@ -148,6 +148,7 @@ internal class PlaybackSession(
     private val source: SessionSource = CoreSessionSource,
     val prefs: PlayerPrefs = PlayerPrefs(Platform.current.settings("player")),
     private val clock: () -> Long = ::monotonicMillis,
+    private val film: FilmFirst = FilmFirst(always = false, clock),
     /** Runs what takes a while, for as long as the player is there. */
     private val launch: (suspend () -> Unit) -> Unit = {},
 ) {
@@ -327,6 +328,7 @@ internal class PlaybackSession(
         val playing = engine.isPlaying()
         ui.playing = playing
         ui.buffering = engine.waitsForMore()
+        film.look(playing && !live.sound, ui.buffering)
         if (playing) live.playing(request.kind, lastDurationMs, engine::hasPicture)
         // It got ready after the app was left: it does not play where nobody sees it.
         if (playing && ui.waiting && Kinds.isFilm(request.kind) && !host.onScreen()) engine.pause()
@@ -466,6 +468,7 @@ internal class PlaybackSession(
 
     private fun over() {
         ended = true
+        film.end()
         report(PlaybackEvent.ENDED)
         ui.playing = false
         ui.menu = null
@@ -504,6 +507,7 @@ internal class PlaybackSession(
     fun fail(message: String, canRetry: Boolean = !localFile) {
         if (failed) return
         failed = true
+        film.end()
         if (leadsToStreams(canRetry)) return
         if (started) report(PlaybackEvent.STOPPED)
         engine.pause()
@@ -582,6 +586,7 @@ internal class PlaybackSession(
     fun seekTo(ms: Long) {
         val target = ms.coerceAtLeast(0)
         engine.seekTo(target)
+        film.jumped()
         lastPositionMs = target
         ui.positionMs = target
         loaded.jumped(target, torrent)
@@ -703,6 +708,7 @@ internal class PlaybackSession(
         closed = true
         nowPlaying?.close()
         if (reportStop && started && !ended && !failed) report(PlaybackEvent.STOPPED)
+        film.end()
         engine.dispose()
         giveBack(finished = ended)
         onClose()
@@ -714,6 +720,7 @@ internal class PlaybackSession(
         closed = true
         nowPlaying?.close()
         if (started && !ended && !failed) report(if (finished) PlaybackEvent.ENDED else PlaybackEvent.STOPPED)
+        film.end()
         engine.dispose()
         giveBack(finished = ended || finished)
     }

@@ -30,11 +30,11 @@ Rust: bridge/src/lib.rs (facade)  ->  stremio/ (stremio-core)   downloads/ (fast
   runtime threads. `RustCore` turns it into `StreamCore.events: SharedFlow<CoreEvent>`.
 - One `Bridge` per process (stremio-core's `Env` is process-global). Kotlin gets it only through
   `CoreProvider`.
-- TLS/HTTP (decided once, for all Rust code): reqwest 0.13, HTTP/1.1 only, rustls + `ring` +
-  bundled Mozilla roots (Windows: its own TLS, SChannel, and its roots), built by `fastdl::net::client_builder()`. Always start from
-  that builder (or use `ctx.http`); `reqwest::Client::builder()` directly would pick the
+- TLS/HTTP (decided once, for all Rust code): reqwest 0.13, rustls + `ring` +
+  bundled Mozilla roots (Windows: its own TLS, SChannel, and its roots), built by `fastdl::net::client_builder()` (HTTP/1.1:
+  downloads, players and torrents) or `client_builder_h2()` (HTTP/2 where the server has it: `ctx.http`, for addons and
+  accounts). Always start from these (or use `ctx.http`); `reqwest::Client::builder()` directly would pick the
   platform verifier, which is not initialised on Android and fails at the first request.
-  Do not enable reqwest's `http2` feature.
 
 ### Kotlin side
 
@@ -148,6 +148,7 @@ enum CoreEvent {
   AccountChanged { user: User? }
   AddonsChanged                      // reload addons(), home, discover catalogs
   LibraryChanged                     // reload library(), continue_watching()
+  MetaEarly       { kind, id: String, meta: MetaDetail }       // what meta(kind, id) will replace: another addon was quicker
   StreamsStarted  { request_id: i64, addon_names: [String], addon_urls: [String] }   // first event of a request
   StreamsLoaded   { request_id: i64, group: StreamGroup }      // one per addon
   StreamsFinished { request_id: i64 }                          // always last (also after cancel)
@@ -304,7 +305,7 @@ keeps failing is kept for 3 days.
 
 Search is event-based like streams (3.8: pick the id and start collecting first, then
 call), so one slow addon holds back no other. `request_search(id, query)` asks every catalog
-that supports search (at most 10 at once, each with the 12 s catalog timeout). Each catalog with
+that supports search (at most 6 at once at one server and 32 in all, each with the 12 s catalog timeout). Each catalog with
 results comes as one `SearchRowLoaded` as soon as its addon answers; `index` is its place in
 addon order (installed order, then the addon's catalog order), so the UI shows the rows sorted
 by `index` and a late row goes in its place instead of moving the others. Catalogs with no
@@ -324,7 +325,7 @@ while `has_more`.
 ### 3.7 Meta
 
 ```
-meta(kind: String, id: String) async -> MetaDetail          // NotFound, Network
+meta(kind: String, id: String) async -> MetaDetail          // the first addon's, in addon order, that has it. NotFound, Network
 saved_meta(kind: String, id: String) async -> MetaDetail?   // as it was when it was opened last (the last 100, sealed); no network
 
 record MetaDetail {
@@ -349,6 +350,10 @@ record Video {
 }
 ```
 
+Every addon that may have a title is asked at once. When a later one in addon order answers first, its details come as
+`MetaEarly`, and the ones before it get 1 s more: `meta` then returns the better ones. The app also calls `meta` when a
+finger goes down on a poster or the mouse stays on it: the page then joins that request.
+
 `MetaDetail.watched`: the library item of the title has `times_watched > 0` or
 `flagged_watched > 0`, i.e. it was marked watched (`mark_watched(id, default_video_id, true)`)
 or played to the end. The item is read also when the library does not show it: a movie that was
@@ -363,7 +368,7 @@ the field only says that something of it was watched at some time: the episodes'
 
 ```
 request_streams(request_id: i64, kind, meta_id, video_id: String)     // returns at once; the CALLER picks request_id
-forget_streams()                                                       // the next request asks every addon again: what an addon answered is otherwise kept as long as it allows (max-age), at most 3 minutes
+forget_answers()                                                       // every addon is asked again, for everything. Otherwise what it answered is kept as long as it allows (max-age): streams at most 3 minutes, catalogs and details 1 hour
 cancel_streams(request_id: i64)
 resolve_stream(stream: StreamItem) async -> PlayableStream   // Unsupported, NotFound, Network
 torrent_status(stream: StreamItem) -> TorrentStatus?         // None: not a torrent the app fetches now. Cheap
@@ -658,6 +663,7 @@ progress as usual with the entry's `meta_id`/`video_id`.
 ```
 set_online(online: bool)                      // from ConnectivityManager; the start value is BridgeConfig.online
 set_metered(metered: bool)                    // the same for "mobile data"; call it before set_online when both change
+set_playing(playing: Playing)                 // from the player: Nothing | Film (no finished file is copied) | NeedsAll (downloads wait too: "Goes on after the film")
 set_torrent_options(options: TorrentOptions)  // from now on; unfinished downloads follow (5.4)
 
 record TorrentOptions {

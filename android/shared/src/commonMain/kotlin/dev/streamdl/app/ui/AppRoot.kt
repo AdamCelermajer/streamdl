@@ -59,6 +59,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -107,6 +108,7 @@ import dev.streamdl.app.ui.addons.DeskAddAddon
 import dev.streamdl.app.ui.addons.DeskAddons
 import dev.streamdl.app.ui.addons.Provides
 import dev.streamdl.app.ui.common.BAR_TEXT_MOST
+import dev.streamdl.app.ui.common.LocalConnections
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.TextScale
 import dev.streamdl.app.ui.common.fittingTextScale
@@ -148,6 +150,7 @@ import dev.streamdl.app.ui.tv.StartScene
 import dev.streamdl.app.ui.tv.TvBar
 import dev.streamdl.app.ui.tv.TvLive
 import dev.streamdl.app.ui.tv.TvNote
+import dev.streamdl.app.ui.tv.Watching
 import dev.streamdl.app.ui.tv.givesWay
 import dev.streamdl.app.ui.tv.isTelevision
 import dev.streamdl.app.ui.tv.watched
@@ -155,6 +158,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -254,7 +258,10 @@ fun StreamDlRoot(startRoute: String? = null) {
 
         BoxWithConstraints(Modifier.fillMaxSize().then(if (onTv) Modifier.watched() else Modifier.background(MaterialTheme.colorScheme.background))) {
             // Everything on a television stands before one picture.
-            if (onTv) SceneLayer()
+            if (onTv) {
+                Watching()
+                SceneLayer()
+            }
             val sizeClass = WindowSizeClass.calculateFromSize(DpSize(maxWidth, maxHeight))
             val wide = sizeClass.widthSizeClass != WindowWidthSizeClass.Compact
             val topLevel = Tab.entries.any { it.route == route }
@@ -343,7 +350,14 @@ fun StreamDlRoot(startRoute: String? = null) {
                         if (!inPage) page.requestFocus()
                     }
                     Box(Modifier.fillMaxSize().then(if (onTv) Modifier.givesWay() else Modifier).padding(padding).consumeWindowInsets(padding).focusRequester(page).onFocusChanged { inPage = it.hasFocus }.focusRestorer().takesClearedFocus()) {
-                        CompositionLocalProvider(LocalFrontPage provides entry?.id) { Pages(app, addons, nav, start, channels = channels) }
+                        var connections by remember { mutableIntStateOf(0) }
+                        LaunchedEffect(Unit) {
+                            app.online.drop(1).filter { it }.collect {
+                                delay(500) // a new network needs a moment
+                                connections++
+                            }
+                        }
+                        CompositionLocalProvider(LocalFrontPage provides entry?.id, LocalConnections provides connections) { Pages(app, addons, nav, start, channels = channels) }
                         // An addon that brings channels: they are what it was installed for, and they have their own page.
                         if (channels != null) LaunchedEffect(channels) {
                             addons.added.collectLatest { url ->
@@ -589,14 +603,14 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     route,
     enterTransition = {
         when (move(targetState)) {
-            Move.Fade -> if (onTv) fadeIn(tween(220, delayMillis = 60)) else fadeIn(tween(150))
+            Move.Fade -> if (onTv) fadeIn(tween(220, delayMillis = 60)) else fadeIn(tween(fadeMillis))
             Move.Push -> slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(200))
             Move.System -> null
         }
     },
     exitTransition = {
         when (move(targetState)) {
-            Move.Fade -> if (onTv) fadeOut(tween(120)) else fadeOut(tween(1, delayMillis = 150))
+            Move.Fade -> if (onTv) fadeOut(tween(120)) else fadeOut(tween(1, delayMillis = fadeMillis))
             Move.Push -> slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 12 }
             Move.System -> null
         }
@@ -610,7 +624,7 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     },
     popExitTransition = {
         when (move(initialState)) {
-            Move.Fade -> fadeOut(tween(120))
+            Move.Fade -> fadeOut(tween(minOf(120, fadeMillis)))
             Move.Push -> slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } + fadeOut(tween(180))
             Move.System -> null
         }
@@ -634,6 +648,9 @@ private val LocalFrontPage = compositionLocalOf<String?> { null }
 private val TitledPages = setOf(Tab.Home.route, Tab.Discover.route, Tab.Library.route, Routes.SEARCH, Routes.DETAIL)
 
 private enum class Move { Fade, Push, System }
+
+/** How long tabs take to change. A click on a computer wants its page now. */
+private val fadeMillis: Int get() = if (Platform.current.name == "iOS" || Platform.current.name == "Android") 150 else 60
 
 /** By the page [top] that comes or goes over the other. */
 private fun move(top: NavBackStackEntry): Move = when {

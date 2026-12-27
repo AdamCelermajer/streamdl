@@ -1927,6 +1927,7 @@ dependencies = [
 name = "librqbit-sha1-wrapper"
 version = "9.1.0"
 dependencies = [
+ "cc",
  "sha1 0.11.0",
  "sha2 0.11.3",
 ]

@@ -10,13 +10,14 @@
 /// address before it can have a key in it (configured addons), and is nobody else's business.
 #[cfg(windows)]
 pub fn client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().referer(false)
+    client_builder_h2().http1_only()
 }
 
-/// For many small answers of one server at once.
+/// For many small answers of one server at once: offers HTTP/2 (reqwest's `http2` feature), in which they share one
+/// connection.
 #[cfg(windows)]
 pub fn client_builder_h2() -> reqwest::ClientBuilder {
-    client_builder()
+    reqwest::Client::builder().referer(false)
 }
 
 /// A `reqwest::ClientBuilder` with the platform's TLS setup. No `Referer` after a redirect: the
@@ -46,7 +47,12 @@ fn tls() -> rustls::ClientConfig {
 fn new_tls() -> rustls::ClientConfig {
     use std::sync::Arc;
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let mut provider = rustls::crypto::ring::default_provider();
+    if cfg!(target_arch = "arm") {
+        // ring uses no instructions for AES there, and ChaCha20 takes about half the work.
+        provider.cipher_suites.sort_by_key(|s| !format!("{:?}", s.suite()).contains("CHACHA20"));
+    }
+    rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .expect("ring supports the default TLS versions")
         .with_root_certificates(roots)

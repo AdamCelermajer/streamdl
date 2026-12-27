@@ -377,7 +377,8 @@ impl Bridge {
     // Meta details
     // ---------------------------------------------------------------------------------------
 
-    /// Details of a title, with seasons/episodes and the user's watch state.
+    /// Details of a title, with seasons/episodes and the user's watch state: the first addon's, in addon
+    /// order, that has them. If another one was quicker, its details come first, as `MetaEarly`.
     /// Errors: `NotFound` (no addon has it), `Network`.
     pub async fn meta(&self, kind: String, id: String) -> Result<MetaDetail, CoreError> {
         let s = self.stremio.clone();
@@ -400,14 +401,14 @@ impl Bridge {
     /// `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
     /// counter) and starts listening for it BEFORE this call, so no event can be missed.
     /// For a movie, `video_id` is `MetaDetail.default_video_id`.
-    /// What an addon answered a moment ago is used again if the addon allows it (`forget_streams`).
+    /// What an addon answered a moment ago is used again if the addon allows it (`forget_answers`).
     pub fn request_streams(&self, request_id: i64, kind: String, meta_id: String, video_id: String) {
         self.stremio.request_streams(request_id, kind, meta_id, video_id)
     }
 
-    /// The next `request_streams` asks every addon again.
-    pub fn forget_streams(&self) {
-        self.stremio.forget_streams()
+    /// Everything is asked of the addons again: streams, details, catalogs.
+    pub fn forget_answers(&self) {
+        self.stremio.forget_answers()
     }
 
     /// Stops a stream request (the sheet was closed). `StreamsFinished` still arrives.
@@ -781,6 +782,13 @@ impl Bridge {
     /// sent to others on a metered one. Watching is not stopped: the app asks before.
     pub fn set_metered(&self, metered: bool) {
         self.ctx.set_metered(metered);
+        self.downloads.online_changed();
+    }
+
+    /// The player says what plays: downloads and copies make room for a film (`Playing`), and go on
+    /// with `Nothing`.
+    pub fn set_playing(&self, playing: Playing) {
+        self.ctx.set_playing(playing);
         self.downloads.online_changed();
     }
 }

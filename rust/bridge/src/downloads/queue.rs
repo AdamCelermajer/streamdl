@@ -20,6 +20,7 @@ use super::stored::{self, clean};
 use super::{Downloads, Refetch};
 use crate::ctx::{runtime, Ctx};
 use crate::offline::db::{Row, RowState};
+use crate::offline::place::COPY_LATER;
 use crate::offline::{paths, subs, Offline};
 use crate::torrents::{self, Rules, Torrents};
 use crate::types::*;
@@ -44,6 +45,7 @@ pub(super) const TORRENTS_OFF: &str = "Torrents are off. Turn them on in Setting
 pub(super) const NO_TORRENTS: &str = "This stream is a torrent. Torrents do not work on this device";
 const WAITING_NETWORK: &str = "Waiting for a network connection";
 const WAITING_WIFI: &str = "Waiting for Wi-Fi";
+const AFTER_FILM: &str = "Goes on after the film";
 const OTHER_STREAM: &str = "This video is already in the download queue";
 const KEPT_FOR_LATER: &str = "This video already has a download that cannot be opened right now: the app could not read its \
                               secure storage. Restart the app, then try again";
@@ -140,7 +142,7 @@ struct Entry {
     mid: Option<ItemId>,
     phase: Phase,
     /// Its Manager item is paused because there is no network, or because it has to wait for
-    /// Wi-Fi (`Downloads::held`).
+    /// Wi-Fi or the end of a film (`Downloads::held`).
     net_paused: bool,
     /// Failed because torrents are off: restarted when they are turned on.
     torrents_off: bool,
@@ -215,6 +217,8 @@ impl Entry {
             (Phase::Active, Some(_)) => DownloadState::Queued,
             (Phase::Active, None) => self.live.state,
             (Phase::Paused, _) => DownloadState::Paused,
+            // Its file waits for the end of a film.
+            (Phase::Finalizing, _) if self.live.note.is_some() => DownloadState::Queued,
             (Phase::Finalizing, _) => DownloadState::Downloading,
             (Phase::Failed(_), _) => DownloadState::Failed,
         }
@@ -584,6 +588,8 @@ impl Downloads {
             Some(WAITING_NETWORK)
         } else if mid >= torrents::FIRST_ID && self.ctx.torrents_need_wifi() {
             Some(WAITING_WIFI)
+        } else if self.ctx.playing() == Playing::NeedsAll {
+            Some(AFTER_FILM)
         } else {
             None
         }
@@ -737,6 +743,7 @@ impl Downloads {
     fn finalize_whole(&self, e: &mut Entry) -> bool {
         let (Some(len), Some(me)) = (self.whole(e), self.me.upgrade()) else { return false };
         e.phase = Phase::Finalizing;
+        e.live.note = None;
         runtime().spawn(me.finalize_task(e.finalize_job(len)));
         true
     }
@@ -805,8 +812,7 @@ impl Downloads {
         }
     }
 
-    /// The entry's Manager item is queued (again): it is active, or waits for the network (or
-    /// for Wi-Fi).
+    /// The entry's Manager item is queued (again): it is active, or has to wait (`held`).
     fn activate(&self, e: &mut Entry, mid: ItemId) {
         e.phase = Phase::Active;
         e.live.state = DownloadState::Queued;
@@ -862,10 +868,10 @@ impl Downloads {
         };
         let error = match (&e.phase, &e.asking) {
             (Phase::Failed(m), _) => Some(m.clone()),
-            (Phase::Paused, _) | (Phase::Finalizing, _) => None,
+            (Phase::Paused, _) => None,
             (Phase::Active, Some(asking)) if asking.task.is_some() => Some(format!("Asking {} for a fresh link", e.stream.addon_name)),
             (Phase::Active, Some(_)) => Some(WAITING_NETWORK.to_string()),
-            (Phase::Active, None) => e.live.note.clone(),
+            (Phase::Active, None) | (Phase::Finalizing, _) => e.live.note.clone(),
         };
         let poster = e.poster_file.clone().or_else(|| e.meta.poster.clone());
         let subtitle = if paths::is_episode(&e.meta) {
@@ -1378,7 +1384,7 @@ impl Downloads {
 
     /// Offline: running downloads are paused in the Manager (they would only use up their
     /// retries) and shown as waiting. Back online: they continue, and what waited to ask an
-    /// addon for a fresh link asks now. The same for torrents that have to wait for Wi-Fi
+    /// addon for a fresh link asks now. The same for whatever else they wait for
     /// (`held`).
     pub(super) fn apply_online(&self) {
         let online = self.ctx.is_online();
@@ -1654,11 +1660,20 @@ impl Downloads {
     /// calls go on meanwhile.
     async fn finalize_task(self: Arc<Self>, job: FinalizeJob) {
         let me = self.clone();
-        let (id, meta) = (job.id.clone(), job.meta.clone());
+        let (id, meta, job) = (job.id.clone(), job.meta.clone(), Arc::new(job));
         let mut finished = None;
-        let result = tokio::task::spawn_blocking(move || me.finalize(&job))
-            .await
-            .unwrap_or_else(|_| Err("Moving the finished file into the library failed".to_string()));
+        let result = loop {
+            let (me, job) = (me.clone(), job.clone());
+            let result = tokio::task::spawn_blocking(move || me.finalize(&job))
+                .await
+                .unwrap_or_else(|_| Err("Moving the finished file into the library failed".to_string()));
+            if !matches!(&result, Err(why) if why == COPY_LATER) {
+                break result;
+            }
+            self.note_finalizing(&id, Some(AFTER_FILM));
+            self.ctx.film_over().await;
+            self.note_finalizing(&id, None);
+        };
         let cancelled = {
             let mut st = self.lock();
             match st.entries.iter().position(|e| e.id == id) {
@@ -1709,6 +1724,13 @@ impl Downloads {
                 self.save_missing_subtitles(&id, subtitles).await;
             }
         }
+    }
+
+    fn note_finalizing(&self, id: &str, note: Option<&str>) {
+        if let Some(e) = self.lock().entries.iter_mut().find(|e| e.id == id) {
+            e.live.note = note.map(String::from);
+        }
+        self.emit();
     }
 
     /// The blocking part of `finalize_task`: the finished file goes from its staging folder
@@ -1768,9 +1790,9 @@ impl Downloads {
                     e.refetch_bytes = Some(e.live.downloaded);
                     // The failed item in the Manager takes the fresh link, with the request
                     // headers that came with it (the old ones belong to the dead link), and
-                    // keeps its partial file. Paused meanwhile, or no network: it ends paused
+                    // keeps its partial file. Paused meanwhile, or held: it ends paused
                     // in the same step, so the Manager cannot start it in between.
-                    let hold = paused || !self.ctx.is_online();
+                    let hold = paused || e.mid.is_some_and(|mid| self.held(mid).is_some());
                     let headers = stored::link_headers(&e.stream);
                     let replaced = match (e.mid, stored::link_of(&e.stream)) {
                         (Some(mid), Some(link)) => self.manager.replace_link_with(mid, &link, &headers, hold).then_some(mid),
@@ -1778,11 +1800,11 @@ impl Downloads {
                     };
                     match replaced {
                         Some(_) if paused => {}
-                        // (With no network `activate` marks it as waiting for the network.)
+                        // (`activate` marks it as waiting, if it is held.)
                         Some(mid) => {
                             self.activate(e, mid);
                             if hold && !e.net_paused {
-                                // The network came back between the two looks at it: the
+                                // What held it went between the two looks at it: the
                                 // item was left paused and nobody else would start it.
                                 self.manager.resume(&[mid]);
                             }

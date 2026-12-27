@@ -190,6 +190,9 @@ pub enum CoreEvent {
     AddonsChanged,
     /// Library or continue-watching changed (sync, progress, add, remove).
     LibraryChanged,
+    /// While `meta` waits for a better answer (it takes no more than a second): the details another
+    /// addon gave, to be shown until it returns. `kind`, `id`: what `meta` was asked for.
+    MetaEarly { kind: String, id: String, meta: MetaDetail },
     /// First event of a `request_streams`: the addons that are being asked, in display order.
     /// `addon_urls`: the addresses of the same addons, in the same order. Two of them can have the
     /// same name; `StreamGroup::addon_url` says whose answer a group is.
@@ -246,6 +249,16 @@ pub struct Transfer {
     /// Where the finished file goes (a file in the download's staging folder).
     pub staging_path: String,
     pub expected_size: Option<i64>,
+}
+
+/// What plays in the app now (`Bridge.set_playing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Playing {
+    Nothing,
+    /// A film: no finished file is copied meanwhile.
+    Film,
+    /// A film that needs the whole line: the downloads wait too.
+    NeedsAll,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

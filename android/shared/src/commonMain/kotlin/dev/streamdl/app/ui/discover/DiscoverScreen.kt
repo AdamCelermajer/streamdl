@@ -1,6 +1,8 @@
 package dev.streamdl.app.ui.discover
 
 import androidx.compose.foundation.lazy.grid.GridCells
+import dev.streamdl.app.ui.common.expectPictures
+import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.posterCells
 import dev.streamdl.app.ui.desk.scrolls
@@ -31,10 +33,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +74,7 @@ import dev.streamdl.app.ui.common.PosterTile
 import dev.streamdl.app.ui.common.RemotePlace
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.asksAhead
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.pulse
@@ -103,6 +110,7 @@ import dev.streamdl.app.ui.tv.rememberSpotlight
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -137,6 +145,8 @@ data class DiscoverState(
     val catalog: DiscoverCatalog? = null,
     val genre: String? = null,
     val items: List<MetaPreview> = emptyList(),
+    /** Counts the lists that took the place of another: each is seen from its top. */
+    val lists: Int = 0,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val hasMore: Boolean = false,
@@ -145,6 +155,9 @@ data class DiscoverState(
 ) {
     val catalogsOfKind: List<DiscoverCatalog> get() = catalogs.filter { it.kind == kind }
 }
+
+/** So long the titles of before stay while others are asked for: most lists are there by then. */
+private const val OLD_MS = 150L
 
 /** [takes]: the kinds it is about. [waits]: it asks for no titles until it is [open]ed. */
 class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true }, private var waits: Boolean = false) : ViewModel() {
@@ -241,7 +254,7 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
 
     /** Asks for all of it again. */
     fun reload() {
-        if (_state.value.catalog == null) loadCatalogs() else loadPage(reset = true)
+        if (_state.value.catalog == null) loadCatalogs() else loadPage(reset = true, fresh = true)
     }
 
     fun retry() {
@@ -254,34 +267,52 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
         loadPage(reset = false)
     }
 
-    private fun loadPage(reset: Boolean) {
+    /** [fresh]: not what the addon answered a while ago. */
+    private fun loadPage(reset: Boolean, fresh: Boolean = false) {
         val s = _state.value
         val catalog = s.catalog ?: return
         if (waits) return
         pageJob?.cancel()
         pageJob = viewModelScope.launch {
             _state.update {
-                if (reset) it.copy(loading = true, loadingMore = false, items = emptyList(), hasMore = false, nextSkip = 0, error = null)
+                if (reset) it.copy(loading = true, loadingMore = false, hasMore = false, nextSkip = 0, error = null)
                 else it.copy(loadingMore = true, error = null)
+            }
+            val old = if (!reset) null else launch {
+                delay(OLD_MS)
+                _state.update { it.copy(items = emptyList(), lists = it.lists + 1) }
             }
             try {
                 val core = CoreProvider.await()
+                if (fresh) core.forgetAnswers()
                 val skip = if (reset) 0 else s.nextSkip
                 val page = core.discover(DiscoverQuery(catalog.addonUrl, catalog.catalogId, catalog.kind, s.genre, skip))
+                old?.cancel()
                 _state.update {
                     val merged = withIds(if (reset) emptyList() else it.items, page.items)
                     // A page that adds nothing new would make the grid ask for it forever.
                     val grew = merged.size > (if (reset) 0 else it.items.size)
-                    it.copy(loading = false, loadingMore = false, items = merged, hasMore = page.hasMore && grew, nextSkip = page.nextSkip)
+                    it.copy(loading = false, loadingMore = false, items = merged, lists = if (reset) it.lists + 1 else it.lists, hasMore = page.hasMore && grew, nextSkip = page.nextSkip)
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                _state.update { it.copy(loading = false, loadingMore = false, hasMore = false, error = t.userMessage()) }
+                old?.cancel()
+                _state.update { it.copy(loading = false, loadingMore = false, items = if (reset) emptyList() else it.items, hasMore = false, error = t.userMessage()) }
             }
         }
     }
 
     private fun withIds(old: List<MetaPreview>, new: List<MetaPreview>): List<MetaPreview> = (old + new).distinctBy { it.id }
+}
+
+/** [then] comes when another list took the place of the last one, before it is drawn; not on the way back to the page. */
+@Composable
+internal fun OnNewList(lists: Int, then: () -> Unit) {
+    var seen by rememberSaveable { mutableIntStateOf(lists) }
+    if (seen != lists) SideEffect {
+        seen = lists
+        then()
+    }
 }
 
 @Composable
@@ -323,12 +354,12 @@ fun DiscoverScreen(
     )
 
     OnDeskKey(DeskKeys.refresh) { vm.reload() }
-    val asking = state.loading || (state.items.isEmpty() && state.error != null && reconnecting)
+    val asking = state.items.isEmpty() && (state.loading || (state.error != null && reconnecting))
     val light = rememberPulse(moving = asking || !state.ready)
     // Another catalog: from its top, also when the last one was scrolled far down.
-    LaunchedEffect(gridState, state.loading) { if (state.loading) gridState.scrollToItem(0) }
+    OnNewList(state.lists) { gridState.requestScrollToItem(0) }
     // The next page is asked for two rows before the end of what is here.
-    LaunchedEffect(state.nextSkip, state.items.size, state.hasMore) {
+    LaunchedEffect(state.nextSkip, state.items.size, state.hasMore, state.lists) {
         if (!state.hasMore) return@LaunchedEffect
         snapshotFlow { gridState.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) + 2 * it.maxSpan >= state.items.size } }.first { it }
         vm.loadMore()
@@ -354,6 +385,7 @@ fun DiscoverScreen(
                 contentPadding = PaddingValues(start = PageSide, end = PageSide, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
+                cacheWindow = picturesAhead(gridState),
             ) {
                 if (!pinned) {
                     item(key = "filters", span = { GridItemSpan(maxLineSpan) }, contentType = "filters") {
@@ -377,7 +409,7 @@ fun DiscoverScreen(
                             PosterTile(item.poster, item.name, item.posterShape, onClick = {
                                 TitleCache.tapped(item)
                                 onOpen(item.kind, item.id)
-                            }, year = item.year, asFile = asFile, kind = item.kind)
+                            }, modifier = Modifier.asksAhead(item.kind, item.id).expectPictures(item.poster, item.background), year = item.year, asFile = asFile, kind = item.kind)
                         }
                         if (state.hasMore || state.loadingMore) {
                             item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
@@ -444,7 +476,7 @@ private fun TvDiscover(state: DiscoverState, vm: DiscoverViewModel, grid: LazyGr
                         )
                     }
                     if (state.hasMore || state.loadingMore) item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
-                        LaunchedEffect(state.nextSkip, state.items.size) { vm.loadMore() }
+                        LaunchedEffect(state.nextSkip, state.items.size, state.lists) { vm.loadMore() }
                         Spacer(Modifier.height(60.dp))
                     } else if (state.error != null) item(key = "moreError", span = { GridItemSpan(maxLineSpan) }, contentType = "moreError") {
                         Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {

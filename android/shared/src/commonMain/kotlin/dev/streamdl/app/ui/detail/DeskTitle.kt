@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.Video
 import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.MessageBox
@@ -72,16 +73,19 @@ internal fun DeskTitle(app: AppViewModel, vm: DetailViewModel, streams: StreamsV
     val state by vm.state.collectAsStateWithLifecycle()
     val meta = state.meta ?: state.hint.takeIf { state.loading }
     val series = state.isSeries || (state.meta == null && kind == "series")
-    OnDeskKey(DeskKeys.refresh) { vm.load(quiet = true) }
+    OnDeskKey(DeskKeys.refresh) { vm.load(quiet = true, fresh = true) }
     // (What is behind a page has no colour.)
     val page = Modifier.fillMaxSize().onGround()
 
-    // A film's streams are asked for at once.
-    LaunchedEffect(state.meta?.id, state.channel, state.fromDevice) {
+    // A film's streams are asked for at once: under this kind of id they are found before its details are there.
+    LaunchedEffect(state.meta, state.hint, state.channel, state.fromDevice) {
         val shown = vm.state.value
-        val title = shown.meta ?: return@LaunchedEffect
-        if (shown.fromDevice || shown.isSeries || streams.state.value.target != null) return@LaunchedEffect
-        streams.open(if (shown.channel) channelTargetOf(title) else targetOf(title, null))
+        val title = shown.meta ?: shown.hint?.takeIf { kind == "movie" && it.id.startsWith("tt") && Platform.current.isOnline() } ?: return@LaunchedEffect
+        when {
+            !shown.fromDevice && !shown.isSeries -> streams.show(if (shown.channel) channelTargetOf(title) else targetOf(title, null))
+            // It is no film after all, or only what was saved of it is there.
+            streams.state.value.target?.snapshot?.videoId == title.id && (shown.fromDevice || title.videos.none { it.id == title.id }) -> streams.close()
+        }
     }
     // Something was watched: the list says until where, and with what.
     LaunchedEffect(state.meta?.resumePositionMs, state.meta?.resumeVideoId) { streams.lookAtLast() }
@@ -124,10 +128,11 @@ internal fun DeskTitle(app: AppViewModel, vm: DetailViewModel, streams: StreamsV
 private fun Art(vm: DetailViewModel, state: DetailState, meta: MetaDetail, video: Video?, modifier: Modifier) {
     var failed by remember(video?.thumbnail) { mutableStateOf(false) }
     val still = video?.thumbnail?.takeIf { it.isNotBlank() && !failed }
-    // (A logo is no picture to fill a page with.)
-    val own = (state.backdrop ?: meta.background)?.ifBlank { null } ?: meta.poster.takeIf { !state.channel && !Kinds.hasLogo(meta.kind) }
+    // (A logo is no picture to fill a page with, and a poster only when it is known that there is nothing better.)
+    val known = state.meta != null || !state.loading
+    val own = (state.backdrop ?: meta.background)?.ifBlank { null } ?: meta.poster.takeIf { known && !state.channel && !Kinds.hasLogo(meta.kind) }
     val ground = LocalGround.current
-    if (still == null && own == null) LaunchedEffect(ground) { ground.plain() }
+    if (still == null && own == null && known) LaunchedEffect(ground) { ground.plain() }
     FilmArt(still ?: own, Fade.Title, BiasAlignment(-0.16f, -0.6f), modifier) { if (still != null) failed = true else vm.backdropFailed() }
 }
 

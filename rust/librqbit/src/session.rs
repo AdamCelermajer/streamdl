@@ -601,6 +601,7 @@ impl Session {
 
                 builder
                     .user_agent(&client_name_and_version)
+                    .http1_only()
                     .build()
                     .context("error building HTTP(S) client")?
             };

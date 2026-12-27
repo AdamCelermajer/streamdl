@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import coil3.PlatformContext
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -66,16 +67,16 @@ fun TitlePicture(
 /** Longer than a picture takes to fade in. */
 private const val COVERED_MS = 400L
 
+internal fun softRequest(context: PlatformContext, source: String): ImageRequest =
+    ImageRequest.Builder(context).data(imageModel(source)).size(16, 24).precision(Precision.EXACT).crossfade(false)
+        // Under a name of its own: it must not take the place of the full poster in memory.
+        .memoryCacheKey("soft|$source").build()
+
 /** [source] as a few soft patches of its colours: decoded tiny and drawn large, which costs next to nothing. */
 @Composable
 private fun SoftPicture(source: String, modifier: Modifier = Modifier, keep: Alignment = Alignment.Center) {
     val context = LocalPlatformContext.current
-    val request = remember(source) {
-        ImageRequest.Builder(context).data(imageModel(source)).size(16, 24).precision(Precision.EXACT).crossfade(false)
-            // Under a name of its own: it must not take the place of the full poster in memory.
-            .memoryCacheKey("soft|$source").build()
-    }
-    AsyncImage(request, contentDescription = null, contentScale = ContentScale.Crop, alignment = keep, alpha = 0.7f, modifier = modifier)
+    AsyncImage(remember(source) { softRequest(context, source) }, contentDescription = null, contentScale = ContentScale.Crop, alignment = keep, alpha = 0.7f, modifier = modifier)
 }
 
 /**
@@ -96,7 +97,8 @@ fun WidePicture(
     if (soft && !logo && !poster.isNullOrBlank()) {
         val picture = background?.takeIf { it.isNotBlank() } ?: poster.takeIf { !waiting }
         var shown by remember(picture) { mutableStateOf(false) }
-        var covered by remember(picture) { mutableStateOf(false) }
+        val context = LocalPlatformContext.current
+        var covered by remember(picture) { mutableStateOf(picture != null && isInMemory(context, picture)) }
         // (The soft one goes when the picture over it has faded in, not before.)
         if (shown) LaunchedEffect(picture) {
             delay(COVERED_MS)
@@ -108,11 +110,11 @@ fun WidePicture(
             if (!covered) SoftPicture(under, Modifier.matchParentSize(), keep)
             if (picture != null) Artwork(
                 picture, name, Modifier.matchParentSize(), showTitle = false, tile = SolidColor(Color.Transparent),
-                keep = keep, onShown = { shown = true }, onFailed = onFailed,
+                large = true, keep = keep, onShown = { shown = true }, onFailed = onFailed,
             )
         }
     } else if (!background.isNullOrBlank() || !logo) {
-        Artwork(background?.takeIf { it.isNotBlank() } ?: poster, name, modifier, showTitle = false, mark = true, keep = keep)
+        Artwork(background?.takeIf { it.isNotBlank() } ?: poster, name, modifier, showTitle = false, mark = true, large = true, keep = keep)
     } else {
         Box(modifier.background(LogoTile)) {
             Artwork(

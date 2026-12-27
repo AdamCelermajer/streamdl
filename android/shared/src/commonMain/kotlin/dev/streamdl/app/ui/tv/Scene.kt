@@ -45,15 +45,25 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
+import coil3.size.Size
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.MenuBackHandler
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.icons.Home
@@ -63,6 +73,7 @@ import dev.streamdl.app.ui.theme.Stage
 import dev.streamdl.app.ui.theme.poster
 import dev.streamdl.app.ui.theme.posterFor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -101,6 +112,9 @@ class Shot(
     /** The name of a channel: it has the large window in place of a picture. */
     val channel: String? = null,
 ) {
+    /** It is being loaded already. */
+    internal var coming: Job? = null
+
     val pictured: Boolean get() = source != null || poster != null || channel != null
 
     fun looksLike(other: Shot): Boolean = source == other.source && poster == other.poster && channel == other.channel && (pictured || glow == other.glow)
@@ -124,6 +138,20 @@ object Scene {
 
     /** How many keys have been pressed. */
     internal var presses = 0
+
+    /** Changes with each of them, and with whatever else counts as one ([Watching]). */
+    internal var signs by mutableIntStateOf(0)
+    internal var swallowed = false
+
+    /** The player has the screen, and the memory: there is no picture until the pages are seen again. */
+    internal var left by mutableStateOf(false)
+
+    /** Called while the pages still compose: once they are out of sight, they no longer do. */
+    fun leaveTo(player: PlatformContext) {
+        if (!Platform.current.weak) return
+        left = true
+        SingletonImageLoader.get(player).memoryCache?.clear()
+    }
 
     /** Things over the page that must not go dark: a menu, a question. */
     var over by mutableStateOf(0)
@@ -152,33 +180,33 @@ fun Show(card: Card?, plan: Plan) {
 /** After this long without a key only the picture and the title stay. */
 private const val QUIET_MS = 12_000L
 
-/** Sees every key first: the lights go down when none comes for a while, and up again with the next, which does nothing else. */
+/** The lights go down when no key comes for a while ([watched]). By itself: only this is composed again at every key. */
 @Composable
-fun Modifier.watched(): Modifier {
-    var keys by remember { mutableIntStateOf(0) }
-    var swallowed by remember { mutableStateOf(false) }
+fun Watching() {
     LifecycleResumeEffect(Unit) {
-        keys++
+        Scene.signs++
         onPauseOrDispose { Scene.quiet = false }
     }
     // (Without a picture there is nothing to be left alone with.)
     val may = Scene.card?.shot?.pictured == true && Scene.over == 0 && !Scene.aside && (Scene.plan == Plan.Home || Scene.plan == Plan.Film || Scene.plan == Plan.Series || Scene.plan == Plan.Live) && LocalLifecycleOwner.current.lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED
-    LaunchedEffect(keys, may) {
+    LaunchedEffect(Scene.signs, may) {
         Scene.quiet = false
         if (!may) return@LaunchedEffect
         delay(QUIET_MS)
         Scene.quiet = true
     }
-    if (Scene.quiet) MenuBackHandler { keys++ }
-    return onPreviewKeyEvent { event ->
-        if (event.type == KeyEventType.KeyDown) {
-            Start.hurried = true
-            Scene.presses++
-            swallowed = Scene.quiet || (swallowed && !Start.over)
-            keys++
-        }
-        swallowed
+    if (Scene.quiet) MenuBackHandler { Scene.signs++ }
+}
+
+/** Sees every key first. One that turns the lights up again does nothing else. */
+fun Modifier.watched(): Modifier = onPreviewKeyEvent { event ->
+    if (event.type == KeyEventType.KeyDown) {
+        Start.hurried = true
+        Scene.presses++
+        Scene.swallowed = Scene.quiet || (Scene.swallowed && !Start.over)
+        Scene.signs++
     }
+    Scene.swallowed
 }
 
 /** A page, which leaves the screen to the picture while something else has it. */
@@ -230,16 +258,24 @@ private object Shades {
 
 @Composable
 fun SceneLayer() {
-    LaunchedEffect(Unit) { withContext(Dispatchers.Default) { Shades.all.forEach { it.make() } } }
+    LifecycleResumeEffect(Unit) {
+        Scene.left = false
+        onPauseOrDispose { }
+    }
     val plan = Scene.now
+    val shade = Shades.of(plan, Scene.card?.shot?.bright == true)
+    // The one that is needed first, the others when there is time.
+    LaunchedEffect(shade) { withContext(Dispatchers.Default) { shade?.make() } }
+    LaunchedEffect(Start.over) { if (Start.over) withContext(Dispatchers.Default) { Shades.all.forEach { it.make() } } }
     Box(
         Modifier.fillMaxSize().background(Stage.Room).graphicsLayer {
             scaleX = 1.08f - 0.08f * Start.arrival.value
             scaleY = scaleX
+            alpha = if (Start.open) 1f else 0f
         },
     ) {
-        Pictures(if (plan == Plan.Dark) Shot.None else Scene.card?.shot ?: Shot.None, plan)
-        Shading(Shades.of(plan, Scene.card?.shot?.bright == true))
+        Pictures(if (plan == Plan.Dark || Scene.left) Shot.None else Scene.card?.shot ?: Shot.None, plan)
+        Shading(shade)
         TitleWords(Scene.card.takeIf { plan != Plan.Dark }, plan)
     }
 }
@@ -279,6 +315,12 @@ private fun Pictures(wanted: Shot, plan: Plan) {
     }
 }
 
+/** A still as large as it is shown; on a weak device half of that, which the shade over it hides. */
+internal fun stillRequest(context: PlatformContext, source: String, density: Density): ImageRequest = with(density) {
+    val size = if (Platform.current.weak) Size(1280, 720) else Size(PictureWidth.roundToPx(), PictureHeight.roundToPx())
+    ImageRequest.Builder(context).data(imageModel(source)).size(size).scale(Scale.FILL).precision(Precision.INEXACT).build()
+}
+
 @Composable
 private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
     val up = remember { Animatable(0f) }
@@ -302,8 +344,15 @@ private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
             LaunchedEffect(Unit) { show(false) }
             ChannelWindow(shot.channel, shot.poster)
         } else if (shot.source != null && !failed) {
-            AsyncImage(
-                imageModel(shot.source), null, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * still).dp.toPx() },
+            val context = LocalPlatformContext.current
+            val density = LocalDensity.current
+            // (Asked for a second time before it is there, it would be decoded twice.)
+            var asks by remember { mutableStateOf(shot.coming?.isActive != true) }
+            if (!asks) LaunchedEffect(Unit) {
+                shot.coming?.join()
+                asks = true
+            } else AsyncImage(
+                remember { stillRequest(context, shot.source, density) }, null, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * still).dp.toPx() },
                 contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = { show(false) }, onError = { failed = true },
             )
         } else {

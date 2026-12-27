@@ -1,0 +1,93 @@
+package dev.streamdl.app.ui.common
+
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.lazy.LazyListDefaults
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridDefaults
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
+import coil3.memory.MemoryCache
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
+import dev.streamdl.app.bridge.CatalogRow
+import dev.streamdl.app.core.ioDispatcher
+import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.ui.desk.posterDp
+import dev.streamdl.app.ui.home.featuredOf
+import kotlinx.coroutines.withContext
+
+// Pictures that are fetched before they are looked at.
+
+/** A screen of what comes next, and half a one of what was there: a picture is asked for when its place is made. */
+private val Ahead = LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 0.5f)
+
+/** What a list of pictures keeps ready beside what is seen. */
+@Composable
+fun picturesAhead(state: LazyListState): LazyLayoutCacheWindow = if (Platform.current.picturesAhead) Ahead else LazyListDefaults.cacheWindow(state)
+
+@Composable
+fun picturesAhead(state: LazyGridState): LazyLayoutCacheWindow = if (Platform.current.picturesAhead) Ahead else LazyGridDefaults.cacheWindow(state)
+
+private val OwnStill = Regex("/background/(medium|large)/(?=[^/]+/img$)")
+private val SizedStill = Regex("/t/p/(original|w1280|w780)/(?=[^/]+\\.jpg$)")
+
+/** The address of a large picture in small, a twentieth of the bytes. Null: there is none that is known. */
+internal fun smallOf(source: String): String? = when {
+    OwnStill.containsMatchIn(source) -> source.replace(OwnStill, "/background/small/")
+    SizedStill.containsMatchIn(source) -> source.replace(SizedStill, "/t/p/w300/")
+    else -> null
+}
+
+internal fun isInMemory(context: PlatformContext, source: String): Boolean = SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(source)) != null
+
+internal suspend fun isOnDevice(context: PlatformContext, source: String): Boolean =
+    withContext(ioDispatcher) { SingletonImageLoader.get(context).diskCache?.openSnapshot(source)?.close() != null }
+
+/** Longer than a finger that scrolls stays in one place. */
+private const val HELD_MS = 40L
+
+/** While a finger is on a title: what its page shows first of its pictures. */
+@Composable
+fun Modifier.expectPictures(poster: String?, background: String?): Modifier {
+    val context = LocalPlatformContext.current
+    return pointerInput(poster, background) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            var gone = false
+            withTimeoutOrNull(HELD_MS) {
+                waitForUpOrCancellation()
+                gone = true
+            }
+            if (!gone) expectPictures(context, poster, background)
+        }
+    }
+}
+
+private fun expectPictures(context: PlatformContext, poster: String?, background: String?) {
+    val loader = SingletonImageLoader.get(context)
+    if (!poster.isNullOrBlank()) loader.enqueue(softRequest(context, poster))
+    val small = background?.let(::smallOf) ?: return
+    if (!isInMemory(context, background)) loader.enqueue(ImageRequest.Builder(context).data(small).build())
+}
+
+/** The pictures Home begins with, for a screen [width] pixels wide: they are made while its rows are laid out. */
+suspend fun loadFirstPictures(context: PlatformContext, rows: List<CatalogRow>, width: Int, density: Float) {
+    val loader = SingletonImageLoader.get(context)
+    fun load(source: String?, width: Int, height: Int) {
+        if (source != null) loader.enqueue(ImageRequest.Builder(context).data(source).size(width, height).scale(Scale.FILL).precision(Precision.INEXACT).build())
+    }
+    val wide = featuredOf(rows, null)?.background
+    // (The large one would hold up the posters.)
+    load(wide?.let(::smallOf)?.takeUnless { isOnDevice(context, wide) } ?: wide, width, width * 9 / 16)
+    val poster = (posterDp(desk = false, window = 0) * density).toInt()
+    rows.take(2).forEach { row -> row.items.take(4).forEach { load(it.poster, poster, poster * 3 / 2) } }
+}

@@ -5,10 +5,12 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Duration;
 
 use tokio::runtime::Runtime;
+use tokio::sync::watch;
 
-use crate::types::{BridgeConfig, CoreError, CoreEvent, CoreResult, TorrentOptions};
+use crate::types::{BridgeConfig, CoreError, CoreEvent, CoreResult, Playing, TorrentOptions};
 use crate::EventListener;
 
 /// The one tokio runtime of the app (multi-thread). Everything async runs on it: exported async
@@ -17,12 +19,16 @@ use crate::EventListener;
 pub fn runtime() -> &'static Runtime {
     static RT: OnceLock<Runtime> = OnceLock::new();
     RT.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .thread_name("streamdl-rt")
-            .enable_all()
-            .build()
-            .expect("cannot start the tokio runtime")
+        let mut runtime = tokio::runtime::Builder::new_multi_thread();
+        runtime.worker_threads(4).thread_name("streamdl-rt").enable_all();
+        // The picture and the sound go first, on a box with few slow cores. (Not as low as Android's
+        // "background": that keeps threads on the smallest cores.) And file work brings no crowd.
+        #[cfg(target_os = "android")]
+        runtime.max_blocking_threads(16).on_thread_start(|| {
+            // SAFETY: plain numbers; 0 is this thread.
+            unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 5) };
+        });
+        runtime.build().expect("cannot start the tokio runtime")
     })
 }
 
@@ -104,6 +110,7 @@ pub struct Ctx {
     online: AtomicBool,
     torrents: RwLock<Option<TorrentOptions>>,
     metered: AtomicBool,
+    playing: watch::Sender<Playing>,
     who: RwLock<String>,
 }
 
@@ -111,7 +118,12 @@ impl Ctx {
     pub fn new(config: BridgeConfig, listener: Box<dyn EventListener>) -> CoreResult<Arc<Ctx>> {
         let http = fastdl::net::client_builder_h2()
             .user_agent(format!("StreamDL/{} ({})", config.app_version, SYSTEM))
-            .connect_timeout(std::time::Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(30))
+            // The next page is often asked for minutes later, of the same servers.
+            .pool_idle_timeout(Duration::from_secs(5 * 60))
+            // One connection carries all requests to a server: a dead one is noticed.
+            .http2_keep_alive_interval(Duration::from_secs(5))
+            .http2_keep_alive_timeout(Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 // A server on the internet does not send the app to the router. (A server at home may.)
                 let from_outside = attempt.previous().first().is_some_and(|first| !crate::stremio::is_local(first));
@@ -134,6 +146,7 @@ impl Ctx {
             online: AtomicBool::new(config.online),
             torrents: RwLock::new(config.torrents.clone()),
             metered: AtomicBool::new(config.metered),
+            playing: watch::Sender::new(Playing::Nothing),
             who: RwLock::default(),
             config,
         });
@@ -215,6 +228,20 @@ impl Ctx {
 
     pub fn set_online(&self, online: bool) {
         self.online.store(online, Relaxed);
+    }
+
+    /// What the player last said (`set_playing`).
+    pub fn playing(&self) -> Playing {
+        *self.playing.borrow()
+    }
+
+    pub fn set_playing(&self, playing: Playing) {
+        self.playing.send_replace(playing);
+    }
+
+    /// Returns when no film plays.
+    pub async fn film_over(&self) {
+        let _ = self.playing.subscribe().wait_for(|p| *p == Playing::Nothing).await;
     }
 
     /// What Settings say about torrents. None where the app has no torrent engine (iOS, or an app

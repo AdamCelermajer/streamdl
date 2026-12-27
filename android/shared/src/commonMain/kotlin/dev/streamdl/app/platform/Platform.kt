@@ -32,6 +32,9 @@ interface AppPlatform {
     /** A television, worked with a remote. */
     val isTv: Boolean get() = false
 
+    /** One of little memory or a slow processor. Nothing takes time to move there, and pictures are smaller and fewer. */
+    val weak: Boolean get() = false
+
     /** The typeface of a television's pages; null: the system's. */
     val lettering: FontFamily? get() = null
 
@@ -132,6 +135,12 @@ interface AppPlatform {
 
     /** Licence notes of the libraries this platform ships, for Settings -> About. Null: none shown. */
     val licenceNotice: String? get() = null
+
+    /** There is room to have the pictures of a page ready before they are scrolled to. */
+    val picturesAhead: Boolean get() = false
+
+    /** How many bytes of pictures are kept in memory. Null: a quarter of what the app may use. */
+    val pictureMemory: Long? get() = null
 
     /** Adds to the app's image loader what this platform needs (Android: no download of a huge picture). */
     fun setUpPictures(parts: ComponentRegistry.Builder) = Unit
