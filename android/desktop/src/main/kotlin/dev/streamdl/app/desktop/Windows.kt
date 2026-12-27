@@ -5,11 +5,13 @@ import com.sun.jna.Pointer
 import com.sun.jna.WString
 import com.sun.jna.platform.win32.COM.Unknown
 import com.sun.jna.platform.win32.Guid.GUID
+import com.sun.jna.platform.win32.Kernel32
 import com.sun.jna.platform.win32.KnownFolders
 import com.sun.jna.platform.win32.Ole32
 import com.sun.jna.platform.win32.Shell32Util
 import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WTypes
+import com.sun.jna.platform.win32.WinBase
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinNT.HRESULT
 import com.sun.jna.platform.win32.WinUser
@@ -56,6 +58,9 @@ internal object Windows {
 
     /** The user's Downloads folder, which can be on another drive. Null: it cannot be told. */
     fun downloads(): File? = runCatching { Shell32Util.getKnownFolderPath(KnownFolders.FOLDERID_Downloads) }.getOrNull()?.takeIf { it.isNotBlank() }?.let(::File)
+
+    /** The computer's memory, in bytes. */
+    fun memory(): Long = WinBase.MEMORYSTATUSEX().also { Kernel32.INSTANCE.GlobalMemoryStatusEx(it) }.ullTotalPhys.toLong()
 
     /** The process [id] may put its window in front of the others. */
     fun letComeForward(id: Long) {

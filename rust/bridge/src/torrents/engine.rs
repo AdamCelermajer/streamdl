@@ -132,10 +132,11 @@ impl Torrents {
 /// The name a file gets in the staging folder: its own, made safe.
 fn staged_name(file: &pick::TorrentFile) -> String {
     let name = file.name();
-    match file.extension() {
+    let name = match file.extension() {
         Some(e) => format!("{}.{e}", paths::sanitize(&name[..name.len() - e.len() - 1])),
         None => paths::sanitize(name),
-    }
+    };
+    paths::no_device(name, cfg!(windows))
 }
 
 /// A complete file from before a restart, which the queue had not taken over yet.
@@ -287,14 +288,15 @@ impl TorrentEngine {
 
         job.progress.received.store(len, Relaxed);
         job.progress.set_phase(Phase::Finishing);
-        // The player reads this very file: it is moved when it is done with it.
-        while self.torrents.is_watched(&hash, file) {
-            tokio::time::sleep(LOOK).await;
-        }
         let store = ready.store.clone();
         let failed = |e: std::io::Error| format!("Saving the video failed: {}", e.kind());
         tokio::task::spawn_blocking(move || store.sync(file)).await.map_err(|_| "Saving the video failed")?.map_err(failed)?;
-        // (No `await` between these two.)
+        // The player reads this very file: it is moved when it is done with it. (Asked last, as
+        // somebody can begin to watch it while it is written.)
+        while self.torrents.is_watched(&hash, file) {
+            tokio::time::sleep(LOOK).await;
+        }
+        // (No `await` from here on.)
         let name = staged_name(&ready.files[file]);
         ready.store.move_out(file, &job.out_dir.join(&name)).map_err(failed)?;
         let _ = ready.handle.forget_files(&HashSet::from([file]));
@@ -389,5 +391,6 @@ mod unit {
         assert_eq!(name("Show/S01E02: The \"One\".MKV"), "S01E02 The One.mkv");
         assert_eq!(name(&format!("{}.mp4", "x".repeat(300))), format!("{}.mp4", "x".repeat(crate::offline::paths::MAX_NAME_BYTES)));
         assert_eq!(name("video"), "video");
+        assert_eq!(name("NUL.mkv"), if cfg!(windows) { "_NUL.mkv" } else { "NUL.mkv" });
     }
 }

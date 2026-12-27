@@ -16,7 +16,7 @@ No child processes, no archive extraction, nothing is downloaded besides the fil
 ## 2. The download list: `fastdl::manager::Manager`
 
 ```rust
-let client = fastdl::engine::build_client()?;                 // rustls + ring on Android
+let client = fastdl::engine::build_client()?;                 // rustls + ring; Windows: SChannel
 let (log_tx, log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 let m = Manager::new(Settings { mode: Mode::Fixed { parallel: 2, connections: 4 }, retries: 5 }, client, log_tx);
 runtime.spawn(m.clone().run(false));                           // runs until m.shutdown()

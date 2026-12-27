@@ -4,10 +4,27 @@ StreamDL has no server of its own. It has no advertising, no analytics, no crash
 tracking of any kind. The people who make it get no data from it.
 
 **What stays on your device:** the list of your addons, your library and progress (without an account),
-downloads, settings, and the details of the last 100 titles you opened. The session of a Stremio account and the addresses of your addons are encrypted
-with a key of the system (Android Keystore, iOS Keychain). On Android none of this is in the phone's backup. Removing the app deletes it.
-Downloads are deleted with it on iPhone; on Android they stay in the phone's `Download/StreamDL` folder, or the one you
-chose, unless you keep them only in the app. That folder has the names and descriptions of the videos, no links.
+downloads, settings, and the details of the last 100 titles you opened. The session of a Stremio account, the addresses
+of your addons and the links of what you played or are downloading are encrypted with a key that the system keeps for the app
+(Android Keystore, iOS and macOS Keychain) or locks for your user (Windows data protection). The list of your downloads, the
+settings and saved pictures are not encrypted.
+
+The folder of the downloads has the names and descriptions of the videos, no links.
+
+**When you remove the app:**
+
+- **Android:** its data goes. Downloads stay in the phone's `Download/StreamDL` folder, or the one you chose, unless you
+  keep them only in the app. None of the app's data is in the phone's backup.
+- **iPhone and iPad:** its data and the downloads go.
+- **Windows and Mac:** everything stays. To remove it, delete
+  - Windows: the folder `%LOCALAPPDATA%\StreamDL`
+  - Mac: the folders `~/Library/Application Support/StreamDL` and `~/Library/Caches/StreamDL`, and the entry `StreamDL` in
+    the app Keychain Access
+  - the downloads: the folder `StreamDL` in your Downloads folder, or in the one you chose
+
+  A backup of the computer, such as Time Machine, can contain all of this. If the app has an error, it notes the
+  kind of error and the place in its code in `errors.txt` in the first of these folders (on Windows in `data` inside it),
+  without names or addresses. That file is sent to nobody.
 
 **What the app sends, and to whom:**
 
@@ -20,10 +37,12 @@ chose, unless you keep them only in the app. That folder has the names and descr
   data, use Stremio's own site.
 - **Servers of videos, pictures and subtitles:** a normal request for the file.
 - **GitHub**, only on Windows and macOS: once a day the app asks there whether it has a new version, and gets it when you want it.
-- **Torrents** (Android), only if you play or download one: everybody who shares or gets the same torrent, and its
-  trackers, can see your internet address, and parts of the video are sent to them while it arrives.
+- **Torrents** (Android, Windows and Mac), only if you play or download one: everybody who shares or gets the same
+  torrent, and the public servers and directory through which they find each other (trackers, DHT), can see your internet
+  address, and parts of the video are sent to them while it arrives.
 
-Everybody the app talks to sees your internet address, as with any app or browser.
+Everybody the app talks to sees your internet address, as with any app or browser, and many also the name and version of
+the app and the kind of system.
 
 Questions: open an issue in this repository. Do not put keys or addon addresses in it. A security
 problem: see [SECURITY.md](SECURITY.md).

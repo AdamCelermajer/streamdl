@@ -27,14 +27,14 @@ pub(super) fn check(json: &[u8]) -> Result<(), serde_json::Error> {
 
 /// stremio-core drops a subtitle file that has no `id` or no `lang`, or a number there. Many addons
 /// send such files with their streams, and the link is all that is needed: the answer with those
-/// filled in. None: there is nothing to fill in.
+/// filled in. None: it has none, and was not read. (An answer that was read is handed on in any case: reading it
+/// again takes as long as all the rest.)
 pub(super) fn with_whole_subtitles(json: &[u8]) -> Option<Value> {
     const NAME: &[u8] = b"\"subtitles\"";
     if !json.windows(NAME.len()).any(|w| w == NAME) {
         return None;
     }
     let mut answer: Value = serde_json::from_slice(json).ok()?;
-    let mut changed = false;
     let mut fill = |holder: &mut Value| {
         for (i, file) in holder.get_mut("subtitles").and_then(Value::as_array_mut).into_iter().flatten().enumerate() {
             let Some(file) = file.as_object_mut() else { continue };
@@ -48,14 +48,13 @@ pub(super) fn with_whole_subtitles(json: &[u8]) -> Option<Value> {
             for (name, value) in [("id", id), ("lang", lang)] {
                 if file.get(name).and_then(Value::as_str) != Some(&value) {
                     file.insert(name.to_owned(), Value::String(value));
-                    changed = true;
                 }
             }
         }
     };
     fill(&mut answer);
     answer.get_mut("streams").and_then(Value::as_array_mut).into_iter().flatten().for_each(&mut fill);
-    changed.then_some(answer)
+    Some(answer)
 }
 
 /// One value, with everything in it.
@@ -167,8 +166,9 @@ mod tests {
     fn subtitles_without_an_id_are_kept() {
         let filled = |json: &str| with_whole_subtitles(json.as_bytes());
         let whole = r#"{"subtitles":[{"id":"a","lang":"eng","url":"u"}]}"#;
-        assert_eq!(filled(whole), None);
-        assert_eq!(filled(r#"{"resources":["subtitles"],"streams":[{"url":"u","subtitles":null}]}"#), None);
+        for same in [whole, r#"{"resources":["subtitles"],"streams":[{"url":"u","subtitles":null}]}"#] {
+            assert_eq!(filled(same).unwrap(), serde_json::from_str::<Value>(same).unwrap());
+        }
         assert_eq!(filled(r#"{"streams":[{"url":"u"}]}"#), None);
         let got = filled(r#"{"streams":[{"url":"v"},{"url":"v","subtitles":[{"url":"a","lang":"eng"},{"id":7,"url":"b","label":"English"},{"id":"x","url":"c"},"?"]}]}"#).unwrap();
         assert_eq!(got["streams"][1]["subtitles"], serde_json::json!([

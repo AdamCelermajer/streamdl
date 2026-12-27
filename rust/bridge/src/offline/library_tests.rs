@@ -59,6 +59,12 @@ impl App {
     }
 }
 
+/// The names being written are those of the whole process, and every test has a card of the same name.
+fn one_card() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn film() -> MetaSnapshot {
     snapshot("tt1", "movie", "Film", Some(2008), None, None)
 }
@@ -126,6 +132,7 @@ fn what_is_done_outside_the_app_is_noticed() {
 
 #[test]
 fn a_picked_folder_whose_card_is_taken_out() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
@@ -165,8 +172,32 @@ fn a_picked_folder_whose_card_is_taken_out() {
     assert!(b.ids().is_empty() && !card.dir.join("Movies/Film (2008)").exists() && !card.dir.join("Shows/Show (2019)").exists());
 }
 
+/// One bar cannot show what lies on two drives: none is shown then.
+#[test]
+fn no_bar_for_two_drives() {
+    let _one = one_card();
+    let tmp = tempfile::tempdir().unwrap();
+    let card = FakeFolders::new(&tmp.path().join("card"));
+    let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
+    a.finish("d1", &snapshot("tt3", "movie", "Two drives", Some(2008), None, None), b"film");
+    let all = a.offline.storage_stats();
+    assert!(all.total_bytes > 0 && all.elsewhere == 0);
+    // Unfinished downloads are in the app's own folder. A little of them does not matter.
+    let part = a.offline.ctx.downloads_dir.join("big.mkv");
+    std::fs::write(&part, b"part").unwrap();
+    assert_eq!(a.offline.storage_stats().total_bytes, all.total_bytes);
+    let file = std::fs::OpenOptions::new().write(true).open(&part).unwrap();
+    // (Windows would take all that space.)
+    fastdl::platform::set_sparse(&file, true).unwrap();
+    file.set_len(100_000_000_000).unwrap();
+    let both = a.offline.storage_stats();
+    assert_eq!((both.total_bytes, both.downloads_bytes), (0, 100_000_000_004));
+    assert!(both.free_bytes > 0);
+}
+
 #[test]
 fn everything_moves_when_the_folder_is_another_one() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let a = app(tmp.path(), "a", None, &[], None);
     let own = a.offline.ctx.downloads_dir.clone();
@@ -206,6 +237,7 @@ fn everything_moves_when_the_folder_is_another_one() {
 
 #[test]
 fn moving_stops_where_it_cannot_go_on() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let a = app(tmp.path(), "a", None, &[], None);
     a.finish("d1", &film(), b"film");
@@ -227,6 +259,7 @@ fn before_files_exist(a: &App) -> bool {
 
 #[test]
 fn the_same_folder_picked_by_the_user_is_not_another_one() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let public = tmp.path().join("StreamDL");
     let card = FakeFolders::new(&public);
@@ -245,6 +278,7 @@ fn the_same_folder_picked_by_the_user_is_not_another_one() {
 
 #[test]
 fn a_copy_that_was_cut_off_does_not_stay() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let public = tmp.path().join("StreamDL");
@@ -277,6 +311,7 @@ fn a_copy_that_was_cut_off_does_not_stay() {
 
 #[test]
 fn a_copy_that_is_done_leaves_no_note() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
@@ -289,14 +324,17 @@ fn a_copy_that_is_done_leaves_no_note() {
 
 #[test]
 fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
+    // (A name of its own: the names of files being written count for all tests at once.)
+    let unread = |n| snapshot("tt2", "series", "Unread", Some(2019), Some((1, n)), Some("Part"));
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
-    a.finish("d1", &episode(1), b"one");
-    let mut other = episode(1);
+    a.finish("d1", &unread(1), b"one");
+    let mut other = unread(1);
     (other.season, other.video_id) = (Some(2), "tt2:2:1".into());
     a.finish("d2", &other, b"two!");
-    let show = card.dir.join("Shows/Show (2019)");
+    let show = card.dir.join("Shows/Unread (2019)");
     std::fs::write(show.join("Season 01/own.mkv"), b"mine").unwrap();
     let broken = |names: &[&str]| *card.broken.lock().unwrap() = names.iter().map(|n| n.to_string()).collect();
     broken(&["Season 01"]);
@@ -318,6 +356,7 @@ fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
 
 #[test]
 fn an_info_file_that_cannot_be_read_costs_no_video() {
+    let _one = one_card();
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
@@ -344,7 +383,8 @@ fn an_info_file_that_cannot_be_read_costs_no_video() {
 #[test]
 fn two_titles_of_one_name_that_finish_at_once_keep_their_files() {
     for picked in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
+        let _one = one_card();
+    let tmp = tempfile::tempdir().unwrap();
         let card = FakeFolders::new(&tmp.path().join("card"));
         let public = tmp.path().join("StreamDL");
         let a = app(tmp.path(), "a", Some(if picked { ROOT } else { public.to_str().unwrap() }), &[], Some(&card));
@@ -411,4 +451,92 @@ fn a_video_deleted_outside_the_app_is_told_once() {
     for own in ["list.txt", "poster.jpg"] {
         assert!(Path::new(&file).with_file_name(own).exists(), "{own}");
     }
+}
+
+#[test]
+fn what_is_not_the_apps_in_a_titles_folder_stays() {
+    let kept = snapshot("tt2", "series", "Kept", Some(2019), Some((1, 1)), Some("Part"));
+    let _one = one_card();
+    let tmp = tempfile::tempdir().unwrap();
+    let card = FakeFolders::new(&tmp.path().join("card"));
+    let public = tmp.path().join("StreamDL");
+    let a = app(tmp.path(), "a", public.to_str(), &[ROOT], Some(&card));
+    let dir = public.join("Movies/Film (2008)");
+    let put = |name: &str, bytes: &[u8]| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), bytes).unwrap();
+    };
+    // A download that is cancelled before there is anything of the app's.
+    put("poster.jpg", b"my own picture");
+    a.offline.cleanup_title(&film());
+    assert!(dir.join("poster.jpg").exists());
+    put(".streamdl-personal.json", b"{\"mine\": true}");
+    a.offline.cleanup_title(&film());
+    assert!(dir.join("poster.jpg").exists() && dir.join(".streamdl-personal.json").exists());
+    // And with a video there, that is deleted.
+    std::fs::remove_file(dir.join("poster.jpg")).unwrap();
+    a.finish("d1", &film(), b"film");
+    assert_eq!(std::fs::read(dir.join("poster.jpg")).unwrap(), POSTER);
+    a.offline.delete(vec!["d1".into()]).unwrap();
+    assert_eq!(std::fs::read(dir.join(".streamdl-personal.json")).unwrap(), b"{\"mine\": true}");
+    assert!(!dir.join("Film (2008).mkv").exists() && !dir.join(".streamdl.json").exists());
+
+    // A folder in the place of a video in a picked folder.
+    a.offline.set_library(ROOT.into());
+    a.finish("d2", &kept, b"one");
+    let video = card.dir.join("Shows/Kept (2019)/Season 01/S01E01 - Part.mkv");
+    std::fs::remove_file(&video).unwrap();
+    std::fs::create_dir(&video).unwrap();
+    std::fs::write(video.join("holiday.mkv"), b"mine").unwrap();
+    a.offline.delete(vec!["d2".into()]).unwrap();
+    assert!(video.join("holiday.mkv").exists());
+}
+
+/// The disk of the app's own data is full: nothing can be noted down, nor recorded.
+#[test]
+fn a_file_that_can_be_neither_noted_nor_recorded_goes_back_at_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let public = tmp.path().join("StreamDL");
+    let a = app(tmp.path(), "a", None, &[], None);
+    let own = [a.finish("d1", &film(), b"film"), a.finish("d2", &episode(1), b"one")];
+    std::fs::remove_dir_all(a.offline.copies_dir()).unwrap();
+    std::fs::write(a.offline.copies_dir(), b"").unwrap();
+    let staged = a.offline.ctx.downloads_dir.join(".staging/d3/x.mkv");
+    std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    std::fs::write(&staged, b"two!").unwrap();
+    assert!(a.offline.put_finished(&staged, &episode(2), "mkv", |_, _| Err("disk full".into())).is_err());
+    assert_eq!(std::fs::read(&staged).unwrap(), b"two!");
+
+    a.offline.set_library(public.to_string_lossy().into_owned());
+    let refuse = rusqlite::Connection::open(a.offline.ctx.data_dir.join("streamdl.db")).unwrap();
+    refuse.execute_batch("CREATE TRIGGER full BEFORE UPDATE OF file_path ON downloads BEGIN SELECT RAISE(ABORT, 'full'); END;").unwrap();
+    assert!(a.offline.move_all().is_err());
+    assert!(own.iter().all(|f| Path::new(f).is_file()) && a.ids() == ["tt1", "tt2:1:1"]);
+    refuse.execute_batch("DROP TRIGGER full;").unwrap();
+    assert_eq!(a.offline.move_all().unwrap(), 2);
+    assert!(own.iter().all(|f| !Path::new(f).exists()) && a.ids() == ["tt1", "tt2:1:1"]);
+}
+
+#[test]
+fn a_note_waits_for_its_drive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (drive, unplugged) = (tmp.path().join("drive"), tmp.path().join("unplugged"));
+    let a = app(tmp.path(), "a", None, &[], None);
+    let own = a.finish("d1", &film(), b"film");
+    let to = drive.join("Movies/Film (2008)/Film (2008).mkv");
+    let part = drive.join("Movies/.x.mkv.part");
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::write(&part, b"x").unwrap();
+    a.offline.write_note(&a.offline.new_note(), Note { renamed: Some((own.clone(), to.to_string_lossy().into_owned())), ..Note::default() });
+    a.offline.write_note(&a.offline.new_note(), Note { made: vec![part.to_string_lossy().into_owned()], ..Note::default() });
+    std::fs::rename(&own, &to).unwrap();
+    std::fs::rename(&drive, &unplugged).unwrap();
+    drop(a);
+    let start = || app(tmp.path(), "a", drive.to_str(), &[], None);
+    assert_eq!(start().ids(), [""; 0]);
+    std::fs::rename(&unplugged, &drive).unwrap();
+    let a = start();
+    assert_eq!(a.videos(), [("tt1".to_string(), own)]);
+    assert!(!part.exists());
+    assert_eq!(std::fs::read_dir(a.offline.copies_dir()).unwrap().count(), 0);
 }

@@ -380,7 +380,7 @@ impl ExternalEngine {
         i.progress.set_resolving(false);
         let event = match resolved {
             Resolved::Ready { url, headers, name, size } => {
-                let name = name.map(|n| sanitize(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "video".into());
+                let name = name.map(|n| sanitize(&n)).filter(|n| !n.is_empty()).map_or_else(|| "video".into(), |n| fastdl::naming::finished(&n));
                 if size.is_some() {
                     i.progress.set_size(size);
                 }
@@ -623,7 +623,12 @@ fn url_name(url: &Url) -> Option<String> {
 /// A file name that is safe in a folder (no separators, no control characters).
 fn sanitize(name: &str) -> String {
     let clean: String = name.chars().map(|c| if c == '/' || c == '\\' || c == ':' || c.is_control() { '_' } else { c }).collect();
-    clean.trim().trim_matches('.').chars().take(200).collect()
+    let mut clean = clean.trim().trim_matches('.').to_string();
+    if clean.len() > 240 {
+        // (The end stays: it says what the file is. A name has at most 255 bytes.)
+        clean.drain(clean.floor_char_boundary(180)..clean.ceil_char_boundary(clean.len() - 60));
+    }
+    clean
 }
 
 /// The `TransferReady` events the tests saw.

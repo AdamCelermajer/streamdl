@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::offline::db::RowState;
 use crate::offline::{paths, subs};
-use crate::offline::tests::{snapshot, test_ctx, test_ctx_full, test_ctx_with, Events};
+use crate::offline::tests::{snapshot, test_ctx, test_ctx_config, test_ctx_full, test_ctx_with, Events};
 
 /// A small, public, legal test file (Big Buck Bunny, 10 s, CC-BY, 991,017 bytes).
 const TEST_FILE: &str = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4";
@@ -354,6 +355,125 @@ fn a_download_goes_on_after_an_orderly_stop() {
     assert_eq!(std::fs::read(&file).unwrap(), *content);
     let again = server.live_bytes.load(SeqCst) - served;
     assert!(again < content.len() as u64 - 4 * 1024 * 1024, "{again} bytes were asked for again");
+    d.shutdown();
+}
+
+/// The computer's installations with a library on one drive have a folder there each. What they had in
+/// the one of before is taken by the installation it belongs to, and nothing else is touched.
+#[test]
+fn unfinished_downloads_of_other_installations_are_left_alone() {
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let shared = tmp.path().join("StreamDL/.unfinished");
+    let open = |name: &str, folder: &Path| {
+        let (ctx, _) = test_ctx_config(&tmp.path().join(name), |c| {
+            std::fs::create_dir_all(folder).unwrap();
+            c.downloads_dir = folder.to_string_lossy().into_owned();
+        });
+        let offline = Offline::open(ctx.clone()).unwrap();
+        (Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap(), offline)
+    };
+    let (d, _) = open("a", &shared);
+    let movie = snapshot("tt9", "movie", "Local Movie", Some(2020), None, None);
+    let id = start(&d, stream(StreamSource::Url { url: server.url("/live/movie.mkv") }, None), movie).unwrap();
+    wait_for("a good part to arrive", 30, || item_of(&d, &id).downloaded_bytes > 5 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    let other = shared.join(".staging/other/film.mkv.part");
+    let torrent = shared.join(".torrents").join("ab".repeat(20)).join("0");
+    for file in [&other, &torrent] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"a part").unwrap();
+    }
+
+    let (b, _) = open("b", &shared.join("b"));
+    assert!(b.list().is_empty() && paths::staging_dir(&shared, &id).is_dir());
+    let served = server.live_bytes.load(SeqCst);
+    let (d, offline) = open("a", &shared.join("a"));
+    wait_for("the download to finish", 60, || d.list().is_empty());
+    let again = server.live_bytes.load(SeqCst) - served;
+    assert!(again < content.len() as u64 - 4 * 1024 * 1024, "{again} bytes were asked for again");
+    assert_eq!(std::fs::read(offline.library().movies[0].file_path.as_str()).unwrap(), *content);
+    assert!(other.is_file() && torrent.is_file());
+    b.shutdown();
+    d.shutdown();
+}
+
+/// A download stays on the drive it was begun on: while that is unplugged it waits.
+#[test]
+fn a_download_waits_for_its_drive() {
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (drive, unplugged) = (tmp.path().join("drive"), tmp.path().join("unplugged"));
+    std::fs::create_dir_all(&drive).unwrap();
+    let open = |folder: Option<&Path>| {
+        let (ctx, _) = test_ctx_config(tmp.path(), |c| {
+            c.library_roots = vec![drive.to_string_lossy().into_owned(), c.downloads_dir.clone()];
+            c.downloads_dir = folder.map_or(c.downloads_dir.clone(), |f| f.to_string_lossy().into_owned());
+        });
+        let offline = Offline::open(ctx.clone()).unwrap();
+        (Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap(), offline, ctx)
+    };
+    let (d, ..) = open(Some(&drive));
+    let movie = snapshot("tt9", "movie", "Local Movie", Some(2020), None, None);
+    let id = start(&d, stream(StreamSource::Url { url: server.url("/live/movie.mkv") }, None), movie).unwrap();
+    wait_for("a good part to arrive", 30, || item_of(&d, &id).downloaded_bytes > 5 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    std::fs::rename(&drive, &unplugged).unwrap();
+    let served = server.live_bytes.load(SeqCst);
+
+    let (d, offline, ctx) = open(None);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Failed));
+    assert!(item_of(&d, &id).downloaded_bytes > 0);
+    d.retry(id.clone());
+    wait_for("the retry to end", 10, || state_of(&d, &id) == Some(DownloadState::Failed));
+    assert!(!paths::staging_dir(&ctx.downloads_dir, &id).exists() && !drive.exists());
+    assert_eq!((offline.db().queue().unwrap()[0].state, server.live_bytes.load(SeqCst)), (RowState::Queued, served));
+    // What is begun meanwhile goes elsewhere, and stays there.
+    let other = start(&d, stream(StreamSource::Url { url: server.url("/live/other.mkv") }, None), snapshot("tt8", "movie", "Other", None, None, None)).unwrap();
+    wait_for("a good part to arrive", 30, || item_of(&d, &other).downloaded_bytes > 5 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    let served = server.live_bytes.load(SeqCst);
+
+    std::fs::rename(&unplugged, &drive).unwrap();
+    let (d, offline, _) = open(Some(&drive));
+    wait_for("both to finish", 60, || d.list().is_empty());
+    let again = server.live_bytes.load(SeqCst) - served;
+    assert!(again < 2 * (content.len() as u64 - 4 * 1024 * 1024), "{again} bytes were asked for again");
+    for m in offline.library().movies {
+        assert_eq!(std::fs::read(&m.file_path).unwrap(), *content);
+    }
+    assert_eq!(offline.library().movies.len(), 2);
+    d.shutdown();
+}
+
+/// The server says what the file is called: no program gets into the library under a film's name.
+/// A part that an earlier version began under such a name is continued.
+#[test]
+fn a_file_named_like_a_program_is_a_video_in_the_library() {
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let movie = snapshot("tt9", "movie", "Local Movie", Some(2020), None, None);
+    let id = start(&d, stream(StreamSource::Url { url: server.url("/live/movie.exe") }, Some("movie.cmd")), movie).unwrap();
+    let part = paths::staging_dir(&ctx.downloads_dir, &id).join("movie.exe.part");
+    wait_for("a part under the server's name", 30, || part.is_file());
+    wait_for("the download to finish", 60, || d.list().is_empty());
+    assert!(offline.library().movies[0].file_path.ends_with("Local Movie (2020).mp4"), "{:?}", offline.library());
+    d.shutdown();
+
+    let (ctx, events) = test_ctx_full(&tmp.path().join("handed"), true, Some(vec![7u8; 32]), true);
+    let d = Downloads::with_refetch(ctx.clone(), Offline::open(ctx.clone()).unwrap(), fresh(None)).unwrap();
+    start(&d, url_stream(&server.url("/live/movie.exe")), snapshot("tt1", "movie", "Handed", None, None, None)).unwrap();
+    wait_for("the transfer", 10, || !transfers(&events).is_empty());
+    assert!(transfers(&events)[0].staging_path.ends_with("movie.exe.bin"));
     d.shutdown();
 }
 
@@ -1443,6 +1563,64 @@ fn the_subtitles_go_with_their_stream() {
     d.shutdown();
 }
 
+/// The old stream's subtitles arrive when those of the new one are saved: they are left out.
+#[test]
+fn late_subtitles_of_another_stream_replace_nothing() {
+    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let server = serve(test_content(600_000), 0);
+    let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow_url = format!("http://{}/x.srt", slow.local_addr().unwrap());
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    refetch.hold(true);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let with = |path: &str, name: &str, url: String| {
+        let mut s = named(&server.url(path), name, None);
+        s.subtitles = vec![SubtitleTrack { label: Some(name.into()), ..subtitle("eng", url) }];
+        s
+    };
+    let labels = || offline.saved_subtitles("tt66", "tt66").into_iter().filter_map(|t| t.label).collect::<Vec<_>>();
+    let streams = vec![with("/dead/a.mkv", "a.mkv", slow_url), with("/live/b.mkv", "b.mkv", subs.url("/live/x.srt"))];
+    let id = start_best(&d, streams, snapshot("tt66", "movie", "Slow", None, None, None)).unwrap();
+    let first = std::thread::spawn({
+        let (d, id) = (d.clone(), id.clone());
+        move || crate::ctx::runtime().block_on(d.save_subtitles(&id, "en"))
+    });
+    let (mut conn, _) = slow.accept().unwrap();
+    refetch.hold(false);
+    wait_for("the second stream and its subtitles", 15, || d.list().is_empty() && labels() == ["b.mkv"]);
+    conn.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", SRT.len()).as_bytes()).unwrap();
+    conn.write_all(SRT).unwrap();
+    assert_eq!(first.join().unwrap().unwrap(), 1);
+    assert_eq!(labels(), ["b.mkv"]);
+    d.shutdown();
+}
+
+/// Three episodes at once: their poster is fetched once, and it is whole.
+#[test]
+fn a_poster_is_fetched_once_for_all_episodes() {
+    let image = serve(test_content(300_000), 0);
+    let video = serve(test_content(600_000), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    for episode in 1..=3 {
+        let mut show = snapshot("tt67", "series", "Posters", None, Some((1, episode)), None);
+        show.poster = Some(image.url("/live/poster.jpg"));
+        start(&d, url_stream(&video.url(&format!("/live/{episode}.mkv"))), show).unwrap();
+    }
+    wait_for("the downloads", 60, || d.list().is_empty());
+    let poster = offline.poster_file("tt67");
+    wait_for("the poster", 10, || poster.exists());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read(&poster).unwrap(), *test_content(300_000));
+    assert_eq!(image.live_bytes.load(SeqCst), 300_000);
+    d.shutdown();
+}
+
 // ---- external transfers (iOS) ------------------------------------------------------------------
 
 fn transfers(events: &Events) -> Vec<Transfer> {
@@ -1603,7 +1781,6 @@ fn external_transfer_finishing_after_a_relaunch_is_taken() {
     d.shutdown();
     std::thread::sleep(Duration::from_millis(500));
     drop(offline);
-    fetch_to_staging(&ctx, &t);
 
     // Relaunched (here with no network, so nothing is resolved again): the report is taken.
     let (ctx, _events) = test_ctx_full(tmp.path(), false, Some(vec![7u8; 32]), true);
@@ -1611,9 +1788,41 @@ fn external_transfer_finishing_after_a_relaunch_is_taken() {
     let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
     assert_eq!(d.list().len(), 1);
     assert!(d.active_transfers().is_empty());
+    fetch_to_staging(&ctx, &t);
     d.transfer_finished(id.clone(), t.staging_path.clone()).unwrap();
     wait_for("the download to finish", 30, || d.list().is_empty());
     let file = ctx.downloads_dir.join("Movies").join("Relaunch").join("Relaunch.mkv");
     assert_eq!(std::fs::read(&file).unwrap(), *content);
+    d.shutdown();
+}
+
+/// The app ended after its transfer was complete, before the file was in the library: it is not
+/// downloaded again. Nor is one whose way into the library failed.
+#[test]
+fn a_complete_transfer_is_not_downloaded_again() {
+    let server = serve(test_content(256 * 1024), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let open = |online: bool| {
+        let (ctx, events) = test_ctx_full(tmp.path(), online, Some(vec![7u8; 32]), true);
+        let offline = Offline::open(ctx.clone()).unwrap();
+        (Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap(), offline, ctx, events)
+    };
+    let (d, _, ctx, events) = open(true);
+    let id = start(&d, url_stream(&server.url("/live/film.mkv")), snapshot("tt30", "movie", "Whole", None, None, None)).unwrap();
+    wait_for("the transfer", 20, || !transfers(&events).is_empty());
+    let t = transfers(&events).remove(0);
+    d.shutdown();
+    std::thread::sleep(Duration::from_millis(400));
+    fetch_to_staging(&ctx, &t);
+
+    // The library cannot be used at first.
+    std::fs::write(ctx.downloads_dir.join("Movies"), b"").unwrap();
+    let (d, offline, ctx, events) = open(false);
+    wait_for("the move to fail", 10, || state_of(&d, &id) == Some(DownloadState::Failed));
+    std::fs::remove_file(ctx.downloads_dir.join("Movies")).unwrap();
+    d.retry(id);
+    wait_for("the library", 10, || d.list().is_empty());
+    assert_eq!(offline.library().movies.len(), 1);
+    assert!(transfers(&events).is_empty());
     d.shutdown();
 }

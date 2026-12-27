@@ -8,6 +8,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class LibraryFolderTest {
@@ -53,7 +54,8 @@ class LibraryFolderTest {
         val part = File(own, ".staging/abc/film.mkv.part").also { it.parentFile.mkdirs(); it.writeText("a part") }
         assertEquals(own, folder(settings).unfinished())
         part.parentFile.deleteRecursively()
-        val there = File(chosen, ".unfinished")
+        val there = folder(settings).unfinished()
+        assertEquals(File(chosen, ".unfinished"), there.parentFile)
         assertEquals(there, folder(settings).unfinished())
         assertTrue(own.path in folder(settings).roots())
         // The drive is unplugged for one start (a file where its folder would be made).
@@ -65,5 +67,37 @@ class LibraryFolderTest {
         // Back to the usual folder.
         settings.putString("folder", null)
         assertEquals(own, folder(settings).unfinished())
+    }
+
+    @Test
+    fun two_installations_with_one_library_leave_each_others_unfinished_ones() {
+        val drive = other ?: return
+        val chosen = File(drive, "StreamDL")
+        val (one, two) = List(2) { Settings().also { it.putString("folder", chosen.path) } }
+        val a = folder(one).unfinished()
+        val b = folder(two).unfinished()
+        assertNotEquals(a, b)
+        val watched = File(a, ".torrents/abc/0").also { it.parentFile.mkdirs(); it.writeText("a part") }
+        two.putString("folder", null)
+        folder(two).unfinished()
+        assertTrue(watched.exists())
+    }
+
+    @Test
+    fun the_folder_an_older_version_had_for_all_installations_stays() {
+        val drive = other ?: return
+        val shared = File(drive, "StreamDL/.unfinished")
+        val part = File(shared, ".staging/abc/film.mkv.part").also { it.parentFile.mkdirs(); it.writeText("a part") }
+        val torrent = File(shared, ".torrents/abc/0").also { it.parentFile.mkdirs(); it.writeText("a part") }
+        val settings = Settings().also { it.putString("folder", shared.parent); it.putString("unfinished", shared.path) }
+        val now = folder(settings).unfinished()
+        assertEquals(shared, now.parentFile)
+        assertTrue(shared.path in folder(settings).roots())
+        // Another folder is chosen, before what is this installation's was taken from there.
+        settings.putString("unfinished", shared.path)
+        settings.putString("folder", null)
+        assertEquals(now, folder(settings).unfinished())
+        assertEquals(own, folder(settings).unfinished())
+        assertTrue(part.exists() && torrent.exists())
     }
 }

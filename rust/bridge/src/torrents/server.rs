@@ -195,7 +195,7 @@ impl Torrents {
             let wait = if head.is_some() { wait } else { self.rules.silence };
             let read = tokio::select! {
                 _ = closed(input) => return Ok(()),
-                r = unless_silent(&ready, wait, video.read(&mut buf[..part])) => r,
+                r = unless_silent(&ready, wait, w.file, end - left, video.read(&mut buf[..part])) => r,
             };
             let n = match read {
                 Some(n) => n?,

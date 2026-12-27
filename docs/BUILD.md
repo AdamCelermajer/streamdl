@@ -252,8 +252,8 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
   IPA, which also fills the caches other branches use.
 - **A tag builds nothing again** when a run by hand of the same commit has passed: it takes that IPA.
 - **Release job:** only for a version's tag. When everything passed it adds
-  `StreamDL-ios-<version>.ipa` to the release of that tag (create the release with the APK; that
-  makes the tag). The tag must be the version in `ios/project.yml`.
+  `StreamDL-ios-<version>.ipa` to the draft of that release (see "A release"). The tag must be the
+  version in `ios/project.yml`.
 - **Artifacts:** `StreamDL-ipa` (`StreamDL.ipa`: unsigned, `Payload/StreamDL.app`, release Kotlin
   framework), `ios-screenshots-iPhone` and `-iPad` (each main screen, and the test-clip download and
   offline playback),
@@ -265,7 +265,7 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
 `android/desktop/natives/<system>` (`windows-x64`, `macos-arm64` or `macos-x64`):
 
 ```bash
-(cd rust && cargo rustc -p bridge --lib --release --crate-type cdylib)   # copy target/release/stremio_bridge.dll or libstremio_bridge.dylib there
+(cd rust && cargo rustc -p bridge --lib --profile desktop --crate-type cdylib)   # copy target/desktop/stremio_bridge.dll or libstremio_bridge.dylib there
 android/desktop/packaging/natives.sh macos-arm64                         # libmpv: fixed versions, checked by sha256
 cd android && ./gradlew -p desktop run
 ```
@@ -273,10 +273,13 @@ cd android && ./gradlew -p desktop run
 What people get (the installer and a zip for Windows 10 1809 and newer, a disk image for macOS 12 and newer):
 
 ```bash
-./gradlew -p desktop createDistributable && python3 desktop/packaging/pack.py macos-arm64   # in desktop/build/dist
-python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                            # installs, starts and removes it
+./gradlew -p desktop createReleaseDistributable && python3 desktop/packaging/pack.py macos-arm64   # in desktop/build/dist
+python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                                   # installs, starts and removes it
 ```
 
+- ProGuard takes out what no code uses; what is called by its name alone is in `packaging/shrink.pro`.
+- libmpv for Windows is a build that only plays. After a change of it, `packaging/formats.py` plays small clips in all usual
+  formats with it (`smoke.py` runs it, too), and `natives.sh` refuses one with parts under the GPL version 2 only.
 - `pack.py` starts the app once to make Java's start-up cache (`start.aot`). Java takes it only with the same jars, dates
   included, and the same Java, so it is made for each build.
 - `smoke.py` and `play.py` are for a computer that is there for it: they end every StreamDL that runs, use the mouse and the
@@ -287,17 +290,18 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                
   before's list (`app/files.txt`).
 - Everything that is fetched has a fixed version and a checksum: Java in `java.sh`, libmpv in `natives.sh` and `mpvkit.txt`.
   When one changes, change `sources.txt` too and run `sources.py notices`; both go with the app (`licenses`).
-- With each release go the sources of the parts under the GPL, LGPL and MPL: `python3 desktop/packaging/sources.py collect <folder>`
-  (needs git and svn). Attach the files to the release, or keep them at a release of their own that its notes link to; they
-  stay the same until `sources.txt` changes.
+- With each release go the sources of the parts under the GPL, LGPL and MPL:
+  `python3 desktop/packaging/sources.py collect <folder>`. Attach the files to the release, or keep them at a release of their
+  own that its notes link to; they stay the same until `sources.txt` changes.
 - Nothing is signed with a certificate: Windows (SmartScreen) and macOS (Privacy & Security, "Open Anyway") ask at the first start.
 - **Updates:** the app on Windows and macOS looks for `desktop.json` at the newest release and takes what it names, when the
-  signature (Ed25519) fits the key in `Updater.kt`. So for each release, by hand: put the installer and both disk images in a
-  folder, `python3 desktop/packaging/update.py <folder> <key file>`, and attach them to the release together with `desktop.json`
-  and `desktop.json.sig`, the two last. The key stays on one computer, with a copy in a safe place, and never goes to GitHub: with it
-  lost, nobody gets an update by themselves any more. A release without the two files offers no update.
+  signature (Ed25519) fits the key in `Updater.kt`. `tools/release.sh finish` writes and signs it (`packaging/update.py`). The key
+  stays on one computer, with a copy in a safe place, and never goes to GitHub: with it lost, nobody gets an update by itself
+  any more. A release without the two files offers no update.
 - The version is Android's (`versionName`), the icons come from `docs/icon`.
-- `.github/workflows/desktop.yml` does all of this for branches `desktop-**` and by hand.
+- `.github/workflows/desktop.yml` does all of this for `master`, branches `desktop-**`, a version's tag, and by hand. Only what
+  `master` has cached is there for tags and new branches. The bridge has a job of its own (both Mac libraries are built on
+  Apple's processor) and is built only when `rust/` or the compiler changed. Tests always run, also when nothing changed.
 
 ## Emulator
 
@@ -357,3 +361,23 @@ keyPassword=...
 
 Without that file it stops; `-PdebugSigned` signs with the Android debug key, to try it only. Keep two copies of the key and its passwords:
 without the key nobody can update an installed app.
+
+## A release
+
+One release has the files of all systems: the APK, the IPA, the Windows installer and zip, both disk images, and
+`desktop.json` with its signature, by which the desktop app finds its updates. It is a draft, which nobody else sees, until
+all of them are there: `releases/latest` stays the version before until that moment. `tools/release.sh` leads through it; run
+it in a clean checkout of the commit, with `JAVA_HOME`, `ANDROID_HOME` and `RELEASE_WORDS` set (see the script).
+
+1. The version: `versionName` and `versionCode` in `android/app/build.gradle.kts`, `MARKETING_VERSION` in `ios/project.yml`.
+   Push the commit to `master`, build and sign the APK of it, write the notes.
+2. `tools/release.sh check <apk> <notes.md>` changes nothing: versions, the APK's signature, the notes, the commit.
+3. `tools/release.sh start <apk> <notes.md>` checks the same, makes the draft with the APK, then pushes the tag. `ios.yml` and
+   `desktop.yml` build side by side, and each adds its files to the draft when all its tests passed. If a run of the same
+   commit has passed already (iOS: one by hand), its files are taken and nothing is built again.
+4. `tools/release.sh finish <key.pem>` fetches all files from the draft, checks them, makes and signs `desktop.json` from
+   exactly these, and adds it. A list never comes before its files, and the key never leaves the computer.
+5. `tools/release.sh publish` compares everything with GitHub once more, shows the notes, and asks. Only then it is public.
+
+When a build fails: `gh release delete v<version> --cleanup-tag`, repair it, and begin with step 1. As long as it is a draft,
+the same version can be used again. A file that is public is never replaced: a mistake there needs a new version.

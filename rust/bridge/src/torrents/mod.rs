@@ -305,7 +305,9 @@ fn internal(what: &str) -> CoreError {
 
 impl Torrents {
     pub fn new(ctx: Arc<Ctx>, rules: Rules) -> Arc<Torrents> {
-        let folders = Folders::new(paths::torrents_root(&ctx.downloads_dir));
+        // (Not in a folder that other installations of the app may use as well.)
+        let before = ctx.config.library_roots.iter().map(Path::new).filter(|r| *r != ctx.downloads_dir && !paths::is_shared(r));
+        let folders = Folders::new(paths::torrents_root(&ctx.downloads_dir), before.map(paths::torrents_root).collect());
         Arc::new_cyclic(|me| Torrents {
             me: me.clone(),
             ctx,
@@ -419,7 +421,7 @@ impl Torrents {
             let added = session.add_torrent(AddTorrent::from_bytes(info), Some(options())).await;
             handle = added.ok().and_then(|a| a.into_handle()).filter(|h| h.info_hash().as_string() == hash);
             if handle.is_none() {
-                self.folders.remove(hash);
+                self.folders.forget_info(hash);
             }
         }
         let handle = match handle {

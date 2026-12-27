@@ -10,8 +10,8 @@ NOTICES-RUST.txt the Rust libraries, with theirs
 BUILD.txt        what exactly this build was made of, with checksums
 
 mpv 0.42.0 (libmpv), LGPL 2.1 or later, with FFmpeg, LGPL 3 or later as it is built here, and the libraries in SOURCES.txt.
-  Windows: the build of mpv's own release, https://github.com/mpv-player/mpv/releases/tag/v0.42.0, made by its script
-  ci/build-mingw64-full.sh. macOS: the libraries of MPVKit 1.1.1, https://github.com/mpvkit/MPVKit/tree/1.1.1, linked by
+  Windows: the build 20261123 of the media_kit project, https://github.com/media-kit/libmpv-win32-video-cmake.
+  macOS: the libraries of MPVKit 1.1.1, https://github.com/mpvkit/MPVKit/tree/1.1.1, linked by
   android/desktop/packaging/natives.sh in the source of StreamDL.
   libmpv is a file of its own (libmpv-2.dll, libmpv.dylib): another build of it can be put in its place.
 

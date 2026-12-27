@@ -14,6 +14,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 
 /**
  * The folder finished downloads go to: Downloads/StreamDL, or one the user chose. Unfinished ones are
@@ -55,24 +56,34 @@ internal class LibraryFolder(
      * For `BridgeConfig.downloadsDir`, at the start: on the drive of the library, so that a finished
      * video is only renamed, and a small system drive is not filled. Not on one that keeps no holes in
      * files: a film's end arrives before its middle, and the system would first write 60 GB of zeros.
+     * Another installation can have its library there too: each has a folder of its own.
      * It changes only when nothing unfinished is in the one of before.
      */
     fun unfinished(): File {
-        val used = settings.getString(KEY_UNFINISHED)?.let(::File) ?: ownDir
+        val saved = settings.getString(KEY_UNFINISHED)?.let(::File) ?: ownDir
+        // (An older version had one for all installations. The core takes what is this one's from there.)
+        val used = if (saved.name == UNFINISHED) File(saved, id) else saved
         // The drive is unplugged: only for this time.
-        if (used != ownDir && used.parentFile == dir && !usable(used)) return ownDir.also { it.mkdirs() }
-        val wanted = if (sameDrive(dir, ownDir) || !keepsHoles(dir)) ownDir else File(dir, UNFINISHED)
-        val now = if (used == wanted || File(used, STAGING).list().orEmpty().isNotEmpty()) used else wanted
+        if (used != ownDir && used.startsWith(dir) && !usable(used)) return ownDir.also { it.mkdirs() }
+        val wanted = if (sameDrive(dir, ownDir) || !keepsHoles(dir)) ownDir else File(dir, UNFINISHED).resolve(id)
+        val now = if (used == wanted || listOf(used, saved).any { hasSomething(File(it, STAGING)) }) used else wanted
         if (!usable(now)) return ownDir.also { it.mkdirs() }
-        if (now != used) {
+        if (now != saved) {
             // (What was only watched is not kept.)
-            File(used, TORRENTS).deleteRecursively()
-            before = before + used.path
+            if (now != used) File(used, TORRENTS).deleteRecursively()
+            before = before + saved.path
             settings.putString(KEY_UNFINISHED, now.path)
         }
-        if (now != ownDir && Os.current == Os.WINDOWS) runCatching { Files.setAttribute(now.toPath(), "dos:hidden", true) }
+        if (now != ownDir && Os.current == Os.WINDOWS) runCatching { Files.setAttribute(now.parentFile.toPath(), "dos:hidden", true) }
         return now
     }
+
+    /** The name of this installation's folder among those of others. */
+    private val id: String
+        get() = settings.getString(KEY_ID) ?: UUID.randomUUID().toString().take(8).also { settings.putString(KEY_ID, it) }
+
+    /** Also true when it cannot be read. */
+    private fun hasSomething(folder: File): Boolean = folder.list()?.isNotEmpty() ?: folder.exists()
 
     private fun sameDrive(a: File, b: File): Boolean = runCatching { Files.getFileStore(there(a)) == Files.getFileStore(there(b)) }.getOrDefault(true)
 
@@ -136,6 +147,7 @@ internal class LibraryFolder(
         private const val KEY_CHOSEN = "folder"
         private const val KEY_BEFORE = "before"
         private const val KEY_UNFINISHED = "unfinished"
+        private const val KEY_ID = "id"
 
         /** Marks [file] in the system's file manager. Returns what went wrong, in words, or null. */
         fun show(file: File): String? {
