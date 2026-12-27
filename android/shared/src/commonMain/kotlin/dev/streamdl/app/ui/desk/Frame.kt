@@ -298,7 +298,6 @@ internal fun SearchField(vm: SearchViewModel, recent: RecentSearchesViewModel, h
         recent.remember(it)
         type(it)
         vm.searchNow()
-        focus.clearFocus()
     }
     BoxWithConstraints(modifier.heightIn(max = 34.dp)) {
         BasicTextField(
@@ -311,7 +310,10 @@ internal fun SearchField(vm: SearchViewModel, recent: RecentSearchesViewModel, h
                     event.key == Key.Escape && !here -> focus.clearFocus()
                     event.key == Key.DirectionDown && lately.isNotEmpty() -> picked = (picked + 1) % lately.size
                     event.key == Key.DirectionUp && lately.isNotEmpty() -> picked = (if (picked <= 0) lately.size else picked) - 1
-                    event.key == Key.DirectionDown && here -> if (state.rows.isEmpty() || !FirstFound.requestFocus(FocusDirection.Down)) focus.moveFocus(FocusDirection.Down)
+                    event.key == Key.DirectionDown && here -> when {
+                        state.rows.isNotEmpty() || text.isEmpty() && searches.isNotEmpty() -> FirstFound.requestFocus(FocusDirection.Down)
+                        state.error != null -> focus.moveFocus(FocusDirection.Down)
+                    }
                     else -> return@onPreviewKeyEvent false
                 }
                 true

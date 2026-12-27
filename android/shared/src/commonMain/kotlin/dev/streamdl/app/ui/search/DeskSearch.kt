@@ -72,6 +72,16 @@ internal val FirstFound = FocusRequester()
 /** The field in the bar at the top: the arrow key goes back there from the first row. */
 internal val TheField = FocusRequester()
 
+/** What is under the field: Down goes there and Up back. Beside and below it there is nothing more, and the arrow keys do not go on to the bar at the side. */
+private fun Modifier.underTheField(): Modifier = focusProperties {
+    onExit = {
+        when (requestedFocusDirection) {
+            FocusDirection.Up -> TheField.requestFocus()
+            FocusDirection.Down, FocusDirection.Left, FocusDirection.Right -> cancelFocusChange()
+        }
+    }
+}.focusGroup()
+
 /** What the search in the bar at the top has found, on a computer: a row of posters for each catalog. */
 @Composable
 internal fun DeskSearch(
@@ -104,16 +114,7 @@ private fun Rows(state: SearchState, onOpen: (MetaPreview) -> Unit) {
         withFrameNanos { }
         runCatching { again.requestFocus() }
     }
-    // Beside and below the last poster there is nothing more: the arrow keys do not go on to the bar at the side.
-    val stay = Modifier.focusRequester(FirstFound).focusProperties {
-        onExit = {
-            when (requestedFocusDirection) {
-                FocusDirection.Up -> TheField.requestFocus()
-                FocusDirection.Down, FocusDirection.Left, FocusDirection.Right -> cancelFocusChange()
-            }
-        }
-    }.focusGroup()
-    LazyColumn(Modifier.fillMaxSize().then(stay).scrolls(list), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().focusRequester(FirstFound).underTheField().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
         items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
             Text(
                 row.title, style = DeskText.Head, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -160,7 +161,7 @@ private fun Waiting() {
 @Composable
 private fun Recent(searches: List<String>, onSearch: (String) -> Unit, onForget: (String?) -> Unit) {
     val list = rememberLazyListState()
-    LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = PageSide - 10.dp, end = PageSide, top = 6.dp, bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().underTheField().scrolls(list), state = list, contentPadding = PaddingValues(start = PageSide - 10.dp, end = PageSide, top = 6.dp, bottom = 24.dp)) {
         item(key = "label") {
             Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(start = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Recent", style = DeskText.Head, color = Palette.Text, modifier = Modifier.weight(1f))
@@ -169,7 +170,10 @@ private fun Recent(searches: List<String>, onSearch: (String) -> Unit, onForget:
         }
         items(searches, key = { "s:$it" }) { search ->
             Row(
-                Modifier.widthIn(max = 560.dp).fillMaxWidth().height(38.dp).press { onSearch(search) }.padding(start = 10.dp, end = 3.dp),
+                Modifier.widthIn(max = 560.dp).fillMaxWidth().height(38.dp).then(if (search == searches.first()) Modifier.focusRequester(FirstFound) else Modifier).press {
+                    TheField.requestFocus()
+                    onSearch(search)
+                }.padding(start = 10.dp, end = 3.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Schedule, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.size(17.dp))
