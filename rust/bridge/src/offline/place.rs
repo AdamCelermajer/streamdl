@@ -218,14 +218,18 @@ impl Place {
         }
     }
 
-    /// Removes a file. True when it is gone, also if it was not there.
+    /// Removes a file. True when it is gone, also if it was not there (a folder of that name is not it).
     pub fn remove(&self, rel: &str) -> bool {
         match self {
             Place::Plain(_) => match std::fs::remove_file(self.address(rel)) {
                 Ok(()) => true,
                 Err(e) => e.kind() == std::io::ErrorKind::NotFound,
             },
-            Place::Picked { folders, .. } => folders.remove(self.address(rel)) || self.has_file(rel) == Some(false),
+            // (The system would remove a folder with all that is in it.)
+            Place::Picked { folders, .. } => match self.has_file(rel) {
+                Some(true) => folders.remove(self.address(rel)) || self.has_file(rel) == Some(false),
+                there => there == Some(false),
+            },
         }
     }
 
@@ -282,6 +286,27 @@ impl Place {
         Some((join(dir, &free), Reserved(key)))
     }
 
+    /// A copy that is whole gets its name: `rel`, or a free one next to it when another file has taken
+    /// that meanwhile (a copy takes minutes).
+    fn publish(&self, part: &str, rel: &str, note: &dyn Fn(Note)) -> Option<(String, String)> {
+        let mut rel = rel.to_owned();
+        let mut _name = None;
+        for _ in 0..3 {
+            let to = self.address(&rel);
+            if std::fs::symlink_metadata(&to).is_err() {
+                note(Note { made: vec![part.to_owned(), to.clone()], ..Note::default() });
+                match fastdl::platform::rename_new(part.as_ref(), to.as_ref()) {
+                    Ok(()) => return Some((rel, to)),
+                    // (What is there now is not a copy of the app's.)
+                    Err(_) => note(Note { made: vec![part.to_owned()], ..Note::default() }),
+                }
+            }
+            let (free, reserved) = self.free_name(&rel)?;
+            (rel, _name) = (free, Some(reserved));
+        }
+        None
+    }
+
     /// Brings the file at `from` (an address or a plain path, `size` bytes) here as `rel`, or with
     /// a free name next to it. Whatever fails, nothing is left here and `from` is untouched.
     /// `note`: called with what is about to be made or renamed, before it is.
@@ -298,7 +323,8 @@ impl Place {
             if !is_picked(from) {
                 note(Note { renamed: Some((from.to_owned(), to.clone())), ..Note::default() });
                 // A second look: the file can be locked for a moment (a scanner).
-                if fastdl::platform::rename(from.as_ref(), to.as_ref()).is_ok() || { std::thread::sleep(Duration::from_millis(200)); std::fs::rename(from, &to).is_ok() } {
+                let rename = || fastdl::platform::rename_new(from.as_ref(), to.as_ref()).is_ok();
+                if rename() || { std::thread::sleep(Duration::from_millis(200)); rename() } {
                     return Ok(Put { address: to, rel, size, moved: true });
                 }
             }
@@ -310,18 +336,20 @@ impl Place {
         let copied = match self {
             Place::Plain(_) => {
                 // Under a name of its own until it is whole.
-                let part = self.address(&join(dir, &format!(".{name}.part")));
-                note(Note { made: vec![part.clone(), to.clone()], ..Note::default() });
+                let part = (1..100).map(|i| self.address(&join(dir, &format!(".{name}{}.part", if i > 1 { format!(" ({i})") } else { String::new() }))));
+                let part = part.into_iter().find(|p| std::fs::File::create_new(p).is_ok()).ok_or(UNUSABLE)?;
+                note(Note { made: vec![part.clone()], ..Note::default() });
                 let done = if is_picked(from) {
                     folders.is_some_and(|f| f.copy_out(from.to_owned(), part.clone()))
                 } else {
                     std::fs::copy(from, &part).is_ok()
                 };
-                let whole = done && std::fs::metadata(&part).is_ok_and(|m| m.len() == size) && fastdl::platform::rename(part.as_ref(), to.as_ref()).is_ok();
-                if !whole {
+                let whole = done && std::fs::metadata(&part).is_ok_and(|m| m.len() == size);
+                let put = whole.then(|| self.publish(&part, &rel, note)).flatten();
+                if put.is_none() {
                     let _ = std::fs::remove_file(&part);
                 }
-                whole.then_some((rel.clone(), to))
+                put
             }
             // (Only what was made here is ever written down, and removed: it can have another name.)
             Place::Picked { folders, .. } => folders.create(self.address(dir), name.to_owned()).and_then(|address| {
@@ -549,6 +577,32 @@ mod tests {
             assert_eq!(place.read("Movies/B/.x.json", 0), None);
             assert_eq!(place.list("Movies/B").unwrap().len(), 1);
         }
+    }
+
+    /// Other programs write into the folder as well.
+    #[test]
+    fn a_copy_replaces_nothing_that_is_not_the_apps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [(plain, ..), (card, folders, card_dir)] = both(tmp.path()).try_into().ok().unwrap();
+        let dir = tmp.path().join("plain/Movies/A");
+        for d in [&dir, &card_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(card_dir.join("v.mkv"), b"video").unwrap();
+        std::fs::write(dir.join(".A.mkv.part"), b"theirs").unwrap();
+        let appears = |n: Note| {
+            // (While it is copied. What is there from then on is never noted down as a copy.)
+            if n.made.len() == 1 && !dir.join("A.mkv").exists() {
+                std::fs::write(dir.join("A.mkv"), b"theirs too").unwrap();
+            }
+            assert!(!n.made.contains(&plain.address("Movies/A/A.mkv")));
+        };
+        let put = plain.put(&card.address("v.mkv"), 5, "Movies/A/A.mkv", Some(&folders), &appears).unwrap();
+        assert_eq!((put.rel.as_str(), put.moved), ("Movies/A/A (2).mkv", false));
+        assert_eq!(std::fs::read(dir.join("A.mkv")).unwrap(), b"theirs too");
+        assert_eq!(std::fs::read(dir.join(".A.mkv.part")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(dir.join("A (2).mkv")).unwrap(), b"video");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
     }
 
     #[test]

@@ -423,39 +423,46 @@ impl Offline {
         for i in items.iter().filter(|i| i.is_dir) {
             place.remove_if_empty(&place::join(dir, &i.name));
         }
-        let own = |i: &info::Item| !i.is_dir && (info::is_info(&i.name) || i.name == "poster.jpg");
         let Some(items) = place.list(dir) else { return };
+        let infos: Vec<(String, Option<Vec<u8>>)> = items
+            .iter()
+            .filter(|i| !i.is_dir && info::is_info(&i.name))
+            .map(|i| place::join(dir, &i.name))
+            .map(|rel| { let bytes = place.read(&rel, info::MAX_BYTES).filter(|b| info::is_ours(b)); (rel, bytes) })
+            .collect();
         // (What the info file says of a video that was removed outside the app does not count.)
         let mut videos_left = false;
-        let others = items.iter().any(|i| !own(i));
+        let others = infos.iter().any(|(_, bytes)| bytes.is_none()) || items.iter().any(|i| i.is_dir || !(info::is_info(&i.name) || i.name == "poster.jpg"));
         if others {
-            for i in items.iter().filter(|i| !i.is_dir && info::is_info(&i.name)) {
-                let rel = place::join(dir, &i.name);
+            for (rel, bytes) in &infos {
                 // Not readable: another installation's, for what is left here.
-                let Some(bytes) = place.read(&rel, info::MAX_BYTES).filter(|b| info::is_ours(b)) else {
+                let Some(bytes) = bytes else {
                     videos_left = true;
                     continue;
                 };
-                match info::without_video(&bytes, meta_id, video_id) {
+                match info::without_video(bytes, meta_id, video_id) {
                     Some(rest) => {
                         videos_left = true;
-                        if rest != bytes {
-                            place.write(&rel, &rest);
+                        if rest != *bytes {
+                            place.write(rel, &rest);
                         }
                     }
-                    None => _ = place.remove(&rel),
+                    None => _ = place.remove(rel),
                 }
             }
         } else {
-            for i in items.iter().filter(|i| i.name != "poster.jpg") {
-                place.remove(&place::join(dir, &i.name));
+            for (rel, _) in &infos {
+                place.remove(rel);
             }
         }
         if !videos_left {
-            // (Among files of the user's it can be theirs.)
+            // (It can be the user's. The one of an older version is only here, next to what the app wrote.)
             let poster = place::join(dir, "poster.jpg");
-            let same = || std::fs::read(self.poster_file(meta_id)).is_ok_and(|p| place.read(&poster, MAX_POSTER_BYTES) == Some(p));
-            if !others || same() {
+            let own = match std::fs::read(self.poster_file(meta_id)) {
+                Ok(p) => place.read(&poster, MAX_POSTER_BYTES) == Some(p),
+                Err(_) => !others && !infos.is_empty(),
+            };
+            if own {
                 place.remove(&poster);
             }
             place.remove_if_empty(dir);
@@ -704,20 +711,6 @@ impl Offline {
         ext: &str,
         record: impl FnOnce(&str, u64) -> Result<bool, String>,
     ) -> Result<String, String> {
-        let note = self.new_note();
-        let result = self.put_and_record(from, meta, ext, record, &note);
-        self.settle(&note);
-        result
-    }
-
-    fn put_and_record(
-        &self,
-        from: &Path,
-        meta: &MetaSnapshot,
-        ext: &str,
-        record: impl FnOnce(&str, u64) -> Result<bool, String>,
-        note: &Path,
-    ) -> Result<String, String> {
         let from_text = from.to_string_lossy().into_owned();
         let size = std::fs::metadata(from).map_err(|e| format!("The downloaded file is missing: {e}"))?.len();
         let rel = paths::rel_target(meta, ext);
@@ -727,32 +720,34 @@ impl Offline {
         let mut failed = String::new();
         let mut put = None;
         for place in places {
-            match place.put(&from_text, size, &rel, self.folders.as_ref(), &|n| self.write_note(note, n)) {
+            let note = self.new_note();
+            match place.put(&from_text, size, &rel, self.folders.as_ref(), &|n| self.write_note(&note, n)) {
                 Ok(done) => {
-                    put = Some((place, done));
+                    put = Some((place, done, note));
                     break;
                 }
                 Err(e) => failed = e,
             }
-            // (The next place has something of its own to write down.)
-            self.settle(note);
+            self.settle(&note);
         }
-        let Some((place, put)) = put else { return Err(failed) };
+        let Some((place, put, note)) = put else { return Err(failed) };
         // (Not while it is copied: that can take minutes.)
         let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
         if place::is_picked(&put.address) {
             self.present().insert(put.address.clone());
         }
         let undo = |back: bool| {
-            // (Goes back: `settle`, now or at the next start. It is the only one.)
-            if !(put.moved && back) {
+            if put.moved && back {
+                self.go_back(&from_text, &put.address, &note);
+            } else {
                 place.remove(&put.rel);
             }
             self.present().remove(&put.address);
+            self.settle(&note);
         };
         match record(&put.address, put.size) {
             Ok(true) => {
-                let _ = std::fs::remove_file(note); // it is a video of the library now
+                let _ = std::fs::remove_file(&note); // it is a video of the library now
                 if !put.moved {
                     let _ = std::fs::remove_file(from);
                 }
@@ -799,7 +794,21 @@ impl Offline {
         let written = serde_json::to_vec(&note).map_err(std::io::Error::from).and_then(|b| std::fs::write(at, b));
         if let Err(e) = written {
             log::warn!("offline library: {}", e.kind());
+            let _ = std::fs::remove_file(at);
         }
+    }
+
+    /// A file that was renamed and could not be recorded is the only one there is: it goes back now,
+    /// also when nothing can be written down (the disk is full). Else (it is locked) `settle` does it.
+    fn go_back(&self, from: &str, to: &str, note: &Path) {
+        if fastdl::platform::rename_new(to.as_ref(), from.as_ref()).is_err() && !note.exists() {
+            self.write_note(note, Note { renamed: Some((from.to_owned(), to.to_owned())), ..Note::default() });
+        }
+    }
+
+    /// The drive this plain path is on is unplugged: nothing is known of the file.
+    fn is_away(&self, address: &str) -> bool {
+        matches!(self.place_of(address), Some((Place::Plain(root), _)) if !root.is_dir())
     }
 
     /// It is over: what was made or renamed and is no video of the library goes, or goes back.
@@ -816,7 +825,7 @@ impl Offline {
                 return true;
             }
             let Some((place, rel)) = self.place_of(address) else { return true };
-            place.space().1 > 0 && place.remove(&rel)
+            !self.is_away(address) && place.space().1 > 0 && place.remove(&rel)
         };
         if made.iter().filter(|a| !gone(a)).count() == 0 {
             let _ = std::fs::remove_file(at);
@@ -831,9 +840,10 @@ impl Offline {
         let recorded = rows.iter().any(|r| r.file_path.as_ref() == Some(&to));
         let back = || {
             let _ = Path::new(&from).parent().map(std::fs::create_dir_all);
-            fastdl::platform::rename(Path::new(&to), Path::new(&from)).is_ok()
+            fastdl::platform::rename_new(Path::new(&to), Path::new(&from)).is_ok()
         };
-        if recorded || Path::new(&from).exists() || !Path::new(&to).exists() || back() {
+        let lost = || !Path::new(&to).exists() && !self.is_away(&to);
+        if recorded || Path::new(&from).exists() || lost() || back() {
             let _ = std::fs::remove_file(at);
         }
         true
@@ -860,21 +870,18 @@ impl Offline {
         }
         self.stop_moving.store(false, SeqCst);
         self.ctx.emit(CoreEvent::OfflineLibraryChanged);
-        let note = self.new_note();
-        let result = self.move_each(&note);
-        self.settle(&note);
+        let result = self.move_each();
         self.moving.store(false, SeqCst);
         self.ctx.emit(CoreEvent::OfflineLibraryChanged);
         result
     }
 
-    fn move_each(&self, note: &Path) -> CoreResult<i32> {
+    fn move_each(&self) -> CoreResult<i32> {
         let library = self.library_place().ok_or_else(|| CoreError::storage("The download folder cannot be used"))?;
         let mut moved = 0;
         // (A statement of its own: the loop must not hold the database.)
         let ids: Vec<String> = self.db().completed()?.into_iter().map(|r| r.id).collect();
         for id in ids {
-            self.settle(note);
             if self.stop_moving.load(SeqCst) {
                 break;
             }
@@ -883,18 +890,25 @@ impl Offline {
             let Some(from) = row.file_path.clone().filter(|p| self.is_there(p)) else { continue };
             let Some((old, old_rel)) = self.place_of(&from).filter(|(p, _)| !p.same_as(&library)) else { continue };
             let ext = paths::pick_extension(place::split(&old_rel).1, None);
-            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref(), &|n| self.write_note(note, n)).map_err(CoreError::storage)?;
+            // (One for each file: what cannot be settled now is still known at the next start.)
+            let note = self.new_note();
+            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref(), &|n| self.write_note(&note, n));
+            let put = put.map_err(|e| { self.settle(&note); CoreError::storage(e) })?;
             let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
             // Deleted while it was copied: the copy goes too.
             let still = self.db().get(&id)?.is_some_and(|r| r.file_path.as_deref() == Some(from.as_str()));
-            if !still || self.db().set_file(&id, &put.address, row.size_bytes).is_err() {
-                // (Goes back: `settle`, now or at the next start. It is the only one.)
-                if !(put.moved && still) {
+            let saved = if still { self.db().set_file(&id, &put.address, row.size_bytes) } else { Ok(()) };
+            if !still || saved.is_err() {
+                if put.moved && still {
+                    self.go_back(&from, &put.address, &note);
+                } else {
                     library.remove(&put.rel);
                 }
+                self.settle(&note);
+                saved?;
                 continue;
             }
-            let _ = std::fs::remove_file(note); // it is a video of the library now
+            let _ = std::fs::remove_file(&note); // it is a video of the library now
             if place::is_picked(&put.address) {
                 self.present().insert(put.address.clone());
             }

@@ -289,14 +289,16 @@ fn a_copy_that_is_done_leaves_no_note() {
 
 #[test]
 fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
+    // (A name of its own: the names of files being written count for all tests at once.)
+    let unread = |n| snapshot("tt2", "series", "Unread", Some(2019), Some((1, n)), Some("Part"));
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
-    a.finish("d1", &episode(1), b"one");
-    let mut other = episode(1);
+    a.finish("d1", &unread(1), b"one");
+    let mut other = unread(1);
     (other.season, other.video_id) = (Some(2), "tt2:2:1".into());
     a.finish("d2", &other, b"two!");
-    let show = card.dir.join("Shows/Show (2019)");
+    let show = card.dir.join("Shows/Unread (2019)");
     std::fs::write(show.join("Season 01/own.mkv"), b"mine").unwrap();
     let broken = |names: &[&str]| *card.broken.lock().unwrap() = names.iter().map(|n| n.to_string()).collect();
     broken(&["Season 01"]);
@@ -411,4 +413,91 @@ fn a_video_deleted_outside_the_app_is_told_once() {
     for own in ["list.txt", "poster.jpg"] {
         assert!(Path::new(&file).with_file_name(own).exists(), "{own}");
     }
+}
+
+#[test]
+fn what_is_not_the_apps_in_a_titles_folder_stays() {
+    let kept = snapshot("tt2", "series", "Kept", Some(2019), Some((1, 1)), Some("Part"));
+    let tmp = tempfile::tempdir().unwrap();
+    let card = FakeFolders::new(&tmp.path().join("card"));
+    let public = tmp.path().join("StreamDL");
+    let a = app(tmp.path(), "a", public.to_str(), &[ROOT], Some(&card));
+    let dir = public.join("Movies/Film (2008)");
+    let put = |name: &str, bytes: &[u8]| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), bytes).unwrap();
+    };
+    // A download that is cancelled before there is anything of the app's.
+    put("poster.jpg", b"my own picture");
+    a.offline.cleanup_title(&film());
+    assert!(dir.join("poster.jpg").exists());
+    put(".streamdl-personal.json", b"{\"mine\": true}");
+    a.offline.cleanup_title(&film());
+    assert!(dir.join("poster.jpg").exists() && dir.join(".streamdl-personal.json").exists());
+    // And with a video there, that is deleted.
+    std::fs::remove_file(dir.join("poster.jpg")).unwrap();
+    a.finish("d1", &film(), b"film");
+    assert_eq!(std::fs::read(dir.join("poster.jpg")).unwrap(), POSTER);
+    a.offline.delete(vec!["d1".into()]).unwrap();
+    assert_eq!(std::fs::read(dir.join(".streamdl-personal.json")).unwrap(), b"{\"mine\": true}");
+    assert!(!dir.join("Film (2008).mkv").exists() && !dir.join(".streamdl.json").exists());
+
+    // A folder in the place of a video in a picked folder.
+    a.offline.set_library(ROOT.into());
+    a.finish("d2", &kept, b"one");
+    let video = card.dir.join("Shows/Kept (2019)/Season 01/S01E01 - Part.mkv");
+    std::fs::remove_file(&video).unwrap();
+    std::fs::create_dir(&video).unwrap();
+    std::fs::write(video.join("holiday.mkv"), b"mine").unwrap();
+    a.offline.delete(vec!["d2".into()]).unwrap();
+    assert!(video.join("holiday.mkv").exists());
+}
+
+/// The disk of the app's own data is full: nothing can be noted down, nor recorded.
+#[test]
+fn a_file_that_can_be_neither_noted_nor_recorded_goes_back_at_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let public = tmp.path().join("StreamDL");
+    let a = app(tmp.path(), "a", None, &[], None);
+    let own = [a.finish("d1", &film(), b"film"), a.finish("d2", &episode(1), b"one")];
+    std::fs::remove_dir_all(a.offline.copies_dir()).unwrap();
+    std::fs::write(a.offline.copies_dir(), b"").unwrap();
+    let staged = a.offline.ctx.downloads_dir.join(".staging/d3/x.mkv");
+    std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    std::fs::write(&staged, b"two!").unwrap();
+    assert!(a.offline.put_finished(&staged, &episode(2), "mkv", |_, _| Err("disk full".into())).is_err());
+    assert_eq!(std::fs::read(&staged).unwrap(), b"two!");
+
+    a.offline.set_library(public.to_string_lossy().into_owned());
+    let refuse = rusqlite::Connection::open(a.offline.ctx.data_dir.join("streamdl.db")).unwrap();
+    refuse.execute_batch("CREATE TRIGGER full BEFORE UPDATE OF file_path ON downloads BEGIN SELECT RAISE(ABORT, 'full'); END;").unwrap();
+    assert!(a.offline.move_all().is_err());
+    assert!(own.iter().all(|f| Path::new(f).is_file()) && a.ids() == ["tt1", "tt2:1:1"]);
+    refuse.execute_batch("DROP TRIGGER full;").unwrap();
+    assert_eq!(a.offline.move_all().unwrap(), 2);
+    assert!(own.iter().all(|f| !Path::new(f).exists()) && a.ids() == ["tt1", "tt2:1:1"]);
+}
+
+#[test]
+fn a_note_waits_for_its_drive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (drive, unplugged) = (tmp.path().join("drive"), tmp.path().join("unplugged"));
+    let a = app(tmp.path(), "a", None, &[], None);
+    let own = a.finish("d1", &film(), b"film");
+    let to = drive.join("Movies/Film (2008)/Film (2008).mkv");
+    let part = drive.join("Movies/.x.mkv.part");
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::write(&part, b"x").unwrap();
+    a.offline.write_note(&a.offline.new_note(), Note { renamed: Some((own.clone(), to.to_string_lossy().into_owned())), ..Note::default() });
+    a.offline.write_note(&a.offline.new_note(), Note { made: vec![part.to_string_lossy().into_owned()], ..Note::default() });
+    std::fs::rename(&own, &to).unwrap();
+    std::fs::rename(&drive, &unplugged).unwrap();
+    drop(a);
+    let start = || app(tmp.path(), "a", drive.to_str(), &[], None);
+    assert_eq!(start().ids(), [""; 0]);
+    std::fs::rename(&unplugged, &drive).unwrap();
+    let a = start();
+    assert_eq!(a.videos(), [("tt1".to_string(), own)]);
+    assert!(!part.exists());
+    assert_eq!(std::fs::read_dir(a.offline.copies_dir()).unwrap().count(), 0);
 }
