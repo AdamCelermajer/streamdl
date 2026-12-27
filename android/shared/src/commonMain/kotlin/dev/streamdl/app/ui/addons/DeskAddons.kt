@@ -44,6 +44,7 @@ import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -150,9 +151,14 @@ private fun InstalledRow(addon: Addon, vm: AddonsViewModel, working: Boolean, dr
     // The ring is seen on the row that moves, also after a click.
     val input = LocalInputModeManager.current
     val focus = remember { FocusRequester() }
+    val focuses = LocalFocusManager.current
     val step: (Int) -> Boolean = { by ->
-        input.requestInputMode(InputMode.Keyboard)
-        focus.requestFocus()
+        if (input.inputMode != InputMode.Keyboard) {
+            input.requestInputMode(InputMode.Keyboard)
+            // The focus a click has left here is not told to the ring: it is taken anew.
+            focuses.clearFocus()
+            focus.requestFocus()
+        }
         go(url, by)
         true
     }
