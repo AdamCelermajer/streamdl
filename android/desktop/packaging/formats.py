@@ -22,7 +22,7 @@ CLIPS = [
     ("hevc-hdr-eac3-ass.mkv", [*X265, *HDR, "-c:a", "eac3", "-c:s", "ass"], "hevc", "eac3", "ass"),
     ("hevc-truehd.mkv", [*X265, *HDR, "-c:a", "truehd", "-strict", "-2", "-sn"], "hevc", "truehd", None),
     ("h264-dts.mkv", [*X264, "-c:a", "dca", "-strict", "-2", "-ac", "2", "-sn"], "h264", "dts", None),
-    ("av1-hdr-opus-vtt.webm", ["-c:v", "libsvtav1", "-preset", "12", "-g", "24", *HDR, "-c:a", "libopus", "-c:s", "webvtt"], "av1", "opus", "webvtt-webm"),
+    ("av1-hdr-opus-vtt.webm", ["-c:v", "libaom-av1", "-usage", "realtime", "-cpu-used", "8", "-g", "24", *HDR, "-c:a", "libopus", "-c:s", "webvtt"], "av1", "opus", "webvtt-webm"),
     ("vp9-vorbis.webm", ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-g", "24", "-c:a", "libvorbis", "-sn"], "vp9", "vorbis", None),
     ("vp8-vorbis.webm", ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-g", "24", "-c:a", "libvorbis", "-sn"], "vp8", "vorbis", None),
     ("h264-aac-text.mp4", [*X264, "-c:a", "aac", "-c:s", "mov_text"], "h264", "aac", "mov_text"),
