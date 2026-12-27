@@ -92,9 +92,8 @@ private const val BESIDE = 1150
 private val AboutWidth = 500.dp
 private val AboutGap = 60.dp
 
-/** So long a title is looked at before its pictures and then its details are asked for: not of all that are passed. */
-private const val PICTURES_MS = 180L
-private const val DETAILS_MS = 250L
+/** So long the keys rest on a title before its pictures and details are asked for: not of all that are passed. */
+private const val PASSED_MS = 120L
 
 /** What is known of the chosen title. */
 internal data class Chosen(
@@ -118,18 +117,17 @@ internal class ChosenViewModel : ViewModel() {
         }
     }
 
-    /** [clicked]: it was meant, and not one of many the keys go over. */
-    fun choose(item: MetaPreview?, clicked: Boolean) {
+    /** [passing]: it may be one of many the keys go over. */
+    fun choose(item: MetaPreview?, passing: Boolean) {
         val before = _state.value.item
         if (item?.id == before?.id && item?.kind == before?.kind) return
         job?.cancel()
-        _state.value = Chosen(item, item?.let { TitleCache.details(it.kind, it.id) })
+        _state.value = Chosen(item, item?.let { TitleCache.details(it.kind, it.id) }, pictures = !passing)
         if (item == null) return
         job = viewModelScope.launch {
-            if (!clicked) delay(PICTURES_MS)
+            if (passing) delay(PASSED_MS)
             _state.update { it.copy(pictures = true) }
-            lookInLibrary()
-            if (!clicked) delay(DETAILS_MS)
+            launch { lookInLibrary() }
             load(item)
         }
     }
@@ -196,7 +194,7 @@ internal fun DeskDiscover(
     // Another catalog starts with its first title.
     OnNewList(state.lists) { place.go(0) }
     LaunchedEffect(state.items, beside) {
-        if (beside) snapshotFlow { state.items.getOrNull(place.index) }.collect { chosen.choose(it, place.clicked) }
+        if (beside) snapshotFlow { state.items.getOrNull(place.index) }.collect { chosen.choose(it, place.passing) }
     }
     val online by app.online.collectAsStateWithLifecycle()
     LaunchedEffect(online) { if (online) chosen.again() }
@@ -229,7 +227,7 @@ internal fun DeskDiscover(
                         onClick = { index ->
                             val item = state.items[index]
                             if (!beside || place.index == index) open(item)
-                            place.go(index, clicked = true)
+                            place.go(index)
                         },
                         onOpen = { open(state.items[it]) },
                         below = {

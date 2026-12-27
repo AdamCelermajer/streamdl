@@ -98,6 +98,7 @@ import dev.streamdl.app.ui.desk.LocalGround
 import dev.streamdl.app.ui.desk.LocalPageMenu
 import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.PageSide
+import dev.streamdl.app.ui.desk.PostersAhead
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.TopHeight
 import dev.streamdl.app.ui.desk.forgetsFocus
@@ -238,6 +239,7 @@ private fun Rows(
     val starting = remember(streams) { streams.state.map { it.directVideoId }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
     val scope = rememberCoroutineScope()
     val sideways = LocalBringIntoViewSpec.current
+    PostersAhead(state.rows)
     CompositionLocalProvider(LocalBringIntoViewSpec provides rememberBelowTheBar()) {
         LazyColumn(
             Modifier.fillMaxSize().forgetsFocus(kept).scrolls(list).fadesAtTop(TopHeight) { list.under(96.dp.toPx()) }.keepsTheBarFree(list), state = list,

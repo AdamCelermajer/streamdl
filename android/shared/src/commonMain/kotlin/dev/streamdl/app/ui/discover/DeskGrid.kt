@@ -98,6 +98,7 @@ import dev.streamdl.app.ui.common.pulse
 import dev.streamdl.app.ui.common.ratio
 import dev.streamdl.app.ui.common.showsAsText
 import dev.streamdl.app.ui.common.tileText
+import dev.streamdl.app.ui.desk.ArtAhead
 import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.Hint
 import dev.streamdl.app.ui.desk.LocalGround
@@ -158,12 +159,12 @@ internal class GridPlace(index: Int = 0) {
     var index by mutableIntStateOf(index)
         private set
 
-    /** The mouse chose it: not one of many that are passed. */
-    var clicked = false
+    /** The keys went there: it may be one of many that are passed. */
+    var passing = false
         private set
 
-    fun go(to: Int, clicked: Boolean = false) {
-        this.clicked = clicked
+    fun go(to: Int, passing: Boolean = false) {
+        this.passing = passing
         index = to
     }
 
@@ -227,7 +228,7 @@ internal fun <T> PosterGrid(
                 ?: return@onKeyEvent to == FocusDirection.Up && above.moveFocus(FocusDirection.Previous)
             // After a click the ring would not be seen.
             input.requestInputMode(InputMode.Keyboard)
-            place.go(next)
+            place.go(next, passing = true)
             scope.launch { state.bringIn(next) }
             true
         }.focusRequester(focus).onFocusChanged { focused = it.isFocused }.focusTarget()
@@ -291,7 +292,7 @@ private const val BLANKS = 40
 /** A title of a catalog. */
 @Composable
 internal fun TitlePoster(item: MetaPreview, onClick: () -> Unit, modifier: Modifier = Modifier, ring: () -> Boolean = NoRing, keys: Boolean = false) = TitlePoster(
-    item.poster, item.name, item.kind, item.posterShape, onClick, modifier.asksAhead(item.kind, item.id), ring, asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }, keys = keys,
+    item.poster, item.name, item.kind, item.posterShape, onClick, modifier.asksAhead(item.kind, item.id), ring, asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }, keys = keys, whileOver = { ArtAhead(item) },
 )
 
 private val NoRing = { false }
@@ -307,6 +308,7 @@ internal fun TitlePoster(
     watched: Float? = null, asText: Boolean = picture.isNullOrBlank(),
     /** False: the grid it is in has the keys. */
     keys: Boolean = false,
+    whileOver: @Composable () -> Unit = {},
     corner: @Composable BoxScope.() -> Unit = {},
 ) {
     val source = remember { MutableInteractionSource() }
@@ -319,7 +321,7 @@ internal fun TitlePoster(
                 else TitlePicture(kind, picture, name, shape, Modifier.fillMaxSize().clearAndSetSemantics { }, showTitle = false, onFailed = { failed = true })
             }
             corner()
-            if (!text) Hint(name, source)
+            if (!text) Hint(name, source, whileOver = whileOver)
         }
         if (watched != null) WatchedLine(watched)
     }

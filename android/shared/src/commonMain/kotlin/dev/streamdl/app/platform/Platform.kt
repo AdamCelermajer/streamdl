@@ -133,6 +133,12 @@ interface AppPlatform {
     /** Licence notes of the libraries this platform ships, for Settings -> About. Null: none shown. */
     val licenceNotice: String? get() = null
 
+    /** How much the pictures kept in memory may take, in bytes. Null: a part of what the app may use. */
+    val pictureMemory: Long? get() = null
+
+    /** How long a picture that had to be fetched takes to fade in. */
+    val pictureFadeMillis: Int get() = 200
+
     /** Adds to the app's image loader what this platform needs (Android: no download of a huge picture). */
     fun setUpPictures(parts: ComponentRegistry.Builder) = Unit
 

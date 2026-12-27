@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -43,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.theme.Palette
 import kotlin.math.abs
@@ -60,34 +63,42 @@ object DeskFonts {
 @Stable
 internal class Ground {
     private val shown = Animatable(Palette.Ink)
-    private var wanted by mutableStateOf(Palette.Ink)
+    private var wanted by mutableStateOf(Tone(Palette.Ink))
 
     /** To be read while something is drawn: it changes for a moment when another film comes. */
     val color: Color get() = shown.value
 
     fun plain() {
-        wanted = Palette.Ink
+        wanted = Tone(Palette.Ink)
     }
 
     /** The tone of [picture], the one at the address [source]. */
     fun of(source: Any, picture: Painter) {
-        wanted = known.getOrPut(source) {
-            if (known.size > MOST) known.clear()
-            toneOf(picture)
-        }
+        if (source in known) return of(source)
+        learn(source, picture)
+        wanted = Tone(known.getValue(source))
     }
 
     /** At once, when the tone of [source] is known from before. */
     fun of(source: Any?) {
-        known[source ?: return]?.let { wanted = it }
+        known[source ?: return]?.let { wanted = Tone(it, atOnce = true) }
     }
 
     @Composable
-    fun Follow() = LaunchedEffect(this, wanted) { shown.animateTo(wanted, tween(450)) }
+    fun Follow() = LaunchedEffect(this, wanted) { if (wanted.atOnce) shown.snapTo(wanted.color) else shown.animateTo(wanted.color, tween(COLOR_MS)) }
 
-    private companion object {
-        const val MOST = 300
-        val known = HashMap<Any, Color>()
+    private data class Tone(val color: Color, val atOnce: Boolean = false)
+
+    companion object {
+        private const val MOST = 300
+        private const val COLOR_MS = 180
+        private val known = HashMap<Any, Color>()
+
+        /** The tone of a [picture] that will be shown. */
+        fun learn(source: Any, picture: Painter) {
+            if (known.size > MOST) known.clear()
+            if (source !in known) known[source] = toneOf(picture)
+        }
     }
 }
 
@@ -168,10 +179,12 @@ internal enum class Fade {
     }
 }
 
-/** The picture of a film, without an edge ([fade]). [tones]: the page takes its colour from it. */
+/** The picture of a film, without an edge ([fade]); until it is there, the same one as it was shown elsewhere. [tones]: the page takes its colour from it. */
 @Composable
 internal fun FilmArt(source: String?, fade: Fade, alignment: Alignment, modifier: Modifier = Modifier, tones: Boolean = true, onFailed: () -> Unit = {}) {
     val ground = LocalGround.current
+    val context = LocalPlatformContext.current
+    val picture = remember(source) { ImageRequest.Builder(context).data(imageModel(source)).placeholderMemoryCacheKey(source).build() }
     LaunchedEffect(source, tones) { if (tones) ground.of(source) }
     Box(
         modifier.drawWithCache {
@@ -183,7 +196,7 @@ internal fun FilmArt(source: String?, fade: Fade, alignment: Alignment, modifier
         },
     ) {
         if (!source.isNullOrBlank()) AsyncImage(
-            imageModel(source), contentDescription = null, contentScale = ContentScale.Crop, alignment = alignment, modifier = Modifier.fillMaxSize(),
+            picture, contentDescription = null, contentScale = ContentScale.Crop, alignment = alignment, modifier = Modifier.fillMaxSize(),
             onSuccess = { if (tones) ground.of(source, it.painter) }, onError = { onFailed() },
         )
     }

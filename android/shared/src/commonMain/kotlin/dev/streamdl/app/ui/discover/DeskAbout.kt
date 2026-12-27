@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.discover
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
@@ -54,7 +55,7 @@ import dev.streamdl.app.ui.theme.Palette
 internal fun TitleArt(art: String?, fade: Fade, alignment: Alignment, modifier: Modifier, onFailed: () -> Unit = {}) {
     val ground = LocalGround.current
     LaunchedEffect(art) { if (art == null) ground.plain() }
-    Crossfade(art, modifier) { if (it != null) FilmArt(it, fade, alignment, Modifier.fillMaxSize(), tones = it == art, onFailed = onFailed) }
+    Crossfade(art, modifier, tween(180)) { if (it != null) FilmArt(it, fade, alignment, Modifier.fillMaxSize(), tones = it == art, onFailed = onFailed) }
 }
 
 /** In place of the art: a channel has nothing but its logo. */
