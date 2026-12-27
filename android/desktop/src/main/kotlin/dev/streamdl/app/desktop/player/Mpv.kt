@@ -48,7 +48,7 @@ internal data class MpvState(
 /**
  * One mpv. It is used by a thread of its own alone: what is asked of it from outside waits in a
  * queue there, so no call holds anybody up, and closing it is safe at any moment. mpv tells of
- * changes; only the place in the video is asked for, a few times a second.
+ * changes; only the place in the video is asked for, now and then.
  */
 internal class Mpv(
     /** Is told the handle of the window mpv has made for itself. */
@@ -57,10 +57,14 @@ internal class Mpv(
     private val now = MutableStateFlow(MpvState())
     val state: StateFlow<MpvState> = now
 
-    /** Where the video is, or where it was just sent. */
+    /** Where the video was [at] a moment (ns), and how fast it goes on from there. */
+    private class Place(val ms: Long, val speed: Float = 0f, val at: Long = System.nanoTime())
+
     @Volatile
-    var positionMs = 0L
-        private set
+    private var place = Place(0)
+
+    /** Where the video is, or where it was just sent. */
+    val positionMs: Long get() = place.run { ms + ((System.nanoTime() - at) / 1_000_000 * speed).toLong() }
 
     /** Loaded up to here; asked for only while [watched], or while it waits for more. */
     @Volatile
@@ -70,6 +74,10 @@ internal class Mpv(
     /** Somebody looks at [loadedMs]. */
     @Volatile
     var watched = false
+        set(value) {
+            field = value
+            ask {}
+        }
 
     private val window = CompletableDeferred<Pair<Long, Map<String, String>>>()
     private val asked = ConcurrentLinkedQueue<() -> Unit>()
@@ -116,7 +124,8 @@ internal class Mpv(
     fun open(url: String, headers: List<Pair<String, String>>, startMs: Long, options: Map<String, String>): Int {
         val number = ++videos
         ask {
-            positionMs = startMs
+            place = Place(startMs)
+            speed = options["speed"]?.toFloat() ?: 1f
             loadedMs = 0
             file = OpenFile(number)
             changed { MpvState(video = number, volume = it.volume, muted = it.muted) }
@@ -138,11 +147,11 @@ internal class Mpv(
 
     /** [exact]: to the very moment, which takes longer: all pictures since the last whole one are decoded. */
     fun seekTo(ms: Long, exact: Boolean) {
-        positionMs = ms
+        place = Place(ms)
         ask {
             // A server that cannot do it: mpv only goes where it has loaded the video, and says itself where it is.
             file.jumping = property("seekable") != "no"
-            positionMs = if (file.jumping) ms else maxOf(place() ?: 0, 1)
+            place = Place(if (file.jumping) ms else maxOf(askPlace() ?: 0, 1))
             Times.mark("jump asked for")
             run("seek", seconds(ms), if (exact) "absolute+exact" else "absolute+keyframes")
         }
@@ -150,7 +159,11 @@ internal class Mpv(
 
     fun setVolume(percent: Int) = set("volume", percent.coerceIn(0, 100).toString())
     fun setMuted(muted: Boolean) = set("mute", if (muted) "yes" else "no")
-    fun setSpeed(speed: Float) = set("speed", speed.toString())
+    fun setSpeed(speed: Float) = ask {
+        this.speed = speed
+        run("set", "speed", speed.toString())
+    }
+
     fun selectAudio(id: Int) = set("aid", id.toString())
     fun selectSubtitle(id: Int) = set("sid", if (id < 0) "no" else id.toString())
     fun addSubtitle(path: String, title: String, language: String) = command("sub-add", path, "select", title, language)
@@ -196,6 +209,7 @@ internal class Mpv(
     }
 
     private var file = OpenFile(0)
+    private var speed = 1f
     private val number = Memory(8)
     private val node = Memory(LibMpv.NODE_SIZE)
     private val quality = VideoQuality(::property) { options -> for ((name, value) in options) run("set", name, value) }
@@ -247,7 +261,7 @@ internal class Mpv(
     private fun loop(lib: LibMpv, made: Pointer) {
         while (!closed) {
             // It sleeps until something happens; the place in the video moves by itself.
-            var wait = if (now.value.started && !now.value.paused && !now.value.ended) EVERY_S else -1.0
+            var wait = now.value.run { if (!started || paused || ended) -1.0 else if (watched || starved || seeking) WATCHED_S else ALONE_S }
             if (onWindow != null && ownWindow == 0L) wait = 0.02
             if (asked.isNotEmpty()) wait = 0.0
             while (true) {
@@ -328,15 +342,16 @@ internal class Mpv(
         }
     }
 
-    private fun place(): Long? = double("time-pos")?.let { (it * 1000).toLong().coerceAtLeast(0) }
+    private fun askPlace(): Long? = double("time-pos")?.let { (it * 1000).toLong().coerceAtLeast(0) }
 
     /** What moves by itself. */
     private fun look() {
         val state = now.value
         if (!state.started) return
-        if (!file.jumping) place()?.let { positionMs = it }
+        val playing = !state.paused && !state.seeking && !state.starved && !state.ended
+        if (!file.jumping) askPlace()?.let { place = Place(it, if (playing) speed else 0f) }
         if (watched || state.starved || state.seeking) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
-        quality.look(playing = !state.paused && !state.seeking && !state.starved && !state.ended)
+        quality.look(playing)
     }
 
     private fun tracks(): List<MpvTrack> = list("track-list").mapNotNull { of ->
@@ -401,8 +416,9 @@ internal class Mpv(
     private companion object {
         const val MISSING = "The player is missing."
 
-        /** How often it is asked where the video is. */
-        const val EVERY_S = 0.25
+        /** How often it is asked where the video is, and how it goes: when somebody looks at that, and else. */
+        const val WATCHED_S = 0.25
+        const val ALONE_S = StepRule.WINDOW_MS / 1000.0
 
         /** What an addon links to opens nothing but itself: no file on this computer, no other film. */
         const val WHITELIST = "protocol_whitelist=[http,https,httpproxy,tcp,tls,crypto,data]"

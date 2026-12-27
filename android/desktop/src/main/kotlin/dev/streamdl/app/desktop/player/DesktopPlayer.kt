@@ -23,7 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -92,17 +92,25 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keys)
         episodes.nextUp.start(request)
         scope.launch { snapshotFlow { episodes.session }.collectLatest(::play) }
+        // At every change, and as often as somebody can see it; a picture alone needs next to nothing.
         scope.launch {
-            while (isActive) {
-                delay(TICK_MS)
-                episodes.tick()
-                controls.tick()
-                val ui = session.ui
-                platform.paused.value = !(ui.playing || ui.waiting) || ui.error != null || ui.over || session.live.sound
-                // (Another program in front can lie over it, or not: nobody says which.)
-                mpv.setInSight(window.isActive && window.extendedState and Frame.ICONIFIED == 0)
+            merge(mpv.state, snapshotFlow { controls.isShown() }).collectLatest {
+                while (true) {
+                    tick()
+                    val alone = !controls.isShown() && session.live.decided && !session.ui.waiting && episodes.nextUp.state.value.card == null
+                    delay(if (alone) ALONE_MS else TICK_MS)
+                }
             }
         }
+    }
+
+    private fun tick() {
+        episodes.tick()
+        controls.tick()
+        val ui = session.ui
+        platform.paused.value = !(ui.playing || ui.waiting) || ui.error != null || ui.over || session.live.sound
+        // (Another program in front can lie over it, or not: nobody says which.)
+        mpv.setInSight(window.isActive && window.extendedState and Frame.ICONIFIED == 0)
     }
 
     private suspend fun play(session: PlaybackSession) = coroutineScope {
@@ -231,6 +239,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
 
     companion object {
         private const val TICK_MS = 250L
+        private const val ALONE_MS = 1000L
         private const val STEP_MS = 10_000L
         private const val DOUBLE_CLICK_MS = 250L
         private const val VOLUME = "volume"
