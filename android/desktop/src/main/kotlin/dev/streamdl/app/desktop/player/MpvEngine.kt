@@ -181,7 +181,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     private fun inside() = now.tracks.filter { it.kind == "sub" && it.file == null }
 
     override fun subtitleTracks(): List<PlayerTrack> =
-        inside().map { it.id to SubtitleTrackInfo(it.language, it.language?.let(::languageName), it.title, addon = null) }
+        inside().map { it.id to SubtitleTrackInfo(it.language?.let(::languageCode), it.language?.let(::languageName), it.title, addon = null) }
             .plus(offered.map { it.id to SubtitleTrackInfo(languageCode(it.file.lang), languageName(it.file.lang), it.file.label, it.file.addon.ifBlank { "Subtitle addon" }) })
             .map { (id, info) -> PlayerTrack(id, info.languageName ?: "Track $id", null, info) }
 
