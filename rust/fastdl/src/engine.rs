@@ -73,6 +73,8 @@ const STALL_SHORT: Duration = Duration::from_secs(15);
 /// ...and after this long otherwise.
 const STALL_LONG: Duration = Duration::from_secs(60);
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(5);
+/// A partial file from this size on is not given up at the first answer without byte ranges.
+const LARGE_PARTIAL: u64 = 32 * 1024 * 1024;
 /// Consecutive failures one connection tolerates before it gives up (the file as a whole is
 /// retried separately by the queue).
 const WORKER_RETRIES: u32 = 3;
@@ -155,6 +157,9 @@ pub struct Job {
     pub name: Option<String>,
     /// The server mishandles byte ranges: use one plain stream.
     pub no_ranges: bool,
+    /// The server did not go on with a large partial file: it was asked once more before that is
+    /// given up.
+    pub asked_again: bool,
     /// Other files of this link in `out_dir` that are not finished yet (the video and audio
     /// parts of a video that are merged at the end): `delete_partial` deletes them too, with
     /// their `.part` and `.part.meta`.
@@ -179,6 +184,7 @@ impl Job {
             not_before: Instant::now(),
             name: None,
             no_ranges: false,
+            asked_again: false,
             extra_files: Vec::new(),
             headers: HeaderMap::new(),
         }
@@ -376,15 +382,19 @@ async fn run_source(
         let url = link_id(&job.url);
         let v = validators.clone();
         let from = Origin { source: src.source_name(), checked: src.verify.is_some() };
+        let ask_again = !job.asked_again && !job.no_ranges && !probe.whole;
         tokio::task::spawn_blocking(move || {
-            prepare_slot(&ctx2, &dir, &base, prior.as_deref(), &url, size, &v, segmented, &from)
+            prepare_slot(&ctx2, &dir, &base, prior.as_deref(), &url, size, &v, segmented, ask_again, &from)
         })
         .await
         .unwrap_or_else(|e| Err(Fail::disk(format!("internal error: {e}"))))
     };
     let slot = match slot {
         Ok(s) => s,
-        Err(f) => return f.into_outcome(false),
+        Err(f) => {
+            job.asked_again |= f.kind == Kind::NoRanges;
+            return f.into_outcome(false);
+        }
     };
     job.name = Some(slot.name.clone());
     fp.set_name(&slot.name);
@@ -986,6 +996,13 @@ struct Meta {
     source: Option<String>,
 }
 
+impl Meta {
+    /// Bytes that are there.
+    fn done(&self) -> u64 {
+        self.remaining.iter().fold(self.size, |n, r| n.saturating_sub(r[1].saturating_sub(r[0]).saturating_add(1)))
+    }
+}
+
 enum SlotState {
     /// The finished file already exists with the right size.
     AlreadyThere,
@@ -1008,6 +1025,7 @@ fn prepare_slot(
     size: Option<u64>,
     v: &Validators,
     segmented: bool,
+    ask_again: bool,
     from: &Origin,
 ) -> Result<FileSlot, Fail> {
     let (name, file, meta) = match prior {
@@ -1080,12 +1098,24 @@ fn prepare_slot(
         _ => None,
     };
     if resume.is_none() {
-        // Start from scratch.
-        let _ = std::fs::remove_file(&p.meta);
-        file.set_len(0).map_err(|e| Fail::disk(format!("cannot write {}: {e}", p.part.display())))?;
+        // (What is there stays when this ends here, and the name is free for the next attempt.)
+        let not_now = || {
+            if prior.is_none() {
+                ctx.release_name(dir, &name);
+            }
+        };
+        // The answer has no ranges this once: one more try, before a large partial file is lost.
+        if let (Some(m), true, false) = (&meta, ask_again, segmented) {
+            if m.done() >= LARGE_PARTIAL && resumable(m, size.or(Some(m.size)), v, from) {
+                not_now();
+                return Err(Fail::new(Kind::NoRanges, "the server ignored the byte range"));
+            }
+        }
         if let Some(s) = size {
             if let Some(free) = platform::free_space(dir) {
-                if free < s {
+                let taken = file.metadata().map(|md| platform::allocated(&p.part, &md)).unwrap_or(0);
+                if free.saturating_add(taken) < s {
+                    not_now();
                     return Err(Fail::disk(format!(
                         "not enough free disk space for {name}: it needs {}, the disk has {} free",
                         fmt_bytes(s),
@@ -1094,6 +1124,9 @@ fn prepare_slot(
                 }
             }
         }
+        // Start from scratch.
+        let _ = std::fs::remove_file(&p.meta);
+        file.set_len(0).map_err(|e| Fail::disk(format!("cannot write {}: {e}", p.part.display())))?;
         if let (true, Some(s)) = (segmented, size) {
             // Sparse: a connection writing deep into the file doesn't wait for the disk to fill
             // everything before it with zeros. (Not every file system has this; fine.)
@@ -1685,6 +1718,10 @@ async fn run_segmented(
         return Outcome::Paused;
     }
     if fc.ranges_broken.load(SeqCst) {
+        if !job.asked_again && size - fc.remaining().iter().map(|r| r[1] - r[0] + 1).sum::<u64>() >= LARGE_PARTIAL {
+            job.asked_again = true;
+            return Fail::new(Kind::NoRanges, "the server ignored the byte range").into_outcome(true);
+        }
         job.no_ranges = true;
         return Outcome::Retry {
             msg: "the server does not handle split downloads properly; restarting with one connection".into(),
@@ -2760,7 +2797,14 @@ pub(crate) mod testkit {
             note(429);
             return respond(s, 429, &[("Retry-After", "7".to_string())], b"Too Many Requests");
         }
-        let norange = q.contains_key("norange");
+        // `full=<n>`: only answer number n comes without ranges.
+        let full = q.get("full").and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| {
+            let mut st = state();
+            let c = st.answers.entry(id.clone()).or_default();
+            *c += 1;
+            *c == n
+        });
+        let norange = full || q.contains_key("norange");
         let (from, to, status) = match range.as_deref().and_then(|r| r.strip_prefix("bytes=")) {
             Some(r) if !norange => {
                 let (a, b) = r.split_once('-').unwrap();
