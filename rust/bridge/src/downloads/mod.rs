@@ -78,6 +78,8 @@ pub struct Downloads {
     /// Held while a `DownloadsChanged` event is built and sent, so that the events reach the
     /// app in the order of the states they show.
     emit_gate: Mutex<()>,
+    /// Held while subtitles are written: several requests for one download can be under way.
+    subs_gate: Mutex<()>,
     /// Wakes the supervisor when it sleeps because nothing in the queue can change by itself.
     wake: tokio::sync::Notify,
     stopped: AtomicBool,

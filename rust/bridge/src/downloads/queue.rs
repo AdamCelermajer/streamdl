@@ -1,10 +1,10 @@
 //! The queue itself: the entries, the supervisor that follows fastdl's Manager, and what the
 //! user's commands do. See the module text in `mod.rs`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Relaxed, SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use fastdl::engine::NO_ANSWER;
@@ -412,8 +412,18 @@ fn move_into_library(offline: &Offline, staging: &Path, job: &FinalizeJob, recor
     offline.put_finished(&file, &job.meta, &ext, record)
 }
 
-/// Saves the image at `url` as `dest` (nothing happens if `dest` exists). Best effort.
+/// Saves the image at `url` as `dest` (nothing happens if `dest` exists). Best effort. The episodes
+/// of a series have one poster: it is fetched once, the others wait for that.
 async fn save_image(http: reqwest::Client, url: String, dest: PathBuf) {
+    static SAVING: Mutex<BTreeMap<PathBuf, Weak<tokio::sync::Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let one = {
+        let mut saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        saving.retain(|_, one| one.strong_count() > 0);
+        let one = saving.get(&dest).and_then(Weak::upgrade).unwrap_or_default();
+        saving.insert(dest.clone(), Arc::downgrade(&one));
+        one
+    };
+    let _one = one.lock().await;
     if dest.exists() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return;
     }
@@ -485,6 +495,7 @@ impl Downloads {
             state: Mutex::new(State { entries: Vec::new(), last_emit: Instant::now(), unsent: false, online: true }),
             wake: tokio::sync::Notify::new(),
             emit_gate: Mutex::new(()),
+            subs_gate: Mutex::new(()),
             stopped: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             looks: Default::default(),

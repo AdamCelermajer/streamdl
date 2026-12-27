@@ -1563,6 +1563,64 @@ fn the_subtitles_go_with_their_stream() {
     d.shutdown();
 }
 
+/// The old stream's subtitles arrive when those of the new one are saved: they are left out.
+#[test]
+fn late_subtitles_of_another_stream_replace_nothing() {
+    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let server = serve(test_content(600_000), 0);
+    let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow_url = format!("http://{}/x.srt", slow.local_addr().unwrap());
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let refetch = fresh(None);
+    refetch.hold(true);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), refetch.clone()).unwrap();
+    let with = |path: &str, name: &str, url: String| {
+        let mut s = named(&server.url(path), name, None);
+        s.subtitles = vec![SubtitleTrack { label: Some(name.into()), ..subtitle("eng", url) }];
+        s
+    };
+    let labels = || offline.saved_subtitles("tt66", "tt66").into_iter().filter_map(|t| t.label).collect::<Vec<_>>();
+    let streams = vec![with("/dead/a.mkv", "a.mkv", slow_url), with("/live/b.mkv", "b.mkv", subs.url("/live/x.srt"))];
+    let id = start_best(&d, streams, snapshot("tt66", "movie", "Slow", None, None, None)).unwrap();
+    let first = std::thread::spawn({
+        let (d, id) = (d.clone(), id.clone());
+        move || crate::ctx::runtime().block_on(d.save_subtitles(&id, "en"))
+    });
+    let (mut conn, _) = slow.accept().unwrap();
+    refetch.hold(false);
+    wait_for("the second stream and its subtitles", 15, || d.list().is_empty() && labels() == ["b.mkv"]);
+    conn.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", SRT.len()).as_bytes()).unwrap();
+    conn.write_all(SRT).unwrap();
+    assert_eq!(first.join().unwrap().unwrap(), 1);
+    assert_eq!(labels(), ["b.mkv"]);
+    d.shutdown();
+}
+
+/// Three episodes at once: their poster is fetched once, and it is whole.
+#[test]
+fn a_poster_is_fetched_once_for_all_episodes() {
+    let image = serve(test_content(300_000), 0);
+    let video = serve(test_content(600_000), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    for episode in 1..=3 {
+        let mut show = snapshot("tt67", "series", "Posters", None, Some((1, episode)), None);
+        show.poster = Some(image.url("/live/poster.jpg"));
+        start(&d, url_stream(&video.url(&format!("/live/{episode}.mkv"))), show).unwrap();
+    }
+    wait_for("the downloads", 60, || d.list().is_empty());
+    let poster = offline.poster_file("tt67");
+    wait_for("the poster", 10, || poster.exists());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read(&poster).unwrap(), *test_content(300_000));
+    assert_eq!(image.live_bytes.load(SeqCst), 300_000);
+    d.shutdown();
+}
+
 // ---- external transfers (iOS) ------------------------------------------------------------------
 
 fn transfers(events: &Events) -> Vec<Transfer> {

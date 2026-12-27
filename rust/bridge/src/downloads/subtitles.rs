@@ -31,14 +31,19 @@ impl Downloads {
         let gone = || CoreError::not_found("This download is not there any more");
         let row = self.offline.db().get(download_id)?.ok_or_else(gone)?;
         let dir = self.offline.subs_dir(&row.id);
-        let there = subs::read(&dir);
-        if there.language == language && !there.tracks(&dir).is_empty() {
-            return Ok(there.files.len() as i32);
-        }
-        // Noted first: if the addons cannot be asked now, the end of the download tries again.
+        let gate = || self.subs_gate.lock().unwrap_or_else(|e| e.into_inner());
         let mut index = Index { language, files: Vec::new() };
         let storage = |e: std::io::Error| CoreError::storage(format!("cannot save the subtitles: {e}"));
-        subs::write(&dir, &index).map_err(storage)?;
+        {
+            let _gate = gate();
+            let there = subs::read(&dir);
+            if there.language == index.language && !there.tracks(&dir).is_empty() {
+                return Ok(there.files.len() as i32);
+            }
+            // Noted first: if the addons cannot be asked now, the end of the download tries again.
+            subs::write(&dir, &index).map_err(storage)?;
+        }
+        let mut found = Vec::new();
         if self.ctx.is_online() {
             let own = stored::from_json(&row.stream_json).map_or(finished, |s| s.subtitles);
             let wanted = |t: &SubtitleTrack| subs::is_language(&t.lang, &index.language);
@@ -52,22 +57,29 @@ impl Downloads {
                 let Some(bytes) = self.fetch_subtitle(&track.url).await else { continue };
                 let Some(extension) = subs::extension(&bytes) else { continue };
                 let file = format!("{}.{extension}", index.files.len());
-                std::fs::write(dir.join(&file), &bytes).map_err(storage)?;
+                found.push(bytes);
                 index.files.push(SavedFile { file, lang: track.lang, label: track.label, addon_name: track.addon_name, of_stream });
             }
-            if !index.files.is_empty() {
-                subs::write(&dir, &index).map_err(storage)?;
-            }
         }
+        let _gate = gate();
         let now = self.offline.db().get(download_id)?;
         // Removed while its subtitles were on their way: they go too.
         let Some(now) = now else {
             self.offline.remove_subtitles(download_id);
             return Err(gone());
         };
-        // Another stream took its place meanwhile.
-        if now.stream_key != row.stream_key {
-            subs::forget_stream(&dir);
+        // Another language was asked for meanwhile, or another stream took its place: these do not
+        // replace what was saved since, and those of the old stream do not fit any more.
+        let there = subs::read(&dir);
+        let late = now.stream_key != row.stream_key && (!there.files.is_empty() || index.files.iter().any(|f| f.of_stream));
+        if late || there.language != index.language {
+            return Ok(there.files.len() as i32);
+        }
+        if !index.files.is_empty() {
+            for (f, bytes) in index.files.iter().zip(&found) {
+                std::fs::write(dir.join(&f.file), bytes).map_err(storage)?;
+            }
+            subs::write(&dir, &index).map_err(storage)?;
         }
         Ok(index.files.len() as i32)
     }
