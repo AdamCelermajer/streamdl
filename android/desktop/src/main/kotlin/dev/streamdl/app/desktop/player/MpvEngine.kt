@@ -127,7 +127,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
 
     override fun audioTracks(): List<PlayerTrack> = now.tracks.filter { it.kind == "audio" }.map { track ->
         val language = track.language?.let(::languageName)
-        val sound = listOfNotNull(track.title, track.codec?.uppercase(), track.channels?.toIntOrNull()?.let(::channelsName)).joinToString(" · ")
+        val sound = listOfNotNull(track.title, track.codec?.uppercase(), track.channels?.let(::channelsName)).joinToString(" · ")
         PlayerTrack(track.id, language ?: "Track ${track.id}", sound.ifEmpty { null }, SubtitleTrackInfo(track.language, language, track.title, addon = null))
     }
 

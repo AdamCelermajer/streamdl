@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 internal data class MpvTrack(
     val id: Int, val kind: String, val title: String?, val language: String?, val selected: Boolean,
     /** The file it was added from; null: it is in the video. */
-    val file: String?, val codec: String?, val channels: String?,
+    val file: String?, val codec: String?, val channels: Int?,
     val width: Int, val height: Int, val fps: Double,
     /** A cover, not a video. */
     val still: Boolean,
@@ -197,6 +197,7 @@ internal class Mpv(
 
     private var file = OpenFile(0)
     private val number = Memory(8)
+    private val node = Memory(LibMpv.NODE_SIZE)
     private val quality = VideoQuality(::property) { options -> for ((name, value) in options) run("set", name, value) }
 
     private fun changed(change: (MpvState) -> MpvState) {
@@ -268,7 +269,8 @@ internal class Mpv(
             LibMpv.EVENT_START_FILE -> file.begun = true
             LibMpv.EVENT_FILE_LOADED -> {
                 file.error = false
-                changed { it.copy(loaded = true, fileSize = property("file-size")?.toLongOrNull()) }
+                // (mpv tells of the tracks a little later.)
+                changed { it.copy(loaded = true, fileSize = property("file-size")?.toLongOrNull(), tracks = tracks()) }
                 lasts(double("duration") ?: 0.0)
                 quality.opened(now.value.tracks)
             }
@@ -337,18 +339,29 @@ internal class Mpv(
         quality.look(playing = !state.paused && !state.seeking && !state.starved && !state.ended)
     }
 
-    private fun tracks(): List<MpvTrack> = List(property("track-list/count")?.toIntOrNull() ?: 0) { i ->
-        fun of(what: String) = property("track-list/$i/$what")
+    private fun tracks(): List<MpvTrack> = list("track-list").mapNotNull { of ->
+        fun number(what: String) = (of[what] as? Number)?.toInt()
         MpvTrack(
-            of("id")?.toIntOrNull() ?: -1, of("type").orEmpty(), of("title"), of("lang"), of("selected") == "yes",
-            of("external-filename"), of("codec"), of("demux-channel-count"),
-            of("demux-w")?.toIntOrNull() ?: 0, of("demux-h")?.toIntOrNull() ?: 0, of("demux-fps")?.toDoubleOrNull() ?: 0.0,
-            still = of("albumart") == "yes" || of("image") == "yes",
+            number("id") ?: return@mapNotNull null, of["type"] as? String ?: "", of["title"] as? String, of["lang"] as? String, of["selected"] == true,
+            of["external-filename"] as? String, of["codec"] as? String, number("demux-channel-count"),
+            number("demux-w") ?: 0, number("demux-h") ?: 0, (of["demux-fps"] as? Number)?.toDouble() ?: 0.0,
+            still = of["albumart"] == true || of["image"] == true,
         )
-    }.filter { it.id >= 0 }
+    }
 
-    private fun chapters(): List<Chapter> = List(property("chapter-list/count")?.toIntOrNull() ?: 0) { i ->
-        Chapter(((property("chapter-list/$i/time")?.toDoubleOrNull() ?: 0.0) * 1000).toLong(), property("chapter-list/$i/title"))
+    private fun chapters(): List<Chapter> = list("chapter-list").map { of ->
+        Chapter((((of["time"] as? Number)?.toDouble() ?: 0.0) * 1000).toLong(), of["title"] as? String)
+    }
+
+    /** All of it at once: each question waits until mpv has a moment, and a film can have hundreds of answers. */
+    private fun list(name: String): List<Map<*, *>> {
+        val lib = LibMpv.instance
+        if (lib.mpv_get_property(mpv ?: return emptyList(), name, LibMpv.FORMAT_NODE, node) < 0) return emptyList()
+        return try {
+            (LibMpv.read(node) as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+        } finally {
+            lib.mpv_free_node_contents(node)
+        }
     }
 
     /** A command for mpv. (An answer is not waited for; none is needed.) */

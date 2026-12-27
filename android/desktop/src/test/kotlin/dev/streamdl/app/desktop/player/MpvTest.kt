@@ -128,7 +128,10 @@ class MpvTest {
     @Test
     fun less_work_for_each_picture_does_not_interrupt_the_video() = SmallServer { _, _ -> Reply(pictures(), "video/x-yuv4mpeg") }.use { server ->
         play("${server.url}/a.y4m") {
-            assertTrue(wait { engine.isPlaying() && engine.positionMs() > 200 })
+            var known: List<MpvTrack>? = null
+            assertTrue(wait { mpv.state.value.let { now -> if (now.loaded && known == null) known = now.tracks }; engine.isPlaying() && engine.positionMs() > 200 })
+            // What it is is known as soon as it is there: how it is shown depends on it.
+            assertEquals(listOf("video 64x64 10.0"), known?.map { "${it.kind} ${it.width}x${it.height} ${it.fps}" })
             val watch = CoroutineScope(Dispatchers.Unconfined).launch { mpv.state.collect { assertFalse(it.seeking) } }
             for (step in listOf(VideoQuality.CHEAP, VideoQuality.LEAST, VideoQuality.BACK)) {
                 mpv.setAll(step)
