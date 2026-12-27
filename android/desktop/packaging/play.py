@@ -216,6 +216,8 @@ def player():
         user.ShowWindow(main_window()[1], 3)
         time.sleep(1)
         there_and_back("maximised")
+        time.sleep(3)
+        shot("play-later-maximised")
         user.ShowWindow(main_window()[1], 9)
         time.sleep(1)
         until("the video plays after all that", 5, moves)

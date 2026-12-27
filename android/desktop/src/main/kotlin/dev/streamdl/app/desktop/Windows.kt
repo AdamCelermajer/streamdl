@@ -97,6 +97,24 @@ internal object Windows {
                 user.SetWindowLong(handle, WinUser.GWL_STYLE, now or (before and FRAME))
                 if ((now xor before) and (WinUser.WS_MINIMIZE or WinUser.WS_MAXIMIZE) == 0) {
                     moveTo(handle, rect)
+                    if (before and WinUser.WS_MAXIMIZE != 0) {
+                        fun say(what: String) {
+                            val r = WinDef.RECT(); val c = WinDef.RECT()
+                            user.GetWindowRect(handle, r); user.GetClientRect(handle, c)
+                            System.err.println("FOLLOW ${System.currentTimeMillis() % 100000} BACK $what java=${window.bounds} insets=${window.insets} native=${r.left},${r.top},${r.right - r.left},${r.bottom - r.top} client=${c.right},${c.bottom} style=${user.GetWindowLong(handle, WinUser.GWL_STYLE).toUInt().toString(16)}")
+                        }
+                        say("at once")
+                        javax.swing.Timer(700) { say("later") }.apply { isRepeats = false; start() }
+                        javax.swing.Timer(1500) {
+                            user.SetWindowPos(handle, null, 0, 0, 0, 0, STAY or WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE); say("frame again")
+                        }.apply { isRepeats = false; start() }
+                        javax.swing.Timer(2000) {
+                            say("then")
+                            user.SetWindowPos(handle, null, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top - 1, STAY)
+                            moveTo(handle, rect); say("nudged")
+                        }.apply { isRepeats = false; start() }
+                        javax.swing.Timer(2400) { say("end") }.apply { isRepeats = false; start() }
+                    }
                 } else {
                     // It was minimised meanwhile, and stays so: this is for when it comes back.
                     if (now and WinUser.WS_MINIMIZE != 0) {
