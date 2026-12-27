@@ -8,16 +8,18 @@ import dev.streamdl.app.player.EngineVideo
 import dev.streamdl.app.player.PlaybackEngine
 import dev.streamdl.app.player.PlayerTrack
 import dev.streamdl.app.player.SubtitleFile
+import dev.streamdl.app.player.SubtitleKind
 import dev.streamdl.app.player.SubtitleStyle
 import dev.streamdl.app.player.SubtitleTrackInfo
 import dev.streamdl.app.player.isSecretHeader
 import dev.streamdl.app.player.languageCode
+import dev.streamdl.app.player.languageName
+import dev.streamdl.app.player.subtitleKind
 import dev.streamdl.app.torrents.isTorrentAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
-import java.util.Locale
 import kotlin.math.abs
 
 /** [Mpv] for one video of an open player. The next episode has an engine of its own on the same mpv. */
@@ -37,6 +39,8 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         options["alang"] = languages.joinToString(",")
         options["slang"] = chosenLanguage.orEmpty()
         options["sid"] = if (video.subtitleLanguage == "") "no" else "auto"
+        // (Who chose a language wants all that is said, also where the sound is in it. mpv would take the track with the foreign speech only.)
+        if (chosenLanguage != null) options["subs-fallback-forced"] = "no"
         options["aid"] = "auto"
         options += styled(video.style)
         rate = 1f
@@ -137,6 +141,8 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     }
 
     private fun styled(style: SubtitleStyle) = mapOf(
+        // (Older ones of mpv begin with a larger one.)
+        "sub-font-size" to "38",
         "sub-scale" to style.size.scale.toString(),
         "sub-border-style" to if (style.background) "opaque-box" else "outline-and-shadow",
         "sub-back-color" to if (style.background) "#B3000000" else "#00000000",
@@ -144,10 +150,11 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
 
     // ---- Tracks ------------------------------------------------------------------------------
 
-    override fun audioTracks(): List<PlayerTrack> = now.tracks.filter { it.kind == "audio" }.map { track ->
-        val language = track.language?.let(::languageName)
-        val sound = listOfNotNull(track.title, track.codec?.uppercase(), track.channels?.let(::channelsName)).joinToString(" · ")
-        PlayerTrack(track.id, language ?: "Track ${track.id}", sound.ifEmpty { null }, SubtitleTrackInfo(track.language, language, track.title, addon = null))
+    override fun audioTracks(): List<PlayerTrack> {
+        val tracks = now.tracks.filter { it.kind == "audio" }
+        return tracks.zip(soundNames(tracks)).map { (track, name) ->
+            PlayerTrack(track.id, name.first, name.second, SubtitleTrackInfo(track.language, track.language?.let(::languageName), track.title, addon = null))
+        }
     }
 
     override fun currentAudio(): Int = now.tracks.firstOrNull { it.kind == "audio" && it.selected }?.id ?: -1
@@ -192,17 +199,24 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         wanted = null
         if (shown != null) return
         // The video has them itself: those fit it best.
-        if (inside().any { it.selected && it.language?.let(::languageCode) == chosenLanguage }) return
+        if (inside().any { it.selected && !it.forced && it.language?.let(::languageCode) == chosenLanguage }) return
         selectSubtitle(file.id)
     }
 
     private fun inside() = now.tracks.filter { it.kind == "sub" && it.file == null }
 
     override fun subtitleTracks(): List<PlayerTrack> =
-        inside().map { it.id to SubtitleTrackInfo(it.language?.let(::languageCode), it.language?.let(::languageName), it.title, addon = null) }
-            .plus(offered.map { it.id to SubtitleTrackInfo(languageCode(it.file.lang), languageName(it.file.lang), it.file.label, it.file.addon.ifBlank { "Subtitle addon" }) })
+        inside().map {
+            val kind = if (it.forced) SubtitleKind.Foreign else if (it.hearing) SubtitleKind.Hearing else subtitleKind(it.title)
+            it.id to SubtitleTrackInfo(it.language?.let(::languageCode), it.language?.let(::languageName), it.title, addon = null, kind)
+        }
+            .plus(offered.map {
+                val kind = subtitleKind(it.file.label) ?: subtitleKind(it.file.lang)
+                it.id to SubtitleTrackInfo(languageCode(it.file.lang), languageName(it.file.lang), it.file.label, it.file.addon.ifBlank { "Subtitle addon" }, kind)
+            })
             .map { (id, info) -> PlayerTrack(id, info.languageName ?: "Track $id", null, info) }
 
+    override val takesAllSubtitles: Boolean get() = true
     override fun currentSubtitle(): Int = shown ?: inside().firstOrNull { it.selected }?.id ?: -1
 
     override fun selectSubtitle(id: Int) {
@@ -248,20 +262,5 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
             "demuxer-max-bytes" to if (Memory.isShort) "96MiB" else "160MiB", "demuxer-max-back-bytes" to if (Memory.isShort) "32MiB" else "96MiB",
             "access-references" to "yes",
         )
-
-        /** "eng", "pt-BR" in words. */
-        fun languageName(code: String): String? {
-            val short = languageCode(code)
-            if (short.isBlank() || short == "und") return null
-            return Locale.forLanguageTag(short).getDisplayLanguage(Locale.ENGLISH).ifEmpty { code }
-        }
-
-        fun channelsName(count: Int) = when (count) {
-            1 -> "Mono"
-            2 -> "Stereo"
-            6 -> "5.1"
-            8 -> "7.1"
-            else -> "$count channels"
-        }
     }
 }

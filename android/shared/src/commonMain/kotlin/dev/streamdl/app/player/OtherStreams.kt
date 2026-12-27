@@ -18,15 +18,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
-/** A way out while a stream does not start: not at once, most need a moment. */
+/** Whether it is time to offer a way out while a stream does not start: not at once, most need a moment. */
 @Composable
-fun BoxScope.OthersAfterAWhile(onOtherStreams: () -> Unit) {
-    var shown by remember { mutableStateOf(false) }
+fun waitsForLong(): Boolean {
+    var long by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(OTHERS_AFTER_MS)
-        shown = true
+        long = true
     }
-    if (shown) {
+    return long
+}
+
+@Composable
+fun BoxScope.OthersAfterAWhile(onOtherStreams: () -> Unit) {
+    if (waitsForLong()) {
         OutlinedButton(
             onClick = onOtherStreams,
             modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 24.dp),

@@ -21,6 +21,8 @@ internal data class MpvTrack(
     val width: Int, val height: Int, val fps: Double,
     /** A cover, not a video. */
     val still: Boolean,
+    /** Subtitles for what is said in another language only, and those that also tell of sounds. */
+    val forced: Boolean = false, val hearing: Boolean = false,
 )
 
 /** What mpv does. A new one comes only when something of it changed; the place in the video is not in it ([Mpv.positionMs]). */
@@ -380,6 +382,7 @@ internal class Mpv(
             of["external-filename"] as? String, of["codec"] as? String, number("demux-channel-count"),
             number("demux-w") ?: 0, number("demux-h") ?: 0, (of["demux-fps"] as? Number)?.toDouble() ?: 0.0,
             still = of["albumart"] == true || of["image"] == true,
+            forced = of["forced"] == true, hearing = of["hearing-impaired"] == true,
         )
     }
 

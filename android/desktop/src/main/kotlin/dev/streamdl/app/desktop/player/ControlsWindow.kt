@@ -10,7 +10,6 @@ import dev.streamdl.app.desktop.comeForward
 import dev.streamdl.app.desktop.takesKeys
 import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.player.PlaybackSession
-import dev.streamdl.app.player.PlayerMenu
 import dev.streamdl.app.ui.theme.StreamDlTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -19,7 +18,6 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.Cursor
 import java.awt.Dialog
-import java.awt.EventQueue
 import java.awt.KeyboardFocusManager
 import java.awt.MouseInfo
 import java.awt.Point
@@ -35,6 +33,7 @@ import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.image.BufferedImage
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * The controls, in a transparent window that lies exactly over the picture (nothing of Compose can
@@ -55,29 +54,15 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
     var openedByKey = false
         private set
 
-    /** The key that has opened it was let go: from then on it closes it. */
-    private var letGo = true
-
     fun open(menu: BarMenu?, byKey: Boolean = false) {
         openedByKey = byKey
-        letGo = !byKey
         open = menu
         touched()
     }
 
-    /** [open] as the keys of the player know it. */
-    var menu: PlayerMenu?
-        get() = open?.of
-        set(value) {
-            // (Sound alone has no subtitles.)
-            if (value != null && player.session.live.sound) return
-            open(BarMenu.entries.firstOrNull { it.of == value }, byKey = true)
-        }
-
-    /** A key that moves about in the open menu. It goes there as it is: the menu knows what each of them does. */
-    @Suppress("UNUSED_PARAMETER")
-    fun step(forward: Boolean) {
-        (EventQueue.getCurrentEvent() as? KeyEvent)?.let(::pass)
+    /** The key of [menu]: opens it, and closes it again. Nothing where the bar has no button for it. */
+    fun key(menu: BarMenu) {
+        if (open == menu) open(null) else if (menu.isThere(player.session, player.mpv.state.value, player.episodes.nextUp.state.value.next != null)) open(menu, byKey = true)
     }
 
     /** Something in them is being dragged. */
@@ -104,6 +89,16 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         delayOf = player.session
         subtitleDelayMs = ms.coerceIn(-MOST_DELAY_MS, MOST_DELAY_MS)
         player.mpv.setAll(mapOf("sub-delay" to (subtitleDelayMs / 1000.0).toString()))
+    }
+
+    /** How far up the subtitles were moved, in percent of the picture. */
+    var subtitleHeight by mutableStateOf(player.session.prefs.subtitleHeight)
+        private set
+
+    fun moveSubtitles(percent: Int) {
+        subtitleHeight = percent.coerceIn(0, MOST_HEIGHT)
+        player.session.prefs.subtitleHeight = subtitleHeight
+        placeSubtitles()
     }
 
     private val picture = surface.component
@@ -188,18 +183,26 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
             delayOf = null
         }
         player.mpv.watched = shown
-        // (Subtitles make room for the bar.)
-        val place = if (shown) (100 - 100 * SUBTITLE_ROOM / picture.height.coerceAtLeast(1)).coerceIn(60, 100) else 100
-        if (place != subtitlePlace) {
-            subtitlePlace = place
-            player.mpv.setAll(mapOf("sub-pos" to place.toString()))
-        }
+        placeSubtitles()
         // What shows without the bars.
         val other = !rests || ui.buffering || player.episodes.nextUp.state.value.card != null || player.episodes.skipIntro.run { offered && fresh }
         there(shown || other)
     }
 
     private var subtitlePlace = 100
+
+    /** They make room for the bar. */
+    private fun placeSubtitles() {
+        val room = if (shown) (100f * SUBTITLE_ROOM / height).roundToInt().coerceAtMost(40) else 0
+        val place = 100 - maxOf(room, subtitleHeight)
+        if (place == subtitlePlace) return
+        subtitlePlace = place
+        player.mpv.setAll(mapOf("sub-pos" to place.toString()))
+    }
+
+    /** Of the window, in the measure of what is drawn in it. */
+    var height = 1000
+
     private var isThere = false
 
     private fun there(wanted: Boolean) {
@@ -235,11 +238,6 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
 
     /** A key that is not the player's own is for what has the focus in here. */
     fun pass(e: KeyEvent) {
-        if (open != null && e.keyCode == KeyEvent.VK_C) {
-            if (e.id == KeyEvent.KEY_RELEASED) letGo = true
-            else if (e.id == KeyEvent.KEY_PRESSED && letGo) if (open == BarMenu.Subtitles) open(null) else menu = PlayerMenu.SUBTITLES
-            return
-        }
         val to = target ?: dialog.takesKeys()?.also { target = it } ?: return
         KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(to, KeyEvent(to, e.id, e.`when`, e.modifiersEx, e.keyCode, e.keyChar, e.keyLocation))
     }
@@ -254,16 +252,19 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         dialog.dispose()
     }
 
-    private companion object {
-        const val SHOWN_MS = 2500L
+    companion object {
+        /** Subtitles further up than this would leave the picture. */
+        const val MOST_HEIGHT = 80
 
-        /** What the bar takes of the picture's height, with the time over the mouse. */
-        const val SUBTITLE_ROOM = 96
-        const val MOST_DELAY_MS = 600_000
+        private const val SHOWN_MS = 2500L
+
+        /** What the bar takes of the [height], with the time over the mouse. */
+        private const val SUBTITLE_ROOM = 110
+        private const val MOST_DELAY_MS = 600_000
 
         /** The bars fade away before their window goes. */
-        const val FADE_MS = 300L
+        private const val FADE_MS = 300L
 
-        val NONE: Cursor by lazy { Toolkit.getDefaultToolkit().createCustomCursor(BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB), Point(0, 0), "none") }
+        private val NONE: Cursor by lazy { Toolkit.getDefaultToolkit().createCustomCursor(BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB), Point(0, 0), "none") }
     }
 }
