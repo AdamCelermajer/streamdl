@@ -65,13 +65,13 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
     private var closed = false
 
     private val placed = object : ComponentAdapter() {
-        override fun componentResized(e: ComponentEvent) = follow()
-        override fun componentMoved(e: ComponentEvent) = follow()
+        override fun componentResized(e: ComponentEvent) = follow("resized")
+        override fun componentMoved(e: ComponentEvent) = follow("moved")
         override fun componentShown(e: ComponentEvent) = follow()
     }
     private val moved = object : HierarchyBoundsAdapter() {
-        override fun ancestorMoved(e: HierarchyEvent) = follow()
-        override fun ancestorResized(e: HierarchyEvent) = follow()
+        override fun ancestorMoved(e: HierarchyEvent) = follow("up-moved")
+        override fun ancestorResized(e: HierarchyEvent) = follow("up-resized")
     }
     private val mouse = object : MouseAdapter() {
         override fun mouseMoved(e: MouseEvent) = at(e.locationOnScreen)
@@ -161,9 +161,10 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         }
     }
 
-    private fun follow() {
+    private fun follow(from: String = "") {
         if (closed || !isThere || !picture.isShowing || picture.width <= 0) return
         val place = Rectangle(picture.locationOnScreen, picture.size)
+        System.err.println("FOLLOW ${System.currentTimeMillis() % 100000} $from place=${place.x},${place.y},${place.width},${place.height} dialog=${dialog.bounds.run { "$x,$y,$width,$height" }} window=${owner.bounds.run { "$x,$y,$width,$height" }} insets=${owner.insets.top} state=${owner.extendedState}")
         if (dialog.bounds != place && !(surface.placesControls && dialog.isVisible)) dialog.bounds = place
         if (dialog.isVisible) return
         leaveFullScreenAlone(dialog)
