@@ -94,6 +94,7 @@ internal class DesktopPlatform : AppPlatform {
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(OnlyPictures)
+        parts.add(SpentPictures)
         parts.add(pictureFetcher())
         parts.add(PictureDecoder.Factory)
     }
