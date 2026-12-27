@@ -105,9 +105,12 @@ fun StartScene() {
         withTimeoutOrNull(PATIENCE_MS) { snapshotFlow { Start.ready }.first { it } }
         scene.join()
         word.animateTo(0f, tween(90))
-        launch { delay(260); Start.arrival.animateTo(1f, tween(420, easing = Arrive)) }
         Start.open = true
-        show.openUp()
+        // (Both to their end: with [Start.over] this scene goes, and a page that has not quite arrived would stay so.)
+        coroutineScope {
+            launch { delay(260); Start.arrival.animateTo(1f, tween(420, easing = Arrive)) }
+            show.openUp()
+        }
         Start.over = true
     }
     // (It has 16 texts to keep, or each is laid out anew in every frame.)
