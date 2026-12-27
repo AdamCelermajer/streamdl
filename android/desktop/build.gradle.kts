@@ -1,6 +1,12 @@
 // StreamDL for Windows and macOS: the shared screens in a window, with mpv as the player.
 // Needs two libraries in natives/<system> (windows-x64, macos-arm64, macos-x64): the Rust bridge, and libmpv from
 // packaging/natives.sh. -Pnatives=<folder>: another folder, for `run`.
+import java.net.URI
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
 plugins {
     kotlin("multiplatform") version "2.5.0"
     id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
@@ -61,6 +67,27 @@ composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("../compose-stability.conf"))
 }
 
+// Java's own classes, which ProGuard has to know: a JDK no longer has them as files.
+val javaClasses = tasks.register("javaClasses") {
+    val rules = layout.buildDirectory.file("java-classes/java.pro")
+    inputs.property("java", System.getProperty("java.version"))
+    outputs.file(rules)
+    doLast {
+        val jar = rules.get().asFile.resolveSibling("java.jar")
+        val modules = FileSystems.getFileSystem(URI("jrt:/")).getPath("/modules")
+        ZipOutputStream(jar.outputStream().buffered()).use { out ->
+            for (module in listOf("java.base", "java.datatransfer", "java.desktop", "java.logging", "java.management", "java.xml", "jdk.unsupported")) {
+                val top = modules.resolve(module)
+                Files.walk(top).filter { it.toString().endsWith(".class") && it.fileName.toString() != "module-info.class" }.forEach {
+                    out.putNextEntry(ZipEntry(top.relativize(it).toString()))
+                    Files.copy(it, out)
+                }
+            }
+        }
+        rules.get().asFile.writeText("-libraryjars '${jar.invariantSeparatorsPath}'\n")
+    }
+}
+
 compose.desktop.application {
     mainClass = "dev.streamdl.app.desktop.MainKt"
     // (Without -Xms Java takes a 64th of the computer's memory at once, and the screens need less.)
@@ -68,6 +95,15 @@ compose.desktop.application {
     // JNA's own library lies there in the finished app (packaging/pack.py).
     jvmArgs("-Djna.boot.library.path=\$APPDIR/resources")
     natives.orNull?.let { jvmArgs("-Dstreamdl.natives=$it") }
+    // The finished app: only what is used of all libraries. The names and the code stay as they
+    // are: a crash can be read, and ProGuard is done in a minute.
+    buildTypes.release.proguard {
+        version = "7.10.0"
+        optimize = false
+        obfuscate = false
+        maxHeapSize = "2g"
+        configurationFiles.from("packaging/shrink.pro", javaClasses)
+    }
     nativeDistributions {
         packageName = "StreamDL"
         packageVersion = appVersion

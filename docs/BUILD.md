@@ -265,7 +265,7 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
 `android/desktop/natives/<system>` (`windows-x64`, `macos-arm64` or `macos-x64`):
 
 ```bash
-(cd rust && cargo rustc -p bridge --lib --release --crate-type cdylib)   # copy target/release/stremio_bridge.dll or libstremio_bridge.dylib there
+(cd rust && cargo rustc -p bridge --lib --profile desktop --crate-type cdylib)   # copy target/desktop/stremio_bridge.dll or libstremio_bridge.dylib there
 android/desktop/packaging/natives.sh macos-arm64                         # libmpv: fixed versions, checked by sha256
 cd android && ./gradlew -p desktop run
 ```
@@ -273,10 +273,13 @@ cd android && ./gradlew -p desktop run
 What people get (the installer and a zip for Windows 10 1809 and newer, a disk image for macOS 12 and newer):
 
 ```bash
-./gradlew -p desktop createDistributable && python3 desktop/packaging/pack.py macos-arm64   # in desktop/build/dist
+./gradlew -p desktop createReleaseDistributable && python3 desktop/packaging/pack.py macos-arm64   # in desktop/build/dist
 python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke                                   # installs and starts it
 ```
 
+- ProGuard takes out what no code uses; what is called by its name alone is in `packaging/shrink.pro`.
+- libmpv for Windows is a build that only plays. After a change of it, `packaging/formats.py` plays small clips in all usual
+  formats with it (`smoke.py` runs it, too), and `natives.sh` refuses one with parts under the GPL version 2 only.
 - `pack.py` starts the app once to make Java's start-up cache (`start.aot`). Java takes it only with the same jars, dates
   included, and the same Java, so it is made for each build.
 - The installer is made with Inno Setup 6: for one user, without administrator rights. Its `AppId` never changes.
