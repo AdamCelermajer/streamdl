@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Installs what pack.py made, as a user would, and starts it: smoke.py <system> <folder for logs and screenshots>
 
-Fails when a library does not load, the window does not come, the start-up cache is not taken or the app writes an error.
+Fails when a library does not load, the window or its pictures do not come, the start-up cache is not taken or the app writes an error.
 """
 import os, re, subprocess, sys, time, zipfile
 from pathlib import Path
@@ -47,6 +47,8 @@ def window(launcher, name, options, *args, seconds=10):
     text = written(name)
     if not runs or "TIME window" not in text:
         failed.append(f"{name}: no window")
+    elif "TIME picture" not in text:
+        failed.append(f"{name}: no picture is shown")
     return text
 
 

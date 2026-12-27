@@ -13,6 +13,10 @@
 # The Rust bridge.
 -keep class dev.streamdl.app.bridge.** { *; }
 
+# Coil finds what fetches pictures by the name in META-INF/services.
+-keep class * implements coil3.util.FetcherServiceLoaderTarget { <init>(); }
+-keep class * implements coil3.util.DecoderServiceLoaderTarget { <init>(); }
+
 # What is not in the app, and only asked for where it is: other TLS libraries and Android (OkHttp), and Material 2 (Compose).
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.jsse.**

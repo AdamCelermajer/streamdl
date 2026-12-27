@@ -73,6 +73,10 @@ def join(parts, out):
                     seen.add(name)
                     whole.writestr(zipfile.ZipInfo(name), data)
         for name, data in services.items():
+            # What is found by its name alone, and was taken for unused (shrink.pro).
+            wanted = [line.split("#")[0].strip() for line in data.decode().splitlines()]
+            lost = [one for one in wanted if one and one.replace(".", "/") + ".class" not in seen]
+            assert not lost, f"{name} names what is not in the app: {lost}"
             whole.writestr(zipfile.ZipInfo(name), data)
 
 
