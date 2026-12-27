@@ -496,10 +496,11 @@ impl Manager {
                 Status::Paused | Status::Failed | Status::Waiting => {
                     let Some(job) = it.job.as_mut() else { continue }; // invalid link
                     job.attempts = 0;
+                    job.asked_again = false;
                     job.not_before = Instant::now();
                     it.status = Status::Queued;
                     it.message.clear();
-                            }
+                }
                 Status::Running if it.after == After::Pause => it.after = After::Nothing,
                 _ => {}
             }
@@ -1355,6 +1356,17 @@ mod tests {
             std::fs::remove_file(dir.join(&name)).unwrap();
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Begun again by the user: a server without ranges for a moment is asked once more, as at first.
+    #[test]
+    fn a_resumed_download_asks_again_for_ranges() {
+        let (m, _rx) = manager();
+        let ids = m.add(&["https://example.com/a.bin".into()], &std::env::temp_dir());
+        m.pause(&ids);
+        m.items.lock().unwrap()[0].job.as_mut().unwrap().asked_again = true;
+        m.resume(&ids);
+        assert!(!m.items.lock().unwrap()[0].job.as_ref().unwrap().asked_again);
     }
 
     /// `add_with_headers`: a plain link's extra headers go with every request; the view tells
