@@ -49,5 +49,7 @@ fun Throwable.userMessage(): String = when (this) {
     is CoreException.Storage -> reason
     is CoreException.Unsupported -> reason
     is CoreException.Internal -> reason
+    is CoreException.WrongPin -> reason
+    is CoreException.Locked -> reason
     else -> message ?: toString()
 }

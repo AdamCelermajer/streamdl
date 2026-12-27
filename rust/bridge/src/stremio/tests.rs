@@ -18,6 +18,7 @@ mod addons;
 mod browser_login;
 mod calendar;
 mod metas;
+mod profiles;
 
 const SERIES: &str = "tt0944947"; // Game of Thrones
 const MOVIE: &str = "tt0111161"; // The Shawshank Redemption

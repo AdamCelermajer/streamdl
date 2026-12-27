@@ -80,6 +80,32 @@ fn keep_streams(url: String, age: Duration, answer: Arc<[u8]>) {
     }
 }
 
+#[cfg(not(test))]
+fn is_api(url: &url::Url) -> bool {
+    url.host_str() == API_URL.host_str()
+}
+
+/// Tests: the server on this computer that stands in for Stremio's. Once it is set, nothing outside
+/// this computer is asked.
+#[cfg(test)]
+pub(super) static PRETEND: OnceLock<url::Url> = OnceLock::new();
+
+#[cfg(test)]
+fn is_api(url: &url::Url) -> bool {
+    let api = PRETEND.get().unwrap_or(&API_URL);
+    (url.host_str(), url.port()) == (api.host_str(), api.port())
+}
+
+#[cfg(test)]
+fn pretend(url: String) -> String {
+    let Some(server) = PRETEND.get() else { return url };
+    match url.strip_prefix(API_URL.as_str()) {
+        Some(path) => format!("{server}{path}"),
+        None if url.starts_with("http://127.0.0.1:") => url,
+        None => "http://127.0.0.1:1/".to_owned(),
+    }
+}
+
 /// What an addon answered, with every subtitle file in it.
 fn from_addon<OUT: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<OUT, EnvError> {
     match super::guard::with_whole_subtitles(bytes) {
@@ -97,7 +123,7 @@ fn json_fault(e: serde_json::Error) -> String {
 
 /// The body, read in pieces and given up when it is too large.
 async fn read_capped(mut resp: reqwest::Response) -> Result<Vec<u8>, EnvError> {
-    let most = if resp.url().host_str() == API_URL.host_str() { API_MAX_BYTES } else { ADDON_MAX_BYTES };
+    let most = if is_api(resp.url()) { API_MAX_BYTES } else { ADDON_MAX_BYTES };
     let too_large = || EnvError::Fetch("the answer is too large".to_owned());
     if resp.content_length().is_some_and(|l| l > most as u64) {
         return Err(too_large());
@@ -274,6 +300,8 @@ impl Env for AppEnv {
     ) -> TryEnvFuture<OUT> {
         let (parts, body) = request.into_parts();
         let url = parts.uri.to_string();
+        #[cfg(test)]
+        let url = pretend(url);
         let body = if parts.method == Method::GET {
             None
         } else {
@@ -300,7 +328,7 @@ impl Env for AppEnv {
             }
             let resp = req.send().await.map_err(|e| EnvError::Fetch(net_reason(e)))?;
             let status = resp.status();
-            let from_api = resp.url().host_str() == API_URL.host_str();
+            let from_api = is_api(resp.url());
             let age = if streams { max_age(resp.headers()) } else { None };
             let bytes = read_capped(resp).await?;
             if !from_api {
@@ -329,6 +357,8 @@ impl Env for AppEnv {
     fn fetch_text(request: Request<()>) -> TryEnvFuture<String> {
         let (parts, _) = request.into_parts();
         let url = parts.uri.to_string();
+        #[cfg(test)]
+        let url = pretend(url);
         async move {
             let st = state()?;
             if !st.ctx.is_online() {

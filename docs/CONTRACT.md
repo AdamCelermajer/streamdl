@@ -57,7 +57,7 @@ object CoreProvider {
   sample catalog, streams, a download that progresses, an offline library. No `.so` needed. On the desktop:
   `-Dstreamdl.fake=true`.
 - Errors: every failing call throws `CoreException` (subclasses `Network`, `Auth`, `NotFound`,
-  `InvalidInput`, `Storage`, `Unsupported`, `Internal`), each with
+  `InvalidInput`, `Storage`, `Unsupported`, `Internal`, `WrongPin`, `Locked`), each with
   `reason: String` (user-presentable). Use `Throwable.userMessage()` from `core/`.
 - Naming in Kotlin: functions and fields are camelCase (`requestStreams`, `metaId`), plain enum
   variants are UPPER_SNAKE (`DownloadState.DOWNLOADING`, `PosterShape.POSTER`), variants with
@@ -156,6 +156,7 @@ enum CoreEvent {
   HomeFinished    { request_id: i64, failed: [i32], error: String? }  // always last; failed: places whose addon failed; error: all did
   DownloadsChanged { items: [DownloadItem] }  // the full queue; on every state change, <= ~2/s while downloading
   OfflineLibraryChanged              // reload offline_library(), storage_stats(), download_badges()
+  ProfilesChanged                    // reload profiles(), pin_needed(); another one opened: AccountChanged etc. come too
 }
 ```
 
@@ -163,7 +164,7 @@ enum CoreEvent {
 
 ```
 error CoreError {   // each: { reason: String }
-  Network | Auth | NotFound | InvalidInput | Storage | Unsupported | Internal
+  Network | Auth | NotFound | InvalidInput | Storage | Unsupported | Internal | WrongPin | Locked
 }
 ```
 
@@ -176,9 +177,18 @@ finish_browser_login(code: String) async -> User         // step 2: waits until 
 logout() async
 user() -> User?                                            // memory only
 sync() async                                               // pull addons + library from the account
+profiles() -> [Profile]                                    // the main one first; [] signed out or without profiles. Memory only
+refresh_profiles() async -> [Profile]                      // asks for the list (sync does too). Network, Auth
+switch_profile(id: String, pin: String?) async             // WrongPin, Locked, NotFound (gone), Network, Auth (refused)
+pin_needed() -> Profile?                                   // started in this profile, and its PIN was not entered yet
 
 record User { id: String, email: String, avatar: String? }
 record BrowserLogin { code: String, login_page: String, register_page: String }   // Debug leaves all of it out
+record Profile {
+  id, name: String              // id: as User.id
+  picture: String?; avatar: i32?    // a web address, or the number of one of Stremio's own pictures
+  main, needs_pin, manages_addons, locked, open: bool   // locked: not in the account's plan
+}
 ```
 
 Signing in through the browser (`stremio/browser_login.rs`) is what Stremio's own apps do on a TV:
@@ -189,6 +199,23 @@ browser, and signs in with it (`LoginWithToken`). A lost network or a phone that
 sleep does not end it; if the system ends the app meanwhile, the user begins again. The code is as
 good as the key while it is in use: never log it. "Not yet", "unknown" and "run out" are the same
 answer of Stremio's, so only the 15 min end the waiting.
+
+Profiles (`stremio/profiles.rs`) are Stremio's own: each is a user below the main one, with its own
+session, addons and library. They are made and changed on Stremio's page.
+- `switch_profile` sends what waits in the open profile and waits for the answer, asks Stremio for the
+  other one (with the PIN), loads its addons and library, and only then changes over, in one step. Any
+  error, and a cancelled coroutine, leaves the open one as it was. Stop the players first.
+- What began in one profile stays there: a progress report counts for the profile its video was
+  `STARTED` in and is dropped in another one; marks, library changes and addon answers that are still
+  on their way at a switch are dropped.
+- Home, the calendar and saved titles on the device are kept with the id of their profile and shown to
+  no other; searches are dropped at a switch.
+- `pin_needed` after a start: show nothing of the profile; nothing is pulled either. `switch_profile`
+  with its id and the PIN opens it, without a network too if Stremio took that PIN on this device
+  before; then the pull starts by itself.
+- `manages_addons == false`: every change of the addons is refused (`Unsupported`), and `addons()` says
+  `protected` and no `configure_url`.
+- `logout` ends the session of the profile and that of the main one.
 
 ### 3.5 Addons
 
@@ -228,7 +255,7 @@ the address answers a moment later. The app shows `Addon.host`, never `transport
 ### 3.6 Home, Discover, Search
 
 ```
-request_home(request_id: i64)                             // returns at once; rows come as events; the CALLER picks request_id
+request_home(request_id: i64)                             // (without the catalogs hidden in the account) returns at once; rows come as events; the CALLER picks request_id
 saved_home() async -> [HomeRow]                           // the rows of the last request_home, no network; [] if never loaded
 discover_catalogs() -> [DiscoverCatalog]                   // no network
 discover(query: DiscoverQuery) async -> CatalogPage
@@ -781,7 +808,7 @@ aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (in
 `runtime().block_on`), need no network, and are called once per process.
 
 - **stremio** (`stremio/mod.rs`, `pub struct Stremio`): `login`, `logout`, `user`, `sync`,
-  `addons`, `install_addon`, `replace_addon`, `arrange_addons`, `remove_addon`, `check_addon`, `addon_collection`, `home`, `discover_catalogs`, `discover`,
+  `profiles`, `refresh_profiles`, `switch_profile`, `pin_needed`, `on_change`, `addons`, `install_addon`, `replace_addon`, `arrange_addons`, `remove_addon`, `check_addon`, `addon_collection`, `home`, `discover_catalogs`, `discover`,
   `request_search(request_id, ..)`, `cancel_search`,
   `meta`, `request_streams(request_id, ..)`, `cancel_streams`, `library`, `continue_watching`,
   `add_to_library`, `remove_from_library`, `report_progress`, `resume_position`, `mark_watched`,
@@ -789,7 +816,8 @@ aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (in
   ```rust
   /// A stream's link expired: ask `old.addon_url` again for (old.kind, old.video_id) and return
   /// the matching stream (same binge_group + filename, else same info hash, else same
-  /// name + description). NotFound if it is no longer offered.
+  /// name + description). NotFound if it is no longer offered. With several profiles its addon
+  /// need not be installed in the open one.
   pub async fn refetch_stream(&self, old: &StreamItem) -> CoreResult<StreamItem>;
   ```
 - **downloads** (`downloads/mod.rs`, `pub struct Downloads`): `start`, `pause`, `resume`,

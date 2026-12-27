@@ -18,7 +18,7 @@ Everything below was run on Windows 11 with Git Bash. The API between Rust and K
 | cargo-ndk | 4.1.2 | |
 | UniFFI | 0.33.0 (proc-macros, library-mode bindgen) | `rust/uniffi-bindgen` is the in-workspace bindgen binary (same version as the bridge). |
 | librqbit | 9.1.0, in the repo (`rust/librqbit`), changed | The torrent engine, Android only (`target_os = "ios"` leaves it out). Pure Rust: no OpenSSL, no aws-lc. What was changed: `rust/librqbit/CHANGES.md`. |
-| stremio-core | git `2a96b5560ed846f237bc884a906508a8fce1dbea` (tag `stremio-core-web-v0.70.1`) | Not on crates.io. Features `env-future-send`, `derive`. |
+| stremio-core | git `e0b1862fd4b5a1f5714dba4d824ead0f580e9372` (tag `stremio-core-web-v0.72.0`) | Not on crates.io. Features `env-future-send`, `derive`. |
 | Android cmdline-tools | 24.0 in `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest` | |
 
 Libraries: Navigation Compose 2.10.2, Lifecycle 2.11.1, Activity Compose 1.13.0, Coil 3.7.0

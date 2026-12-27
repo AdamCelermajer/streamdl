@@ -962,9 +962,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_pause_download(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_pin_needed(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_profiles(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_recent_searches(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_refresh_library(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_refresh_profiles(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_release_stream(
     ): Int
@@ -1029,6 +1035,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_stremio_bridge_checksum_method_bridge_stream_key(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_subtitles(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_switch_profile(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_sync(
     ): Int
@@ -1175,9 +1183,15 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_pause_download(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_stremio_bridge_fn_method_bridge_pin_needed(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_profiles(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_recent_searches(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_refresh_library(`ptr`: Long,
+    ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_refresh_profiles(`ptr`: Long,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_release_stream(`ptr`: Long,`url`: RustBuffer.ByValue,`finished`: Byte,uniffi_out_err: Pointer, 
     ): Unit
@@ -1242,6 +1256,8 @@ internal object UniffiLib {
     external fun uniffi_stremio_bridge_fn_method_bridge_stream_key(`ptr`: Long,`stream`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_subtitles(`ptr`: Long,`kind`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_switch_profile(`ptr`: Long,`id`: RustBuffer.ByValue,`pin`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_sync(`ptr`: Long,
     ): Long
@@ -1527,10 +1543,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_pause_download() and 0xFFFF) != 38800) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_pin_needed() and 0xFFFF) != 56803) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_profiles() and 0xFFFF) != 32441) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_recent_searches() and 0xFFFF) != 22075) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_refresh_library() and 0xFFFF) != 49225) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_refresh_profiles() and 0xFFFF) != 48720) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_release_stream() and 0xFFFF) != 34490) {
@@ -1629,7 +1654,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_subtitles() and 0xFFFF) != 10087) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_sync() and 0xFFFF) != 58842) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_switch_profile() and 0xFFFF) != 52765) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_sync() and 0xFFFF) != 22619) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_title_state() and 0xFFFF) != 54361) {
@@ -2931,6 +2959,41 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * The app was started in this profile, and its PIN was not entered yet: nothing of it is to be
+     * shown, and nothing is pulled. The PIN goes to `switch_profile`; opening another profile and
+     * logging out are possible, too. No network.
+     */override fun `pinNeeded`(): Profile? {
+            return FfiConverterOptionalTypeProfile.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_pin_needed(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The profiles of the signed-in account, the main one first. No network. Empty: logged out, or
+     * an account without profiles. `sync` and `refresh_profiles` ask Stremio for the list again.
+     */override fun `profiles`(): List<Profile> {
+            return FfiConverterSequenceTypeProfile.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_profiles(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * What was searched for lately (at most 20), the newest first. No network.
      */override fun `recentSearches`(): List<kotlin.String> {
             return FfiConverterSequenceString.lift(
@@ -2966,6 +3029,30 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Asks Stremio for the list of profiles. Errors: `Network`, `Auth`.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `refreshProfiles`() : List<Profile> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_refresh_profiles(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeProfile.lift(it) },
         // Error FFI converter
         CoreExceptionErrorHandler,
     )
@@ -3667,8 +3754,41 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
-     * Pulls addons and library from the account (does nothing when logged out). Call at
-     * start-up when online and on pull-to-refresh.
+     * Opens another profile of the account. Everything of the open one that waits is sent first,
+     * and the other one's addons and library are loaded; then it takes the place in one step. With
+     * any error, or when it is cancelled (the coroutine), the open one stays open as it was.
+     * With the id of the open one: its PIN after a start (`pin_needed`), also without a network
+     * when Stremio took it on this device before.
+     * Errors: `WrongPin`, `Locked`, `NotFound` (the profile is gone), `Network`, `Auth` (Stremio
+     * refused).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `switchProfile`(`id`: kotlin.String, `pin`: kotlin.String?) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_switch_profile(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+        FfiConverterOptionalString.lower(`pin`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Pulls addons and library from the account (does nothing when logged out, or while the PIN is
+     * needed). Call at start-up when online and on pull-to-refresh.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -5329,6 +5449,49 @@ public object FfiConverterTypePlayableStream: FfiConverterRustBuffer<PlayableStr
 /**
  * @suppress
  */
+public object FfiConverterTypeProfile: FfiConverterRustBuffer<Profile> {
+    override fun read(buf: ByteBuffer): Profile {
+        return Profile(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Profile) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`picture`) +
+            FfiConverterOptionalInt.allocationSize(value.`avatar`) +
+            FfiConverterBoolean.allocationSize(value.`main`) +
+            FfiConverterBoolean.allocationSize(value.`needsPin`) +
+            FfiConverterBoolean.allocationSize(value.`managesAddons`) +
+            FfiConverterBoolean.allocationSize(value.`locked`) +
+            FfiConverterBoolean.allocationSize(value.`open`)
+    )
+
+    override fun write(value: Profile, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`picture`, buf)
+            FfiConverterOptionalInt.write(value.`avatar`, buf)
+            FfiConverterBoolean.write(value.`main`, buf)
+            FfiConverterBoolean.write(value.`needsPin`, buf)
+            FfiConverterBoolean.write(value.`managesAddons`, buf)
+            FfiConverterBoolean.write(value.`locked`, buf)
+            FfiConverterBoolean.write(value.`open`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterTypeProgressReport: FfiConverterRustBuffer<ProgressReport> {
     override fun read(buf: ByteBuffer): ProgressReport {
         return ProgressReport(
@@ -5920,6 +6083,12 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
             7 -> CoreException.Internal(
                 FfiConverterString.read(buf),
                 )
+            8 -> CoreException.WrongPin(
+                FfiConverterString.read(buf),
+                )
+            9 -> CoreException.Locked(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -5961,6 +6130,16 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
                 4UL
                 + FfiConverterString.allocationSize(value.`reason`)
             )
+            is CoreException.WrongPin -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`reason`)
+            )
+            is CoreException.Locked -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`reason`)
+            )
         }
     }
 
@@ -5998,6 +6177,16 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
             }
             is CoreException.Internal -> {
                 buf.putInt(7)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+            is CoreException.WrongPin -> {
+                buf.putInt(8)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+            is CoreException.Locked -> {
+                buf.putInt(9)
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
@@ -6062,6 +6251,7 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 FfiConverterSequenceInt.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
+            16 -> CoreEvent.ProfilesChanged
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -6180,6 +6370,12 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 + FfiConverterOptionalString.allocationSize(value.`error`)
             )
         }
+        is CoreEvent.ProfilesChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: CoreEvent, buf: ByteBuffer) {
@@ -6265,6 +6461,10 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 FfiConverterLong.write(value.`requestId`, buf)
                 FfiConverterSequenceInt.write(value.`failed`, buf)
                 FfiConverterOptionalString.write(value.`error`, buf)
+                Unit
+            }
+            is CoreEvent.ProfilesChanged -> {
+                buf.putInt(16)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -6670,6 +6870,35 @@ public object FfiConverterOptionalTypeMetaDetail: FfiConverterRustBuffer<MetaDet
         } else {
             buf.put(1)
             FfiConverterTypeMetaDetail.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeProfile: FfiConverterRustBuffer<Profile?> {
+    override fun read(buf: ByteBuffer): Profile? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeProfile.read(buf)
+    }
+
+    override fun allocationSize(value: Profile?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeProfile.allocationSize(value)
+        }
+    }
+
+    override fun write(value: Profile?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeProfile.write(value, buf)
         }
     }
 }
@@ -7215,6 +7444,31 @@ public object FfiConverterSequenceTypePickedFile: FfiConverterRustBuffer<List<Pi
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePickedFile.write(it, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeProfile: FfiConverterRustBuffer<List<Profile>> {
+    override fun read(buf: ByteBuffer): List<Profile> {
+        val len = buf.getInt()
+        return List<Profile>(len) {
+            FfiConverterTypeProfile.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<Profile>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeProfile.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<Profile>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeProfile.write(it, buf)
         }
     }
 }
