@@ -47,6 +47,9 @@ internal interface PlaybackEngine {
 
     fun subtitleTracks(): List<PlayerTrack>
 
+    /** A subtitle file costs nothing before it is chosen: all there are can be offered. */
+    val takesAllSubtitles: Boolean get() = false
+
     /** -1: none is shown. */
     fun currentSubtitle(): Int
     fun selectSubtitle(id: Int)

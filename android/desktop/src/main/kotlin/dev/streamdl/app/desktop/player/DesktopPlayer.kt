@@ -14,7 +14,6 @@ import dev.streamdl.app.player.PlaybackReports
 import dev.streamdl.app.player.PlaybackSession
 import dev.streamdl.app.player.PlayerEpisodes
 import dev.streamdl.app.player.PlayerHost
-import dev.streamdl.app.player.PlayerMenu
 import dev.streamdl.app.player.SubtitleStyle
 import dev.streamdl.app.ui.desk.DeskKeys
 import kotlinx.coroutines.CompletableDeferred
@@ -85,6 +84,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     init {
         VideoQuality.weakGraphics = isWeakGraphics(window)
         mpv.setVolume(settings.getString(VOLUME)?.toIntOrNull() ?: 100)
+        setFill(session.prefs.fillScreen)
         window.layeredPane.add(surface.component, JLayeredPane.PALETTE_LAYER as Any)
         window.layeredPane.addComponentListener(sized)
         // (A window of mpv's own would get another size without a picture.)
@@ -145,6 +145,12 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         scope.launch { session.setSubtitleStyle(style) }
     }
 
+    /** The picture on all of the screen, or whole. */
+    fun setFill(fill: Boolean) {
+        session.prefs.fillScreen = fill
+        mpv.setAll(mapOf("panscan" to if (fill) "1" else "0"))
+    }
+
     fun close() = session.close()
 
     fun setVolume(percent: Int) {
@@ -197,13 +203,13 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         return true
     }
 
-    /** In a menu some keys move about in it, and the others are its own. */
-    private fun isOurs(key: Int) = key in if (controls.menu != null) MENU_KEYS else KEYS
+    /** In an open menu the arrows move about, and the others do what they always do. */
+    private fun isOurs(key: Int) = key in KEYS && (controls.open == null || key !in ARROWS)
 
     private fun press(key: Int, again: Boolean): Boolean {
         controls.touched()
         if (!isOurs(key)) return false
-        if (controls.menu != null && key != KeyEvent.VK_ESCAPE) controls.step(key != KeyEvent.VK_UP) else when (key) {
+        when (key) {
             KeyEvent.VK_LEFT, KeyEvent.VK_J -> if (canPlay) session.seekBy(-STEP_MS)
             KeyEvent.VK_RIGHT, KeyEvent.VK_L -> if (canPlay) session.seekBy(STEP_MS)
             KeyEvent.VK_UP -> volumeBy(5)
@@ -215,12 +221,14 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
 
     private fun once(key: Int) {
         when (key) {
-            KeyEvent.VK_ESCAPE -> if (controls.menu != null) controls.menu = null else if (fullScreen.on) fullScreen.leave() else close()
+            KeyEvent.VK_ESCAPE -> if (controls.open != null) controls.open(null) else if (fullScreen.on) fullScreen.leave() else close()
             KeyEvent.VK_F, KeyEvent.VK_F11 -> fullScreen.toggle()
             KeyEvent.VK_SPACE, KeyEvent.VK_K -> if (canPlay) session.togglePlay()
             KeyEvent.VK_M -> toggleMuted()
             KeyEvent.VK_N -> if (episodes.nextUp.state.value.next != null) episodes.nextUp.next()
-            KeyEvent.VK_C -> if (canPlay) controls.menu = PlayerMenu.SUBTITLES
+            KeyEvent.VK_C -> if (canPlay) controls.key(BarMenu.Subtitles)
+            KeyEvent.VK_A -> if (canPlay) controls.key(BarMenu.Sound)
+            KeyEvent.VK_S -> if (canPlay) controls.key(BarMenu.Settings)
         }
     }
 
@@ -255,11 +263,11 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         private const val STEP_MS = 10_000L
         private const val DOUBLE_CLICK_MS = 250L
         private const val VOLUME = "volume"
-        private val MENU_KEYS = setOf(KeyEvent.VK_ESCAPE, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_TAB)
+        private val ARROWS = setOf(KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_UP, KeyEvent.VK_DOWN)
         private val KEYS = setOf(
             KeyEvent.VK_ESCAPE, KeyEvent.VK_F, KeyEvent.VK_F11, KeyEvent.VK_SPACE, KeyEvent.VK_K, KeyEvent.VK_M, KeyEvent.VK_N, KeyEvent.VK_C,
-            KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_J, KeyEvent.VK_L,
-        )
+            KeyEvent.VK_A, KeyEvent.VK_S, KeyEvent.VK_J, KeyEvent.VK_L,
+        ) + ARROWS
 
         /** mpv of the player before is still being stopped. */
         private var ending: Job? = null

@@ -36,6 +36,20 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putString(KEY_LANGUAGE, value)
         }
 
+    /** How far above their usual place subtitles stand, in percent of the picture. */
+    var subtitleHeight: Int
+        get() = prefs.getString(KEY_HEIGHT)?.toIntOrNull() ?: 0
+        set(value) {
+            prefs.putString(KEY_HEIGHT, value.toString())
+        }
+
+    /** The picture fills the screen, and what does not fit is cut off. */
+    var fillScreen: Boolean
+        get() = prefs.getBoolean(KEY_FILL, false)
+        set(value) {
+            prefs.putBoolean(KEY_FILL, value)
+        }
+
     /** Settings: when an episode ends, the next one starts by itself. */
     var autoplayNext: Boolean
         get() = prefs.getBoolean(KEY_AUTOPLAY, true)
@@ -45,6 +59,8 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
 
     private companion object {
         const val KEY_AUTOPLAY = "autoplay_next"
+        const val KEY_HEIGHT = "subtitle_height"
+        const val KEY_FILL = "fill_screen"
         const val KEY_SIZE = "subtitle_size"
         const val KEY_BACKGROUND = "subtitle_background"
         const val KEY_LANGUAGE = "subtitle_language"

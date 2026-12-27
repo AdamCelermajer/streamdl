@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -56,12 +55,12 @@ import kotlin.math.roundToInt
 internal val BarHeight = 20.dp
 
 /** The part of a bar that is still to come, and what is loaded of it. */
-private val Empty = Palette.Text.copy(alpha = 0.23f)
-private val Loaded = Palette.Text.copy(alpha = 0.36f)
+private val Empty = Palette.Text.copy(alpha = 0.25f)
+private val Loaded = Palette.Text.copy(alpha = 0.55f)
 
 /**
  * A line to set something with the mouse. All values are 0..1. [onMove]: while it is dragged; [onDone]:
- * where it was let go. [label]: what a place on it is called, shown over the mouse. [knob]: also while the
+ * where it was let go. [label]: what a place on it is called, shown over the mouse. [knob]: it has one also while the
  * mouse is elsewhere.
  */
 @Composable
@@ -70,7 +69,8 @@ internal fun Bar(
     name: String,
     label: (Float) -> String,
     modifier: Modifier = Modifier,
-    color: Color = Palette.Amber,
+    color: Color = Palette.Lamp,
+    thick: Dp = 5.dp,
     knob: Boolean = true,
     loaded: () -> Float = { 0f },
     onMove: (Float) -> Unit = {},
@@ -126,7 +126,7 @@ internal fun Bar(
     ) {
         Box(
             Modifier.fillMaxSize().drawBehind {
-                val thick = 4.dp.toPx()
+                val thick = thick.toPx()
                 val top = (size.height - thick) / 2
                 val round = CornerRadius(thick / 2)
                 val now = (dragged ?: value()).coerceIn(0f, 1f)
@@ -138,7 +138,7 @@ internal fun Bar(
                 if (mouse != null && dragged == null) {
                     drawRect(Palette.Text, Offset(size.width * mouse - 1.dp.toPx(), size.height / 2 - 5.dp.toPx()), Size(2.dp.toPx(), 10.dp.toPx()))
                 }
-                if (knob || mouse != null || dragged != null) drawCircle(color, 7.dp.toPx(), Offset(size.width * now, size.height / 2))
+                if (knob || mouse != null || dragged != null) drawCircle(color, (if (knob) 8.5.dp else 6.5.dp).toPx(), Offset(size.width * now, size.height / 2))
             },
         )
         (dragged ?: under)?.let { at -> Above(label(at), at = at, gap = 0.dp) }
@@ -161,28 +161,31 @@ private fun BoxScope.Above(text: String, at: Float, gap: Dp) {
                     words.place(x.coerceIn(edge, maxOf(edge, window - words.width - edge)) - left, -words.height - gap.roundToPx())
                 }
             }
-            .background(Palette.Night.copy(alpha = 0.94f), RoundedCornerShape(5.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+            .background(Palette.SlateHigh, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
 
-/** Something to press in the bar. Its [name] is said by a screen reader, and stands above it under the mouse. [on]: its menu is open. */
+/** A button in the bar. Its [name] is said by a screen reader, and stands above it under the mouse. [on]: its menu is open. */
 @Composable
-internal fun BarPress(name: String, modifier: Modifier = Modifier, on: Boolean = false, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+internal fun BarButton(icon: ImageVector, name: String, width: Dp, modifier: Modifier = Modifier, on: Boolean = false, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    Box(modifier, propagateMinConstraints = true) {
+    Box(modifier) {
         Box(
-            Modifier.height(36.dp).handOverLink().press(source = source, onClick = onClick).background(if (on) Lit else Color.Transparent).semantics { contentDescription = name },
-            propagateMinConstraints = true, contentAlignment = Alignment.Center,
-        ) { Box(contentAlignment = Alignment.Center, content = content) }
+            Modifier.size(width, 50.dp).handOverLink().press(8.dp, source = source, onClick = onClick).background(if (on) Lit else Color.Transparent).semantics { contentDescription = name },
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(28.dp)) }
         if (!on) NameAbove(name, source)
     }
 }
 
-private val Lit = Color(0x2BF5F1EB)
+private val Lit = Color(0x24F3F2EF)
 
-@Composable
-internal fun BarButton(icon: ImageVector, name: String, width: Dp, modifier: Modifier = Modifier, on: Boolean = false, onClick: () -> Unit) {
-    BarPress(name, modifier.width(width), on, onClick) { Icon(icon, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(22.dp)) }
+/** As wide as there is room, and [by] more at each side. */
+internal fun Modifier.outwards(by: Dp) = layout { measurable, room ->
+    val more = by.roundToPx()
+    val wide = room.maxWidth + 2 * more
+    val row = measurable.measure(room.copy(minWidth = wide, maxWidth = wide))
+    layout(room.maxWidth, row.height) { row.place(-more, 0) }
 }
 
 /** After a moment. */

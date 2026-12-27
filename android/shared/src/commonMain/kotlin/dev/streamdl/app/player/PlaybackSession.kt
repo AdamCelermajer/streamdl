@@ -256,15 +256,17 @@ internal class PlaybackSession(
         saved.forEach { track -> engine.addSubtitle(track.file(local = true), track === savedFirst) }
         // Those that came with the stream are there already.
         val own = request.stream?.subtitles.orEmpty()
-        val ofStream = remoteSubtitles(own, perLanguage = MAX_FILES)
+        val ofStream = remoteSubtitles(own, perLanguage = most)
         val ownShown = savedFirst == null && !subtitleChosen && ofStream.any { it.second }
         ofStream.forEach { (track, select) -> engine.addSubtitle(track.file(local = false), select && ownShown) }
         val asked = source.addonSubtitles(request.kind, request.videoId)?.await().orEmpty()
         if (gone()) return
         val known = own.map { it.url }.toSet()
         val undecided = savedFirst == null && !ownShown && !subtitleChosen
-        remoteSubtitles(asked.filter { it.url !in known }, perLanguage = 2).forEach { (track, select) -> engine.addSubtitle(track.file(local = false), select && undecided) }
+        remoteSubtitles(asked.filter { it.url !in known }, perLanguage = if (engine.takesAllSubtitles) 12 else 2).forEach { (track, select) -> engine.addSubtitle(track.file(local = false), select && undecided) }
     }
+
+    private val most = if (engine.takesAllSubtitles) 400 else MAX_FILES
 
     private fun SubtitleTrack.file(local: Boolean) = SubtitleFile(url, local, lang, label, addonName)
 
@@ -287,7 +289,7 @@ internal class PlaybackSession(
 
     /**
      * The subtitle files that came with the stream or from the subtitle addons, as on
-     * Android: at most [perLanguage] in a language and [MAX_FILES] in all, the preferred languages
+     * Android: at most [perLanguage] in a language and [most] in all, the preferred languages
      * first; the first file in the language chosen last is to be shown at once.
      */
     private fun remoteSubtitles(tracks: List<SubtitleTrack>, perLanguage: Int): List<Pair<SubtitleTrack, Boolean>> {
@@ -301,7 +303,7 @@ internal class PlaybackSession(
             val n = counts[lang] ?: 0
             counts[lang] = n + 1
             n < perLanguage
-        }.sortedBy { t -> preferred.indexOf(languageCode(t.lang)).let { if (it < 0) Int.MAX_VALUE else it } }.take(MAX_FILES)
+        }.sortedBy { t -> preferred.indexOf(languageCode(t.lang)).let { if (it < 0) Int.MAX_VALUE else it } }.take(most)
         var selected = false
         return kept.map { t ->
             val select = !selected && chosen != null && languageCode(t.lang) == chosen
@@ -604,6 +606,9 @@ internal class PlaybackSession(
             )
         }
     }
+
+    /** For a menu that has the languages apart from their tracks. [chosen]: the language set in the settings, if any. */
+    fun subtitleGroups(chosen: String): List<SubtitleGroup> = subtitleGroups(engine.subtitleTracks(), listOf(chosen) + host.languages())
 
     /** By language and where they come from, the wanted languages first; as they are where the engine knows names only. */
     private fun subtitleLines(tracks: List<PlayerTrack>, current: Int): List<MenuChoice> {

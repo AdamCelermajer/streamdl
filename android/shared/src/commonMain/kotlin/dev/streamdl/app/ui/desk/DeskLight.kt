@@ -103,6 +103,11 @@ private class LightNode(private val interactions: InteractionSource, private val
             Palette.Amber, topLeft = Offset(line / 2, line / 2), size = Size(size.width - line, size.height - line),
             cornerRadius = CornerRadius(round - line / 2), style = Stroke(line),
         )
+        // And a dark one inside: on something white the other is not seen.
+        drawRoundRect(
+            Palette.Ink, topLeft = Offset(line * 1.5f, line * 1.5f), size = Size(size.width - 3 * line, size.height - 3 * line),
+            cornerRadius = CornerRadius((round - line * 1.5f).coerceAtLeast(0f)), style = Stroke(line),
+        )
     }
 }
 
