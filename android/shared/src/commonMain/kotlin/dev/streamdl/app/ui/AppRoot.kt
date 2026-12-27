@@ -249,10 +249,17 @@ fun StreamDlRoot(startRoute: String? = null) {
             return@StreamDlTheme
         }
         TorrentQuestions()
+        var connections by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            app.online.drop(1).filter { it }.collect {
+                delay(500) // a new network needs a moment
+                connections++
+            }
+        }
         if (LocalDesk.current != null) {
             val search: SearchViewModel = viewModel { SearchViewModel() }
             val recent: RecentSearchesViewModel = viewModel { RecentSearchesViewModel() }
-            DeskFrame(app, nav, start, snackbar, search, recent) { Pages(app, addons, nav, start, search, recent) }
+            CompositionLocalProvider(LocalConnections provides connections) { DeskFrame(app, nav, start, snackbar, search, recent) { Pages(app, addons, nav, start, search, recent) } }
             return@StreamDlTheme
         }
 
@@ -350,13 +357,6 @@ fun StreamDlRoot(startRoute: String? = null) {
                         if (!inPage) page.requestFocus()
                     }
                     Box(Modifier.fillMaxSize().then(if (onTv) Modifier.givesWay() else Modifier).padding(padding).consumeWindowInsets(padding).focusRequester(page).onFocusChanged { inPage = it.hasFocus }.focusRestorer().takesClearedFocus()) {
-                        var connections by remember { mutableIntStateOf(0) }
-                        LaunchedEffect(Unit) {
-                            app.online.drop(1).filter { it }.collect {
-                                delay(500) // a new network needs a moment
-                                connections++
-                            }
-                        }
                         CompositionLocalProvider(LocalFrontPage provides entry?.id, LocalConnections provides connections) { Pages(app, addons, nav, start, channels = channels) }
                         // An addon that brings channels: they are what it was installed for, and they have their own page.
                         if (channels != null) LaunchedEffect(channels) {

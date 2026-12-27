@@ -47,10 +47,10 @@ internal fun smallOf(source: String): String? = when {
     else -> null
 }
 
-internal fun isInMemory(context: PlatformContext, source: String): Boolean = SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(source)) != null
+internal fun isInMemory(context: PlatformContext, source: String): Boolean = SingletonImageLoader.get(context).memoryCache?.let { kept -> inEachWidth(source).any { kept[MemoryCache.Key(it)] != null } } == true
 
 internal suspend fun isOnDevice(context: PlatformContext, source: String): Boolean =
-    withContext(ioDispatcher) { SingletonImageLoader.get(context).diskCache?.openSnapshot(source)?.close() != null }
+    withContext(ioDispatcher) { SingletonImageLoader.get(context).diskCache?.let { kept -> inEachWidth(source).any { kept.openSnapshot(it)?.close() != null } } == true }
 
 /** Longer than a finger that scrolls stays in one place. */
 private const val HELD_MS = 40L

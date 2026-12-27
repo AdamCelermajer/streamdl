@@ -36,6 +36,9 @@ internal fun fitted(address: String, width: Int): String? {
     return if (width < (named.value.drop(1).toIntOrNull() ?: Int.MAX_VALUE)) address.replaceFirst("/${named.value}", "/w$width") else null
 }
 
+/** The address of a large picture, and those it can have been fetched under in its place ([fitted]). */
+internal fun inEachWidth(address: String): List<String> = (listOf(address) + listOf(780, 1280).mapNotNull { fitted(address, it) }).distinct()
+
 /** No larger pictures than their places. If there is none of that size, the one that was named. */
 private object Fitted : Interceptor {
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {

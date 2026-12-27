@@ -2051,8 +2051,9 @@ class PlayerActivity : ComponentActivity() {
         if (taken || name == null || decoderRetries >= MAX_FAILED_DECODERS || !failedDecoders.add(name)) return false
         decoderRetries++
         // Only a decoder that never showed a picture of this video is a candidate for being left
-        // out of later videos: one that fails in the middle may have met a damaged piece.
-        if (!started) blamedDecoders += name
+        // out of later videos: one that fails in the middle may have met a damaged piece. And one
+        // that did not even start with it can still be right for a smaller one.
+        if (!started && error.errorCode != PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) blamedDecoders += name
         Log.w(TAG, "player: the decoder $name failed on this video, opening it with another one")
         if (foreground) player.prepare() else pendingPrepare = true
         return true

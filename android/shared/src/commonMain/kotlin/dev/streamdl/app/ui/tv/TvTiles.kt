@@ -43,6 +43,7 @@ import coil3.compose.AsyncImage
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.ui.common.Button
+import dev.streamdl.app.ui.common.LocalConnections
 import dev.streamdl.app.ui.common.RowMenu
 import dev.streamdl.app.ui.common.RowMenuPopup
 import dev.streamdl.app.ui.common.TitlePicture
@@ -119,7 +120,7 @@ fun TvTile(
     if (front.onAir && !Kinds.isForListening(front.kind)) return ChannelTile(front, onClick, modifier, width != null, menu)
     val touches = remember { MutableInteractionSource() }
     val drawn = Kinds.shape(front.kind, shape)
-    var failed by remember(front.poster) { mutableStateOf(false) }
+    var failed by remember(front.poster, LocalConnections.current) { mutableStateOf(false) }
     val across = when {
         width == null -> Modifier.fillMaxWidth()
         drawn == PosterShape.LANDSCAPE -> Modifier.width(WideWidth)
@@ -146,7 +147,7 @@ fun TvTile(
 internal fun GoingTile(front: Front, picture: String?, progress: Float, fresh: Int, menu: RowMenu?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val touches = remember { MutableInteractionSource() }
     val sources = remember(front, picture) { listOfNotNull(picture, front.still, front.poster).distinct() }
-    var at by remember(sources) { mutableStateOf(0) }
+    var at by remember(sources, LocalConnections.current) { mutableStateOf(0) }
     val lettering = rememberLettering(front.logo)
     LitPicture(touches, menu, onClick, modifier.spotlit(front).size(WideWidth, 126.dp)) {
         if (at < sources.size) AsyncImage(imageModel(sources[at]), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { at++ })
@@ -165,7 +166,7 @@ internal fun GoingTile(front: Front, picture: String?, progress: Float, fresh: I
 @Composable
 internal fun ChannelTile(front: Front, onClick: () -> Unit, modifier: Modifier = Modifier, inRow: Boolean = true, menu: RowMenu? = null) {
     val touches = remember { MutableInteractionSource() }
-    var failed by remember(front.poster) { mutableStateOf(false) }
+    var failed by remember(front.poster, LocalConnections.current) { mutableStateOf(false) }
     val name = remember(front.name) { channelName(front.name) }
     Column(if (inRow) Modifier.width(ChannelWidth) else Modifier) {
         val logo = rememberLettering(front.poster)

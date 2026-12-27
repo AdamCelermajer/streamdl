@@ -74,6 +74,8 @@ pub struct Downloads {
     offline: Arc<Offline>,
     refetch: Arc<dyn Refetch>,
     manager: Arc<dyn engine::Engine>,
+    /// Finished files that are put into the library at once: each can be a copy of many GB.
+    moves: tokio::sync::Semaphore,
     /// The same engine when it is the external one (iOS): the app's transfer reports go here.
     external: Option<Arc<engine::ExternalEngine>>,
     /// The built-in torrent engine (its downloads are part of `manager`).

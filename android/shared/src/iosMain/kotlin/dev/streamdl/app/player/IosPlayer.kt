@@ -247,9 +247,9 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
             UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue,
         ) { _ ->
             // (Not sound without a picture: radio goes on with the screen locked.)
-            if (engine.isPlaying() && !session.live.sound) {
+            if (!session.live.sound) {
                 // iOS suspends the app soon after it leaves the screen: a background task gives the
-                // PAUSED report the time to go out.
+                // PAUSED report the time to go out, and the downloads that waited for the film to start.
                 val app = UIApplication.sharedApplication
                 var task = UIBackgroundTaskInvalid
                 val end: () -> Unit = {
@@ -259,8 +259,9 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
                     }
                 }
                 task = app.beginBackgroundTaskWithName("streamdl.player.paused", expirationHandler = end)
-                session.togglePlay()
-                PlaybackReports.afterSent { dispatch_async(dispatch_get_main_queue()) { end() } }
+                if (engine.isPlaying()) session.togglePlay()
+                session.letDownloadsGoOn()
+                PlaybackReports.afterSent { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3_000_000_000L), dispatch_get_main_queue()) { end() } }
             }
         }
         onDispose {
