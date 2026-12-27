@@ -946,18 +946,20 @@ fun DetailScreen(
                     )
                 }
             }
-            OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true, fresh = true) }
-            LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp), cacheWindow = picturesAhead(list)) {
-                about()
-                episodes()
+            if (!onTv) {
+                OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true, fresh = true) }
+                LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp), cacheWindow = picturesAhead(list)) {
+                    about()
+                    episodes()
+                }
+                // The page does not run into the clock when it is scrolled.
+                Box(
+                    Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).drawBehind {
+                        val scrolled = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / 96.dp.toPx()).coerceAtMost(1f)
+                        drawRect(Palette.Ink, alpha = 0.9f * scrolled)
+                    },
+                )
             }
-            // The page does not run into the clock when it is scrolled.
-            Box(
-                Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).drawBehind {
-                    val scrolled = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / 96.dp.toPx()).coerceAtMost(1f)
-                    drawRect(Palette.Ink, alpha = 0.9f * scrolled)
-                },
-            )
         }
     }
 
