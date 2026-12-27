@@ -108,7 +108,7 @@ normal; StreamDL reads its ids at run time.
 ## Part 5: first start
 
 - **Stremio account:** Settings -> Account: sign in with your Stremio email and password. Your
-  addons, library and progress sync. Without an account Cinemeta's catalogs still work, but most
+  addons, library and progress sync. Without an account the standard catalogs still work, but most
   streams come from addons, so sign in or install addons (Settings -> Addons).
 - **Torrents:** the iPhone app plays and downloads links, not torrents. Streams that are torrents only
   are shown as such.
