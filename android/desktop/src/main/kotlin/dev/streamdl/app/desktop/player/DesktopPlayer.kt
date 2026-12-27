@@ -35,6 +35,7 @@ import java.awt.KeyboardFocusManager
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.KeyEvent
+import java.awt.event.WindowStateListener
 import java.io.File
 import java.util.Locale
 import javax.swing.JLayeredPane
@@ -75,12 +76,16 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
             fill()
         }
     }
+    private val isMinimized get() = window.extendedState and Frame.ICONIFIED != 0
+    private val minimized = WindowStateListener { mpv.setHidden(isMinimized) }
 
     init {
         VideoQuality.weakGraphics = isWeakGraphics(window)
         mpv.setVolume(settings.getString(VOLUME)?.toIntOrNull() ?: 100)
         window.layeredPane.add(surface.component, JLayeredPane.PALETTE_LAYER as Any)
         window.layeredPane.addComponentListener(sized)
+        // (A window of mpv's own would get another size without a picture.)
+        if (!surface.asksForMpvWindow) window.addWindowStateListener(minimized)
         fill()
         surface.whenReady { handle -> if (handle == VideoSurface.NONE) mpv.cannotDraw() else mpv.drawInto(handle, surface.mpvOptions) }
         surface.beforeItGoes {
@@ -110,7 +115,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         val ui = session.ui
         platform.paused.value = !(ui.playing || ui.waiting) || ui.error != null || ui.over || session.live.sound
         // (Another program in front can lie over it, or not: nobody says which.)
-        mpv.setInSight(window.isActive && window.extendedState and Frame.ICONIFIED == 0)
+        mpv.setInSight(window.isActive && !isMinimized)
     }
 
     private suspend fun play(session: PlaybackSession) = coroutineScope {
@@ -229,6 +234,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         surface.close()
         mpv.close()
         window.layeredPane.removeComponentListener(sized)
+        window.removeWindowStateListener(minimized)
         surface.component.isVisible = false
         window.focusScreens()
         ending = CoroutineScope(Dispatchers.Main).launch {

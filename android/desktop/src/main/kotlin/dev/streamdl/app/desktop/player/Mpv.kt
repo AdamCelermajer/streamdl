@@ -173,6 +173,15 @@ internal class Mpv(
         quality.inSight = inSight
     }
 
+    private var hidden = false
+
+    /** Nobody can see it: no picture is decoded or drawn, and the sound goes on. */
+    fun setHidden(hidden: Boolean) {
+        if (hidden == this.hidden) return
+        this.hidden = hidden
+        set("vid", if (hidden) "no" else "auto")
+    }
+
     /** Its place on the screen changes: some pictures will be dropped for that. */
     fun disturbed() {
         quality.disturbed = true
