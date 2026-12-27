@@ -252,8 +252,8 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
   IPA, which also fills the caches other branches use.
 - **A tag builds nothing again** when a run by hand of the same commit has passed: it takes that IPA.
 - **Release job:** only for a version's tag. When everything passed it adds
-  `StreamDL-ios-<version>.ipa` to the release of that tag (create the release with the APK; that
-  makes the tag). The tag must be the version in `ios/project.yml`.
+  `StreamDL-ios-<version>.ipa` to the draft of that release (see "A release"). The tag must be the
+  version in `ios/project.yml`.
 - **Artifacts:** `StreamDL-ipa` (`StreamDL.ipa`: unsigned, `Payload/StreamDL.app`, release Kotlin
   framework), `ios-screenshots-iPhone` and `-iPad` (each main screen, and the test-clip download and
   offline playback),
@@ -285,7 +285,9 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke                       
 - The installer is made with Inno Setup 6: for one user, without administrator rights. Its `AppId` never changes.
 - Nothing is signed with a certificate: Windows (SmartScreen) and macOS (Privacy & Security, "Open Anyway") ask at the first start.
 - The version is Android's (`versionName`), the icons come from `docs/icon`.
-- `.github/workflows/desktop.yml` does all of this for branches `desktop-**` and by hand.
+- `.github/workflows/desktop.yml` does all of this for `master`, branches `desktop-**`, a version's tag, and by hand. Only what
+  `master` has cached is there for tags and new branches. The bridge has a job of its own (both Mac libraries are built on
+  Apple's processor) and is built only when `rust/` or the compiler changed. Tests always run, also when nothing changed.
 
 ## Emulator
 
@@ -345,3 +347,23 @@ keyPassword=...
 
 Without that file it stops; `-PdebugSigned` signs with the Android debug key, to try it only. Keep two copies of the key and its passwords:
 without the key nobody can update an installed app.
+
+## A release
+
+One release has the files of all systems: the APK, the IPA, the Windows installer and zip, both disk images, and
+`desktop.json` with its signature, by which the desktop app finds its updates. It is a draft, which nobody else sees, until
+all of them are there: `releases/latest` stays the version before until that moment. `tools/release.sh` leads through it; run
+it in a clean checkout of the commit, with `JAVA_HOME`, `ANDROID_HOME` and `RELEASE_WORDS` set (see the script).
+
+1. The version: `versionName` and `versionCode` in `android/app/build.gradle.kts`, `MARKETING_VERSION` in `ios/project.yml`.
+   Push the commit to `master`, build and sign the APK of it, write the notes.
+2. `tools/release.sh check <apk> <notes.md>` changes nothing: versions, the APK's signature, the notes, the commit.
+3. `tools/release.sh start <apk> <notes.md>` checks the same, makes the draft with the APK, then pushes the tag. `ios.yml` and
+   `desktop.yml` build side by side, and each adds its files to the draft when all its tests passed. If a run of the same
+   commit has passed already (iOS: one by hand), its files are taken and nothing is built again.
+4. `tools/release.sh finish <key.pem>` fetches all files from the draft, checks them, makes and signs `desktop.json` from
+   exactly these, and adds it. A list never comes before its files, and the key never leaves the computer.
+5. `tools/release.sh publish` compares everything with GitHub once more, shows the notes, and asks. Only then it is public.
+
+When a build fails: `gh release delete v<version> --cleanup-tag`, repair it, and begin with step 1. As long as it is a draft,
+the same version can be used again. A file that is public is never replaced: a mistake there needs a new version.

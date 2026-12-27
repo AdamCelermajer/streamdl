@@ -2,11 +2,12 @@
 """Plays a video in the finished app and uses it as a person would: play.py <system> <the app's program> <folder for logs and screenshots>
 
 With the mouse and the keys of the system itself, so the computer must not be used meanwhile. The clip (HEVC, 10 bits) is
-made here. On Windows it also looks at the icon beside the clock and the notification of a finished download.
+made by clip.py. On Windows it also looks at the icon beside the clock and the notification of a finished download.
 """
 import ctypes, json, re, shutil, subprocess, sys, time
 from pathlib import Path
 import machine
+from clip import clip
 from machine import ask, ffmpeg, processes, stop, system, windows, work
 
 launcher, out = Path(sys.argv[2]), Path(sys.argv[3])
@@ -15,8 +16,7 @@ failed = []
 
 FFMPEG = ffmpeg()
 CLIP = work / "clip.mkv"
-subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24:d=150,format=yuv420p10le", "-f", "lavfi", "-i", "sine=440:d=150",
-    "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:keyint=48", "-c:a", "aac", CLIP], check=True, timeout=240)
+clip(FFMPEG, CLIP)
 print(f"the clip: {CLIP.stat().st_size / 1e6:.1f} MB", flush=True)
 
 
