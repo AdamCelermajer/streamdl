@@ -30,6 +30,10 @@ interface Desk {
     /** The key that goes back does [onBack] while this is shown. */
     @Composable
     fun OnBack(onBack: () -> Unit)
+
+    /** The window over the whole screen. */
+    val isFullScreen: Boolean
+    fun toggleFullScreen()
 }
 
 /** Null: a touch screen. */
@@ -37,18 +41,23 @@ val LocalDesk = staticCompositionLocalOf<Desk?> { null }
 
 /** What the keys ask of the page in front. */
 object DeskKeys {
-    private fun asks() = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val searches = asks()
-    private val refreshes = asks()
+    private fun <T> asks() = MutableSharedFlow<T>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val searches = asks<Unit>()
+    private val refreshes = asks<Unit>()
+    private val places = asks<Int>()
 
-    /** Ctrl+F or "/": to the search. */
+    /** Ctrl+K, Ctrl+F or "/": to the search. */
     val search: SharedFlow<Unit> = searches
 
     /** F5 or Ctrl+R: what pulling down does by touch. */
     val refresh: SharedFlow<Unit> = refreshes
 
+    /** Ctrl+1 and on: a place in the side bar, from 0. */
+    val place: SharedFlow<Int> = places
+
     fun askSearch() = searches.tryEmit(Unit)
     fun askRefresh() = refreshes.tryEmit(Unit)
+    fun askPlace(number: Int) = places.tryEmit(number)
 
     /** What can be scrolled now, the one in front last. */
     private val pages = ArrayList<ScrollableState>()
@@ -97,10 +106,10 @@ private suspend fun ScrollableState.toEnd() {
 
 /** [onAsk] each time the keys ask for [what] while this is shown. */
 @Composable
-internal fun OnDeskKey(what: SharedFlow<Unit>, onAsk: suspend () -> Unit) {
+internal fun <T> OnDeskKey(what: SharedFlow<T>, onAsk: suspend (T) -> Unit) {
     if (LocalDesk.current == null) return
     val now by rememberUpdatedState(onAsk)
-    LaunchedEffect(what) { what.collect { now() } }
+    LaunchedEffect(what) { what.collect { now(it) } }
 }
 
 /** What one does to a button, in words. */

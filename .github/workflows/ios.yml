@@ -12,6 +12,7 @@ on:
     tags: ["v*"]
     paths-ignore:
       - "docs/**"
+      - "tools/**"
       - "**/*.md"
   workflow_dispatch:
 
@@ -367,7 +368,7 @@ jobs:
           VERSION=$(python3 -c 'import plistlib; print(plistlib.load(open("plist/Info.plist", "rb"))["CFBundleShortVersionString"])')
           [ "v$VERSION" = "$TAG" ] || { echo "the app says $VERSION, the tag $TAG"; exit 1; }
           mv ipa/StreamDL.ipa "StreamDL-ios-$VERSION.ipa"
-          FILES=$(gh release view "$TAG" --json assets --jq '.assets[].name') || { echo "there is no release for $TAG"; exit 1; }
-          # A published file is not replaced.
-          if grep -qx "StreamDL-ios-$VERSION.ipa" <<< "$FILES"; then echo "it is there already"; exit 0; fi
-          gh release upload "$TAG" "StreamDL-ios-$VERSION.ipa"
+          sha256sum "StreamDL-ios-$VERSION.ipa"
+          # Only into a draft (tools/release.sh): a file that is public is not replaced, and nobody sees half a release.
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || { echo "there is no draft of a release for $TAG"; exit 1; }
+          gh release upload "$TAG" "StreamDL-ios-$VERSION.ipa" --clobber

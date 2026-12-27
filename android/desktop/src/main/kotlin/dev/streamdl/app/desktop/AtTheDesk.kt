@@ -34,18 +34,19 @@ import javax.swing.SwingUtilities
 
 /** Around the app's screens: they are used with a mouse and keys here ([LocalDesk]). [window]: whose [keys] these are, unless something covers the screens. */
 @Composable
-fun AtTheDesk(window: Window?, keys: Boolean = true, onFullScreen: () -> Unit = {}, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalDesk provides Computer) { Computer.Around(content) }
+internal fun AtTheDesk(window: Window?, keys: Boolean = true, fullScreen: FullScreen? = null, content: @Composable () -> Unit) {
+    val desk = remember(fullScreen) { Computer(fullScreen) }
+    CompositionLocalProvider(LocalDesk provides desk) { desk.Around(content) }
     val scope = rememberCoroutineScope()
     DisposableEffect(window, keys) {
         if (window == null || !keys) return@DisposableEffect onDispose { }
-        val listener = WindowKeys(window, onFullScreen) { move -> scope.launch { DeskKeys.scroll(move) } }
+        val listener = WindowKeys(window, desk::toggleFullScreen) { move -> scope.launch { DeskKeys.scroll(move) } }
         listener.listen()
         onDispose { listener.stop() }
     }
 }
 
-private object Computer : Desk {
+private class Computer(private val fullScreen: FullScreen?) : Desk {
     @Composable
     override fun Around(content: @Composable () -> Unit) {
         val prefetch = remember { IdlePrefetch() }
@@ -59,6 +60,11 @@ private object Computer : Desk {
 
     @Composable
     override fun OnBack(onBack: () -> Unit) = NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), onBackCompleted = onBack)
+
+    override val isFullScreen: Boolean get() = fullScreen?.on == true
+    override fun toggleFullScreen() {
+        fullScreen?.toggle()
+    }
 }
 
 private val TextMenu = DarkDefaultContextMenuRepresentation
@@ -94,10 +100,15 @@ private class WindowKeys(private val window: Window, private val fullScreen: () 
 
     private fun pressed(e: KeyEvent): Boolean {
         val command = e.modifiersEx and Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx != 0
+        val mac = Os.current == Os.MAC
         when {
-            command && e.keyCode == KeyEvent.VK_F -> DeskKeys.askSearch()
+            // A Mac has these keys for the full screen, and shows its desktop with F11.
+            mac && command && e.isControlDown && e.keyCode == KeyEvent.VK_F -> fullScreen()
+            command && (e.keyCode == KeyEvent.VK_K || e.keyCode == KeyEvent.VK_F) -> DeskKeys.askSearch()
+            command && e.keyCode in KeyEvent.VK_1..KeyEvent.VK_9 -> DeskKeys.askPlace(e.keyCode - KeyEvent.VK_1)
+            mac && command && (e.keyCode == KeyEvent.VK_OPEN_BRACKET || e.keyCode == KeyEvent.VK_LEFT) -> back(e.component)
             e.keyCode == KeyEvent.VK_F5 || (command && e.keyCode == KeyEvent.VK_R) -> DeskKeys.askRefresh()
-            e.keyCode == KeyEvent.VK_F11 -> fullScreen()
+            !mac && e.keyCode == KeyEvent.VK_F11 -> fullScreen()
             e.isAltDown && e.keyCode == KeyEvent.VK_LEFT -> back(e.component)
             e.modifiersEx and (InputEvent.ALT_DOWN_MASK or InputEvent.CTRL_DOWN_MASK or InputEvent.META_DOWN_MASK) != 0 -> return false
             else -> scroll(moveOf(e) ?: return false)

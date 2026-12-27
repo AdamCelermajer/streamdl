@@ -36,6 +36,7 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.launch
@@ -46,7 +47,7 @@ internal fun DeskLights(content: @Composable () -> Unit) {
     // The ring is for the keys only: a click takes the focus too.
     val keys = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     CompositionLocalProvider(
-        LocalIndication provides DeskLight,
+        LocalIndication provides DeskLight(),
         // Material's own buttons and chips.
         LocalRippleThemeConfiguration provides RippleDefaults.InsetFocusRingThemeConfiguration,
         LocalRippleConfiguration provides if (keys) Ring else NoRing,
@@ -57,13 +58,12 @@ internal fun DeskLights(content: @Composable () -> Unit) {
 private val Ring = RippleConfiguration(focus = RippleConfiguration.Focus.InsetRing(outerStrokeColor = Palette.Amber, innerStrokeColor = Palette.Ink))
 private val NoRing = RippleConfiguration(focus = RippleConfiguration.Focus.InsetRing(outerStrokeColor = Color.Transparent, innerStrokeColor = Color.Transparent))
 
-private object DeskLight : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): DelegatableNode = LightNode(interactionSource)
-    override fun hashCode(): Int = 7
-    override fun equals(other: Any?): Boolean = other === this
+/** [round]: the corners of what it is on, for the ring; null: after its size. */
+internal data class DeskLight(private val round: Dp? = null) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = LightNode(interactionSource, round)
 }
 
-private class LightNode(private val interactions: InteractionSource) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+private class LightNode(private val interactions: InteractionSource, private val corners: Dp?) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
     private val light = Animatable(0f)
     private val focuses = ArrayList<FocusInteraction.Focus>()
     private var hovers = 0
@@ -98,7 +98,7 @@ private class LightNode(private val interactions: InteractionSource) : Modifier.
         if (focuses.isEmpty() || currentValueOf(LocalInputModeManager).inputMode != InputMode.Keyboard) return
         val line = 2.dp.toPx()
         // Small things are round or nearly so.
-        val round = if (size.height <= 56.dp.toPx() && size.width < 560.dp.toPx()) size.minDimension / 2 else 10.dp.toPx()
+        val round = corners?.toPx() ?: if (size.height <= 56.dp.toPx() && size.width < 560.dp.toPx()) size.minDimension / 2 else 10.dp.toPx()
         drawRoundRect(
             Palette.Amber, topLeft = Offset(line / 2, line / 2), size = Size(size.width - line, size.height - line),
             cornerRadius = CornerRadius(round - line / 2), style = Stroke(line),

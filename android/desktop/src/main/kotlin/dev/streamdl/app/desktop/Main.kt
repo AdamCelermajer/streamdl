@@ -84,7 +84,7 @@ private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowSta
     }
     val playing by platform.playing.collectAsState()
     val shown = Check.page(AppWindow::quit) ?: page
-    key(shown) { AtTheDesk(window, keys = playing == null, fullScreen::toggle) { StreamDlRoot(shown) } }
+    key(shown) { AtTheDesk(window, keys = playing == null, fullScreen) { StreamDlRoot(shown) } }
 }
 
 /** The only links the app takes. (They are never logged: an addon's address can hold the user's keys.) */

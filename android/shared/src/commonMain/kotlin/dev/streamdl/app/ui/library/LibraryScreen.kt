@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.library
 
+import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.posterCells
 import dev.streamdl.app.ui.desk.scrolls
@@ -141,6 +142,7 @@ fun LibraryScreen(
 ) {
     val episodes by episodesVm.state.collectAsStateWithLifecycle()
     val hasEpisodes = remember(episodes.episodes) { episodes.hasCards() }
+    if (LocalDesk.current != null) return DeskLibrary(app, vm, filterVm, hasEpisodes, onOpen, onSignIn, onNewEpisodes)
     val state by vm.state.collectAsStateWithLifecycle()
     val user by app.user.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
