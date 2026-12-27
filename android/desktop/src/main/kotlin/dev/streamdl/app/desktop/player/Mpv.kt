@@ -5,6 +5,7 @@ import com.sun.jna.Pointer
 import dev.streamdl.app.desktop.CrashLog
 import dev.streamdl.app.desktop.Folders
 import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.Chapter
 import dev.streamdl.app.player.isSecretHeader
 import kotlinx.coroutines.CompletableDeferred
@@ -48,7 +49,7 @@ internal data class MpvState(
 /**
  * One mpv. It is used by a thread of its own alone: what is asked of it from outside waits in a
  * queue there, so no call holds anybody up, and closing it is safe at any moment. mpv tells of
- * changes; only the place in the video is asked for, a few times a second.
+ * changes; only the place in the video is asked for, now and then.
  */
 internal class Mpv(
     /** Is told the handle of the window mpv has made for itself. */
@@ -57,10 +58,14 @@ internal class Mpv(
     private val now = MutableStateFlow(MpvState())
     val state: StateFlow<MpvState> = now
 
-    /** Where the video is, or where it was just sent. */
+    /** Where the video was [at] a moment (ns), and how fast it goes on from there. */
+    private class Place(val ms: Long, val speed: Float = 0f, val at: Long = System.nanoTime())
+
     @Volatile
-    var positionMs = 0L
-        private set
+    private var place = Place(0)
+
+    /** Where the video is, or where it was just sent. */
+    val positionMs: Long get() = place.run { ms + ((System.nanoTime() - at) / 1_000_000 * speed).toLong() }
 
     /** Loaded up to here; asked for only while [watched], or while it waits for more. */
     @Volatile
@@ -70,6 +75,10 @@ internal class Mpv(
     /** Somebody looks at [loadedMs]. */
     @Volatile
     var watched = false
+        set(value) {
+            field = value
+            ask {}
+        }
 
     private val window = CompletableDeferred<Pair<Long, Map<String, String>>>()
     private val asked = ConcurrentLinkedQueue<() -> Unit>()
@@ -116,7 +125,8 @@ internal class Mpv(
     fun open(url: String, headers: List<Pair<String, String>>, startMs: Long, options: Map<String, String>): Int {
         val number = ++videos
         ask {
-            positionMs = startMs
+            place = Place(startMs)
+            speed = options["speed"]?.toFloat() ?: 1f
             loadedMs = 0
             file = OpenFile(number)
             changed { MpvState(video = number, volume = it.volume, muted = it.muted) }
@@ -138,11 +148,11 @@ internal class Mpv(
 
     /** [exact]: to the very moment, which takes longer: all pictures since the last whole one are decoded. */
     fun seekTo(ms: Long, exact: Boolean) {
-        positionMs = ms
+        place = Place(ms)
         ask {
             // A server that cannot do it: mpv only goes where it has loaded the video, and says itself where it is.
             file.jumping = property("seekable") != "no"
-            positionMs = if (file.jumping) ms else maxOf(place() ?: 0, 1)
+            place = Place(if (file.jumping) ms else maxOf(askPlace() ?: 0, 1))
             Times.mark("jump asked for")
             run("seek", seconds(ms), if (exact) "absolute+exact" else "absolute+keyframes")
         }
@@ -150,7 +160,11 @@ internal class Mpv(
 
     fun setVolume(percent: Int) = set("volume", percent.coerceIn(0, 100).toString())
     fun setMuted(muted: Boolean) = set("mute", if (muted) "yes" else "no")
-    fun setSpeed(speed: Float) = set("speed", speed.toString())
+    fun setSpeed(speed: Float) = ask {
+        this.speed = speed
+        run("set", "speed", speed.toString())
+    }
+
     fun selectAudio(id: Int) = set("aid", id.toString())
     fun selectSubtitle(id: Int) = set("sid", if (id < 0) "no" else id.toString())
     fun addSubtitle(path: String, title: String, language: String) = command("sub-add", path, "select", title, language)
@@ -158,6 +172,15 @@ internal class Mpv(
     /** Whether the video can be seen, as far as that is known: only then dropped pictures mean something. */
     fun setInSight(inSight: Boolean) {
         quality.inSight = inSight
+    }
+
+    private var hidden = false
+
+    /** Nobody can see it: no picture is decoded or drawn, and the sound goes on. */
+    fun setHidden(hidden: Boolean) {
+        if (hidden == this.hidden) return
+        this.hidden = hidden
+        set("vid", if (hidden) "no" else "auto")
     }
 
     /** Its place on the screen changes: some pictures will be dropped for that. */
@@ -196,9 +219,10 @@ internal class Mpv(
     }
 
     private var file = OpenFile(0)
+    private var speed = 1f
     private val number = Memory(8)
     private val node = Memory(LibMpv.NODE_SIZE)
-    private val quality = VideoQuality(::property) { options -> for ((name, value) in options) run("set", name, value) }
+    private val quality = VideoQuality(Platform.current.settings("player"), ::property) { options -> for ((name, value) in options) run("set", name, value) }
 
     private fun changed(change: (MpvState) -> MpvState) {
         now.value = change(now.value)
@@ -247,7 +271,7 @@ internal class Mpv(
     private fun loop(lib: LibMpv, made: Pointer) {
         while (!closed) {
             // It sleeps until something happens; the place in the video moves by itself.
-            var wait = if (now.value.started && !now.value.paused && !now.value.ended) EVERY_S else -1.0
+            var wait = now.value.run { if (!started || paused || ended) -1.0 else if (watched || starved || seeking) WATCHED_S else ALONE_S }
             if (onWindow != null && ownWindow == 0L) wait = 0.02
             if (asked.isNotEmpty()) wait = 0.0
             while (true) {
@@ -282,7 +306,10 @@ internal class Mpv(
                     changed { it.copy(started = true) }
                 }
             }
-            LibMpv.EVENT_VIDEO_RECONFIG -> findWindow()
+            LibMpv.EVENT_VIDEO_RECONFIG -> {
+                findWindow()
+                if (file.begun) quality.fitColours()
+            }
             LibMpv.EVENT_END_FILE -> if (file.begun && event.getPointer(16).getInt(0) == LibMpv.END_ERROR) file.error = true
             LibMpv.EVENT_PROPERTY_CHANGE -> {
                 val data = event.getPointer(16)
@@ -328,15 +355,16 @@ internal class Mpv(
         }
     }
 
-    private fun place(): Long? = double("time-pos")?.let { (it * 1000).toLong().coerceAtLeast(0) }
+    private fun askPlace(): Long? = double("time-pos")?.let { (it * 1000).toLong().coerceAtLeast(0) }
 
     /** What moves by itself. */
     private fun look() {
         val state = now.value
         if (!state.started) return
-        if (!file.jumping) place()?.let { positionMs = it }
+        val playing = !state.paused && !state.seeking && !state.starved && !state.ended
+        if (!file.jumping) askPlace()?.let { place = Place(it, if (playing) speed else 0f) }
         if (watched || state.starved || state.seeking) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
-        quality.look(playing = !state.paused && !state.seeking && !state.starved && !state.ended)
+        quality.look(playing)
     }
 
     private fun tracks(): List<MpvTrack> = list("track-list").mapNotNull { of ->
@@ -401,8 +429,9 @@ internal class Mpv(
     private companion object {
         const val MISSING = "The player is missing."
 
-        /** How often it is asked where the video is. */
-        const val EVERY_S = 0.25
+        /** How often it is asked where the video is, and how it goes: when somebody looks at that, and else. */
+        const val WATCHED_S = 0.25
+        const val ALONE_S = StepRule.WINDOW_MS / 1000.0
 
         /** What an addon links to opens nothing but itself: no file on this computer, no other film. */
         const val WHITELIST = "protocol_whitelist=[http,https,httpproxy,tcp,tls,crypto,data]"
@@ -412,26 +441,23 @@ internal class Mpv(
         val NO_REDIRECTS = mapOf("curl-max-redirects" to "0", "stream-lavf-o" to "max_redirects=0", "demuxer-lavf-o" to "$WHITELIST,max_redirects=0")
 
         val BASE = mapOf(
-            // Nothing of the user's own mpv, no scripts, no keys, nothing written on the video.
-            "config" to "no", "load-scripts" to "no", "ytdl" to "no", "osc" to "no", "osd-level" to "0", "osd-bar" to "no",
-            "input-default-bindings" to "no", "input-vo-keyboard" to "no", "input-cursor" to "no", "cursor-autohide" to "no",
-            // (Its messages have addresses in them.)
-            "terminal" to "no", "msg-level" to "all=no",
-            "demuxer-lavf-o" to WHITELIST,
-            "load-unsafe-playlists" to "no", "autoload-files" to "no", "ordered-chapters" to "no", "resume-playback" to "no",
+            // Nothing of mpv's own on the screen: no scripts (each would be a thread), no text, no mouse.
+            "ytdl" to "no", "load-stats-overlay" to "no", "load-console" to "no", "load-select" to "no", "load-positioning" to "no",
+            "load-commands" to "no", "load-auto-profiles" to "no", "load-context-menu" to "no",
+            "osd-level" to "0", "input-cursor" to "no", "cursor-autohide" to "no",
+            "load-unsafe-playlists" to "no", "autoload-files" to "no", "ordered-chapters" to "no",
             // A server has to be the one its address says. (Not every build of mpv looks at that by itself.)
             "tls-verify" to "yes",
             "vo" to "gpu-next,gpu",
             // (The app alone says when the screen stays on: Awake.)
             "stop-screensaver" to "no",
-            // Pictures stay in the memory of the graphics card, from the decoder to the screen.
-            "hwdec" to "auto-safe",
-            // HDR goes to a screen that can show it; else its colours are fitted to the screen. (Older versions do not know "auto".)
-            "target-colorspace-hint" to "auto",
+            // Pictures stay in the memory of the graphics card, from the decoder to the screen. More than one
+            // thread would not make the card's decoder faster, but keep more pictures.
+            "hwdec" to "auto-safe", "hwdec-threads" to "1",
             // The film's own brightness values will do: measuring each picture costs more than all the rest of the drawing.
             "hdr-compute-peak" to "no",
             "gpu-shader-cache-dir" to Folders.cache.resolve("shaders").path,
-            "keep-open" to "yes", "idle" to "yes", "force-window" to "yes", "audio-display" to "no",
+            "keep-open" to "yes", "force-window" to "yes", "audio-display" to "no",
             // To the picture at hand; the exact moment is asked for where it matters.
             "hr-seek" to "no",
             // Without a loudspeaker the picture is still there.

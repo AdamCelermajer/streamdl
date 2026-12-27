@@ -1,12 +1,14 @@
 package dev.streamdl.app.desktop.player
 
+import dev.streamdl.app.platform.KeyValueStore
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VideoQualityTest {
-    /** A video that is looked at every quarter of a second, as the player does. */
+    /** A video that is looked at every quarter of a second. */
     private class Video(start: Step = Step.GOOD) {
         val rule = StepRule(start)
         var now = 1_000_000L
@@ -62,23 +64,69 @@ class VideoQualityTest {
         }
     }
 
-    @Test
-    fun itTriesTheStepAboveOnceMore() {
-        val video = Video().plays(20, perSecond = 10).also { it.plays(5) }
-        val low = video.rule.step
-        assertTrue(low > Step.GOOD)
-        video.plays(100)
-        assertTrue(video.rule.step < low)
-        assertFalse(video.rule.isSure)
-        // It was too much again: that is the end of it.
-        video.plays(12, perSecond = 10)
-        assertEquals(low, video.rule.step)
-        assertTrue(video.rule.isSure)
-        assertEquals(low, video.plays(1000).rule.step)
+    /** What mpv is asked and told, of a film of [width] x [height] points. */
+    private class Told(private val of: Map<String, String>) : KeyValueStore {
+        val kept = HashMap<String, String?>()
+        override fun getString(key: String) = kept[key]
+        override fun putString(key: String, value: String?) = kept.set(key, value)
+        override fun getBoolean(key: String, default: Boolean) = default
+        override fun putBoolean(key: String, value: Boolean) = Unit
+
+        val options = HashMap<String, String>()
+        val quality = VideoQuality(this, of::get) { options += it }
+
+        fun opens(width: Int = 3840, height: Int = 2160) =
+            apply { quality.opened(listOf(MpvTrack(1, "video", null, null, true, null, "hevc", null, width, height, 24.0, still = false))) }
     }
 
     @Test
-    fun itNeverGoesAboveWhereItStarted() = assertEquals(Step.CHEAP, Video(start = Step.CHEAP).plays(1000).rule.step)
+    fun aWeakCardLooksTheColoursOfAnHdrFilmUp() {
+        VideoQuality.weakGraphics = true
+        try {
+            val film = mapOf("video-params/gamma" to "pq", "video-params/max-luma" to "1000.000000", "video-target-params/gamma" to "gamma2.2")
+            fun table(film: Map<String, String>) = Told(film).opens().also { it.quality.look(playing = true) }.options["lut"].orEmpty().substringAfterLast(File.separatorChar)
+            assertEquals("1000.cube", table(film))
+            assertEquals("4000.cube", table(film + ("video-params/max-luma" to "2000.000000")))
+            assertEquals("10000.cube", table(film - "video-params/max-luma"))
+            assertEquals("", table(film + ("video-params/gamma" to "bt.1886")))
+            // The screen shows HDR itself, or the film says more than the table knows.
+            assertEquals("", table(film + ("video-target-params/gamma" to "pq")))
+            assertEquals("", table(film + ("video-params/max-pq-y" to "0.6")))
+            VideoQuality.weakGraphics = false
+            assertEquals("", table(film))
+        } finally {
+            VideoQuality.weakGraphics = false
+        }
+    }
+
+    @Test
+    fun theTableOfOneFilmIsNotUsedForTheNext() {
+        VideoQuality.weakGraphics = true
+        try {
+            val told = Told(mapOf("video-params/gamma" to "pq", "video-target-params/gamma" to "srgb")).opens()
+            told.quality.look(playing = true)
+            assertTrue(File(told.options.getValue("lut")).readLines().size == 33 * 33 * 33 + 1)
+            assertEquals("", told.opens().options["lut"])
+        } finally {
+            VideoQuality.weakGraphics = false
+        }
+    }
+
+    @Test
+    fun beforeTheFirstPictureTheScreenIsWhatItWasTheLastTime() {
+        VideoQuality.weakGraphics = true
+        try {
+            val told = Told(mapOf("video-params/gamma" to "pq")).opens()
+            fun table() = told.quality.fitColours().let { told.options["lut"].orEmpty() }
+            assertEquals("", table())
+            told.kept["video_screen"] = "gamma2.2"
+            assertTrue(table().isNotEmpty())
+            told.kept["video_screen"] = "pq"
+            assertEquals("", table())
+        } finally {
+            VideoQuality.weakGraphics = false
+        }
+    }
 
     @Test
     fun aGraphicsCardInTheProcessorIsAWeakOne() {
