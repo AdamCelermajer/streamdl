@@ -4,6 +4,7 @@ import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.bridge.CoreException
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.PlayableStream
+import dev.streamdl.app.bridge.StreamGroup
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.ioDispatcher
@@ -20,6 +21,39 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * What one addon says to the streams request [id]. It can come in two groups: the streams that were
+ * with the title's details, and what the addon answers.
+ */
+internal class AddonAnswer(private val id: Long, private val addonUrl: String) {
+    private var expected = 1
+    private val groups = ArrayList<StreamGroup>()
+
+    /** The whole request is over. */
+    var finished = false
+        private set
+
+    /** Takes the next event. True: nothing more comes from this addon. */
+    fun isWhole(event: CoreEvent): Boolean {
+        when {
+            event is CoreEvent.StreamsStarted && event.requestId == id -> expected = event.addonUrls.count { it == addonUrl }.coerceAtLeast(1)
+            event is CoreEvent.StreamsLoaded && event.requestId == id && event.group.addonUrl == addonUrl -> groups += event.group
+            event is CoreEvent.StreamsFinished && event.requestId == id -> finished = true
+        }
+        return finished || groups.size >= expected
+    }
+
+    /** Finished without a word from it: the addon was removed. */
+    fun streams(): List<StreamItem> {
+        val streams = groups.flatMap { it.streams }
+        if (streams.isEmpty()) {
+            groups.firstNotNullOfOrNull { it.error }?.let { throw CoreException.Network(it) }
+            if (groups.isEmpty() && !finished) throw CoreException.Network("The addon did not answer.")
+        }
+        return streams
+    }
+}
 
 /** [NextUpSource] of the app: the core, the title's page as it was loaded last, and the connection. */
 object CoreNextUpSource : NextUpSource {
@@ -49,20 +83,16 @@ object CoreNextUpSource : NextUpSource {
     override suspend fun streams(addonUrl: String, kind: String, metaId: String, videoId: String): List<StreamItem> {
         val core = CoreProvider.await()
         val id = newRequestId()
-        var finished = false
+        val answer = AddonAnswer(id, addonUrl)
         try {
-            val event = withTimeoutOrNull(LIMIT_MS) {
+            withTimeoutOrNull(LIMIT_MS) {
                 core.events
                     .onSubscription { withContext(ioDispatcher) { core.requestStreams(id, kind, metaId, videoId) } }
-                    .first { (it is CoreEvent.StreamsLoaded && it.requestId == id && it.group.addonUrl == addonUrl) || (it is CoreEvent.StreamsFinished && it.requestId == id) }
-            } ?: throw CoreException.Network("The addon did not answer.")
-            // Finished without a word from it: the addon was removed.
-            finished = event is CoreEvent.StreamsFinished
-            val group = (event as? CoreEvent.StreamsLoaded)?.group ?: return emptyList()
-            group.error?.let { throw CoreException.Network(it) }
-            return group.streams
+                    .first(answer::isWhole)
+            }
+            return answer.streams()
         } finally {
-            if (!finished) CoroutineScope(ioDispatcher).launch { runCatching { core.cancelStreams(id) } }
+            if (!answer.finished) CoroutineScope(ioDispatcher).launch { runCatching { core.cancelStreams(id) } }
         }
     }
 
