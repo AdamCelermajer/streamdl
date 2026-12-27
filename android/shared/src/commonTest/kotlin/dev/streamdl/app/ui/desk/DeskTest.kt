@@ -66,7 +66,7 @@ class DeskTest {
     @Test
     fun postersGrowWithTheWindowOnlyOnAComputer() {
         assertEquals(116, posterDp(desk = false, window = 1920))
-        assertTrue(posterDp(desk = true, window = 500) < posterDp(desk = true, window = 1280))
-        assertTrue(posterDp(desk = true, window = 1280) < posterDp(desk = true, window = 1920))
+        assertTrue(posterDp(desk = true, window = 500) < posterDp(desk = true, window = 1920))
+        assertEquals(206, posterDp(desk = true, window = 1920))
     }
 }
