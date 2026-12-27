@@ -102,6 +102,8 @@ internal class DesktopPlatform : AppPlatform {
             if (Os.current == Os.MAC) "StreamDL.app/Contents/app/resources/licenses" else "app\\resources\\licenses"
 
     override val pictureFadeMillis: Int = 90
+    // (They are not in Java's memory, of which a quarter would be little.)
+    override val pictureMemory: Long get() = (if (Memory.isShort) 125L else 320L) shl 20
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(OnlyPictures)

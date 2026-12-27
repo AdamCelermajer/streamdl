@@ -33,7 +33,7 @@ fun pictureLoader(context: PlatformContext): ImageLoader =
     ImageLoader.Builder(context)
         .crossfade(Platform.current.pictureFadeMillis)
         // A quarter of what the app may use: Home's posters are still there after a few titles were looked at.
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+        .memoryCache { MemoryCache.Builder().run { Platform.current.pictureMemory?.let(::maxSizeBytes) ?: maxSizePercent(context, 0.25) }.build() }
         .diskCache {
             DiskCache.Builder()
                 .directory(Platform.current.imageCacheDir.toPath().resolve("posters"))

@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
  * [ENOUGH] of new ones, once no more come: it stops the screens for a moment. With [TOO_MUCH] it does not wait for that.
  */
 internal object SpentPictures : Interceptor {
-    private const val ENOUGH = 96L shl 20
+    private val ENOUGH = (if (Memory.isShort) 96L else 256L) shl 20
     private const val TOO_MUCH = 512L shl 20
     @Volatile
     private var made = 0L
