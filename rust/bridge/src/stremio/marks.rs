@@ -33,6 +33,7 @@ fn mark(item: &mut CoreLibraryItem, meta: &MetaItem, video_ids: &[String], watch
 impl Stremio {
     /// Marks several episodes of a series as watched or not. Emits LibraryChanged.
     pub async fn mark_videos_watched(&self, meta_id: String, video_ids: Vec<String>, watched: bool) -> CoreResult<()> {
+        let uid = self.uid();
         let existing = self.library_item(&meta_id);
         let meta = match &existing {
             Some(item) => self.meta_item(&item.r#type, &meta_id).await?,
@@ -43,7 +44,7 @@ impl Stremio {
         if !mark(&mut item, &meta, &video_ids, watched, AppEnv::now()) {
             return Err(CoreError::not_found("These episodes are not in the title's list"));
         }
-        self.save_library_item(item);
+        self.save_library_item(&uid, item)?;
         self.ctx.emit(CoreEvent::LibraryChanged);
         Ok(())
     }

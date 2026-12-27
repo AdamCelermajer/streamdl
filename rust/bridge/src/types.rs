@@ -139,6 +139,12 @@ pub enum CoreError {
     /// A bug or an unexpected state.
     #[error("{reason}")]
     Internal { reason: String },
+    /// `switch_profile`: the PIN is missing or wrong.
+    #[error("{reason}")]
+    WrongPin { reason: String },
+    /// `switch_profile`: the account's plan does not have this profile (any more).
+    #[error("{reason}")]
+    Locked { reason: String },
 }
 
 impl CoreError {
@@ -223,6 +229,10 @@ pub enum CoreEvent {
     /// (a row of `saved_home` can stay there; a place with neither a row nor a failure is empty
     /// now). `error` only when every addon that was asked failed; then no row came.
     HomeFinished { request_id: i64, failed: Vec<i32>, error: Option<String> },
+    /// The list of profiles changed, another one is open, or the PIN of the open one is not needed
+    /// any more: ask `profiles()` and `pin_needed()` again. When another one was opened,
+    /// `AccountChanged`, `AddonsChanged` and `LibraryChanged` come too.
+    ProfilesChanged,
 }
 
 /// A download the app moves itself (external transfers).
@@ -254,6 +264,33 @@ pub struct User {
     pub id: String,
     pub email: String,
     pub avatar: Option<String>,
+}
+
+/// A profile of the signed-in account (`Bridge.profiles`). Its `id` is that of `User`.
+#[derive(Clone, PartialEq, uniffi::Record)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    /// A web address of its picture.
+    pub picture: Option<String>,
+    /// The number of one of Stremio's own pictures, when it has one of those.
+    pub avatar: Option<i32>,
+    /// The account itself: the profile that cannot be deleted.
+    pub main: bool,
+    pub needs_pin: bool,
+    /// False: its addons cannot be installed, removed, configured or put in another order.
+    pub manages_addons: bool,
+    /// Not in the account's plan (any more): it cannot be opened.
+    pub locked: bool,
+    /// This one is open now.
+    pub open: bool,
+}
+
+/// (A name is nobody's business in a log.)
+impl std::fmt::Debug for Profile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Profile").field("main", &self.main).field("open", &self.open).finish_non_exhaustive()
+    }
 }
 
 /// Signing in on Stremio's own page (`start_browser_login`). Whoever has the code while it is in

@@ -393,6 +393,19 @@ public interface BridgeInterface {
     fun `pauseDownload`(`id`: kotlin.String)
     
     /**
+     * The app was started in this profile, and its PIN was not entered yet: nothing of it is to be
+     * shown, and nothing is pulled. The PIN goes to `switch_profile`; opening another profile and
+     * logging out are possible, too. No network.
+     */
+    fun `pinNeeded`(): Profile?
+    
+    /**
+     * The profiles of the signed-in account, the main one first. No network. Empty: logged out, or
+     * an account without profiles. `sync` and `refresh_profiles` ask Stremio for the list again.
+     */
+    fun `profiles`(): List<Profile>
+    
+    /**
      * What was searched for lately (at most 20), the newest first. No network.
      */
     fun `recentSearches`(): List<kotlin.String>
@@ -402,6 +415,11 @@ public interface BridgeInterface {
      * `OfflineLibraryChanged` when something is different. (It is done at start, too.)
      */
     suspend fun `refreshLibrary`()
+    
+    /**
+     * Asks Stremio for the list of profiles. Errors: `Network`, `Auth`.
+     */
+    suspend fun `refreshProfiles`(): List<Profile>
     
     /**
      * The player is done with `url` (from `resolve_stream`). `finished`: the video was watched
@@ -609,8 +627,19 @@ public interface BridgeInterface {
     suspend fun `subtitles`(`kind`: kotlin.String, `videoId`: kotlin.String): List<SubtitleTrack>
     
     /**
-     * Pulls addons and library from the account (does nothing when logged out). Call at
-     * start-up when online and on pull-to-refresh.
+     * Opens another profile of the account. Everything of the open one that waits is sent first,
+     * and the other one's addons and library are loaded; then it takes the place in one step. With
+     * any error, or when it is cancelled (the coroutine), the open one stays open as it was.
+     * With the id of the open one: its PIN after a start (`pin_needed`), also without a network
+     * when Stremio took it on this device before.
+     * Errors: `WrongPin`, `Locked`, `NotFound` (the profile is gone), `Network`, `Auth` (Stremio
+     * refused).
+     */
+    suspend fun `switchProfile`(`id`: kotlin.String, `pin`: kotlin.String?)
+    
+    /**
+     * Pulls addons and library from the account (does nothing when logged out, or while the PIN is
+     * needed). Call at start-up when online and on pull-to-refresh.
      */
     suspend fun `sync`()
     
@@ -1764,6 +1793,55 @@ data class PlayableStream (
 }
 
 /**
+ * A profile of the signed-in account (`Bridge.profiles`). Its `id` is that of `User`.
+ */
+data class Profile (
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    /**
+     * A web address of its picture.
+     */
+    var `picture`: kotlin.String?
+    , 
+    /**
+     * The number of one of Stremio's own pictures, when it has one of those.
+     */
+    var `avatar`: kotlin.Int?
+    , 
+    /**
+     * The account itself: the profile that cannot be deleted.
+     */
+    var `main`: kotlin.Boolean
+    , 
+    var `needsPin`: kotlin.Boolean
+    , 
+    /**
+     * False: its addons cannot be installed, removed, configured or put in another order.
+     */
+    var `managesAddons`: kotlin.Boolean
+    , 
+    /**
+     * Not in the account's plan (any more): it cannot be opened.
+     */
+    var `locked`: kotlin.Boolean
+    , 
+    /**
+     * This one is open now.
+     */
+    var `open`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
  * Sent by the player. Self-contained, so it also works offline and for a title that is not in
  * the library yet.
  */
@@ -2374,6 +2452,28 @@ sealed class CoreException: kotlin.Exception() {
         override val message
             get() = "reason=${ `reason` }"
     }
+    
+    /**
+     * `switch_profile`: the PIN is missing or wrong.
+     */
+    class WrongPin(
+        
+        val `reason`: kotlin.String
+        ) : CoreException() {
+        override val message
+            get() = "reason=${ `reason` }"
+    }
+    
+    /**
+     * `switch_profile`: the account's plan does not have this profile (any more).
+     */
+    class Locked(
+        
+        val `reason`: kotlin.String
+        ) : CoreException() {
+        override val message
+            get() = "reason=${ `reason` }"
+    }
     companion object
 
     
@@ -2575,6 +2675,14 @@ sealed class CoreEvent {
 
         companion object
     }
+    
+    /**
+     * The list of profiles changed, another one is open, or the PIN of the open one is not needed
+     * any more: ask `profiles()` and `pin_needed()` again. When another one was opened,
+     * `AccountChanged`, `AddonsChanged` and `LibraryChanged` come too.
+     */
+    object ProfilesChanged : CoreEvent()
+    
     
 
     

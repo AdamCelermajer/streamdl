@@ -22,6 +22,7 @@ import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.common.episodeCode
+import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.streams.SmartPrefs
 import dev.streamdl.app.ui.streams.SmartPrefsStore
 import dev.streamdl.app.ui.streams.describePick
@@ -159,7 +160,10 @@ class AppViewModel : ViewModel() {
                             if (event.items.any { it.state == DownloadState.DOWNLOADING }) reloadStorageSoon(core)
                         }
                         is CoreEvent.OfflineLibraryChanged -> libraryChanges.trySend(Unit)
-                        is CoreEvent.AccountChanged -> _user.value = event.user
+                        is CoreEvent.AccountChanged -> {
+                            if (event.user?.id != _user.value?.id) TitleCache.clear()
+                            _user.value = event.user
+                        }
                         else -> Unit
                     }
                 }

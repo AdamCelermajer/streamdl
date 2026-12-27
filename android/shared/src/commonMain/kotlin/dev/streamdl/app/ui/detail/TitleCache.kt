@@ -79,4 +79,10 @@ object TitleCache {
     /** The details as they were loaded last, if that was not long ago. */
     fun details(kind: String, id: String): MetaDetail? =
         details[key(kind, id)]?.takeIf { monotonicMillis() - it.at < DETAILS_MS }?.meta
+
+    /** Another account or profile is open: "watched" and "in library" were of the one before. */
+    fun clear() {
+        hints.clear()
+        details.clear()
+    }
 }

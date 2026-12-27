@@ -29,6 +29,7 @@ import dev.streamdl.app.bridge.OfflineShow
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.PlaybackEvent
 import dev.streamdl.app.bridge.PosterShape
+import dev.streamdl.app.bridge.Profile
 import dev.streamdl.app.bridge.ProgressReport
 import dev.streamdl.app.bridge.StorageStats
 import dev.streamdl.app.bridge.StreamGroup
@@ -95,9 +96,26 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
             official = false, `protected` = false, host = "torrents.example",
         ),
     )
-    private val libraryIds = LinkedHashSet(sample?.saved ?: listOf("fake:show1", "fake:movie1"))
-    private val positions = ConcurrentHashMap<String, Pair<Long, Long>>() // videoId -> (position, duration)
-    private val watched = ConcurrentHashMap.newKeySet<String>()
+
+    /** A profile and what only it has. */
+    private class Person(val profile: Profile, saved: Collection<String>) {
+        val libraryIds = LinkedHashSet(saved)
+        val positions = ConcurrentHashMap<String, Pair<Long, Long>>() // videoId -> (position, duration)
+        val watched: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    }
+
+    private fun person(id: String, name: String, saved: List<String>, main: Boolean = false, needsPin: Boolean = false, managesAddons: Boolean = true) =
+        Person(Profile(id, name, null, null, main = main, needsPin = needsPin, managesAddons = managesAddons, locked = false, `open` = false), saved)
+
+    private val people = listOf(
+        person("fake-user", "Alex", sample?.saved ?: listOf("fake:show1", "fake:movie1"), main = true),
+        person("fake-kids", "Kids", sample?.names("movie")?.take(2)?.map { it.first } ?: listOf("fake:movie3"), managesAddons = false),
+        person("fake-sam", "Sam", sample?.names("series")?.take(2)?.map { it.first } ?: listOf("fake:show2", "fake:movie5"), needsPin = true),
+    )
+    @Volatile private var current = people.first()
+    private val libraryIds get() = current.libraryIds
+    private val positions get() = current.positions
+    private val watched get() = current.watched
     private val streamJobs = ConcurrentHashMap<Long, Job>()
     private val searchJobs = ConcurrentHashMap<Long, Job>()
 
@@ -177,9 +195,11 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
     override suspend fun login(email: String, password: String): User {
         delay(600)
         if (!email.contains('@') || password.isEmpty()) throw CoreException.Auth("Wrong email or password")
-        val user = User(id = "fake-user", email = email, avatar = null)
+        current = people.first()
+        val user = User(id = current.profile.id, email = email, avatar = null)
         currentUser = user
         flow.tryEmit(CoreEvent.AccountChanged(user))
+        flow.tryEmit(CoreEvent.ProfilesChanged)
         flow.tryEmit(CoreEvent.LibraryChanged)
         return user
     }
@@ -199,7 +219,49 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
 
     override suspend fun logout() {
         currentUser = null
+        current = people.first()
+        pinAsked = false
         flow.tryEmit(CoreEvent.AccountChanged(null))
+        flow.tryEmit(CoreEvent.ProfilesChanged)
+    }
+
+    override fun profiles(): List<Profile> = if (currentUser == null) emptyList() else people.map { it.profile.copy(`open` = it === current) }
+
+    override suspend fun refreshProfiles(): List<Profile> {
+        delay(300)
+        return profiles()
+    }
+
+    private var pinAsked = false
+
+    override fun pinNeeded(): Profile? = if (pinAsked) profiles().firstOrNull { it.`open` } else null
+
+    /** As a start in Sam's profile, whose PIN was not entered yet. */
+    fun startWithPin() {
+        current = people.first { it.profile.needsPin }
+        currentUser = User(id = current.profile.id, email = "film.fan@example.org", avatar = null)
+        pinAsked = true
+    }
+
+    /** Sam's PIN is 1234. */
+    override suspend fun switchProfile(id: String, pin: String?) {
+        val user = currentUser ?: throw CoreException.Auth("You are not logged in")
+        val next = people.firstOrNull { it.profile.id == id } ?: throw CoreException.NotFound("This profile is not there any more")
+        if (next === current && !pinAsked) return
+        delay(600)
+        if (next.profile.needsPin && pin.isNullOrEmpty()) throw CoreException.WrongPin("This profile needs its PIN")
+        if (next.profile.needsPin && pin != "1234") throw CoreException.WrongPin("Wrong PIN")
+        current = next
+        pinAsked = false
+        currentUser = user.copy(id = id)
+        flow.tryEmit(CoreEvent.AccountChanged(currentUser))
+        flow.tryEmit(CoreEvent.ProfilesChanged)
+        flow.tryEmit(CoreEvent.AddonsChanged)
+        flow.tryEmit(CoreEvent.LibraryChanged)
+    }
+
+    private fun mayManageAddons() {
+        if (!current.profile.managesAddons) throw CoreException.Unsupported("This profile may not change its addons")
     }
 
     override fun user(): User? = currentUser
@@ -208,9 +270,12 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
         delay(300)
     }
 
-    override fun addons(): List<Addon> = synchronized(lock) { installed.toList() }
+    override fun addons(): List<Addon> = synchronized(lock) {
+        if (current.profile.managesAddons) installed.toList() else installed.map { it.copy(`protected` = true, configureUrl = null) }
+    }
 
     override suspend fun installAddon(url: String): Addon {
+        mayManageAddons()
         delay(500)
         val addon = addonAt(url)
         synchronized(lock) {
@@ -254,6 +319,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
     }
 
     override suspend fun replaceAddon(url: String, oldTransportUrl: String): Addon {
+        mayManageAddons()
         delay(500)
         val addon = addonAt(url)
         synchronized(lock) {
@@ -305,6 +371,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
     }
 
     override suspend fun arrangeAddons(transportUrls: List<String>) {
+        mayManageAddons()
         delay(300)
         synchronized(lock) {
             val named = transportUrls.mapNotNull { url -> installed.firstOrNull { it.transportUrl == url } }
@@ -315,6 +382,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
     }
 
     override suspend fun removeAddon(transportUrl: String) {
+        mayManageAddons()
         synchronized(lock) {
             val addon = installed.firstOrNull { it.transportUrl == transportUrl } ?: throw CoreException.NotFound("No such addon")
             if (addon.`protected`) throw CoreException.InvalidInput("${addon.name} cannot be removed")
