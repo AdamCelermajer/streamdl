@@ -1,6 +1,5 @@
 package dev.streamdl.app.player
 
-import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -24,7 +23,6 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
@@ -57,6 +55,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -76,17 +75,6 @@ private const val HTTP_TIMEOUT_MS = 30_000
 
 /** A server that is there accepts the connection in a moment. */
 private const val CONNECT_TIMEOUT_MS = 10_000
-
-/** How much of a video is loaded ahead, if the buffer holds that much. */
-private const val BUFFER_MS = 50_000
-
-/** How much there must be to start, and to go on after it ran out: more, or a line that is just too slow stops it every few seconds. */
-private const val START_MS = 1_000
-private const val START_AGAIN_MS = 4_000
-
-/** The memory of the device. */
-private fun memoryOf(context: Context): Long =
-    ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem
 
 /** For subtitle files: the video waits for the one that is shown. */
 private const val SUBTITLE_TIMEOUT_MS = 5_000
@@ -234,22 +222,25 @@ internal fun buildPlayer(
 
     val closed = stream != null && HomeNetwork.closed(stream.uri.toString())
     val http = streamHttp(headers, stream, radio, if (closed) HomeNetwork.CLOSED_WAIT_MS.toInt() else CONNECT_TIMEOUT_MS)
+    val memory = FilmMemory.of(context)
+    val film = if (closed || radio) null else stream?.let { filmReader(context, headers, it) }
     // DefaultDataSource: http(s) through the factory above, file paths and content: directly.
     val media = DefaultDataSource.Factory(context, http)
     val plain = DefaultDataSource.Factory(context, httpFactory(SUBTITLE_TIMEOUT_MS).setConnectTimeoutMs(SUBTITLE_TIMEOUT_MS))
     val silent = ConcurrentHashMap.newKeySet<String>()
-    val bufferBytes = playerBufferBytes(Runtime.getRuntime().maxMemory(), memoryOf(context))
+    val bufferBytes = playerBufferBytes(Runtime.getRuntime().maxMemory(), memory.totalMem)
     val little = bufferBytes < LITTLE_BUFFER
     val mediaSources = DefaultMediaSourceFactory(
         DataSource.Factory {
-            val video = media.createDataSource()
-            SubtitleAwareDataSource(if (stream == null) ReadAhead(video) else video, plain.createDataSource(), subtitleLinks, silent, stream)
+            val video = media.createDataSource().let { if (stream != null && film != null) FilmDataSource(stream.uri, film, it) else it }
+            SubtitleAwareDataSource(if (stream == null || film != null) ReadAhead(video) else video, plain.createDataSource(), subtitleLinks, silent, stream)
         },
         FilmExtractors(oneLayer = !takesBothLayers()),
     )
         .setSubtitleParserFactory(TextSubtitles())
         // The other languages of a film take a part of the buffer. Where that is large it is worth it: a change of the language needs no new request.
-        .setLoadOnlySelectedTracks(little)
+        // (Nor does it where the core has the reserve: that has all of them.)
+        .setLoadOnlySelectedTracks(little || film != null)
         .setLoadErrorHandlingPolicy(SomeAreFinal(closed))
 
     val languages = deviceLanguages(context).toTypedArray()
@@ -269,15 +260,7 @@ internal fun buildPlayer(
     return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders))
         .setMediaSourceFactory(mediaSources)
         .setTrackSelector(selector)
-        .setLoadControl(
-            DefaultLoadControl.Builder()
-                // (For a file on this device too: Media3 would read on only when a second is left.)
-                .setBufferDurationsMs(BUFFER_MS, BUFFER_MS, START_MS, START_AGAIN_MS)
-                .setTargetBufferBytes(bufferBytes)
-                // From the key frame before it: the picture of a jump back is there without a request.
-                .setBackBuffer(if (little) 0 else backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0 && !little)
-                .build(),
-        )
+        .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,
@@ -370,6 +353,25 @@ private fun streamHttp(headers: List<Pair<String, String>>, stream: OpenedStream
         properties.isEmpty() && !radio -> DirectFactory(httpFactory().setUserAgent(userAgent).setConnectTimeoutMs(connectTimeoutMs))
         else -> DirectFactory(headersHttpFactory(properties, userAgent, stream?.uri, connectTimeoutMs))
     }
+}
+
+/**
+ * [stream] read by the core, which is asked for it now: the answer is there sooner than the player. null: not a film on a web
+ * server, or the system has a proxy, which the core does not know.
+ */
+@OptIn(UnstableApi::class)
+private fun filmReader(context: Context, headers: List<Pair<String, String>>, stream: OpenedStream): FilmReader? {
+    val scheme = stream.uri.scheme?.lowercase(Locale.US)
+    val ours = stream.isFilm && (scheme == "http" || scheme == "https") && !isTorrentAddress(stream.uri.toString()) &&
+        !isManifest(stream.uri.path.orEmpty(), null) && System.getProperty("$scheme.proxyHost").isNullOrEmpty()
+    if (!ours || !FilmBytes.isAvailable) return null
+    val named = if (headers.any { it.first.equals("User-Agent", ignoreCase = true) }) headers else headers + ("User-Agent" to System.getProperty("http.agent").orEmpty())
+    val app = context.applicationContext
+    val reader = FilmReader(stream.uri.toString(), named, isMemoryLow = { FilmMemory.of(app).lowMemory }) {
+        FilmMemory.of(app).let { filmRoomBytes(it.totalMem, it.availMem - it.threshold, Process.is64Bit()) }
+    }
+    thread(name = "StreamDL:film") { reader.ask() }
+    return reader
 }
 
 /** What to open in the place of an address that turned out to be a playlist ([lookInside]). */
@@ -481,8 +483,8 @@ private class AddonHeaders(private val headers: Map<String, String>, private val
     }
 }
 
-/** The stream a player was built for: its link, and the size its addon named for it, if any. */
-internal class OpenedStream(val uri: Uri, val expectedBytes: Long?)
+/** The stream a player was built for: its link, the size its addon named for it, if any, and whether it is a film, not a broadcast. */
+internal class OpenedStream(val uri: Uri, val expectedBytes: Long?, val isFilm: Boolean = false)
 
 /**
  * The link led to an addon's placeholder clip ("your file is being downloaded"), not to

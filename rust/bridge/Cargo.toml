@@ -60,6 +60,8 @@ bitvec = "1"
 tokio = { version = "1", features = ["net"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+# `play/android.rs`: the player's own array is filled from here.
+jni-sys = "0.4"
 android_logger = "0.15"
 libc = "0.2"
 

@@ -1,0 +1,187 @@
+package dev.streamdl.app.player
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.InterruptedIOException
+import kotlin.concurrent.thread
+
+private const val MIB = 1024L * 1024
+
+/** A core whose server says what a test wants. */
+internal open class FakeFilmCore(var answers: List<Int> = listOf(FilmCore.FILM), val bytes: ByteArray = ByteArray(1000) { it.toByte() }) : FilmCore {
+    val opened = ArrayList<String>()
+    val closed = ArrayList<Long>()
+    val rooms = ArrayList<Long>()
+    val lengths = ArrayList<Double>()
+    var size: Long? = null
+
+    /** What a read finds before the bytes. */
+    val reads = ArrayDeque<Int>()
+    private var asked = 0
+
+    override fun open(url: ByteArray, headers: ByteArray, ahead: Long, behind: Long): Long {
+        opened += String(url) + "\n" + String(headers)
+        rooms += ahead + behind
+        asked = 0
+        return opened.size.toLong()
+    }
+
+    override fun answer(film: Long, ms: Int) = if (film in closed) FilmCore.CLOSED else answers[minOf(asked++, answers.size - 1)]
+    override fun length(film: Long) = size ?: bytes.size.toLong()
+    override fun about(film: Long) = "http://there/film.mkv\nvideo/x-matroska"
+
+    override fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int, ms: Int): Int {
+        if (film in closed) return FilmCore.CLOSED
+        reads.removeFirstOrNull()?.let { return it }
+        val n = minOf(max, 100, bytes.size - at.toInt())
+        if (n == 0) return FilmCore.END
+        bytes.copyInto(into, offset, at.toInt(), at.toInt() + n)
+        return n
+    }
+
+    override fun lasts(film: Long, secs: Double) { lengths += secs }
+    override fun holds(film: Long, secs: Double) = false
+    override fun room(film: Long, ahead: Long, behind: Long) { rooms += ahead + behind }
+    override fun close(film: Long) { closed += film }
+}
+
+class FilmReaderTest {
+    private fun reader(core: FilmCore, isMemoryLow: () -> Boolean = { false }, clock: () -> Long = { 0 }) =
+        FilmReader("http://here/film", listOf("Referer" to "http://a/", "Cookie" to "b"), core, isMemoryLow, clock) { 200 * MIB }
+
+    @Test
+    fun `it is asked for once, before it is opened`() {
+        val core = FakeFilmCore(listOf(FilmCore.WAITS, FilmCore.WAITS, FilmCore.FILM))
+        val reader = reader(core)
+        reader.ask()
+        assertFalse(reader.isRead)
+        assertEquals(1L, reader.open())
+        assertEquals(1L, reader.open())
+        assertTrue(reader.isRead)
+        assertEquals(listOf("http://here/film\nReferer: http://a/\nCookie: b\n"), core.opened)
+        assertEquals("http://there/film.mkv" to "video/x-matroska", reader.about(1))
+    }
+
+    @Test
+    fun `what the core cannot read is left to the usual way for good`() {
+        for (answer in listOf(FilmCore.NOT_FOR_THIS, FilmCore.LOST, FilmCore.REFUSED - 404)) {
+            val core = FakeFilmCore(listOf(answer))
+            val reader = reader(core)
+            assertEquals(0L, reader.open())
+            assertEquals(0L, reader.open())
+            assertFalse(reader.isRead)
+            assertEquals(1, core.opened.size)
+            assertEquals(listOf(1L), core.closed)
+        }
+    }
+
+    @Test
+    fun `a server that was waited for is not waited for again at once`() {
+        val reader = reader(FakeFilmCore(listOf(FilmCore.SILENT)))
+        assertTrue(assertThrows(FilmLostException::class.java) { reader.open() }.silent)
+        assertEquals(0L, reader.open())
+    }
+
+    @Test
+    fun `errors of a read are told apart, and it goes on after them`() {
+        val core = FakeFilmCore()
+        val reader = reader(core)
+        val film = reader.open()
+        val into = ByteArray(300)
+        core.reads += listOf(FilmCore.WAITS, FilmCore.LOST, FilmCore.SILENT, FilmCore.REFUSED - 403)
+        assertFalse(assertThrows(FilmLostException::class.java) { reader.read(film, 5, into, 0, 300) }.silent)
+        assertTrue(assertThrows(FilmLostException::class.java) { reader.read(film, 5, into, 0, 300) }.silent)
+        assertEquals(403, assertThrows(FilmRefusedException::class.java) { reader.read(film, 5, into, 0, 300) }.status)
+        assertEquals(100, reader.read(film, 5, into, 7, 293))
+        assertEquals(core.bytes[5], into[7])
+        assertEquals(FilmCore.END, reader.read(film, 1000, into, 0, 300))
+    }
+
+    @Test
+    fun `a read that waits ends when its thread is interrupted, and when the film is closed`() {
+        val waits = object : FakeFilmCore() {
+            override fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int, ms: Int): Int {
+                if (film in closed) return FilmCore.CLOSED
+                val end = System.nanoTime() + ms * 1_000_000L
+                while (System.nanoTime() < end) Thread.onSpinWait()
+                return FilmCore.WAITS
+            }
+        }
+        for (end in listOf<(Thread, FilmReader) -> Unit>({ t, _ -> t.interrupt() }, { _, r -> r.close() })) {
+            val reader = reader(waits)
+            val film = reader.open()
+            var ended: Throwable? = null
+            val reads = thread { ended = runCatching { reader.read(film, 0, ByteArray(10), 0, 10) }.exceptionOrNull() }
+            Thread.sleep(60)
+            end(reads, reader)
+            reads.join(1000)
+            assertTrue("$ended", ended is InterruptedIOException)
+        }
+    }
+
+    @Test
+    fun `memory is given back when it is short, when nobody looks, and at the end`() {
+        val core = FakeFilmCore()
+        core.size = 60_000 * MIB
+        var low = false
+        var now = 0L
+        val reader = reader(core, { low }, { now })
+        val film = reader.open()
+        assertEquals(200 * MIB, core.rooms.last())
+        low = true
+        now = 6_000
+        reader.read(film, 0, ByteArray(10), 0, 10)
+        assertEquals(100 * MIB, core.rooms.last())
+        reader.hide()
+        assertEquals(32 * MIB, core.rooms.last())
+        reader.plays(5400.0)
+        reader.plays(5400.0)
+        assertEquals(100 * MIB, core.rooms.last())
+        assertEquals(4, core.rooms.size)
+        assertEquals(listOf(5400.0), core.lengths)
+        reader.close()
+        // Opened again it is asked for again, with no more than before.
+        assertEquals(2L, reader.open())
+        assertEquals(100 * MIB, core.rooms.last())
+        repeat(5) { reader.shrink() }
+        assertEquals(32 * MIB, core.rooms.last())
+        reader.close(forGood = true)
+        assertThrows(InterruptedIOException::class.java) { reader.open() }
+        assertEquals(listOf(1L, 2L), core.closed)
+    }
+
+    @Test
+    fun `a film that is closed while it is opened goes no other way`() {
+        val core = object : FakeFilmCore(listOf(FilmCore.WAITS)) {
+            override fun answer(film: Long, ms: Int): Int = if (film in closed) FilmCore.CLOSED else FilmCore.WAITS
+        }
+        val reader = reader(core)
+        var ended: Throwable? = null
+        val opens = thread { ended = runCatching { reader.open() }.exceptionOrNull() }
+        Thread.sleep(50)
+        reader.close()
+        opens.join(1000)
+        assertTrue("$ended", ended is InterruptedIOException)
+        core.answers = listOf(FilmCore.FILM)
+        assertFalse(reader.isRead)
+    }
+
+    @Test
+    fun `the film before this one had its memory still`() {
+        val core = FakeFilmCore()
+        core.size = 60_000 * MIB
+        var free = 100 * MIB
+        val reader = FilmReader("http://here/film", emptyList(), core) { free }
+        reader.ask()
+        assertEquals(100 * MIB, core.rooms.last())
+        free = 200 * MIB
+        reader.plays(5400.0)
+        assertEquals(200 * MIB, core.rooms.last())
+        free = 300 * MIB
+        reader.plays(5400.0)
+        assertEquals(200 * MIB, core.rooms.last())
+    }
+}

@@ -168,6 +168,28 @@ class PlayerRulesTest {
     }
 
     @Test
+    fun `the core keeps of a film what the device can spare`() {
+        val mib = 1024L * 1024
+        assertEquals(512 * mib, filmRoomBytes(7600 * mib, 3000 * mib))
+        assertEquals(256 * mib, filmRoomBytes(7600 * mib, 3000 * mib, is64Bit = false))
+        assertTrue(filmRoomBytes(1911 * mib, 640 * mib) in 200 * mib..240 * mib)
+        assertTrue(filmRoomBytes(960 * mib, 150 * mib) in 45 * mib..60 * mib)
+        assertEquals(32 * mib, filmRoomBytes(960 * mib, -10 * mib))
+    }
+
+    @Test
+    fun `a small film is not loaded far ahead, and 10 s back are kept where they fit`() {
+        val mib = 1024L * 1024
+        assertEquals(150 * mib to 50 * mib, filmRoom(200 * mib, 0, 0.0))
+        // 2 GB in two hours: not all of it for who looks in for a minute.
+        filmRoom(512 * mib, 2000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead in 45 * mib..55 * mib && behind in 34 * mib..40 * mib) }
+        // 60 GB in two hours: on a phone, and where there is little.
+        filmRoom(512 * mib, 60_000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead + behind == 512 * mib && behind in 150 * mib..165 * mib) }
+        assertEquals(150 * mib to 50 * mib, filmRoom(200 * mib, 60_000 * mib, 7200.0))
+        filmRoom(32 * mib, 700 * mib, 7200.0).let { (ahead, _) -> assertEquals(24 * mib, ahead) }
+    }
+
+    @Test
     fun `late subtitles are worth an interruption only in a better language`() {
         val preferred = listOf("pl", "en")
         assertTrue(lateSubtitlesHelp(null, listOf("de", "en"), preferred))

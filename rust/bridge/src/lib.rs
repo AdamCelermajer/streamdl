@@ -6,7 +6,7 @@
 //!   downloads/ the download queue (fastdl Manager), playable links
 //!   offline/   finished downloads (SQLite + files), storage
 //!   torrents/  the built-in torrent engine (Android): watching and downloading
-//!   play/      films from the net for mpv, on a computer: its bytes without a server in between
+//!   play/      films from the net: their bytes for mpv (on a computer) and Media3 (Android), without a server in between
 //! docs/CONTRACT.md describes it.
 //!
 //! Threads: exported `async fn`s run their work on the bridge's tokio runtime (`on_runtime`)
@@ -18,7 +18,7 @@ uniffi::setup_scaffolding!();
 pub mod ctx;
 pub mod downloads;
 pub mod offline;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "ios"))]
 pub mod play;
 pub mod stremio;
 #[cfg_attr(target_os = "ios", path = "torrents/none.rs")]

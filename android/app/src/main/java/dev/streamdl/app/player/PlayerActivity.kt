@@ -456,7 +456,7 @@ class PlayerActivity : ComponentActivity() {
         val headers = if (localFile) emptyList() else sanitizeHeaders(request.headers)
         failedDecoders += decoderBans.leftOutFor(videoKey(request))
         // (A torrent's own file is no placeholder clip, however small: its addon may have named the size of the whole torrent.)
-        val stream = if (localFile) null else OpenedStream(Uri.parse(request.url), request.stream?.sizeBytes.takeIf { !torrent })
+        val stream = if (localFile) null else OpenedStream(Uri.parse(request.url), request.stream?.sizeBytes.takeIf { !torrent }, isFilm = !Kinds.hasLogo(request.kind))
         // A downloaded file is read again in no time.
         val keepMs = if (localFile) 0 else backBufferMs(
             request.stream?.sizeBytes, movie = request.season == null && request.episode == null,

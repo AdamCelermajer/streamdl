@@ -313,6 +313,7 @@ dependencies = [
  "hex",
  "http",
  "itertools",
+ "jni-sys",
  "libc",
  "librqbit",
  "log",
