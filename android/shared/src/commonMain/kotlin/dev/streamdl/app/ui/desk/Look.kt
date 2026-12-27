@@ -75,8 +75,8 @@ internal class Ground {
     /** The tone of [picture], the one at the address [source]. */
     fun of(source: Any, picture: Painter) {
         if (source in known) return of(source)
-        if (known.size > MOST) known.clear()
-        wanted = Tone(toneOf(picture).also { known[source] = it })
+        learn(source, picture)
+        wanted = Tone(known.getValue(source))
     }
 
     /** At once, when the tone of [source] is known from before. */
@@ -89,10 +89,16 @@ internal class Ground {
 
     private data class Tone(val color: Color, val atOnce: Boolean = false)
 
-    private companion object {
-        const val MOST = 300
-        const val COLOR_MS = 180
-        val known = HashMap<Any, Color>()
+    companion object {
+        private const val MOST = 300
+        private const val COLOR_MS = 180
+        private val known = HashMap<Any, Color>()
+
+        /** The tone of a [picture] that will be shown. */
+        fun learn(source: Any, picture: Painter) {
+            if (known.size > MOST) known.clear()
+            if (source !in known) known[source] = toneOf(picture)
+        }
     }
 }
 

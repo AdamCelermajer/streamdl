@@ -69,6 +69,9 @@ object DeskKeys {
     internal fun shown(page: ScrollableState) = pages.add(page)
     internal fun gone(page: ScrollableState) = pages.remove(page)
 
+    /** The page in front is moving. */
+    internal val isScrolling: Boolean get() = pages.lastOrNull()?.isScrollInProgress == true
+
     /** Moves the page in front. False: there is none. */
     suspend fun scroll(move: PageMove): Boolean {
         val page = pages.lastOrNull() ?: return false

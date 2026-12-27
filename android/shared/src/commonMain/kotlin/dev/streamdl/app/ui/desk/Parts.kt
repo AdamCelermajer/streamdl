@@ -94,12 +94,13 @@ internal fun Modifier.press(
     round: Dp = 7.dp, enabled: Boolean = true, label: String? = null, role: Role? = Role.Button, source: MutableInteractionSource? = null, onClick: () -> Unit,
 ): Modifier = clip(RoundedCornerShape(round)).clickable(source, DeskLight(round), enabled, label, role, onClick)
 
-/** The name of what is under the mouse, or of what the keys are on. [right]: beside it, at once; else below it (or as low as there is room), after a moment. */
+/** The name of what is under the mouse, or of what the keys are on. [right]: beside it, at once; else below it (or as low as there is room), after a moment. [whileOver]: is there as long as the mouse. */
 @Composable
-internal fun Hint(text: String, source: InteractionSource, right: Boolean = false) {
+internal fun Hint(text: String, source: InteractionSource, right: Boolean = false, whileOver: @Composable () -> Unit = {}) {
     val over by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
     Hint(text, over || (focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard), right)
+    if (over) whileOver()
 }
 
 /** As above, where it is known if it is [wanted]. [lines]: as many as it may have. */
