@@ -335,6 +335,7 @@ the field only says that something of it was watched at some time: the episodes'
 
 ```
 request_streams(request_id: i64, kind, meta_id, video_id: String)     // returns at once; the CALLER picks request_id
+forget_streams()                                                       // the next request asks every addon again: what an addon answered is otherwise kept as long as it allows (max-age), at most 3 minutes
 cancel_streams(request_id: i64)
 resolve_stream(stream: StreamItem) async -> PlayableStream   // Unsupported, NotFound, Network
 torrent_status(stream: StreamItem) -> TorrentStatus?         // None: not a torrent the app fetches now. Cheap

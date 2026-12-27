@@ -41,6 +41,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_downloads(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_finish_browser_login(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_finish_browser_login().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_forget_search(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_forget_search().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_forget_streams(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_forget_streams().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_fresh_stream(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_fresh_stream().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_hello(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_hello().toInt()
@@ -148,6 +149,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_downloads(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_finish_browser_login(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_finish_browser_login(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_forget_search(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_forget_search(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_forget_streams(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_forget_streams(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_fresh_stream(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_fresh_stream(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_has_active_downloads(p0: Long, p1: UniffiStatus): Byte = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_has_active_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_hello(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_hello(p0.toULong(), p1).toLong()
@@ -357,6 +359,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_forget_search() and 0xFFFF) != 44006) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_forget_streams() and 0xFFFF) != 48178) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_fresh_stream() and 0xFFFF) != 39537) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -438,7 +443,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_search() and 0xFFFF) != 28207) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams() and 0xFFFF) != 9113) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams() and 0xFFFF) != 26584) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_resolve_stream() and 0xFFFF) != 44410) {
@@ -1113,6 +1118,21 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * The next `request_streams` asks every addon again.
+     */override fun `forgetStreams`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_forget_streams(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
      * For "Try again": `stream` as its addon gives it now. Links of addons expire, and
      * `resolve_stream` passes one on as it is. Asks the addon, for a few seconds at most; when
      * that brings nothing (also for a torrent, which has no link) the answer is `stream` itself.
@@ -1695,6 +1715,7 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
      * `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
      * counter) and starts listening for it BEFORE this call, so no event can be missed.
      * For a movie, `video_id` is `MetaDetail.default_video_id`.
+     * What an addon answered a moment ago is used again if the addon allows it (`forget_streams`).
      */override fun `requestStreams`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String)
         = 
     callWithHandle {

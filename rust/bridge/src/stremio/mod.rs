@@ -1344,6 +1344,10 @@ impl Stremio {
         (!streams.is_empty()).then_some(StreamGroup { addon_name, addon_url, streams, error: None, refused: false, keys })
     }
 
+    pub fn forget_streams(&self) {
+        env::forget_streams()
+    }
+
     /// Stops a request: no more StreamsLoaded for it. Unknown or finished ids are ignored.
     pub fn cancel_streams(&self, request_id: i64) {
         let cancel = self.stream_requests.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id);
@@ -1363,6 +1367,7 @@ impl Stremio {
             .addon_of_stream(old)
             .ok_or_else(|| CoreError::not_found(format!("{} is not installed any more", old.addon_name)))?;
         let path = ResourcePath::without_extra(STREAM_RESOURCE_NAME, &old.kind, &old.video_id);
+        env::forget_streams();
         let streams = match resource(&base, &path, STREAM_TIMEOUT).await {
             Ok(ResourceResponse::Streams { streams }) => streams,
             Ok(_) => return Err(gone()),

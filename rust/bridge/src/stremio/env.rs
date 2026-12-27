@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use futures::future::{self, BoxFuture};
@@ -34,10 +34,60 @@ pub(super) const CONNECT_REASON: &str = "cannot connect to the server";
 
 /// One request to the Stremio API or to an addon.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// An addon's streams are kept as long as the addon allows (`Cache-Control: max-age`), at most this
+/// long: a list that is opened again is there at once.
+const STREAMS_KEPT: Duration = Duration::from_secs(3 * 60);
+const STREAMS_KEPT_BYTES: usize = 4 * 1024 * 1024;
 /// The largest answer that is read from an addon. Many are asked at once, and none is trusted.
 const ADDON_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// And from the Stremio API: a whole library comes in one piece (a big one stays far below).
 const API_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// Answers with streams: address, until when, the answer. The oldest first.
+static STREAMS: Mutex<Vec<(String, Instant, Arc<[u8]>)>> = Mutex::new(Vec::new());
+
+fn kept_streams() -> std::sync::MutexGuard<'static, Vec<(String, Instant, Arc<[u8]>)>> {
+    let mut kept = STREAMS.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|(_, until, _)| *until > Instant::now());
+    kept
+}
+
+/// The addons are asked again for all streams.
+pub(super) fn forget_streams() {
+    kept_streams().clear();
+}
+
+/// `/stream/<type>/<id>.json`
+fn is_streams(url: &str) -> bool {
+    url.rsplit('/').nth(2) == Some("stream")
+}
+
+fn max_age(headers: &http::HeaderMap) -> Option<Duration> {
+    let rules = headers.get(http::header::CACHE_CONTROL)?.to_str().ok()?.to_ascii_lowercase();
+    if rules.contains("no-store") || rules.contains("no-cache") {
+        return None;
+    }
+    let secs = rules.split(',').find_map(|rule| rule.trim().strip_prefix("max-age="))?;
+    Some(Duration::from_secs(secs.parse().ok()?).min(STREAMS_KEPT)).filter(|age| !age.is_zero())
+}
+
+fn keep_streams(url: String, age: Duration, answer: Arc<[u8]>) {
+    let mut kept = kept_streams();
+    kept.retain(|(of, ..)| *of != url);
+    kept.push((url, Instant::now() + age, answer));
+    while kept.iter().map(|(.., answer)| answer.len()).sum::<usize>() > STREAMS_KEPT_BYTES {
+        kept.remove(0);
+    }
+}
+
+/// What an addon answered, with every subtitle file in it.
+fn from_addon<OUT: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<OUT, EnvError> {
+    match super::guard::with_whole_subtitles(bytes) {
+        Some(answer) => serde_json::from_value(answer),
+        None => serde_json::from_slice(bytes),
+    }
+    .map_err(|e| EnvError::Serde(json_fault(e)))
+}
 
 /// What is wrong with JSON, without what is in it: serde's own text names values, which can be a
 /// key or an address with one, and this text gets into the log.
@@ -237,6 +287,13 @@ impl Env for AppEnv {
             if !st.ctx.is_online() {
                 return Err(offline());
             }
+            let streams = parts.method == Method::GET && is_streams(&url);
+            if streams {
+                let kept = kept_streams().iter().find(|(of, ..)| *of == url).map(|(.., answer)| answer.clone());
+                if let Some(answer) = kept {
+                    return from_addon(&answer);
+                }
+            }
             let mut req = st.ctx.http.request(parts.method, url.as_str()).headers(parts.headers).timeout(FETCH_TIMEOUT);
             if let Some(body) = body {
                 req = req.header(http::header::CONTENT_TYPE, "application/json").body(body);
@@ -244,6 +301,7 @@ impl Env for AppEnv {
             let resp = req.send().await.map_err(|e| EnvError::Fetch(net_reason(e)))?;
             let status = resp.status();
             let from_api = resp.url().host_str() == API_URL.host_str();
+            let age = if streams { max_age(resp.headers()) } else { None };
             let bytes = read_capped(resp).await?;
             if !from_api {
                 super::guard::check(&bytes).map_err(|e| match status.is_success() {
@@ -256,10 +314,14 @@ impl Env for AppEnv {
                 return serde_json::from_slice::<OUT>(&bytes)
                     .map_err(|_| EnvError::Fetch(format!("{STATUS_REASON}{}", status.as_u16())));
             }
-            if let Some(answer) = (!from_api).then(|| super::guard::with_whole_subtitles(&bytes)).flatten() {
-                return serde_json::from_value::<OUT>(answer).map_err(|e| EnvError::Serde(json_fault(e)));
+            if from_api {
+                return serde_json::from_slice(&bytes).map_err(|e| EnvError::Serde(json_fault(e)));
             }
-            serde_json::from_slice::<OUT>(&bytes).map_err(|e| EnvError::Serde(json_fault(e)))
+            let answer = from_addon(&bytes)?;
+            if let Some(age) = age {
+                keep_streams(url, age, bytes.into());
+            }
+            Ok(answer)
         }
         .boxed_env()
     }

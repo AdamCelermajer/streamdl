@@ -572,6 +572,44 @@ fn local_addon(delay: Option<Duration>) -> Url {
     Url::parse(&format!("http://127.0.0.1:{port}/manifest.json")).unwrap()
 }
 
+/// Streams are asked for once while the addon allows to keep them, and again when they have to be new.
+#[test]
+fn streams_are_kept_as_long_as_the_addon_allows() {
+    use std::io::{Read, Write};
+    stremio(); // the Env (fetch) is set up with it
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = asked.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let mut conn = conn;
+            let mut head = [0u8; 4096];
+            let n = conn.read(&mut head).unwrap_or(0);
+            let rule = match String::from_utf8_lossy(&head[..n]) {
+                h if h.contains("/kept.json") => "Cache-Control: max-age=60, public\r\n",
+                h if h.contains("/never.json") => "Cache-Control: max-age=60, no-store\r\n",
+                _ => "",
+            };
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let body = r#"{"streams":[{"url":"http://127.0.0.1/a.mkv"}]}"#;
+            let _ = write!(conn, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n{rule}Connection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let base = Url::parse(&format!("http://127.0.0.1:{port}/manifest.json")).unwrap();
+    let ask = |id: &str| {
+        let path = ResourcePath::without_extra(STREAM_RESOURCE_NAME, "movie", id);
+        let answer = runtime().block_on(resource(&base, &path, STREAM_TIMEOUT));
+        assert!(matches!(answer, Ok(ResourceResponse::Streams { streams }) if streams.len() == 1));
+        asked.swap(0, std::sync::atomic::Ordering::SeqCst)
+    };
+    assert_eq!([ask("never"), ask("never"), ask("unsaid"), ask("unsaid"), ask("kept")], [1, 1, 1, 1, 1]);
+    // (Another test may ask for new streams at the same time.)
+    assert!((0..5).any(|_| ask("kept") == 0));
+    env::forget_streams();
+    assert_eq!(ask("kept"), 1);
+}
+
 fn local_job(addon_url: Url, catalog_id: &str) -> RowJob {
     let path = ResourcePath::with_extra(CATALOG_RESOURCE_NAME, "movie", catalog_id, &[extra("search", "x")]);
     RowJob {
