@@ -16,6 +16,7 @@ import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.detail.TitleCache
+import dev.streamdl.app.ui.discover.runtimeText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -23,13 +24,13 @@ import kotlinx.coroutines.withContext
 
 /** What the big picture says of its title. */
 internal data class TopFacts(
-    val kind: String, val id: String, val logo: String?, val year: String?, val runtime: String?, val genres: List<String>, val rating: String?, val description: String?,
+    val kind: String, val id: String, val logo: String?, val year: String?, val runtime: String?, val genres: List<String>,
 )
 
 /** A catalog says a part of it, the title's details ([meta]) the rest. */
 internal fun topFacts(item: MetaPreview, meta: MetaDetail?) = TopFacts(
-    item.kind, item.id, item.logo?.ifBlank { null } ?: meta?.logo, item.releaseInfo?.ifBlank { null } ?: meta?.releaseInfo ?: item.year?.toString(), meta?.runtime,
-    item.genres.ifEmpty { meta?.genres.orEmpty() }.take(2), item.imdbRating?.ifBlank { null } ?: meta?.imdbRating, item.description?.ifBlank { null } ?: meta?.description,
+    item.kind, item.id, item.logo?.ifBlank { null } ?: meta?.logo, item.releaseInfo?.ifBlank { null } ?: meta?.releaseInfo ?: item.year?.toString(), runtimeText(meta?.runtime),
+    item.genres.ifEmpty { meta?.genres.orEmpty() }.take(2),
 )
 
 /**

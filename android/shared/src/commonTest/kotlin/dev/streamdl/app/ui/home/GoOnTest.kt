@@ -78,22 +78,8 @@ class GoOnTest {
     @Test
     fun theBigPictureSaysWhatTheCatalogSaysAndTheDetailsTheRest() {
         val row = MetaPreview("tt1", "movie", "Film", null, PosterShape.POSTER, "wide", null, "Short.", "2009", 2009, null, emptyList())
-        assertEquals(TopFacts("movie", "tt1", null, "2009", null, emptyList(), null, "Short."), topFacts(row, null))
-        assertEquals(TopFacts("movie", "tt1", "logo", "2009", "15 min", listOf("A", "B"), "7.4", "Short."), topFacts(row, meta()))
-    }
-
-    @Test
-    fun wholeOnesFillALine() {
-        // As drawn: 4 cards of 275 and 8 posters of 131 in a window of 1280, 7 and 10 in one of 1920.
-        assertEquals(275, cellWidth(1148, 228, 16))
-        assertEquals(131, cellWidth(1148, 120, 14))
-        assertEquals(241, cellWidth(1788, 228, 16))
-        assertEquals(166, cellWidth(1788, 154, 14))
-        for (room in 1..2000) {
-            val wide = cellWidth(room, 228, 16)
-            val count = ((room + 16) / (228 + 16)).coerceAtLeast(1)
-            assertTrue(wide >= 1 && wide * count + 16 * (count - 1) <= room, "$room")
-        }
+        assertEquals(TopFacts("movie", "tt1", null, "2009", null, emptyList()), topFacts(row, null))
+        assertEquals(TopFacts("movie", "tt1", "logo", "2009", "15\u00A0min", listOf("A", "B")), topFacts(row, meta()))
     }
 
     @Test

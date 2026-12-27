@@ -3,6 +3,7 @@ package dev.streamdl.app.ui
 import dev.streamdl.app.ui.desk.DeskFrame
 import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.besideBars
+import dev.streamdl.app.ui.desk.onGround
 import dev.streamdl.app.ui.search.RecentSearchesViewModel
 import dev.streamdl.app.ui.search.SearchViewModel
 import androidx.compose.animation.AnimatedContentScope
@@ -489,7 +490,7 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     // Not see-through: two pages lie over each other while one of them moves.
     content = { entry ->
         val scope = this
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(if (LocalDesk.current == null) Modifier else Modifier.padding(besideBars(route)))) { scope.content(entry) }
+        Box(Modifier.fillMaxSize().then(if (LocalDesk.current == null) Modifier.background(MaterialTheme.colorScheme.background) else Modifier.onGround().padding(besideBars(route)))) { scope.content(entry) }
     },
 )
 
