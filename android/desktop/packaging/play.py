@@ -168,9 +168,11 @@ def there_and_back(how):
     until(f"F makes it full screen, {how}", 5, full)
     time.sleep(1)
     print("  full:", framed())
+    shot(f"play-full-{how}")
     key("f")
     until(f"it comes back as it was, {how}", 5, lambda: framed() == before)
     print("  before:", before, "after:", framed())
+    time.sleep(1)
     shot(f"play-back-{how}")
 
 
