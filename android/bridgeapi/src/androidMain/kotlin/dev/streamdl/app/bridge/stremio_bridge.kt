@@ -894,6 +894,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_addons(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_all_downloads(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_arrange_addons(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_calendar(
@@ -1106,6 +1108,8 @@ internal object UniffiLib {
     external fun uniffi_stremio_bridge_fn_method_bridge_addon_collection(`ptr`: Long,`refresh`: Byte,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_addons(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_all_downloads(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_arrange_addons(`ptr`: Long,`transportUrls`: RustBuffer.ByValue,
     ): Long
@@ -1425,13 +1429,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_addons() and 0xFFFF) != 52708) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_all_downloads() and 0xFFFF) != 37139) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_arrange_addons() and 0xFFFF) != 12633) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_calendar() and 0xFFFF) != 30113) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_cancel_download() and 0xFFFF) != 47145) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_cancel_download() and 0xFFFF) != 45291) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_cancel_search() and 0xFFFF) != 15352) {
@@ -1446,7 +1453,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_continue_watching() and 0xFFFF) != 29066) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_delete_offline() and 0xFFFF) != 12517) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_delete_offline() and 0xFFFF) != 31916) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_delete_offline_title() and 0xFFFF) != 50043) {
@@ -1467,7 +1474,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_downloaded_group() and 0xFFFF) != 30932) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_downloads() and 0xFFFF) != 5979) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_downloads() and 0xFFFF) != 45800) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_finish_browser_login() and 0xFFFF) != 41544) {
@@ -1482,7 +1489,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_fresh_stream() and 0xFFFF) != 39537) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads() and 0xFFFF) != 44279) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads() and 0xFFFF) != 31696) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_hello() and 0xFFFF) != 22129) {
@@ -1521,7 +1528,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_parse_link() and 0xFFFF) != 58498) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_pause_all_downloads() and 0xFFFF) != 25959) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_pause_all_downloads() and 0xFFFF) != 32366) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_pause_download() and 0xFFFF) != 38800) {
@@ -1566,7 +1573,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_resolve_stream() and 0xFFFF) != 44410) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_resume_all_downloads() and 0xFFFF) != 44355) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_resume_all_downloads() and 0xFFFF) != 11032) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_resume_download() and 0xFFFF) != 64258) {
@@ -2224,6 +2231,23 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * The queue of all profiles: for what keeps the app awake or has to stop everything. Not to
+     * be shown.
+     */override fun `allDownloads`(): List<DownloadItem> {
+            return FfiConverterSequenceTypeDownloadItem.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_all_downloads(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Puts the installed addons with these `Addon.transport_url`s in this order. They share the
      * places they have now; addons that are not named stay where they are. Everything that asks
      * the addons goes by this order (streams, home rows, search, subtitles).
@@ -2281,7 +2305,8 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
-     * Removes an unfinished download from the queue and deletes its partial file.
+     * Removes an unfinished download from the queue and deletes its partial file. One that another
+     * profile has too goes on for that one.
      */override fun `cancelDownload`(`id`: kotlin.String)
         = 
     callWithHandle {
@@ -2373,7 +2398,8 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
-     * Deletes finished downloads by `download_id` (episodes or movies).
+     * Deletes finished downloads by `download_id` (episodes or movies). The file stays while another
+     * profile has it.
      */
     @Throws(CoreException::class)override fun `deleteOffline`(`downloadIds`: List<kotlin.String>)
         = 
@@ -2511,7 +2537,7 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
-     * The queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
+     * This profile's queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
      */override fun `downloads`(): List<DownloadItem> {
             return FfiConverterSequenceTypeDownloadItem.lift(
     callWithHandle {
@@ -2611,7 +2637,7 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
-     * True while a download is queued, preparing or running, or `move_library` runs: keep the background job /
+     * True while a download of any profile is queued, preparing or running, or `move_library` runs: keep the background job /
      * foreground service alive.
      */override fun `hasActiveDownloads`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -2904,7 +2930,10 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     }
     
 
-    override fun `pauseAllDownloads`()
+    
+    /**
+     * Pauses what this profile has, not what only others have.
+     */override fun `pauseAllDownloads`()
         = 
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -3227,7 +3256,10 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     )
     }
 
-    override fun `resumeAllDownloads`()
+    
+    /**
+     * As `pause_all_downloads`.
+     */override fun `resumeAllDownloads`()
         = 
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -5384,6 +5416,7 @@ public object FfiConverterTypeStorageStats: FfiConverterRustBuffer<StorageStats>
             FfiConverterString.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterLong.read(buf),
         )
     }
 
@@ -5393,7 +5426,8 @@ public object FfiConverterTypeStorageStats: FfiConverterRustBuffer<StorageStats>
             FfiConverterLong.allocationSize(value.`totalBytes`) +
             FfiConverterString.allocationSize(value.`downloadsDir`) +
             FfiConverterInt.allocationSize(value.`elsewhere`) +
-            FfiConverterBoolean.allocationSize(value.`moving`)
+            FfiConverterBoolean.allocationSize(value.`moving`) +
+            FfiConverterLong.allocationSize(value.`othersBytes`)
     )
 
     override fun write(value: StorageStats, buf: ByteBuffer) {
@@ -5403,6 +5437,7 @@ public object FfiConverterTypeStorageStats: FfiConverterRustBuffer<StorageStats>
             FfiConverterString.write(value.`downloadsDir`, buf)
             FfiConverterInt.write(value.`elsewhere`, buf)
             FfiConverterBoolean.write(value.`moving`, buf)
+            FfiConverterLong.write(value.`othersBytes`, buf)
     }
 }
 

@@ -77,7 +77,8 @@ object CoreProvider {
 - `streamdl.db`: the `stream` column of a download that is **not finished** holds the picked
   stream (link, request headers, addon URL), because resume and "ask the addon again" need it;
   the `last_streams` table holds the last played stream of a video. Both are sealed. The
-  `stream` column is cleared when the download finishes.
+  `stream` column is cleared when the download finishes. Who has a download, and how far each profile is in
+  it, is the table `download_profiles`; nothing about a person is in the folder with the videos.
 - Plain files and rows of an older version are sealed at the first start. With no storage key
   (3.1) nothing of this is written: it lives in memory until the process ends.
 - On Android all of it is app-private, and backup and device-to-device transfer are switched off
@@ -423,7 +424,7 @@ Resume without the sheet: after `resolveStream` succeeded and the player was ope
 and open the player; `null`, not playable, or `resolveStream` fails:
 open the streams sheet. The sheet must stay reachable from the detail screen (a remembered `Url`
 link can be dead in a way only the player notices). `lastStream` reads memory or a local file,
-no network. Kept as one sealed row per video in `streamdl.db` (the newest 500; memory only when
+no network. Kept as one sealed row per profile and video in `streamdl.db` (the newest 500; memory only when
 there is no storage key), cleared at logout.
 
 ### 3.9 Library, continue watching, progress
@@ -482,6 +483,8 @@ addons cannot be asked it returns what they said last.
 ### 3.10 Downloads
 
 ```
+// Each profile sees and removes only its own downloads. There is one file for a video: a profile that asks for one that
+// another profile has, in whatever quality, gets that download (finished: at once), and it goes when nobody has it any more.
 start_download(stream: StreamItem, meta: MetaSnapshot) async -> String download_id   // Unsupported, Storage, InvalidInput
     // the video is already queued with this same stream, or downloaded: the existing id.
     // queued with ANOTHER stream: InvalidInput (the arrow downloads the stream it is on).
@@ -492,10 +495,12 @@ start_best_download(streams: [StreamItem], meta: MetaSnapshot) async -> String d
     // no use: the download fails, and a retry begins with the first again. A torrent only for a torrent.
 downloaded_group(meta_id) -> String?                  // binge_group of the title's newest finished download
 pause_download(id) / resume_download(id) / retry_download(id) / cancel_download(id)   // id: String; unknown ids ignored
-pause_all_downloads() / resume_all_downloads()        // resume all also retries the failed ones
-downloads() -> [DownloadItem]                         // the queue = everything not finished
+    // pause, resume and retry are for the transfer, whoever has it; cancel is for this profile only
+pause_all_downloads() / resume_all_downloads()        // what this profile has; resume all also retries the failed ones
+downloads() -> [DownloadItem]                         // this profile's queue = everything not finished
+all_downloads() -> [DownloadItem]                     // that of all profiles: to keep the app awake or stop everything, not to be shown
 download_badges(meta_id: String) -> [DownloadBadge]   // for small badges on episode rows
-has_active_downloads() -> bool                        // also true while videos are moved (3.11)
+has_active_downloads() -> bool                        // of any profile; also true while videos are moved (3.11)
 save_subtitles(download_id, language: String) async -> i32   // NotFound, Storage, InvalidInput
     // fetches the files of that language ("en"), those that came with the stream first, then the
     // subtitle addons', at most 3, and keeps them
@@ -539,7 +544,7 @@ record DownloadBadge {
   and show the same arrow (the same episode file in two packs). Such an addon's
   `bingeGroup` holds the info hash and would tell them apart; adding it changes stored keys.
 - The system stops the background work (`onStopJob` with a user stop, `onTimeout` of the
-  foreground service): **platform** calls `pauseAllDownloads()` so Rust stops transferring too.
+  foreground service): **platform** pauses what is active in `allDownloads()` so Rust stops transferring too.
 - `cancelDownload` = remove from the queue and delete the partial file.
  Finished files are
   deleted with `deleteOffline`.
@@ -580,12 +585,13 @@ record OfflineMovie {
   poster_path, description: String?; file_path: String; size_bytes: i64
   position_ms, duration_ms: i64; watched: bool; completed_at: i64
 }
-record StorageStats { downloads_bytes, free_bytes, total_bytes: i64, downloads_dir: String, elsewhere: i32, moving: bool }
-    // downloads_bytes: the app's downloads, finished and partial (.staging included)
+record StorageStats { downloads_bytes, free_bytes, total_bytes: i64, downloads_dir: String, elsewhere: i32, moving: bool, others_bytes: i64 }
+    // downloads_bytes: what this profile has, finished and partial (.staging included)
+    // others_bytes: what only other profiles have; the two together are all of the app's downloads
     // free_bytes: what the app can still write on that volume
     // total_bytes: the volume's real size (statvfs f_blocks * f_frsize); 0 = unknown
     // downloads_dir: the library folder; free and total are those of its volume
-    // elsewhere: finished downloads in another folder; moving: they are being moved now
+    // elsewhere: finished downloads, of all profiles, in another folder; moving: they are being moved now
 ```
 
 Files on disk, in the library folder (`library_dir`; on Android `Download/StreamDL`, on the desktop `StreamDL` in the

@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod profiles;
+
 use super::*;
 use crate::offline::db::RowState;
 use crate::offline::{paths, subs};

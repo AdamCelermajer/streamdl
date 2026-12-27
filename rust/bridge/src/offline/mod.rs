@@ -5,6 +5,10 @@
 //!   Movies/<Movie (Year)>/<Movie (Year)>.<ext>                      (+ poster.jpg)
 //! and `.streamdl.json` in every title's folder (`info`), by which they are found again.
 //!
+//! There is one file for a video, also when several profiles have it; a profile sees only what it
+//! has (`Row::mine`), and the file goes when nobody has it any more. The folders and what is done
+//! with them (looking, moving) are everybody's. Nothing about a person is written there.
+//!
 //! This file is the module's surface (docs/CONTRACT.md).
 //!
 //! Sub-modules: `paths` (the layout above, name sanitizing), `db` (the table; it also holds the
@@ -18,6 +22,8 @@ pub(crate) mod subs;
 
 #[cfg(test)]
 mod library_tests;
+#[cfg(test)]
+mod profile_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -37,7 +43,8 @@ pub struct Offline {
     ctx: Arc<Ctx>,
     db: Mutex<Db>,
     /// Last played streams that could not be stored (there is no storage key): for this run.
-    last_streams: Mutex<std::collections::HashMap<(String, String), StreamItem>>,
+    /// By (profile, title, video).
+    last_streams: Mutex<std::collections::HashMap<(String, String, String), StreamItem>>,
     folders: Option<Arc<dyn PickedFolders>>,
     /// Where finished downloads go: a plain path or a picked folder.
     library_root: Mutex<String>,
@@ -135,8 +142,8 @@ impl Offline {
             return;
         }
         let Some(json) = crate::downloads::stored::to_json(&stream) else { return };
-        let key = (stream.meta_id.clone(), stream.video_id.clone());
-        let stored = self.db().set_last_stream(&key.0, &key.1, &json).unwrap_or_else(|e| {
+        let key = (self.ctx.who(), stream.meta_id.clone(), stream.video_id.clone());
+        let stored = self.db().set_last_stream(&key.1, &key.2, &json).unwrap_or_else(|e| {
             log::warn!("remembering the last stream failed: {e}");
             false
         });
@@ -151,8 +158,8 @@ impl Offline {
     /// The stream remembered for this video, with `playable`/`downloadable` as torrents are
     /// on or off now.
     pub fn last_stream(&self, meta_id: &str, video_id: &str) -> Option<StreamItem> {
-        let in_memory =
-            self.last_streams.lock().unwrap_or_else(|e| e.into_inner()).get(&(meta_id.to_owned(), video_id.to_owned())).cloned();
+        let key = (self.ctx.who(), meta_id.to_owned(), video_id.to_owned());
+        let in_memory = self.last_streams.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         let mut stream = match in_memory {
             Some(stream) => stream,
             None => {
@@ -172,15 +179,15 @@ impl Offline {
         Some(stream)
     }
 
-    /// Forgets every last stream (the account was logged out: its addons' links are not for
+    /// Forgets every last stream, of all profiles (the account was logged out: its addons' links are not for
     /// the next account).
     pub fn forget_streams(&self) {
         self.last_streams.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.db().clear_last_streams();
     }
 
-    /// Finished downloads, grouped show -> season -> episode, and movies. Entries whose file is
-    /// gone are left out.
+    /// This profile's finished downloads, grouped show -> season -> episode, and movies. Entries
+    /// whose file is gone are left out.
     pub fn library(&self) -> OfflineLibrary {
         let rows = self.db().completed().unwrap_or_else(|e| {
             log::warn!("offline library: {e}");
@@ -189,8 +196,10 @@ impl Offline {
         let mut shows: Vec<(OfflineShow, BTreeMap<i32, Vec<OfflineEpisode>>)> = Vec::new();
         let mut movies = Vec::new();
         let mut shown = HashSet::new();
-        for row in rows {
+        for row in rows.into_iter().filter(|r| r.mine) {
             let Some(file_path) = row.file_path.clone().filter(|p| self.is_there(p)) else { continue };
+            // (When it came into this list: another profile can have had the video before.)
+            let completed_at = row.completed_at.max(row.added_at);
             shown.insert((row.id.clone(), file_path.clone()));
             let file = PathBuf::from(&file_path);
             let m = &row.meta;
@@ -210,7 +219,7 @@ impl Offline {
                     position_ms: row.position_ms,
                     duration_ms: row.duration_ms,
                     watched: row.watched,
-                    completed_at: row.completed_at,
+                    completed_at,
                 };
                 let idx = match shows.iter().position(|(s, _)| s.meta_id == m.meta_id) {
                     Some(i) => i,
@@ -251,7 +260,7 @@ impl Offline {
                     position_ms: row.position_ms,
                     duration_ms: row.duration_ms,
                     watched: row.watched,
-                    completed_at: row.completed_at,
+                    completed_at,
                 });
             }
         }
@@ -274,26 +283,47 @@ impl Offline {
         OfflineLibrary { shows, movies }
     }
 
-    /// Deletes finished downloads (files + rows; empty season/show folders and the poster go
-    /// too). Unknown ids are ignored. Emits OfflineLibraryChanged.
+    /// Deletes finished downloads of this profile. What no other profile has goes for good (files +
+    /// rows; empty season/show folders and the poster too). Unknown ids are ignored. Emits
+    /// OfflineLibraryChanged.
     pub fn delete(&self, download_ids: Vec<String>) -> CoreResult<()> {
+        let who = self.ctx.who();
         let mut rows = Vec::new();
         {
             let db = self.db();
             for id in &download_ids {
-                if let Some(row) = db.get(id)?.filter(|r| r.state == db::RowState::Completed) {
+                if let Some(row) = db.get(id)?.filter(|r| r.mine && r.state == db::RowState::Completed) {
                     rows.push(row);
                 }
             }
         }
-        self.delete_rows(rows)
+        self.delete_rows(rows, &who)
     }
 
-    /// Deletes every finished download of a show (or the movie). Emits OfflineLibraryChanged.
+    /// Deletes every finished download of a show (or the movie), as `delete`.
     pub fn delete_title(&self, meta_id: String) -> CoreResult<()> {
+        let who = self.ctx.who();
         let rows: Vec<Row> =
-            self.db().for_meta(&meta_id)?.into_iter().filter(|r| r.state == db::RowState::Completed).collect();
-        self.delete_rows(rows)
+            self.db().for_meta(&meta_id)?.into_iter().filter(|r| r.mine && r.state == db::RowState::Completed).collect();
+        self.delete_rows(rows, &who)
+    }
+
+    /// The finished download of this video, if its file is there: this profile has it from now on,
+    /// whoever downloaded it. True: that is news. Can wait for a look into the folders.
+    pub(crate) fn take_share(&self, meta_id: &str, video_id: &str) -> CoreResult<Option<(String, bool)>> {
+        let find = || -> CoreResult<Option<Row>> {
+            let row = self.db().find(meta_id, video_id)?;
+            Ok(row.filter(|r| r.state == db::RowState::Completed && r.file_path.as_deref().is_some_and(|p| self.is_there(p))))
+        };
+        let Some(row) = find()? else { return Ok(None) };
+        if row.mine {
+            return Ok(Some((row.id, false)));
+        }
+        // (The last one who has it can be deleting it now.)
+        let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = find()? else { return Ok(None) };
+        self.db().share(&row.id, &self.ctx.who())?;
+        Ok(Some((row.id, true)))
     }
 
     pub fn storage_stats(&self) -> StorageStats {
@@ -308,9 +338,17 @@ impl Offline {
         let mut other_drive = if same(&own) { 0 } else { downloads_bytes };
         let mut places: Vec<(Place, bool)> = Vec::new();
         let mut elsewhere = 0;
+        let (mut mine, mut others_bytes) = (false, 0);
+        // (Those in another folder are not counted at all: `downloads_bytes`.)
+        for row in self.db().queue().unwrap_or_default().into_iter().filter(|r| r.folder.as_ref().is_none_or(|f| *f == self.ctx.config.downloads_dir)) {
+            mine |= row.mine;
+            others_bytes += if row.mine { 0 } else { row.downloaded_bytes };
+        }
         let rows = self.db().completed().unwrap_or_default();
         for row in rows {
             let Some(file) = row.file_path.filter(|p| self.is_there(p)) else { continue };
+            mine |= row.mine;
+            others_bytes += if row.mine { 0 } else { row.size_bytes };
             // (A public folder can also hold what is not the app's: only its videos count.)
             if own.rel_of(&file).is_none() {
                 downloads_bytes += row.size_bytes;
@@ -335,8 +373,11 @@ impl Offline {
         if other_drive.max(0) as u64 > total / 100 {
             total = 0;
         }
+        // What is not a video (posters, notes) is this profile's, unless it has nothing here.
+        others_bytes = if others_bytes > 0 && !mine { downloads_bytes } else { others_bytes.min(downloads_bytes) };
         StorageStats {
-            downloads_bytes,
+            downloads_bytes: downloads_bytes - others_bytes,
+            others_bytes,
             free_bytes: free.min(i64::MAX as u64) as i64,
             total_bytes: total.min(i64::MAX as u64) as i64,
             downloads_dir: self.library_root.lock().unwrap_or_else(|e| e.into_inner()).clone(),
@@ -345,8 +386,8 @@ impl Offline {
         }
     }
 
-    /// Remembers the position of a downloaded video (called on every progress report, also
-    /// offline). Reports for videos that are not downloaded are ignored. Emits
+    /// Remembers this profile's position in a downloaded video (called on every progress report,
+    /// also offline). Reports for videos it has not downloaded are ignored. Emits
     /// OfflineLibraryChanged when the Downloads tab would show something else: the position on
     /// start/pause/stop/end, and "watched" as soon as it is reached.
     pub fn record_progress(&self, report: &ProgressReport) {
@@ -356,7 +397,7 @@ impl Offline {
         let position = if ended { 0 } else { report.position_ms.max(0) };
         let watched = (ended || near_end).then_some(true);
         let before = match self.db().find(&report.meta_id, &report.video_id) {
-            Ok(Some(row)) if row.state == db::RowState::Completed => row,
+            Ok(Some(row)) if row.mine && row.state == db::RowState::Completed => row,
             _ => return,
         };
         // (The guard of `db()` is gone before the event is sent.)
@@ -387,10 +428,10 @@ impl Offline {
         row.meta.poster.filter(web)
     }
 
-    /// The saved position of a downloaded video, if any.
+    /// This profile's saved position in a downloaded video, if any.
     pub fn resume_position(&self, meta_id: &str, video_id: &str) -> Option<i64> {
         let row = self.db().find(meta_id, video_id).ok()??;
-        (row.state == db::RowState::Completed).then_some(row.position_ms)
+        (row.mine && row.state == db::RowState::Completed).then_some(row.position_ms)
     }
 
     // ---- for crate::downloads -------------------------------------------------------------
@@ -418,7 +459,7 @@ impl Offline {
     /// The subtitle files saved with this video's download, with absolute paths.
     pub fn saved_subtitles(&self, meta_id: &str, video_id: &str) -> Vec<SubtitleTrack> {
         match self.db().find(meta_id, video_id) {
-            Ok(Some(row)) => subs::read(&self.subs_dir(&row.id)).tracks(&self.subs_dir(&row.id)),
+            Ok(Some(row)) if row.mine => subs::read(&self.subs_dir(&row.id)).tracks(&self.subs_dir(&row.id)),
             _ => Vec::new(),
         }
     }
@@ -492,7 +533,7 @@ impl Offline {
         }
     }
 
-    fn delete_rows(&self, rows: Vec<Row>) -> CoreResult<()> {
+    fn delete_rows(&self, rows: Vec<Row>, who: &str) -> CoreResult<()> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -508,6 +549,15 @@ impl Offline {
                 }
             };
             let Some(row) = row else { continue };
+            let left = self.db().leave(&row.id, who);
+            match left {
+                Ok(Some(0)) => {} // nobody else has it
+                Ok(_) => continue,
+                Err(e) => {
+                    first_err.get_or_insert(e);
+                    continue;
+                }
+            }
             // (Nothing outside the app's folders is ever deleted.)
             let at = row.file_path.as_deref().and_then(|f| self.place_of(f));
             if let Some((place, rel)) = &at {
@@ -608,10 +658,11 @@ impl Offline {
     fn refresh_now(&self) -> bool {
         let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let there = |rows: &[Row]| -> HashSet<(String, String)> {
-            rows.iter().filter_map(|r| Some((r.id.clone(), r.file_path.clone().filter(|p| self.is_there(p))?))).collect()
+            rows.iter().filter(|r| r.mine).filter_map(|r| Some((r.id.clone(), r.file_path.clone().filter(|p| self.is_there(p))?))).collect()
         };
         let rows = self.db().completed().unwrap_or_default();
-        // (A file that was deleted a moment ago is only missing in what the app was told.)
+        // (What the app is told of is this profile's. A file that was deleted a moment ago is only
+        // missing in what it was told.)
         let shown = self.shown.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let before = shown.unwrap_or_else(|| there(&rows));
         let mut changed = false;
@@ -663,7 +714,8 @@ impl Offline {
         }
     }
 
-    /// A video that was found in a folder: its row points at it. True if that is news.
+    /// A video that was found in a folder: its row points at it. One that nobody has is this
+    /// profile's. True if that is news.
     fn take_in(&self, place: &Place, f: &info::Found, address: &str) -> CoreResult<bool> {
         let row = self.db().find(&f.meta.meta_id, &f.meta.video_id)?;
         let size = f.size.min(i64::MAX as u64) as i64;
@@ -831,9 +883,12 @@ impl Offline {
         }
     }
 
-    /// The drive this plain path is on is unplugged: nothing is known of the file.
-    fn is_away(&self, address: &str) -> bool {
-        matches!(self.place_of(address), Some((Place::Plain(root), _)) if !root.is_dir())
+    /// The drive or card this file is on is not there now: nothing is known of the file.
+    pub(crate) fn is_away(&self, address: &str) -> bool {
+        self.place_of(address).is_some_and(|(place, _)| match &place {
+            Place::Plain(root) => !root.is_dir(),
+            _ => place.list("").is_none(),
+        })
     }
 
     /// It is over: what was made or renamed and is no video of the library goes, or goes back.

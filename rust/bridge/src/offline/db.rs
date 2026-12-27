@@ -1,7 +1,10 @@
 //! The SQLite side of the offline library: the table `downloads` holds every download, the
 //! queue (state queued/paused/failed) and the finished ones (state completed), with the title's
-//! metadata, so everything can be shown with no network. The table `last_streams` holds the
-//! stream last played for a video (`Offline::remember_stream`).
+//! metadata, so everything can be shown with no network. There is one row for a video, whoever has
+//! it; `download_profiles` says which profiles have it (never nobody), and how far each of them is
+//! in the video. The table `last_streams` holds the stream a profile played last for a video
+//! (`Offline::remember_stream`), `account_profiles` the profiles an account ever had.
+//! "This profile" is `Ctx::who`.
 //!
 //! The `stream` columns are the stream the user picked (JSON), needed to continue the queue
 //! after a restart and for Resume. A stream holds a link that works only for this user, request
@@ -71,21 +74,28 @@ pub struct Row {
     pub total_bytes: Option<i64>,
     /// Unfinished rows: the downloads folder it was begun in. None for rows of older versions.
     pub folder: Option<String>,
+    /// This profile has it. The place, the watched mark and `added_at` are this profile's too.
+    pub mine: bool,
     pub position_ms: i64,
     pub duration_ms: i64,
     pub watched: bool,
+    /// Unix seconds: when this profile got it. (It can be there already then.)
+    pub added_at: i64,
     /// Unix seconds.
     pub created_at: i64,
     pub completed_at: i64,
 }
 
-const SCHEMA_VERSION: i32 = 5;
-/// Last streams kept (the oldest go first).
+const SCHEMA_VERSION: i32 = 6;
+/// Last streams kept for a profile (the oldest go first).
 const LAST_STREAMS_MAX: i64 = 500;
 
 const COLUMNS: &str = "id, meta_id, kind, video_id, name, year, poster_url, background, description, season, episode, \
      episode_title, episode_overview, episode_thumbnail, stream, state, error, refetched, file_path, size_bytes, \
-     position_ms, duration_ms, watched, created_at, completed_at, stream_key, downloaded_bytes, total_bytes, folder";
+     COALESCE(mine.position_ms, 0), COALESCE(mine.duration_ms, 0), COALESCE(mine.watched, 0), created_at, completed_at, \
+     stream_key, downloaded_bytes, total_bytes, folder, mine.who IS NOT NULL, COALESCE(mine.added_at, 0)";
+/// `?1` is this profile.
+const FROM: &str = "FROM downloads LEFT JOIN download_profiles mine ON mine.download = downloads.id AND mine.who = ?1";
 
 fn db_err(e: rusqlite::Error) -> CoreError {
     CoreError::storage(format!("the downloads database failed: {e}"))
@@ -111,7 +121,13 @@ impl Db {
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         // A replaced or cleared stream is overwritten in the file, not only unlinked.
         let _ = conn.pragma_update(None, "secure_delete", "ON");
+        let _ = conn.pragma_update(None, "foreign_keys", "ON");
         let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(db_err)?;
+        let has = |table: &str, column: &str| -> CoreResult<bool> {
+            conn.query_row("SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2", [table, column], |r| r.get::<_, i64>(0))
+                .map(|n| n > 0)
+                .map_err(db_err)
+        };
         if version < 1 {
             conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS downloads (
@@ -150,13 +166,7 @@ impl Db {
         if version < 2 {
             // Version 2: the stream's key (a hash) in its own column, so a finished download
             // still tells which stream it was; and the last played streams.
-            let has_key: bool = conn
-                .query_row("SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = 'stream_key'", [], |r| {
-                    r.get::<_, i64>(0)
-                })
-                .map_err(db_err)?
-                > 0;
-            if !has_key {
+            if !has("downloads", "stream_key")? {
                 conn.execute_batch("ALTER TABLE downloads ADD COLUMN stream_key TEXT;").map_err(db_err)?;
             }
             conn.execute_batch(
@@ -173,35 +183,64 @@ impl Db {
         if version < 3 {
             // Version 3: how far an unfinished download is, so that a paused one still shows
             // its numbers after a restart (its transfer does not run then).
-            let has = |column: &str| -> CoreResult<bool> {
-                conn.query_row("SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = ?1", [column], |r| r.get::<_, i64>(0))
-                    .map(|n| n > 0)
-                    .map_err(db_err)
-            };
-            if !has("downloaded_bytes")? {
+            if !has("downloads", "downloaded_bytes")? {
                 conn.execute_batch("ALTER TABLE downloads ADD COLUMN downloaded_bytes INTEGER NOT NULL DEFAULT 0;").map_err(db_err)?;
             }
-            if !has("total_bytes")? {
+            if !has("downloads", "total_bytes")? {
                 conn.execute_batch("ALTER TABLE downloads ADD COLUMN total_bytes INTEGER;").map_err(db_err)?;
             }
         }
         if version < 4 {
             // Version 4: the group (`StreamItem::binge_group`) of a finished download's stream.
-            let has: i64 = conn
-                .query_row("SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = 'stream_group'", [], |r| r.get(0))
-                .map_err(db_err)?;
-            if has == 0 {
+            if !has("downloads", "stream_group")? {
                 conn.execute_batch("ALTER TABLE downloads ADD COLUMN stream_group TEXT;").map_err(db_err)?;
             }
         }
         if version < 5 {
             // Version 5: the folder an unfinished download was begun in (`Row::folder`).
-            let has: i64 = conn
-                .query_row("SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = 'folder'", [], |r| r.get(0))
-                .map_err(db_err)?;
-            if has == 0 {
+            if !has("downloads", "folder")? {
                 conn.execute_batch("ALTER TABLE downloads ADD COLUMN folder TEXT;").map_err(db_err)?;
             }
+        }
+        if version < 6 {
+            // Version 6: who has a download, and whose last stream it is. (`position_ms`, `duration_ms`
+            // and `watched` in `downloads` are still written, for going back to the version before.)
+            let tx = conn.unchecked_transaction().map_err(db_err)?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS download_profiles (
+                    download TEXT NOT NULL REFERENCES downloads(id) ON DELETE CASCADE,
+                    who TEXT NOT NULL,
+                    position_ms INTEGER NOT NULL DEFAULT 0,
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    watched INTEGER NOT NULL DEFAULT 0,
+                    added_at INTEGER NOT NULL,
+                    PRIMARY KEY (download, who)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS account_profiles (
+                    account TEXT NOT NULL,
+                    who TEXT NOT NULL,
+                    PRIMARY KEY (account, who)
+                ) WITHOUT ROWID;",
+            )
+            .map_err(db_err)?;
+            if !has("last_streams", "who")? {
+                tx.execute_batch(
+                    "ALTER TABLE last_streams RENAME TO last_streams_5;
+                    CREATE TABLE last_streams (
+                        who TEXT NOT NULL DEFAULT '',
+                        meta_id TEXT NOT NULL,
+                        video_id TEXT NOT NULL,
+                        stream TEXT NOT NULL,
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY (who, meta_id, video_id)
+                    );
+                    INSERT INTO last_streams (meta_id, video_id, stream, updated_at)
+                        SELECT meta_id, video_id, stream, updated_at FROM last_streams_5 ORDER BY rowid;
+                    DROP TABLE last_streams_5;",
+                )
+                .map_err(db_err)?;
+            }
+            tx.commit().map_err(db_err)?;
         }
         if version < SCHEMA_VERSION {
             conn.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(db_err)?;
@@ -210,6 +249,16 @@ impl Db {
         // works only for this user: finished rows of older versions are cleared here.
         let cleared = conn.execute("UPDATE downloads SET stream = '' WHERE state = 'completed' AND stream != ''", []).unwrap_or(0);
         let db = Db { conn, ctx };
+        // What a version without profiles downloaded (also one that was used again after this one).
+        db.conn
+            .execute(
+                "INSERT INTO download_profiles SELECT id, '', position_ms, duration_ms, watched,
+                    CASE state WHEN 'completed' THEN completed_at ELSE created_at END
+                 FROM downloads WHERE id NOT IN (SELECT download FROM download_profiles)",
+                [],
+            )
+            .map_err(db_err)?;
+        db.take_unowned()?;
         db.seal_plain_streams();
         if cleared > 0 {
             db.scrub();
@@ -309,6 +358,8 @@ impl Db {
             downloaded_bytes: r.get(26)?,
             total_bytes: r.get(27)?,
             folder: r.get(28)?,
+            mine: r.get(29)?,
+            added_at: r.get(30)?,
         })
     }
 
@@ -318,22 +369,20 @@ impl Db {
         row
     }
 
+    /// `args`: from `?2` on.
     fn select(&self, where_order: &str, args: &[&dyn rusqlite::ToSql]) -> CoreResult<Vec<Row>> {
-        let sql = format!("SELECT {COLUMNS} FROM downloads {where_order}");
+        let sql = format!("SELECT {COLUMNS} {FROM} {where_order}");
         let mut stmt = self.conn.prepare(&sql).map_err(db_err)?;
-        let rows = stmt.query_map(args, Self::row).map_err(db_err)?;
+        let who = self.ctx.who();
+        let args = [&[&who as &dyn rusqlite::ToSql], args].concat();
+        let rows = stmt.query_map(&args[..], Self::row).map_err(db_err)?;
         Ok(rows.collect::<Result<Vec<_>, _>>().map_err(db_err)?.into_iter().map(|row| self.opened(row)).collect())
     }
 
-    fn select_one(&self, where_clause: &str, args: &[&dyn rusqlite::ToSql]) -> CoreResult<Option<Row>> {
-        let sql = format!("SELECT {COLUMNS} FROM downloads {where_clause}");
-        let row = self.conn.query_row(&sql, args, Self::row).optional().map_err(db_err)?;
-        Ok(row.map(|row| self.opened(row)))
-    }
-
     /// Adds a queued download at the end of the queue. `stream_key`: `types::stream_key` of the
-    /// stream.
+    /// stream. This profile has it.
     pub fn insert_queued(&self, id: &str, meta: &MetaSnapshot, stream_json: &str, stream_key: &str) -> CoreResult<()> {
+        let tx = self.conn.unchecked_transaction().map_err(db_err)?;
         self.conn
             .execute(
                 "INSERT INTO downloads (id, seq, meta_id, kind, video_id, name, year, poster_url, background, description,
@@ -361,7 +410,8 @@ impl Db {
                 ],
             )
             .map_err(db_err)?;
-        Ok(())
+        self.share(id, &self.ctx.who())?;
+        tx.commit().map_err(db_err)
     }
 
     /// The state of an unfinished download. (One that was recorded meanwhile stays a video of the library.)
@@ -425,14 +475,14 @@ impl Db {
         Ok(n > 0)
     }
 
-    /// The group of the title's newest finished download (`mark_completed`).
+    /// The group of this profile's newest finished download of the title (`mark_completed`).
     pub fn last_group(&self, meta_id: &str) -> Option<String> {
         let stored: String = self
             .conn
             .query_row(
-                "SELECT stream_group FROM downloads WHERE meta_id = ?1 AND state = 'completed' AND stream_group != ''
-                 ORDER BY completed_at DESC, seq DESC LIMIT 1",
-                params![meta_id],
+                "SELECT stream_group FROM downloads JOIN download_profiles ON download = id AND who = ?2
+                 WHERE meta_id = ?1 AND state = 'completed' AND stream_group != '' ORDER BY completed_at DESC, seq DESC LIMIT 1",
+                params![meta_id, self.ctx.who()],
                 |r| r.get(0),
             )
             .optional()
@@ -453,6 +503,7 @@ impl Db {
         self.insert_queued(id, meta, "", "")?;
         self.mark_completed(id, file_path, size_bytes, None)?;
         self.conn.execute("UPDATE downloads SET stream = '', completed_at = ?2 WHERE id = ?1", params![id, completed_at]).map_err(db_err)?;
+        self.conn.execute("UPDATE download_profiles SET added_at = ?2 WHERE download = ?1", params![id, completed_at]).map_err(db_err)?;
         Ok(())
     }
 
@@ -462,17 +513,18 @@ impl Db {
         Ok(())
     }
 
+    /// It goes for everybody.
     pub fn delete(&self, id: &str) -> CoreResult<()> {
         self.conn.execute("DELETE FROM downloads WHERE id = ?1", params![id]).map_err(db_err)?;
         Ok(())
     }
 
     pub fn get(&self, id: &str) -> CoreResult<Option<Row>> {
-        self.select_one("WHERE id = ?1", &[&id])
+        Ok(self.select("WHERE id = ?2", &[&id])?.pop())
     }
 
     pub fn find(&self, meta_id: &str, video_id: &str) -> CoreResult<Option<Row>> {
-        self.select_one("WHERE meta_id = ?1 AND video_id = ?2", &[&meta_id, &video_id])
+        Ok(self.select("WHERE meta_id = ?2 AND video_id = ?3", &[&meta_id, &video_id])?.pop())
     }
 
     /// Everything not finished, in queue order.
@@ -486,45 +538,125 @@ impl Db {
 
     /// Every row of a title (queued and finished).
     pub fn for_meta(&self, meta_id: &str) -> CoreResult<Vec<Row>> {
-        self.select("WHERE meta_id = ?1 ORDER BY seq", &[&meta_id])
+        self.select("WHERE meta_id = ?2 ORDER BY seq", &[&meta_id])
     }
 
-    /// Saves the playback position of a finished download. False if there is no such download.
+    // ---- who has it -------------------------------------------------------------------------
+
+    /// Everybody who has the download.
+    pub fn profiles_of(&self, id: &str) -> CoreResult<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached("SELECT who FROM download_profiles WHERE download = ?1").map_err(db_err)?;
+        let who = stmt.query_map([id], |r| r.get(0)).map_err(db_err)?;
+        who.collect::<Result<_, _>>().map_err(db_err)
+    }
+
+    /// `who` has the download too from now on (from the start of the video).
+    pub fn share(&self, id: &str, who: &str) -> CoreResult<()> {
+        self.conn
+            .execute("INSERT OR IGNORE INTO download_profiles (download, who, added_at) VALUES (?1, ?2, ?3)", params![id, who, now_secs()])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// `who` does not want the download any more: how many others have it. None: `who` never had it.
+    /// With no others nothing is changed: the caller removes the download itself (`delete`).
+    pub fn leave(&self, id: &str, who: &str) -> CoreResult<Option<usize>> {
+        let all = self.profiles_of(id)?;
+        if !all.iter().any(|w| w == who) {
+            return Ok(None);
+        }
+        if all.len() > 1 {
+            self.conn.execute("DELETE FROM download_profiles WHERE download = ?1 AND who = ?2", [id, who]).map_err(db_err)?;
+        }
+        Ok(Some(all.len() - 1))
+    }
+
+    /// What `from` has is `to`'s. Where `to` has it too, the place of `to` counts.
+    fn hand_over(&self, from: &str, to: &str) -> CoreResult<usize> {
+        let moved = self.conn.execute("UPDATE OR IGNORE download_profiles SET who = ?2 WHERE who = ?1", [from, to]).map_err(db_err)?;
+        let doubled = self.conn.execute("DELETE FROM download_profiles WHERE who = ?1", [from]).map_err(db_err)?;
+        Ok(moved + doubled)
+    }
+
+    /// What is from before anybody signed in (`Ctx::who` was "") is this profile's.
+    pub fn take_unowned(&self) -> CoreResult<()> {
+        let who = self.ctx.who();
+        if who.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction().map_err(db_err)?;
+        self.hand_over("", &who)?;
+        self.conn.execute("UPDATE OR REPLACE last_streams SET who = ?1 WHERE who = ''", [&who]).map_err(db_err)?;
+        tx.commit().map_err(db_err)
+    }
+
+    /// The account of `main` has these profiles now: the downloads of those it had before go to `main`.
+    /// True: there were some.
+    pub fn profiles_known(&self, ids: &[String], main: &str) -> CoreResult<bool> {
+        let tx = self.conn.unchecked_transaction().map_err(db_err)?;
+        let before: Vec<String> = {
+            let mut stmt = self.conn.prepare("SELECT who FROM account_profiles WHERE account = ?1").map_err(db_err)?;
+            let who = stmt.query_map([main], |r| r.get(0)).map_err(db_err)?;
+            who.collect::<Result<_, _>>().map_err(db_err)?
+        };
+        let mut moved = 0;
+        // (They stay noted: a download can still be added while the profile is open here.)
+        for gone in before.iter().filter(|w| *w != main && !ids.contains(w)) {
+            moved += self.hand_over(gone, main)?;
+            self.conn.execute("DELETE FROM last_streams WHERE who = ?1", [gone]).map_err(db_err)?;
+        }
+        for id in ids {
+            self.conn.execute("INSERT OR IGNORE INTO account_profiles (account, who) VALUES (?1, ?2)", [main, id]).map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(moved > 0)
+    }
+
+    /// Saves this profile's place in a finished download. False if it has no such download.
     pub fn set_progress(&self, meta_id: &str, video_id: &str, position_ms: i64, duration_ms: i64, watched: Option<bool>) -> CoreResult<bool> {
+        let set = "SET position_ms = ?3, duration_ms = CASE WHEN ?4 > 0 THEN ?4 ELSE duration_ms END, watched = COALESCE(?5, watched)";
+        let video = "meta_id = ?1 AND video_id = ?2 AND state = 'completed'";
+        let watched = watched.map(|w| w as i64);
+        let tx = self.conn.unchecked_transaction().map_err(db_err)?;
         let n = self
             .conn
             .execute(
-                "UPDATE downloads SET position_ms = ?3,
-                    duration_ms = CASE WHEN ?4 > 0 THEN ?4 ELSE duration_ms END,
-                    watched = COALESCE(?5, watched)
-                 WHERE meta_id = ?1 AND video_id = ?2 AND state = 'completed'",
-                params![meta_id, video_id, position_ms, duration_ms, watched.map(|w| w as i64)],
+                &format!("UPDATE download_profiles {set} WHERE who = ?6 AND download = (SELECT id FROM downloads WHERE {video})"),
+                params![meta_id, video_id, position_ms, duration_ms, watched, self.ctx.who()],
             )
             .map_err(db_err)?;
+        if n > 0 {
+            // (For the version before.)
+            self.conn
+                .execute(&format!("UPDATE downloads {set} WHERE {video}"), params![meta_id, video_id, position_ms, duration_ms, watched])
+                .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
         Ok(n > 0)
     }
 
     // ---- last played streams ----------------------------------------------------------------
 
-    /// Remembers `stream_json` as the last stream of the video. False: it was not stored (there
+    /// Remembers `stream_json` as this profile's last stream of the video. False: it was not stored (there
     /// is no storage key); an older stored one is removed then, so it cannot come back.
     pub fn set_last_stream(&self, meta_id: &str, video_id: &str, stream_json: &str) -> CoreResult<bool> {
-        let stored = self.stored_stream(stream_json);
+        let (stored, who) = (self.stored_stream(stream_json), self.ctx.who());
         if stored.is_empty() {
             self.conn
-                .execute("DELETE FROM last_streams WHERE meta_id = ?1 AND video_id = ?2", params![meta_id, video_id])
+                .execute("DELETE FROM last_streams WHERE who = ?1 AND meta_id = ?2 AND video_id = ?3", params![who, meta_id, video_id])
                 .map_err(db_err)?;
             return Ok(false);
         }
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO last_streams (meta_id, video_id, stream, updated_at) VALUES (?1, ?2, ?3, ?4)",
-                params![meta_id, video_id, stored, now_secs()],
+                "INSERT OR REPLACE INTO last_streams (who, meta_id, video_id, stream, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![who, meta_id, video_id, stored, now_secs()],
             )
             .map_err(db_err)?;
         let _ = self.conn.execute(
-            "DELETE FROM last_streams WHERE rowid NOT IN (SELECT rowid FROM last_streams ORDER BY updated_at DESC, rowid DESC LIMIT ?1)",
-            params![LAST_STREAMS_MAX],
+            "DELETE FROM last_streams WHERE who = ?1 AND rowid NOT IN
+                (SELECT rowid FROM last_streams WHERE who = ?1 ORDER BY updated_at DESC, rowid DESC LIMIT ?2)",
+            params![who, LAST_STREAMS_MAX],
         );
         Ok(true)
     }
@@ -533,13 +665,18 @@ impl Db {
     pub fn last_stream(&self, meta_id: &str, video_id: &str) -> Option<String> {
         let stored: String = self
             .conn
-            .query_row("SELECT stream FROM last_streams WHERE meta_id = ?1 AND video_id = ?2", params![meta_id, video_id], |r| r.get(0))
+            .query_row(
+                "SELECT stream FROM last_streams WHERE who = ?1 AND meta_id = ?2 AND video_id = ?3",
+                params![self.ctx.who(), meta_id, video_id],
+                |r| r.get(0),
+            )
             .optional()
             .ok()??;
         // Never plain here: this table is newer than the encryption.
         Some(self.opened_stream(&stored)).filter(|json| !json.is_empty() && !stored.starts_with('{'))
     }
 
+    /// Those of every profile.
     pub fn clear_last_streams(&self) {
         let _ = self.conn.execute("DELETE FROM last_streams", []);
     }

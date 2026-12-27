@@ -600,7 +600,8 @@ impl Bridge {
         self.downloads.retry(id)
     }
 
-    /// Removes an unfinished download from the queue and deletes its partial file.
+    /// Removes an unfinished download from the queue and deletes its partial file. One that another
+    /// profile has too goes on for that one.
     pub fn cancel_download(&self, id: String) {
         self.downloads.cancel(id)
     }
@@ -632,17 +633,25 @@ impl Bridge {
         self.downloads.active_transfers()
     }
 
+    /// Pauses what this profile has, not what only others have.
     pub fn pause_all_downloads(&self) {
         self.downloads.pause_all()
     }
 
+    /// As `pause_all_downloads`.
     pub fn resume_all_downloads(&self) {
         self.downloads.resume_all()
     }
 
-    /// The queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
+    /// This profile's queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
     pub fn downloads(&self) -> Vec<DownloadItem> {
         self.downloads.list()
+    }
+
+    /// The queue of all profiles: for what keeps the app awake or has to stop everything. Not to
+    /// be shown.
+    pub fn all_downloads(&self) -> Vec<DownloadItem> {
+        self.downloads.list_all()
     }
 
     /// Download state of a title's videos (queued, downloading, downloaded), for the small
@@ -651,7 +660,7 @@ impl Bridge {
         self.downloads.badges(meta_id)
     }
 
-    /// True while a download is queued, preparing or running, or `move_library` runs: keep the background job /
+    /// True while a download of any profile is queued, preparing or running, or `move_library` runs: keep the background job /
     /// foreground service alive.
     pub fn has_active_downloads(&self) -> bool {
         self.downloads.has_active() || self.offline.is_moving()
@@ -665,7 +674,8 @@ impl Bridge {
         self.offline.library()
     }
 
-    /// Deletes finished downloads by `download_id` (episodes or movies).
+    /// Deletes finished downloads by `download_id` (episodes or movies). The file stays while another
+    /// profile has it.
     pub fn delete_offline(&self, download_ids: Vec<String>) -> Result<(), CoreError> {
         self.offline.delete(download_ids)
     }
