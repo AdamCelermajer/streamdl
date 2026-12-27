@@ -14,7 +14,7 @@ internal object StorageKey {
 
     fun get(): ByteArray? = when (Os.current) {
         Os.WINDOWS -> runCatching { windows(Folders.data.resolve("key")) }.getOrNull()
-        Os.MAC -> runCatching { Keychain().storageKey() }.getOrNull()
+        Os.MAC -> runCatching { (if (Folders.all == null) Keychain() else Keychain("io.github.adamcelermajer.streamdl.test")).storageKey() }.getOrNull()
         Os.LINUX -> null
     }
 

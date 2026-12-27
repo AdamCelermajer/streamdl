@@ -274,12 +274,17 @@ What people get (the installer and a zip for Windows 10 1809 and newer, a disk i
 
 ```bash
 ./gradlew -p desktop createDistributable && python3 desktop/packaging/pack.py macos-arm64   # in desktop/build/dist
-python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke                                   # installs and starts it
+python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                            # installs, starts and removes it
 ```
 
 - `pack.py` starts the app once to make Java's start-up cache (`start.aot`). Java takes it only with the same jars, dates
   included, and the same Java, so it is made for each build.
-- The installer is made with Inno Setup 6: for one user, without administrator rights. Its `AppId` never changes.
+- `smoke.py` and `play.py` are for a computer that is there for it: they end every StreamDL that runs, use the mouse and the
+  keys, take pictures of the screen, install and remove the app, and change the time zone while they run. Without `--here`
+  (or on CI) they do nothing.
+- The installer is made with Inno Setup 6: for one user, without administrator rights. Its `AppId` never changes. It always
+  takes a folder named `StreamDL`, ends a running app with `StreamDL.exe --quit`, and deletes only what is in the version
+  before's list (`app/files.txt`).
 - Nothing is signed with a certificate: Windows (SmartScreen) and macOS (Privacy & Security, "Open Anyway") ask at the first start.
 - The version is Android's (`versionName`), the icons come from `docs/icon`.
 - `.github/workflows/desktop.yml` does all of this for branches `desktop-**` and by hand.
