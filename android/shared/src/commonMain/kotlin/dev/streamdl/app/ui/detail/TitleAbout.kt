@@ -330,7 +330,7 @@ private fun More(app: AppViewModel, vm: DetailViewModel, streams: StreamsViewMod
     if (remember(meta, video) { lines().isEmpty() }) return
     Box {
         SquareButton(Ph.More, "More", size = 54.dp) { open = true }
-        DeskMenu(open, onDismiss = { open = false }, ::lines)
+        DeskMenu(open, onDismiss = { open = false }, lines = ::lines)
     }
     cancelling?.let { id ->
         AskFirst("Cancel this download?", yes = "Cancel download", no = "Keep", onNo = { cancelling = null }) {
