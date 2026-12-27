@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.home
 
+import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.desk.SideRow
@@ -420,7 +421,7 @@ fun HomeScreen(
                     actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) },
                 )
                 onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
-                else -> LazyColumn(Modifier.fillMaxSize().scrolls(listState), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+                else -> LazyColumn(Modifier.fillMaxSize().scrolls(listState), state = listState, contentPadding = PaddingValues(bottom = 24.dp), cacheWindow = picturesAhead(listState)) {
                     val featured = state.featured
                     if (featured != null) {
                         item(key = "featured", contentType = "featured") {

@@ -1,5 +1,6 @@
 package dev.streamdl.app.platform
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ClipData
 import android.content.Context
@@ -148,6 +149,11 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override val licenceNotice: String =
         "GNU GPL, version 3. Uses librqbit by Igor Katson, modified (Apache License 2.0), " +
             "stremio-core (MIT), AndroidX (Apache License 2.0), FFmpeg through nextlib (GPL version 3), and on televisions the typefaces Alumni Sans and Albert Sans (SIL Open Font License 1.1)."
+
+    private val memory: Long by lazy { ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem }
+
+    // (More than 3 GB: Android itself says less than what is printed on the box.)
+    override val picturesAhead: Boolean by lazy { !isTv && memory > 3L shl 30 }
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(pictureFetcher())

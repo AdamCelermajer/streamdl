@@ -133,6 +133,9 @@ interface AppPlatform {
     /** Licence notes of the libraries this platform ships, for Settings -> About. Null: none shown. */
     val licenceNotice: String? get() = null
 
+    /** There is room to have the pictures of a page ready before they are scrolled to. */
+    val picturesAhead: Boolean get() = false
+
     /** Adds to the app's image loader what this platform needs (Android: no download of a huge picture). */
     fun setUpPictures(parts: ComponentRegistry.Builder) = Unit
 

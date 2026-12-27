@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.library
 
 import androidx.compose.foundation.lazy.grid.GridCells
+import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.posterCells
@@ -211,6 +212,7 @@ fun LibraryScreen(
                     contentPadding = PaddingValues(start = PageSide, end = PageSide, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
+                    cacheWindow = picturesAhead(gridState),
                 ) {
                     if (state.continueWatching.isNotEmpty()) {
                         item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {

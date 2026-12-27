@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.KeyboardArrowRight
 import dev.streamdl.app.ui.theme.Palette
@@ -60,7 +61,7 @@ fun SideRow(
     pictures: Dp? = null,
     content: LazyListScope.() -> Unit,
 ) = SideArrows(state, pictures, modifier) { inner ->
-    LazyRow(inner, state = state, contentPadding = contentPadding, horizontalArrangement = Arrangement.spacedBy(spacing), content = content)
+    LazyRow(inner, state = state, contentPadding = contentPadding, horizontalArrangement = Arrangement.spacedBy(spacing), content = content, cacheWindow = picturesAhead(state))
 }
 
 /** The arrows of a [SideRow] for any row that goes sideways. */

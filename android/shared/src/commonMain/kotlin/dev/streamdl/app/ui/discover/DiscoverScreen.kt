@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.discover
 
 import androidx.compose.foundation.lazy.grid.GridCells
+import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.posterCells
 import dev.streamdl.app.ui.desk.scrolls
@@ -354,6 +355,7 @@ fun DiscoverScreen(
                 contentPadding = PaddingValues(start = PageSide, end = PageSide, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
+                cacheWindow = picturesAhead(gridState),
             ) {
                 if (!pinned) {
                     item(key = "filters", span = { GridItemSpan(maxLineSpan) }, contentType = "filters") {
