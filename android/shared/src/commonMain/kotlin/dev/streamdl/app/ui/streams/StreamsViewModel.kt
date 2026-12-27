@@ -1,7 +1,5 @@
 package dev.streamdl.app.ui.streams
 
-import kotlin.concurrent.Volatile
-import kotlinx.coroutines.Dispatchers
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.streamdl.app.bridge.CoreEvent
@@ -9,30 +7,37 @@ import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.StreamCore
+import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.player.AddonSubtitles
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.openStream
 import dev.streamdl.app.player.opensAtOnce
 import dev.streamdl.app.torrents.Torrents
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import dev.streamdl.app.core.ioDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -65,6 +70,8 @@ data class StreamsState(
     val doneKeys: Set<String> = emptySet(),
     /** `streamKey` of the stream this video was last played with: its row is tagged "Last played" (what Resume starts). */
     val lastKey: String? = null,
+    /** For a channel: what was played, as its formats can share one key. */
+    val lastSource: StreamSource? = null,
     /** The video whose last stream is being started without the sheet (Resume). */
     val directVideoId: String? = null,
 )
@@ -145,13 +152,19 @@ class StreamsViewModel : ViewModel() {
     /** Which row Resume would start: the stream this video was last played with (memory or a local file, no network). */
     private suspend fun loadLastKey(core: StreamCore, target: StreamsTarget) {
         val m = target.snapshot
+        var source: StreamSource? = null
         val key = try {
-            withContext(ioDispatcher) { core.lastStream(m.metaId, m.videoId)?.let { core.streamKey(it) } }
+            withContext(ioDispatcher) {
+                core.lastStream(m.metaId, m.videoId)?.let {
+                    if (Kinds.isOnAir(m.kind)) source = it.source
+                    core.streamKey(it)
+                }
+            }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             null
         }
-        _state.update { if (it.target == target) it.copy(lastKey = key?.takeIf(String::isNotEmpty)) else it }
+        _state.update { if (it.target == target) it.copy(lastKey = key?.takeIf(String::isNotEmpty), lastSource = source) else it }
     }
 
     fun open(target: StreamsTarget, notice: String? = null) {
@@ -296,8 +309,11 @@ class StreamsViewModel : ViewModel() {
         }
     }
 
-    /** A channel or a station: starts its stream when there is just one, else shows the list. */
-    fun startChannel(target: StreamsTarget) {
+    /**
+     * A channel or a station: starts its stream when there is just one, else shows the list. With [atOnce] one of
+     * several starts, too: the one it was last played with, else the first.
+     */
+    fun startChannel(target: StreamsTarget, atOnce: Boolean = false) {
         if (directJob?.isActive == true) return
         val m = target.snapshot
         directJob = viewModelScope.launch {
@@ -306,9 +322,10 @@ class StreamsViewModel : ViewModel() {
             var then: (() -> Unit)? = { open(target) }
             try {
                 val core = ready.await()
-                val only = gatherStreams(core, m, enough = { it.size > 1 }) { it.playable }.singleOrNull()?.takeIf { it.playable }
-                if (only != null && Torrents.gate.before(only, watching = true)) {
-                    start(core, target, only)
+                val found = gatherStreams(core, m, enough = { if (atOnce) it.any(StreamItem::playsHere) else it.size > 1 }) { it.playable }
+                val one = if (atOnce) usual(core, m, found.filter(StreamItem::playsHere)) else found.singleOrNull()?.takeIf { it.playable }
+                if (one != null && Torrents.gate.before(one, watching = true)) {
+                    start(core, target, one)
                     then = null
                 }
             } catch (t: Throwable) {
@@ -320,6 +337,14 @@ class StreamsViewModel : ViewModel() {
             directJob = null
             then?.invoke()
         }
+    }
+
+    private suspend fun usual(core: StreamCore, video: MetaSnapshot, streams: List<StreamItem>): StreamItem? = withContext(ioDispatcher) {
+        val last = core.lastStream(video.metaId, video.videoId)
+        // (Two formats of a channel can have one name, and one key: what is played tells them apart.)
+        streams.firstOrNull { last != null && it.source == last.source && it.addonUrl == last.addonUrl }
+            ?: streams.firstOrNull { last != null && it.description == last.description && core.streamKey(it) == core.streamKey(last) }
+            ?: streams.firstOrNull()
     }
 
     /**

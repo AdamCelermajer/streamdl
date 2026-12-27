@@ -4,9 +4,32 @@ import android.app.Application
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.datastore.preferences.core.edit
 import coil3.ComponentRegistry
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.size.Precision
+import coil3.toBitmap
 import dev.streamdl.app.BuildConfig
+import dev.streamdl.app.R
 import dev.streamdl.app.bridge.Bridge
 import dev.streamdl.app.bridge.BridgeConfig
 import dev.streamdl.app.bridge.initLogging
@@ -22,18 +45,49 @@ import dev.streamdl.app.player.OtherPlayerActivity
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerIntents
 import dev.streamdl.app.torrents.TorrentPrefsStore
+import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.work.DownloadNotifications
 import dev.streamdl.app.work.DownloadWork
+import java.io.File
+import java.nio.ByteBuffer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.withContext
 
 /** The Android side of the shared UI ([AppPlatform]): the app's existing platform code. */
 class AndroidPlatform(private val app: Application) : AppPlatform {
     override val appVersion: String = BuildConfig.VERSION_NAME
     override val isDebug: Boolean = BuildConfig.DEBUG
     override val name: String = "Android"
+    override val isTv: Boolean = app.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+
+    override suspend fun sample(source: String, width: Int, height: Int): Sample? = withContext(Dispatchers.IO) {
+        // Under a name of its own: it must not take the place of the full picture in memory.
+        val request = ImageRequest.Builder(app).data(imageModel(source)).size(width, height).precision(Precision.EXACT).allowHardware(false).memoryCacheKey("sample|$width|$source").build()
+        val image = (SingletonImageLoader.get(app).execute(request) as? SuccessResult)?.image ?: return@withContext null
+        val bitmap = image.toBitmap()
+        Sample(bitmap.width, bitmap.height, IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) })
+    }
+
+    override fun mask(width: Int, height: Int, alpha: ByteArray): ImageBitmap =
+        Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8).apply { copyPixelsFromBuffer(ByteBuffer.wrap(alpha)) }.asImageBitmap()
+
+    override fun clock(millis: Long): String = android.text.format.DateFormat.getTimeFormat(app).format(java.util.Date(millis))
+
+    @Composable
+    override fun Undimmed() {
+        val view = LocalView.current
+        LaunchedEffect(view) { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f) }
+    }
+
+    override val lettering: FontFamily by lazy { family(R.font.albertsans, 400, 500, 600, 700) }
+    override val posterLettering: FontFamily by lazy { family(R.font.alumnisans, 400, 500, 600, 700, 800) }
+
+    /** Both files hold every weight. */
+    @OptIn(ExperimentalTextApi::class)
+    private fun family(file: Int, vararg weights: Int) = FontFamily(weights.map { Font(file, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it))) })
 
     override fun isOnline(): Boolean = Connectivity.isOnline(app)
     override fun observeOnline(): Flow<Boolean> = Connectivity.observe(app)
@@ -93,7 +147,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override fun picture(name: String): ByteArray? = runCatching { app.assets.open("pictures/$name.webp").use { it.readBytes() } }.getOrNull()
     override val licenceNotice: String =
         "GNU GPL, version 3. Uses librqbit by Igor Katson, modified (Apache License 2.0), " +
-            "stremio-core (MIT), AndroidX (Apache License 2.0), and FFmpeg through nextlib (GPL version 3)."
+            "stremio-core (MIT), AndroidX (Apache License 2.0), FFmpeg through nextlib (GPL version 3), and on televisions the typefaces Alumni Sans and Albert Sans (SIL Open Font License 1.1)."
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(pictureFetcher())

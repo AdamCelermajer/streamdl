@@ -1,70 +1,55 @@
 package dev.streamdl.app.ui.streams
 
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.CancellationException
-import dev.streamdl.app.ui.common.imageModel
-import dev.streamdl.app.core.ioDispatcher
-import dev.streamdl.app.core.CoreProvider
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.runtime.produceState
-import dev.streamdl.app.player.amberChip
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.OpenInNew
-import dev.streamdl.app.ui.icons.Close
-import dev.streamdl.app.ui.icons.PlayArrow
-import dev.streamdl.app.ui.icons.Refresh
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import dev.streamdl.app.ui.common.Tag
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import dev.streamdl.app.ui.common.windowDp
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -74,38 +59,66 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.runtime.saveable.rememberSaveable
-import dev.streamdl.app.player.releasedAt
-import dev.streamdl.app.ui.common.EpisodeArtwork
-import dev.streamdl.app.ui.common.episodeCode
-import dev.streamdl.app.ui.common.rememberDownloads
-import dev.streamdl.app.ui.episodes.DeviceOffset
-import dev.streamdl.app.ui.episodes.releaseDay
-import kotlin.time.Clock
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
+import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerLauncher
+import dev.streamdl.app.player.amberChip
+import dev.streamdl.app.player.releasedAt
 import dev.streamdl.app.torrents.Torrents
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.Provides
-import dev.streamdl.app.ui.common.RowMenu
+import dev.streamdl.app.ui.common.AlertDialog
+import dev.streamdl.app.ui.common.EpisodeArtwork
+import dev.streamdl.app.ui.common.FilterChip
+import dev.streamdl.app.ui.common.Foldable
+import dev.streamdl.app.ui.common.IconButton
+import dev.streamdl.app.ui.common.ModalBottomSheet
 import dev.streamdl.app.ui.common.RowAction
+import dev.streamdl.app.ui.common.RowMenu
 import dev.streamdl.app.ui.common.RowMenuPopup
+import dev.streamdl.app.ui.common.SheetTop
+import dev.streamdl.app.ui.common.Tag
+import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.clickableWithMenu
+import dev.streamdl.app.ui.common.episodeCode
 import dev.streamdl.app.ui.common.formatBytes
+import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.common.isAppPage
+import dev.streamdl.app.ui.common.loading
+import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.openOutside
 import dev.streamdl.app.ui.common.placeOf
+import dev.streamdl.app.ui.common.rememberDownloads
+import dev.streamdl.app.ui.common.rememberRemotePlace
 import dev.streamdl.app.ui.common.rememberRowMenu
+import dev.streamdl.app.ui.common.remotePlace
+import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.common.sheetHandle
+import dev.streamdl.app.ui.common.windowDp
+import dev.streamdl.app.ui.episodes.DeviceOffset
+import dev.streamdl.app.ui.episodes.releaseDay
+import dev.streamdl.app.ui.icons.Close
+import dev.streamdl.app.ui.icons.House
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.OpenInNew
+import dev.streamdl.app.ui.icons.PlayArrow
+import dev.streamdl.app.ui.icons.Refresh
 import dev.streamdl.app.ui.offlineKey
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
+import kotlin.coroutines.resume
+import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The first visible row of the list when the screen was left: its key, index and offset in the viewport. */
 private class ScrollAnchor(val key: Any, val index: Int, val offset: Int)
@@ -150,9 +163,12 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
     // rows have another height in landscape, and banners above come and go.
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val remote = rememberRemotePlace(target.snapshot.videoId, target.snapshot.metaId)
     // Not out yet, and nothing to play (a leaked episode is shown as any other): just that is said.
     val notOut = target.notOut && !state.loading && state.sections.none { s -> s.streams.any { it.source !is StreamSource.External } }
-    val sections = if (notOut) emptyList() else state.sections
+    val sections = remember(notOut, state.sections) { if (notOut) emptyList() else if (onTv) state.sections.pagesLast() else state.sections }
+    // What plays here: a television has no browser for the pages some addons lead to.
+    val firstStream = sections.firstNotNullOfOrNull { s -> s.streams.firstOrNull { it.playsHere }?.let { "s:${s.key}:${it.id}" } }
     val choices = remember(sections, state.loading) { addonChoices(sections, state.loading) }
     // An addon that turned out to have nothing has no button any more.
     val chosen = state.addon?.takeIf { key -> choices.any { it.key == key && it.enabled } }
@@ -185,12 +201,101 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
         listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) anchor = null }
     }
 
+    val playStream = { stream: StreamItem ->
+        val source = stream.source
+        if (source is StreamSource.External) {
+            if (!uriHandler.openOutside(source.url)) vm.notice("No app can open this link")
+            // A page of this app: not behind the sheet.
+            else if (isAppPage(source.url)) vm.close()
+        } else {
+            vm.play(stream)
+        }
+    }
+    val fetchStream = { stream: StreamItem, arrow: ArrowState, item: DownloadItem? ->
+        when (arrow) {
+            is ArrowState.Idle -> {
+                starting = starting + stream.id
+                app.startDownload(stream, snapshot) { error ->
+                    starting = starting - stream.id
+                    if (error != null) vm.notice(error)
+                }
+            }
+            is ArrowState.Failed -> if (item != null) app.retry(item.id)
+            is ArrowState.Paused -> if (item != null) app.resume(item.id)
+            else -> Unit
+        }
+    }
+    val browseAddons = {
+        vm.close()
+        AppLinks.browseAddons(Provides.Streams)
+    }
+
     ModalBottomSheet(
         onDismissRequest = vm::close,
         sheetState = sheetState,
+        sheetGesturesEnabled = !onTv,
+        dragHandle = sheetHandle(),
         containerColor = Palette.Night,
         contentColor = Palette.Text,
     ) {
+        if (onTv) {
+            val shown = sections.filter { chosen == null || it.key == chosen }
+            val rows = remember(shown) { shown.flatMap { section -> section.streams.map { section to it } } }
+            val failure = if (chosen == null) commonFailure(sections) else shown.firstOrNull()?.error
+            val none = if (rows.isNotEmpty() || (state.loading && failure == null) || notOut && state.loading) null else NoVersions(
+                if (notOut) "Not out yet" else if (failure != null && chosen != null) "No answer" else "No versions found", failure?.let(::asSentence) ?: "None of your addons has it.".takeIf { !notOut },
+                if (notOut) emptyList() else listOfNotNull(if (sections.any { it.error != null }) "Try again" to vm::reload else null, "Browse addons" to browseAddons),
+            )
+            TvVersions(
+                if (notOut) "Not out yet" else "Choose a version", choices, chosen,
+                onChoose = { key ->
+                    vm.choose(key)
+                    anchor = null
+                    scope.launch { listState.scrollToItem(0) }
+                },
+                notice = state.notice?.let(::asSentence),
+                note = if (offlineFile != null) VersionNote(
+                    null, House.check, "Downloaded", "Plays without a connection",
+                    onClick = { PlayerLauncher.play(PlayRequest(url = offlineFile.filePath, title = target.title, subtitle = target.subtitle, kind = snapshot.kind, metaId = snapshot.metaId, videoId = snapshot.videoId, poster = snapshot.poster, season = snapshot.season, episode = snapshot.episode)) },
+                    actions = emptyList(),
+                ) else queuedForVideo?.let { item ->
+                    val failed = item.state == DownloadState.FAILED
+                    val part = "${(item.progress * 100).toInt()}%"
+                    VersionNote(
+                        part.takeIf { item.state == DownloadState.DOWNLOADING || item.state == DownloadState.PAUSED }, if (failed) House.warning else House.clock,
+                        when (item.state) {
+                            DownloadState.DOWNLOADING -> "Downloading"
+                            DownloadState.PAUSED -> "Download paused"
+                            DownloadState.FAILED -> "Download failed"
+                            else -> "Waiting to download"
+                        },
+                        item.error?.takeIf { failed || Torrents.gate.enabled }?.let(::asSentence) ?: "Press OK for more",
+                        onClick = null,
+                        actions = if (failed) listOf(RowAction("Try again", icon = House.retry) { app.retry(item.id) }, RowAction("Remove", icon = House.trash) { app.cancel(item.id) })
+                        else listOf(RowAction("Show the downloads", icon = House.download, run = onOpenDownloads), RowAction("Cancel the download", icon = House.close) { cancelling = item }),
+                    )
+                },
+                none = none, rows = rows,
+                versionOf = { section, stream ->
+                    val streamKey = state.keys[stream.id].orEmpty()
+                    val item = if (streamKey.isEmpty()) null else downloadsByKey[streamKey]
+                    val arrow = arrowState(item, done = streamKey.isNotEmpty() && streamKey in doneKeys, starting = stream.id in starting)
+                    val addon = section.group?.addonName ?: section.addonName
+                    val resolving = state.resolvingId == stream.id
+                    val taken = offlineFile != null || (queuedForVideo != null && queuedForVideo.state != DownloadState.FAILED)
+                    Version(
+                        stream, section.addonName, remember(stream, addon) { wordsOf(stream, addon) }, arrow, downloads = !target.channel,
+                        whyNot = if (taken) "This video is already downloaded or in the queue" else if (!stream.downloadable) "This stream can only be played" else null,
+                        last = streamKey.isNotEmpty() && streamKey == state.lastKey && (state.lastSource == null || state.lastSource == stream.source), resolving = resolving,
+                        onPlay = { if (resolving) vm.cancelPlay() else playStream(stream) }, onDownload = { fetchStream(stream, arrow, item) },
+                        elsewhere = OtherPlayer.labelFor(stream)?.let { RowAction(it, icon = House.external) { vm.openElsewhere(stream) } },
+                    )
+                },
+                asking = if (!state.loading) null else if (rows.isEmpty()) "Asking your addons" else "Waiting for more addons", list = listState, remote = remote, first = firstStream,
+            )
+            return@ModalBottomSheet
+        }
+        SheetTop()
         // With a row of addons the sheet keeps its full height, also for one with few streams: the
         // buttons must not move away under the finger, nor the streams when only one addon has any in the end. (The buttons of an episode that is not out go when all have answered.)
         if (choices.isNotEmpty() && !target.notOut) wasFull = true
@@ -279,11 +384,11 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         Text(if (notOut) "Not out yet" else "No streams found", style = MaterialTheme.typography.titleMedium)
                         if (failure != null) Text(asSentence(failure), style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.padding(top = 4.dp))
                         if (!notOut) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            if (sections.any { it.error != null }) TextButton(onClick = vm::reload, contentPadding = PaddingValues(0.dp)) { Text("Retry") }
+                            if (sections.any { it.error != null }) TextButton(onClick = vm::reload, contentPadding = PaddingValues(horizontal = if (onTv) 12.dp else 0.dp)) { Text("Retry") }
                             TextButton(onClick = {
                                 vm.close()
                                 AppLinks.browseAddons(Provides.Streams)
-                            }, contentPadding = PaddingValues(0.dp)) { Text("Browse addons") }
+                            }, contentPadding = PaddingValues(horizontal = if (onTv) 12.dp else 0.dp)) { Text("Browse addons") }
                         }
                     }
                 }
@@ -296,7 +401,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     if (!section.pending && streams.isEmpty()) return@forEach
                     item(key = "h:${section.key}", contentType = "addon") {
                         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(section.addonName.uppercase(), style = Overline, color = Palette.Amber, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (onTv) section.addonName else section.addonName.uppercase(), style = if (onTv) MaterialTheme.typography.titleMedium else Overline, color = if (onTv) Palette.Text else Palette.Amber, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (section.pending) {
                                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp), color = Palette.TextFaint)
                             } else if (streams.isNotEmpty()) {
@@ -342,6 +447,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         starting = stream.id in starting,
                     )
                     StreamRow(
+                        modifier = Modifier.remotePlace(remote, "s:${section.key}:${stream.id}", first = "s:${section.key}:${stream.id}" == firstStream),
                         stream = stream,
                         addon = section.group?.addonName ?: section.addonName,
                         arrow = arrow,
@@ -350,34 +456,12 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         // other arrows are dimmed (a tap would only be refused). Not when that one
                         // failed: any stream can take its place.
                         blocked = arrow is ArrowState.Idle && (offlineFile != null || (queuedForVideo != null && queuedForVideo.state != DownloadState.FAILED)),
-                        lastPlayed = streamKey.isNotEmpty() && streamKey == state.lastKey,
+                        lastPlayed = streamKey.isNotEmpty() && streamKey == state.lastKey && (state.lastSource == null || state.lastSource == stream.source),
                         resolving = state.resolvingId == stream.id,
-                        onPlay = {
-                            val source = stream.source
-                            if (source is StreamSource.External) {
-                                if (!uriHandler.openOutside(source.url)) vm.notice("No app can open this link")
-                                // A page of this app: not behind the sheet.
-                                else if (isAppPage(source.url)) vm.close()
-                            } else {
-                                vm.play(stream)
-                            }
-                        },
+                        onPlay = { playStream(stream) },
                         onCancelPlay = vm::cancelPlay,
                         menu = rememberRowMenu(listOfNotNull(OtherPlayer.labelFor(stream)?.let { RowAction(it) { vm.openElsewhere(stream) } })),
-                        onDownload = {
-                            when (arrow) {
-                                is ArrowState.Idle -> {
-                                    starting = starting + stream.id
-                                    app.startDownload(stream, snapshot) { error ->
-                                        starting = starting - stream.id
-                                        if (error != null) vm.notice(error)
-                                    }
-                                }
-                                is ArrowState.Failed -> if (item != null) app.retry(item.id)
-                                is ArrowState.Paused -> if (item != null) app.resume(item.id)
-                                else -> Unit
-                            }
-                        },
+                        onDownload = { fetchStream(stream, arrow, item) },
                     )
                 }
             }
@@ -407,9 +491,9 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                 TextButton(onClick = {
                     cancelling = null
                     app.cancel(item.id)
-                }) { Text("Cancel download", color = Palette.Rose) }
+                }) { Text("Cancel download", color = shade(Palette.Rose)) }
             },
-            dismissButton = { TextButton(onClick = { cancelling = null }) { Text("Keep", color = Palette.TextDim) } },
+            dismissButton = { TextButton(onClick = { cancelling = null }) { Text("Keep", color = shade(Palette.TextDim)) } },
             containerColor = Palette.Slate,
         )
     }
@@ -454,11 +538,7 @@ private fun EpisodeHeader(target: StreamsTarget) {
         val about = episode.episodeOverview?.takeIf { it.isNotBlank() } ?: episode.description
         if (!about.isNullOrBlank()) {
             var expanded by rememberSaveable(episode.videoId) { mutableStateOf(false) }
-            Text(
-                about, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-                maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable { expanded = !expanded },
-            )
+            Foldable(about, MaterialTheme.typography.bodySmall, lines = 2, expanded) { expanded = !expanded }
         }
     }
 }
@@ -467,7 +547,7 @@ private fun EpisodeHeader(target: StreamsTarget) {
 @Composable
 private fun AddonChoices(choices: List<AddonChoice>, chosen: String?, onChoose: (String?) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(Palette.Night).horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 20.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().background(Palette.Night).horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = if (onTv) 10.dp else 20.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         choices.forEach { choice ->
@@ -568,12 +648,13 @@ private fun StreamRow(
     lastPlayed: Boolean = false,
     /** Not for a live channel. */
     offersDownload: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     val external = stream.source is StreamSource.External
     val canPlay = stream.playable || external
     val words = remember(stream, addon) { wordsOf(stream, addon) }
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clickableWithMenu(menu, enabled = canPlay, onClickLabel = if (resolving) "Stop loading" else words.play, role = Role.Button, onClick = if (resolving) onCancelPlay else onPlay)
             .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
@@ -624,7 +705,7 @@ private fun StreamRow(
 }
 
 /** What a row says of its stream. */
-private class StreamWords(
+internal class StreamWords(
     /** The addon's name is not in it: it is above the streams. */
     val title: String,
     val body: String,
@@ -675,7 +756,7 @@ private fun splitDescription(description: String): Pair<String, String> {
 }
 
 /** An addon's error as the core gives it ("there is no network connection") as a sentence. */
-private fun asSentence(text: String): String {
+internal fun asSentence(text: String): String {
     val t = text.trim().replaceFirstChar { it.uppercaseChar() }
     return if (t.isEmpty() || t.last() in ".!?") t else "$t."
 }

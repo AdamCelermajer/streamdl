@@ -5,9 +5,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,30 +15,36 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.MoreVert
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.tv.PanelRow
+import dev.streamdl.app.ui.tv.SidePanel
 
 /** One line of a row's menu. [danger]: it throws something away. */
-class RowAction(val label: String, val danger: Boolean = false, val run: () -> Unit)
+class RowAction(val label: String, val danger: Boolean = false, val icon: ImageVector? = null, val run: () -> Unit)
 
-/** The small menus of the app, all of one shape. */
+/** The small menus of the app, all of one shape. On a television a list at the right, under [title]. */
 @Composable
-fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.medium, containerColor = Palette.SlateHigh, content = content)
+fun Menu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    if (!onTv) DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.medium, containerColor = Palette.SlateHigh, content = content)
+    else if (expanded) SidePanel(title, onDismiss, content = content)
+}
 
 /** A small menu, opened by a long press on a row (and by [RowMenuButton]). No [actions]: there is none. */
-class RowMenu internal constructor(open: MutableState<Boolean>, internal val actions: List<RowAction>) {
+class RowMenu internal constructor(open: MutableState<Boolean>, internal val actions: List<RowAction>, internal val title: String?, internal val facts: List<String>) {
     internal var open by open
     val hasActions: Boolean get() = actions.isNotEmpty()
+    fun show() { open = true }
 }
 
 @Composable
-fun rememberRowMenu(actions: List<RowAction>): RowMenu {
+fun rememberRowMenu(actions: List<RowAction>, title: String? = null, facts: List<String> = emptyList()): RowMenu {
     val open = remember { mutableStateOf(false) }
     // The actions are no state: a row that sets them and also asks for them would be composed again and again.
-    return remember(actions) { RowMenu(open, actions) }
+    return remember(actions, title) { RowMenu(open, actions, title, facts) }
 }
 
 /** `clickable`, and a long press opens [menu]. */
@@ -57,10 +61,21 @@ fun Modifier.clickableWithMenu(menu: RowMenu, enabled: Boolean = true, onClickLa
 @Composable
 fun RowMenuPopup(menu: RowMenu) {
     if (menu.actions.isEmpty()) return
+    if (onTv) {
+        if (menu.open) SidePanel(menu.title, { menu.open = false }, menu.facts) {
+            menu.actions.forEach { action ->
+                PanelRow(action.label, {
+                    menu.open = false
+                    action.run()
+                }, icon = action.icon)
+            }
+        }
+        return
+    }
     Menu(expanded = menu.open, onDismiss = { menu.open = false }) {
         menu.actions.forEach { action ->
             DropdownMenuItem(
-                text = { Text(action.label, color = if (action.danger) Palette.Rose else Palette.Text) },
+                text = { Text(action.label, color = shade(if (action.danger) Palette.Rose else Palette.Text)) },
                 onClick = {
                     menu.open = false
                     action.run()
@@ -74,7 +89,7 @@ fun RowMenuPopup(menu: RowMenu) {
 @Composable
 fun RowMenuButton(menu: RowMenu, name: String) {
     Box {
-        IconButton(onClick = { menu.open = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More for $name", tint = Palette.TextDim) }
+        IconButton(onClick = { menu.open = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More for $name", tint = shade(Palette.TextDim)) }
         RowMenuPopup(menu)
     }
 }

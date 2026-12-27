@@ -101,4 +101,17 @@ class HomeBoardTest {
         assertEquals("other", featuredOf(rows, item("other"))?.id)
         assertEquals("wide", featuredOf(rows, item("gone"))?.id)
     }
+
+    @Test
+    fun onATvThePictureOnTopHasAPicture() {
+        val channel = item("news", background = "logo").copy(kind = "tv")
+        val channels = CatalogRow("iptv", "Channels", "IPTV", "tv", listOf(channel, item("plain")), null)
+        val films = CatalogRow("a", "A", "Addon", "movie", listOf(item("other"), item("wide", background = "x"), item("wide 2", background = "y")), null)
+        // The channels came first: what they put on top gives way once, then it stays.
+        assertEquals("news", featuredOf(listOf(channels), null, pictured = true)?.id)
+        assertEquals("wide", featuredOf(listOf(channels, films), channel, pictured = true)?.id)
+        assertEquals("wide 2", featuredOf(listOf(channels, films), item("wide 2"), pictured = true)?.id)
+        assertEquals("news", featuredOf(listOf(channels, films), null)?.id)
+        assertNull(featuredOf(emptyList(), null, pictured = true))
+    }
 }

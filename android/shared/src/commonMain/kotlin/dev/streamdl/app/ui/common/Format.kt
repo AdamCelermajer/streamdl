@@ -53,12 +53,12 @@ fun tileText(name: String): String {
  * Row titles come ready to show, but two rows can share one (two addons that both have a movie
  * search): those get their addon's name added.
  */
-fun List<CatalogRow>.withAddonOnSharedTitles(): List<CatalogRow> {
+fun List<CatalogRow>.withAddonOnSharedTitles(between: String = "  ·  "): List<CatalogRow> {
     val counts = groupingBy { it.title }.eachCount()
     return map { row ->
         val shared = (counts[row.title] ?: 0) > 1
         if (shared && row.addonName.isNotBlank() && !row.title.contains(row.addonName, ignoreCase = true)) {
-            row.copy(title = "${row.title}  ·  ${row.addonName}")
+            row.copy(title = "${row.title}$between${row.addonName}")
         } else {
             row
         }

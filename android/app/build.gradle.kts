@@ -35,14 +35,17 @@ android {
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
-    ndkVersion = "29.0.14206865"
+    ndkVersion = providers.gradleProperty("ndkVersion").orNull ?: "29.0.14206865"
 
     defaultConfig {
         applicationId = "io.github.adamcelermajer.streamdl"
+        // -PtvBuild: a build for TV boxes beside the official app, never in its place (other key).
+        if (providers.gradleProperty("tvBuild").isPresent) applicationIdSuffix = ".tv"
         minSdk = 26
         targetSdk = 37
         versionCode = 26
         versionName = "0.7.5"
+        if (providers.gradleProperty("tvBuild").isPresent) versionNameSuffix = "-tv"
         ndk {
             // What the Rust library is built for: an app without it for the phone's ABI cannot
             // start. Also the FFmpeg decoders' and JNA's libraries.
@@ -169,6 +172,8 @@ val cargoExe: String = run {
 }
 val abiToTriple = mapOf(
     "arm64-v8a" to "aarch64-linux-android",
+    // Many TVs and TV boxes run 32-bit apps only, also on a 64-bit processor.
+    "armeabi-v7a" to "armv7-linux-androideabi",
     "x86_64" to "x86_64-linux-android",
 )
 

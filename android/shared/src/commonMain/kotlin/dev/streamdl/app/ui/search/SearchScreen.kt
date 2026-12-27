@@ -16,20 +16,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.ArrowBack
-import dev.streamdl.app.ui.icons.Close
-import dev.streamdl.app.ui.icons.CloudOff
-import dev.streamdl.app.ui.icons.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -50,23 +47,41 @@ import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.ui.addons.AppLinks
+import dev.streamdl.app.ui.common.ButtonSide
+import dev.streamdl.app.ui.common.FromTop
+import dev.streamdl.app.ui.common.IconButton
 import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
+import dev.streamdl.app.ui.common.PageSide
+import dev.streamdl.app.ui.common.PageTop
 import dev.streamdl.app.ui.common.PosterCard
 import dev.streamdl.app.ui.common.SectionLabel
+import dev.streamdl.app.ui.common.Titled
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.rememberRemotePlace
+import dev.streamdl.app.ui.common.remotePlace
 import dev.streamdl.app.ui.detail.TitleCache
+import dev.streamdl.app.ui.icons.ArrowBack
+import dev.streamdl.app.ui.icons.Close
+import dev.streamdl.app.ui.icons.CloudOff
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Search
+import dev.streamdl.app.ui.tv.TvSearch
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.concurrent.Volatile
 
 data class SearchState(
     val query: String = "",
@@ -224,8 +239,25 @@ fun SearchScreen(
     }
     LaunchedEffect(Unit) { if (state.query.isEmpty() && linked.isNullOrEmpty()) runCatching { focus.requestFocus() } }
 
+    if (onTv) return TvSearch(
+        state, recent, focus, vm::setQuery,
+        onDone = {
+            vm.searchNow()
+            recentVm.remember(state.query)
+        },
+        onRetry = { vm.setQuery(state.query) },
+        onOpen = { kind, id ->
+            recentVm.remember(state.resultQuery)
+            onOpen(kind, id)
+        },
+        onRecent = {
+            recentVm.remember(it)
+            vm.setQuery(it)
+        },
+        onForget = recentVm::forget,
+    )
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = ButtonSide, end = PageSide - 4.dp, top = PageTop, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
             OutlinedTextField(
                 value = state.query,
@@ -255,21 +287,29 @@ fun SearchScreen(
             state.rows.isNotEmpty() -> {
                 // A new query starts at the top; rows of the same query come in place. What both have stays as it is.
                 val list = rememberLazyListState()
-                LaunchedEffect(state.resultQuery) { list.scrollToItem(0) }
-                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                // (Not when the page is come back to: it is where it was left.)
+                var listed by rememberSaveable { mutableStateOf<String?>(null) }
+                LaunchedEffect(state.resultQuery) {
+                    if (listed != state.resultQuery) list.scrollToItem(0)
+                    listed = state.resultQuery
+                }
+                val remote = rememberRemotePlace()
+                FromTop { LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
-                        SectionLabel(row.title)
-                        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
-                                PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) 200.dp else 116.dp, onClick = {
-                                    TitleCache.tapped(item)
-                                    recentVm.remember(state.resultQuery)
-                                    onOpen(item.kind, item.id)
-                                })
+                        Titled {
+                            SectionLabel(row.title)
+                            LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
+                                    PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) 200.dp else 116.dp, onClick = {
+                                        TitleCache.tapped(item)
+                                        recentVm.remember(state.resultQuery)
+                                        onOpen(item.kind, item.id)
+                                    }, modifier = Modifier.remotePlace(remote, "${row.id}:${item.id}"))
+                                }
                             }
                         }
                     }
-                }
+                } }
             }
             state.loading -> LoadingBox()
             state.error != null -> MessageBox(Icons.Rounded.CloudOff, "Search failed", detail = state.error, actionLabel = "Try again", onAction = { vm.setQuery(state.query) })

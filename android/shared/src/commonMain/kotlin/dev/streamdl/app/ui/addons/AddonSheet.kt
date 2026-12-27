@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,16 +16,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,7 +37,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.Artwork
+import dev.streamdl.app.ui.common.Button
+import dev.streamdl.app.ui.common.ModalBottomSheet
+import dev.streamdl.app.ui.common.OutlinedButton
+import dev.streamdl.app.ui.common.SheetTop
 import dev.streamdl.app.ui.common.Tag
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.common.sheetHandle
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.theme.Palette
 
@@ -58,9 +63,12 @@ fun AddonSheet(app: AppViewModel, vm: AddonsViewModel) {
     ModalBottomSheet(
         onDismissRequest = vm::close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetGesturesEnabled = !onTv,
+        dragHandle = sheetHandle(),
         containerColor = Palette.Night,
         contentColor = Palette.Text,
     ) {
+        SheetTop()
         // The buttons stay in sight under a long text. Not in a low window (a phone on its side):
         // there they are at its end, or nothing of the text would be left.
         val pinned = windowDp().height >= 480
@@ -231,7 +239,7 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
             }
             SheetChoice.Installed -> {
                 configure(true)
-                if (addon?.`protected` == false) TextButton(onClick = { vm.askRemove(addon) }, enabled = idle) { Text("Remove", color = Palette.Rose) }
+                if (addon?.`protected` == false) TextButton(onClick = { vm.askRemove(addon) }, enabled = idle) { Text("Remove", color = shade(Palette.Rose)) }
                 TextButton(onClick = vm::close) { Text("Close") }
             }
         }

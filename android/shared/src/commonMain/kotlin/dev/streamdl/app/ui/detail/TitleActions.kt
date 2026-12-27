@@ -29,8 +29,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.ui.common.Blank
 import dev.streamdl.app.ui.common.BlankLine
+import dev.streamdl.app.ui.common.Button
+import dev.streamdl.app.ui.common.PageSide
 import dev.streamdl.app.ui.common.TextScale
 import dev.streamdl.app.ui.common.fittingTextScale
+import dev.streamdl.app.ui.common.markIn
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.icons.Download
 import dev.streamdl.app.ui.icons.DownloadDone
@@ -41,6 +46,8 @@ import dev.streamdl.app.ui.icons.Schedule
 import dev.streamdl.app.ui.streams.ArrowState
 import dev.streamdl.app.ui.streams.Ring
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.Stage
+import dev.streamdl.app.ui.tv.Show
 
 // Under the big button of a title's page: a row of small ones, each an icon over one word. Every one
 // has its place and the row its height, whatever they show: nothing on the page moves by a tap.
@@ -68,9 +75,12 @@ internal class TitleAction(
     val icon: @Composable () -> Unit,
     val onClick: () -> Unit,
 ) {
+    /** On a button of its own, where one word under an icon says too little. */
+    val words: String get() = if (label == "Streams") "Other versions" else label
+
     constructor(
         label: String, icon: ImageVector, color: Color = Palette.TextDim, spoken: String? = null, state: String? = null, does: String? = null, enabled: Boolean = true, onClick: () -> Unit,
-    ) : this(label, color, spoken, state, does, enabled, { Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp)) }, onClick)
+    ) : this(label, color, spoken, state, does, enabled, { Icon(icon, contentDescription = null, tint = if (onTv) shade(Stage.Paper) else color, modifier = Modifier.size(24.dp)) }, onClick)
 }
 
 @Composable
@@ -80,12 +90,12 @@ private fun place(): Dp = (windowDp().width.dp - 24.dp).coerceAtMost(ActionsWidt
 internal fun TitleActions(actions: List<TitleAction>, modifier: Modifier = Modifier) {
     val place = place()
     val scale = fittingTextScale(Names, MaterialTheme.typography.labelSmall, place.value - 4)
-    Row(modifier.fillMaxWidth().padding(horizontal = 12.dp).height(RowHeight)) {
+    Row(modifier.fillMaxWidth().padding(horizontal = if (onTv) PageSide else 12.dp).height(RowHeight)) {
         TextScale(scale) {
             actions.forEach { action ->
                 Column(
                     Modifier.width(place).height(RowHeight).clip(MaterialTheme.shapes.medium)
-                        .clickable(enabled = action.enabled, role = Role.Button, onClickLabel = action.does, onClick = action.onClick)
+                        .clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.medium), enabled = action.enabled, role = Role.Button, onClickLabel = action.does, onClick = action.onClick)
                         .semantics { action.state?.let { stateDescription = it } },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -121,8 +131,8 @@ internal fun downloadAction(arrow: ArrowState, onDownload: () -> Unit, onRetry: 
 @Composable
 internal fun BlankActions(places: Int, modifier: Modifier = Modifier) {
     Column(modifier) {
-        Blank(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).width((windowDp().width.dp - 40.dp).coerceAtMost(ActionsWidth)).height(BigButtonHeight))
-        Row(Modifier.padding(horizontal = 12.dp).height(RowHeight)) {
+        Blank(Modifier.padding(horizontal = PageSide, vertical = 8.dp).width((windowDp().width.dp - 40.dp).coerceAtMost(ActionsWidth)).height(BigButtonHeight))
+        Row(Modifier.padding(horizontal = if (onTv) PageSide else 12.dp).height(RowHeight)) {
             repeat(places) {
                 Column(Modifier.width(place()).height(RowHeight), Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                     Blank(Modifier.size(24.dp))

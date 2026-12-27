@@ -1,6 +1,9 @@
 package dev.streamdl.app.ui.streams
 
+import androidx.compose.foundation.layout.size
 import dev.streamdl.app.bridge.StreamGroup
+import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.StreamSource
 
 // The streams of a video by addon, without any UI: see StreamSectionsTest.
 
@@ -56,6 +59,12 @@ fun List<StreamSection>.answered(group: StreamGroup): List<StreamSection> {
         section.copy(group = group.copy(streams = streams, error = (group.error ?: section.error).takeIf { streams.isEmpty() }), waiting = (section.waiting - 1).coerceAtLeast(0))
     }
 }
+
+/** Not a page for the browser. */
+val StreamItem.playsHere: Boolean get() = playable && source !is StreamSource.External
+
+/** The addons that only have pages for the browser come last: a television has none, or none for a remote. */
+fun List<StreamSection>.pagesLast(): List<StreamSection> = sortedBy { s -> s.streams.isNotEmpty() && s.streams.all { it.source is StreamSource.External } }
 
 /** No more answers come. */
 fun List<StreamSection>.finished(): List<StreamSection> = map { it.copy(waiting = 0) }

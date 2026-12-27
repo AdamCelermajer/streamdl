@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.common.onTv
 
 object Icons {
     object Rounded
@@ -43,7 +44,7 @@ internal inline fun materialIcon(
     name: String,
     autoMirror: Boolean = false,
     block: ImageVector.Builder.() -> ImageVector.Builder,
-): ImageVector = ImageVector.Builder(
+): ImageVector = (if (onTv) House.insteadOf(name) else null) ?: ImageVector.Builder(
     name = name,
     defaultWidth = 24f.dp,
     defaultHeight = 24f.dp,

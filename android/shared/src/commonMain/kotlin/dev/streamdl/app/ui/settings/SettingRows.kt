@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
-import dev.streamdl.app.ui.common.Menu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -31,6 +29,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.common.Button
+import dev.streamdl.app.ui.common.DropdownMenuItem
+import dev.streamdl.app.ui.common.Menu
+import dev.streamdl.app.ui.common.markIn
+import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.KeyboardArrowRight
 import dev.streamdl.app.ui.theme.Overline
@@ -59,17 +62,17 @@ private fun SettingRow(modifier: Modifier, content: @Composable RowScope.() -> U
 
 @Composable
 private fun Value(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = shade(Palette.TextDim), textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 /** Opens another page. [start]: before the name. */
 @Composable
 internal fun PageRow(name: String, value: String? = null, start: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
-    SettingRow(Modifier.clickable(role = Role.Button, onClick = onClick)) {
+    SettingRow(Modifier.clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.medium), role = Role.Button, onClick = onClick)) {
         start?.invoke()
         Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (value != null) Value(value)
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Palette.TextFaint)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = shade(Palette.TextFaint))
     }
 }
 
@@ -80,7 +83,7 @@ internal class MenuItem(val label: String, val chosen: Boolean = false, val run:
 @Composable
 internal fun MenuRow(name: String, value: String, items: List<MenuItem>) {
     var open by remember { mutableStateOf(false) }
-    SettingRow(Modifier.clickable(role = Role.DropdownList) { open = true }) {
+    SettingRow(Modifier.clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.medium), role = Role.DropdownList) { open = true }) {
         Text(name, style = MaterialTheme.typography.titleSmall)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             // The menu opens at the value, not at the empty space before it.
@@ -89,7 +92,7 @@ internal fun MenuRow(name: String, value: String, items: List<MenuItem>) {
                 Menu(expanded = open, onDismiss = { open = false }) {
                     items.forEach { item ->
                         DropdownMenuItem(
-                            text = { Text(item.label, color = if (item.chosen) Palette.Amber else Palette.Text) },
+                            text = { Text(item.label, color = shade(if (item.chosen) Palette.Amber else Palette.Text)) },
                             onClick = {
                                 open = false
                                 item.run()
@@ -110,7 +113,7 @@ internal fun <T> ChoiceRow(name: String, choices: List<T>, chosen: T, label: (T)
 /** On or off: the whole row is the switch. */
 @Composable
 internal fun SwitchRow(name: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    SettingRow(Modifier.toggleable(on, role = Role.Switch, onValueChange = onChange)) {
+    SettingRow(Modifier.toggleable(on, interactionSource = null, indication = markIn(MaterialTheme.shapes.medium), role = Role.Switch, onValueChange = onChange)) {
         Text(name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
         Switch(checked = on, onCheckedChange = null)
     }

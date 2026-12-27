@@ -1,7 +1,5 @@
 package dev.streamdl.app.ui.account
 
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -41,15 +39,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -65,20 +59,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalAutofillManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -96,13 +97,25 @@ import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.MenuBackHandler
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.common.Button
+import dev.streamdl.app.ui.common.IconButton
+import dev.streamdl.app.ui.common.OutlinedButton
+import dev.streamdl.app.ui.common.PageSide
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.leftByArrows
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.rememberRemotePlace
+import dev.streamdl.app.ui.common.remotePlace
+import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.common.takesClearedFocus
 import dev.streamdl.app.ui.icons.ArrowBack
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Visibility
 import dev.streamdl.app.ui.icons.VisibilityOff
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.tv.Show
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlinx.coroutines.withContext
 
 /** Stremio's own page: help with a forgotten password is under its sign-in form. */
@@ -164,7 +177,23 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words:
         BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
             val height = maxHeight
             if (beside) {
-                Row(Modifier.fillMaxSize()) {
+                if (onTv) Box(Modifier.fillMaxSize()) {
+                    // Cut as every still in the app is, and the words to the right of it.
+                    val corner = remember { Path() }
+                    Cat(waiting, SolidColor(Color.Transparent), Modifier.width(560.dp).fillMaxHeight().clipToBounds().drawWithContent {
+                        drawContent()
+                        corner.rewind()
+                        corner.moveTo(size.width + 1, 0f)
+                        corner.lineTo(size.width + 1, size.height + 1)
+                        corner.lineTo(size.width - size.height * 0.27f, size.height + 1)
+                        corner.close()
+                        drawPath(corner, Palette.Ink)
+                    })
+                    Column(
+                        Modifier.align(Alignment.CenterEnd).padding(end = PageSide).width(328.dp).verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) { words() }
+                } else Row(Modifier.fillMaxSize()) {
                     Cat(waiting, Brush.horizontalGradient(0.78f to Color.Transparent, 1f to Palette.Ink), Modifier.weight(1f).fillMaxHeight())
                     Column(
                         Modifier.weight(1f).fillMaxHeight().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
@@ -197,20 +226,23 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words:
                 }
             }
         }
-        if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.safeDrawingPadding().padding(4.dp).size(48.dp)) {
+        if (onBack != null && !onTv) IconButton(onClick = onBack, modifier = Modifier.safeDrawingPadding().padding(4.dp).size(48.dp)) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Palette.Text)
         }
     }
 }
 
+/** Beside the picture of a television the words begin on one line. */
+private val Middle: TextAlign get() = if (onTv) TextAlign.Start else TextAlign.Center
+
 /** What is under the picture: a title, a sentence, then buttons. */
 @Composable
 private fun Words(title: String, text: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+    Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), horizontalAlignment = if (onTv) Alignment.Start else Alignment.CenterHorizontally) {
+        Text(title, style = if (!onTv) MaterialTheme.typography.headlineSmall else if (title.length < 12) MaterialTheme.typography.displayLarge else MaterialTheme.typography.headlineMedium, textAlign = Middle)
         if (text != null) {
             Spacer(Modifier.height(10.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, textAlign = TextAlign.Center)
+            Text(text, style = if (onTv) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium, color = Palette.TextDim, textAlign = Middle)
         }
         Spacer(Modifier.height(if (text != null) 24.dp else 18.dp))
         content()
@@ -219,9 +251,9 @@ private fun Words(title: String, text: String? = null, content: @Composable Colu
 
 /** The one thing to do on a page. [busy]: it is being done. */
 @Composable
-private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = true, busy: Boolean = false) {
+private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = true, busy: Boolean = false, modifier: Modifier = Modifier) {
     Button(
-        onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
         // Not grey while it works: the page would seem to go out.
         colors = if (busy) ButtonDefaults.buttonColors(disabledContainerColor = Palette.AmberDeep, disabledContentColor = Palette.Amber) else ButtonDefaults.buttonColors(),
     ) {
@@ -231,26 +263,26 @@ private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = tru
 }
 
 @Composable
-private fun OtherButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-        Text(text, style = MaterialTheme.typography.titleSmall, color = Palette.Text, textAlign = TextAlign.Center)
+private fun OtherButton(text: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+        Text(text, style = MaterialTheme.typography.titleSmall, color = shade(Palette.Text), textAlign = TextAlign.Center)
     }
 }
 
 @Composable
 private fun Fault(text: String?) {
     if (text != null) Text(
-        text, style = MaterialTheme.typography.bodyMedium, color = Palette.Rose, textAlign = TextAlign.Center,
+        text, style = MaterialTheme.typography.bodyMedium, color = Palette.Rose, textAlign = Middle,
         modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
 @Composable
 private fun Welcome(onSignIn: () -> Unit, onGuest: () -> Unit) {
-    Words("Watch now,\nor save it for later") {
-        MainButton("Sign in with Stremio", onSignIn)
+    Words(if (onTv) "StreamDL" else "Watch now,\nor save it for later", if (onTv) "Watch now, or save it for later." else null) {
+        MainButton(if (onTv) "Sign in with your phone" else "Sign in with Stremio", onSignIn, modifier = Modifier.remotePlace(rememberRemotePlace(), "sign in", first = true))
         Spacer(Modifier.height(10.dp))
-        OtherButton("Continue as guest", onGuest)
+        OtherButton(if (onTv) "Continue without an account" else "Continue as guest", onGuest)
     }
 }
 
@@ -309,6 +341,28 @@ fun SignInScreen(app: AppViewModel, onBack: () -> Unit, onDone: () -> Unit, onGu
             Step.Welcome -> onBack()
         }
     }
+    if (onTv) {
+        // The first page of all: Back leaves the app, as it does everywhere.
+        if (typing || onGuest == null) MenuBackHandler {
+            focus.clearFocus()
+            if (typing) {
+                typing = false
+                vm.clearError()
+            } else {
+                vm.stopBrowser()
+                onBack()
+            }
+        }
+        return TvSignIn(vm, state, typing, {
+            if (it) vm.stopBrowser()
+            typing = it
+        }, email, { text -> email = text }, password, { text -> password = text }, onGuest?.let { guest ->
+            {
+                vm.stopBrowser()
+                guest()
+            }
+        })
+    }
     if (step != Step.Welcome && (step != Step.Ways || onGuest != null)) MenuBackHandler(onBack = back)
     Scene(waiting = step is Step.Browser, onBack = if (step == Step.Welcome) null else back) {
         // The picture gives way as the words grow, in the same movement.
@@ -351,12 +405,12 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
         vm.login(email, password)
     }
     Words("Sign in to Stremio") {
-        Field(
+        AccountField(
             "Email", email, { onEmail(it); vm.clearError() }, wrong = state.error != null, enabled = !state.busy, type = ContentType.EmailAddress + ContentType.Username,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
         )
         Spacer(Modifier.height(10.dp))
-        Field(
+        AccountField(
             "Password", password, { onPassword(it); vm.clearError() }, wrong = state.error != null, enabled = !state.busy, type = ContentType.Password,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             actions = KeyboardActions(onDone = { submit() }),
@@ -366,7 +420,7 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
                 Icon(
                     if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                     contentDescription = if (showPassword) "Hide the password" else "Show the password",
-                    tint = Palette.TextDim,
+                    tint = shade(Palette.TextDim),
                 )
             }
         }
@@ -381,13 +435,13 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
 
 /** A field without a frame until it is the one being typed in, or until what was typed is [wrong]. */
 @Composable
-private fun Field(
+internal fun AccountField(
     label: String, value: String, onValue: (String) -> Unit, wrong: Boolean, enabled: Boolean, type: ContentType, keyboard: KeyboardOptions,
-    actions: KeyboardActions = KeyboardActions.Default, look: VisualTransformation = VisualTransformation.None, trailing: (@Composable () -> Unit)? = null,
+    actions: KeyboardActions = KeyboardActions.Default, look: VisualTransformation = VisualTransformation.None, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null,
 ) {
     val touch = remember { MutableInteractionSource() }
     val focused by touch.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(16.dp)
+    val shape = if (onTv) MaterialTheme.shapes.small else RoundedCornerShape(16.dp)
     TextField(
         value = value, onValueChange = onValue, label = { Text(label) }, singleLine = true, enabled = enabled, visualTransformation = look,
         trailingIcon = trailing, keyboardOptions = keyboard, keyboardActions = actions, interactionSource = touch, shape = shape,
@@ -395,7 +449,7 @@ private fun Field(
             focusedContainerColor = Palette.Slate, unfocusedContainerColor = Palette.Slate, disabledContainerColor = Palette.Slate,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
         ),
-        modifier = Modifier.fillMaxWidth().border(1.5.dp, if (focused) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).semantics { contentType = type },
+        modifier = modifier.fillMaxWidth().border(1.5.dp, if (focused) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).leftByArrows().semantics { contentType = type },
     )
 }
 
@@ -424,6 +478,6 @@ private fun InBrowser(page: BrowserPage, error: String?, vm: AccountViewModel) {
             TextButton(onClick = again) { Text("Open the page again") }
         }
         Spacer(Modifier.height(4.dp))
-        TextButton(onClick = vm::stopBrowser) { Text("Cancel", color = Palette.TextDim) }
+        TextButton(onClick = vm::stopBrowser) { Text("Cancel", color = shade(Palette.TextDim)) }
     }
 }

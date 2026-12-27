@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,12 +20,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.common.WhiteButton
+import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
 /** "LIVE" in a small box: coloured while the broadcast is what plays, grey behind it. */
 @Composable
 fun LiveTag(atTheBroadcast: Boolean = true, modifier: Modifier = Modifier) {
+    if (onTv) return Text("Live", modifier.semantics { contentDescription = "Live" }, style = MaterialTheme.typography.titleMedium, color = if (atTheBroadcast) Palette.Amber else Palette.TextDim, maxLines = 1)
     Text(
         "LIVE", style = Overline, color = if (atTheBroadcast) Palette.Ink else Palette.Text, maxLines = 1,
         modifier = modifier
@@ -40,9 +41,9 @@ fun LiveTag(atTheBroadcast: Boolean = true, modifier: Modifier = Modifier) {
 /** In the title bar of a live video. [onGoLive]: it is behind the broadcast, and this goes back to it. */
 @Composable
 fun LiveBadge(onGoLive: (() -> Unit)?, modifier: Modifier = Modifier) {
-    Row(modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.padding(end = if (onTv) 0.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onGoLive != null) {
-            TextButton(onClick = onGoLive, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Go live", maxLines = 1) }
+            WhiteButton(onGoLive) { Text("Go live", maxLines = 1) }
         }
         LiveTag(atTheBroadcast = onGoLive == null)
     }

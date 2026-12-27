@@ -15,7 +15,9 @@ import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.ui.settings.addonAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -57,6 +59,10 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
     /** The addon to be removed, while the user is asked. */
     private val _removing = MutableStateFlow<Addon?>(null)
     val removing: StateFlow<Addon?> = _removing
+
+    /** The address of each addon that the sheet has installed as a new one. */
+    private val _added = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val added: SharedFlow<String> = _added
 
     /** The address the sheet is for. Never shown. */
     private var sheetUrl = ""
@@ -164,6 +170,7 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
                         else -> "${addon.name} was installed."
                     },
                 )
+                if (old == null && shown.choice == SheetChoice.Install) _added.tryEmit(url)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 val reason = t.userMessage()

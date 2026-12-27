@@ -33,6 +33,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.tv.Start
 import kotlin.coroutines.coroutineContext
 
 // Quiet shapes, as high as what takes their place: nothing on the page moves when it comes.
@@ -76,11 +77,11 @@ fun BlankLine(style: TextStyle, width: Dp, modifier: Modifier = Modifier) {
 @Composable
 fun BlankPosterRow() {
     Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.padding(start = 20.dp, top = 18.dp, bottom = 8.dp).height(48.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.padding(start = PageSide, top = 18.dp, bottom = 8.dp).height(48.dp), contentAlignment = Alignment.CenterStart) {
             BlankLine(MaterialTheme.typography.titleMedium, 150.dp)
         }
         // Cut off at the edge of the page, as the row is.
-        Row(Modifier.fillMaxWidth().wrapContentWidth(Alignment.Start, unbounded = true).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().wrapContentWidth(Alignment.Start, unbounded = true).padding(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             repeat((windowDp().width / 126 + 1).coerceAtMost(12)) { Column(Modifier.width(116.dp)) { BlankPoster() } }
         }
     }

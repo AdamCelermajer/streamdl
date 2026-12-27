@@ -1,7 +1,5 @@
 package dev.streamdl.app.ui.account
 
-import androidx.compose.material3.OutlinedButton
-import dev.streamdl.app.ui.common.TextScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,14 +18,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -61,14 +56,28 @@ import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.common.AlertDialog
+import dev.streamdl.app.ui.common.ModalBottomSheet
+import dev.streamdl.app.ui.common.OutlinedButton
+import dev.streamdl.app.ui.common.SheetTop
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.TextScale
+import dev.streamdl.app.ui.common.markIn
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.common.sheetHandle
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Person
 import dev.streamdl.app.ui.theme.Palette
+import kotlin.math.sign
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class AccountState(
@@ -87,7 +96,7 @@ data class AccountState(
 )
 
 /** Stremio's page in the browser: its address, and a short one to type on another device. */
-class BrowserPage(val url: String, val short: String)
+class BrowserPage(val url: String, val short: String, val register: Boolean = false)
 
 /** Signing in and out, and "Sync now": for the sign-in page, the account sheet and Settings. Who is signed in: [AppViewModel.user]. */
 class AccountViewModel : ViewModel() {
@@ -125,7 +134,7 @@ class AccountViewModel : ViewModel() {
             try {
                 val core = CoreProvider.await()
                 val login = core.startBrowserLogin()
-                val page = BrowserPage(if (register) login.registerPage else login.loginPage, "link.stremio.com/${login.code}")
+                val page = BrowserPage(if (register) login.registerPage else login.loginPage, "link.stremio.com/${login.code}", register)
                 _state.update { it.copy(opening = false, page = page, pageError = if (open(page.url)) null else NO_BROWSER) }
                 val user = core.finishBrowserLogin(login.code)
                 // [page] stays: the way out is from the waiting, not over the choice.
@@ -136,6 +145,16 @@ class AccountViewModel : ViewModel() {
                 _state.update { it.copy(opening = false, page = null, pageError = why) }
             }
         }
+    }
+
+    /**
+     * The same on a television, where the browser is the one of a phone: it reads the address off the screen. No
+     * password is typed with a remote, and none is seen here. Another code replaces the one that is shown.
+     */
+    fun loginOnPhone(register: Boolean = false) {
+        browsing?.cancel()
+        browsing = null
+        loginInBrowser(register) { true }
     }
 
     fun openAgain(open: (String) -> Boolean) {
@@ -198,14 +217,14 @@ fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
         current != null -> {
             Box(
                 Modifier.size(48.dp).clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = "Open your account") { open = true }
+                    .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Open your account") { open = true }
                     .semantics { contentDescription = "Signed in as ${current.email}" },
                 contentAlignment = Alignment.Center,
             ) { Avatar(current, 36.dp) }
             if (open) AccountSheet(app, current, onDismiss = { open = false })
         }
         else -> Box(
-            Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSignIn),
+            Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClick = onSignIn),
             contentAlignment = Alignment.Center,
         ) {
             Row(
@@ -244,8 +263,11 @@ fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetGesturesEnabled = !onTv,
+        dragHandle = sheetHandle(),
         containerColor = Palette.Night,
     ) {
+        SheetTop()
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -276,7 +298,7 @@ private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Uni
                 Text("Sync now")
             }
         }
-        TextButton(onClick = { signingOut = true }, enabled = !state.busy) { Text("Sign out", color = Palette.Rose) }
+        TextButton(onClick = { signingOut = true }, enabled = !state.busy) { Text("Sign out", color = shade(Palette.Rose)) }
     }
     if (state.synced) Text("Up to date.", style = MaterialTheme.typography.bodySmall, color = Palette.Mint)
     state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose) }
@@ -297,9 +319,9 @@ private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Uni
                         app.say("Signed out")
                         onSignedOut()
                     }
-                }) { Text("Sign out", color = Palette.Rose) }
+                }) { Text("Sign out", color = shade(Palette.Rose)) }
             },
-            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Stay signed in", color = Palette.TextDim) } },
+            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Stay signed in", color = shade(Palette.TextDim)) } },
             containerColor = Palette.Slate,
         )
     }
