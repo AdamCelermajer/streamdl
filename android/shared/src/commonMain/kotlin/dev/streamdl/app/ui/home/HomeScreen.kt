@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.streamdl.app.ui.icons.Icons
@@ -325,6 +326,10 @@ fun HomeScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
+    if (LocalDesk.current != null) {
+        DeskHome(app, vm, state, online, onOpen, onSeeAll, onOpenDownloads)
+        return
+    }
 
     val listState = rememberLazyListState()
     // A tap on the Home tab while Home is shown: back to the top.
@@ -439,7 +444,6 @@ private fun featuredHeight(): Dp {
     val window = windowDp()
     return when {
         window.height < 480 -> 168.dp
-        LocalDesk.current != null && window.width >= 600 -> (window.height * 0.36f).coerceIn(260f, 440f).dp
         window.width >= 600 -> 260.dp
         else -> 210.dp
     }
@@ -492,14 +496,14 @@ private fun Featured(item: MetaPreview, onClick: () -> Unit) {
     }
 }
 
+/** The place of a row whose first title, [firstId], is the one watched last. */
 @Composable
-fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> Unit, onRemove: ((LibraryItem) -> Unit)? = null) {
+internal fun rememberNewestFirst(firstId: String?): LazyListState {
     val rowState = rememberLazyListState()
     // Another title is first now (it was just watched, or a sync brought it): the row shows it.
     // A lazy row keeps the poster that was first in view where it is, so the new first one
     // would come in off screen to its left. Not when the row merely comes back as it was (the
     // return from a title's page): its place is kept then.
-    val firstId = items.firstOrNull()?.id
     var firstShown by rememberSaveable { mutableStateOf(firstId) }
     LaunchedEffect(firstId) {
         if (firstId != firstShown) {
@@ -507,6 +511,12 @@ fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> 
             rowState.scrollToItem(0)
         }
     }
+    return rowState
+}
+
+@Composable
+fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> Unit, onRemove: ((LibraryItem) -> Unit)? = null) {
+    val rowState = rememberNewestFirst(items.firstOrNull()?.id)
     val width = rowWidth(132.dp)
     SideRow(state = rowState, pictures = width * 1.5f) {
         items(items, key = { it.id }, contentType = { "continue" }) { item ->
@@ -593,7 +603,7 @@ private fun ContinueCard(item: LibraryItem, width: Dp, onOpen: () -> Unit, onRem
 }
 
 /** "49 min left" for a title in progress whose length is known. */
-private fun remainingText(item: LibraryItem): String? {
+internal fun remainingText(item: LibraryItem): String? {
     if (item.durationMs <= 0 || item.positionMs <= 0) return null
     val secs = ((item.durationMs - item.positionMs) / 1000).coerceAtLeast(0)
     return if (secs < 60) null else formatEta(secs)

@@ -77,7 +77,6 @@ import androidx.compose.ui.window.Popup
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
-import com.sun.jna.Library
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.ui.AppViewModel
@@ -128,6 +127,8 @@ internal enum class Place(val route: String, val label: String, val icon: ImageV
 internal fun besideBars(route: String): PaddingValues = when (route) {
     // Its picture is behind the bars.
     Routes.DETAIL -> PaddingValues()
+    // Its picture goes up to the window's edge.
+    Routes.HOME -> PaddingValues(start = SideWidth)
     // There are none.
     Routes.SIGN_IN -> PaddingValues()
     else -> PaddingValues(start = SideWidth, top = TopHeight)

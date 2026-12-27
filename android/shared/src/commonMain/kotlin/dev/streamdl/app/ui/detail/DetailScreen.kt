@@ -550,7 +550,7 @@ private fun channelTargetOf(meta: MetaDetail): StreamsTarget =
     StreamsTarget(title = meta.name, subtitle = null, snapshot = snapshotOf(meta, null).copy(videoId = meta.channelVideoId()), channel = true)
 
 /** The downloaded file of [target]'s video, for the player. */
-private fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayRequest {
+internal fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayRequest {
     val m = target.snapshot
     return PlayRequest(
         url = file.filePath, title = target.title, subtitle = target.subtitle,
