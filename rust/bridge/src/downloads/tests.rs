@@ -128,6 +128,8 @@ fn state_of(d: &Downloads, id: &str) -> Option<DownloadState> {
 
 struct Server {
     port: u16,
+    /// Requests that came in.
+    asked: Arc<AtomicUsize>,
     /// Body bytes sent for /live/...
     live_bytes: Arc<AtomicU64>,
     /// Body bytes sent for /dying/...
@@ -151,10 +153,12 @@ fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
     let live_bytes = Arc::new(AtomicU64::new(0));
     let dying_bytes = Arc::new(AtomicU64::new(0));
     let with_header = Arc::new(AtomicUsize::new(0));
-    let (live, dying, seen) = (live_bytes.clone(), dying_bytes.clone(), with_header.clone());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (live, dying, seen, requests) = (live_bytes.clone(), dying_bytes.clone(), with_header.clone(), asked.clone());
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
+            requests.fetch_add(1, SeqCst);
             let (content, live, dying, seen) = (content.clone(), live.clone(), dying.clone(), seen.clone());
             std::thread::spawn(move || {
                 let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
@@ -218,7 +222,7 @@ fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
             });
         }
     });
-    Server { port, live_bytes, dying_bytes, with_header }
+    Server { port, asked, live_bytes, dying_bytes, with_header }
 }
 
 fn test_content(len: usize) -> Arc<Vec<u8>> {
@@ -423,7 +427,8 @@ fn a_download_waits_for_its_drive() {
     crate::ctx::runtime().block_on(d.stop());
     drop(d);
     std::fs::rename(&drive, &unplugged).unwrap();
-    let served = server.live_bytes.load(SeqCst);
+    // (Not the bytes: what was on its way when the download stopped is counted a little later.)
+    let asked = server.asked.load(SeqCst);
 
     let (d, offline, ctx) = open(None);
     assert_eq!(state_of(&d, &id), Some(DownloadState::Failed));
@@ -431,7 +436,7 @@ fn a_download_waits_for_its_drive() {
     d.retry(id.clone());
     wait_for("the retry to end", 10, || state_of(&d, &id) == Some(DownloadState::Failed));
     assert!(!paths::staging_dir(&ctx.downloads_dir, &id).exists() && !drive.exists());
-    assert_eq!((offline.db().queue().unwrap()[0].state, server.live_bytes.load(SeqCst)), (RowState::Queued, served));
+    assert_eq!((offline.db().queue().unwrap()[0].state, server.asked.load(SeqCst)), (RowState::Queued, asked));
     // What is begun meanwhile goes elsewhere, and stays there.
     let other = start(&d, stream(StreamSource::Url { url: server.url("/live/other.mkv") }, None), snapshot("tt8", "movie", "Other", None, None, None)).unwrap();
     wait_for("a good part to arrive", 30, || item_of(&d, &other).downloaded_bytes > 5 * 1024 * 1024);
