@@ -14,7 +14,7 @@ Everything below was run on Windows 11 with Git Bash. The API between Rust and K
 | Compose BOM | 2026.12.00 | Needs compileSdk >= 37.1. |
 | compileSdk | 37.2 (`platforms;android-37.2`) | Installed with sdkmanager; 37.0 is too old for the current Compose. targetSdk 37, minSdk 26. |
 | NDK | 29.0.14206865 | |
-| Rust | 1.100.1, targets `aarch64-linux-android`, `x86_64-linux-android` | |
+| Rust | 1.100.1, targets `aarch64-linux-android`, `x86_64-linux-android` | StreamDL TV: also `armv7-linux-androideabi`. |
 | cargo-ndk | 4.1.2 | |
 | UniFFI | 0.33.0 (proc-macros, library-mode bindgen) | `rust/uniffi-bindgen` is the in-workspace bindgen binary (same version as the bridge). |
 | librqbit | 9.1.0, in the repo (`rust/librqbit`), changed | The torrent engine, Android only (`target_os = "ios"` leaves it out). Pure Rust: no OpenSSL, no aws-lc. What was changed: `rust/librqbit/CHANGES.md`. |
@@ -104,10 +104,6 @@ Differences from the debug build:
 - **ABI**: only arm64-v8a (every phone of the last years), which makes the APK half as large. It
   does not start on the x86_64 emulator: build it there with
   `./gradlew assembleRelease -PrustAbis=x86_64`. `-PrustAbis=arm64-v8a,x86_64` gives one for both.
-- **Televisions**: many run 32-bit apps only, also on a 64-bit processor. For those:
-  `rustup target add armv7-linux-androideabi`, then `./gradlew assembleRelease -PrustAbis=armeabi-v7a`.
-  `-PtvBuild` gives the app its own id (`.tv`), so that a build with another key installs beside the
-  official one. `-PdebugSigned` signs with the debug key, `-PndkVersion=<version>` takes another NDK.
 - **Rust**: the Cargo profile `android-release` instead of `android` (`opt-level = "s"`, fat LTO,
   1 codegen unit, `strip = "debuginfo"`, `panic = "unwind"`). The Gradle script picks it when a
   requested task name contains "release"; `-PrustProfile=<name>` overrides the choice. A clean
@@ -159,6 +155,33 @@ To compare sizes, delete `android/app/build/outputs/apk` first: an incremental b
 the APK in place, and the file does not shrink when libraries are removed.
 
 No baseline profile is generated. The final APKs are copied by hand to `dist/` (gitignored).
+
+## StreamDL TV
+
+The app for televisions is an app of its own, from the same source:
+
+```bash
+rustup target add armv7-linux-androideabi    # once
+cd android
+./gradlew assembleRelease -PtvBuild          # android/app/build/outputs/apk/tv/release/app-tv-release.apk
+./gradlew assembleDebug -PtvBuild -PskipRust # UI work, without Rust
+```
+
+| | The phone's app | StreamDL TV |
+|---|---|---|
+| Built with | `assembleRelease` | `assembleRelease -PtvBuild` |
+| Id | `io.github.adamcelermajer.streamdl` | the same with `.tv`: the two install side by side |
+| Version | `defaultConfig` in `android/app/build.gradle.kts` | `create("tv")` in the same file |
+| Pages | for a finger | for a remote (`onTv` is true), on any device it is installed on |
+| Processors in a release | arm64-v8a | armeabi-v7a and arm64-v8a: many TVs run 32-bit apps only |
+| Only in this one | | `android/app/src/tv`: manifest, icon, banner, start picture, name; and the typefaces |
+
+`-PtvBuild` adds a product flavor, so its tasks have `Tv` in their names (`:app:testTvDebugUnitTest`). Without it there
+is no flavor, and the phone's tasks and files are called what they always were. The pages of the two are in
+`android/shared`, where `onTv` tells them apart.
+
+`-PrustAbis=armeabi-v7a` makes a smaller file for 32-bit TVs alone. `-PdebugSigned` signs with the debug key,
+`-PndkVersion=<version>` takes another NDK.
 
 ## Rust only
 

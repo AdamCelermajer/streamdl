@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- StreamDL TV: what is added to the manifest of the phone's app (docs/BUILD.md). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- No touch screen, a remote. Leanback is not required: some TV boxes run the Android of phones. -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
+
+    <application android:banner="@drawable/tv_banner">
+        <!-- The launcher of a television only lists LEANBACK_LAUNCHER. -->
+        <activity android:name=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

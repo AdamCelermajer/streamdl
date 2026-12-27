@@ -19,6 +19,7 @@
 
 **Android 8 or newer:** get the APK from [Releases](../../releases/latest), or add this page to
 [Obtainium](https://github.com/ImranR98/Obtainium) for updates.<br>
+**Android TV and TV boxes (Android 8 or newer):** StreamDL TV, an app of its own with pages for a remote. Until a release has it, [build it](docs/BUILD.md#streamdl-tv).<br>
 **iPhone and iPad (iOS 16 or newer):** get the IPA from [Releases](../../releases/latest). It installs with SideStore, [step by step](docs/IOS_INSTALL.md). No torrents there.
 
 This is a young app, tested mostly on emulators. If something breaks, please open an issue.

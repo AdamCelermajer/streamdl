@@ -1,8 +1,8 @@
 package dev.streamdl.app.platform
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.content.res.Configuration
+import dev.streamdl.app.BuildConfig
 import kotlin.math.roundToInt
 
 /** How wide the pages of a television are drawn, in dp. */
@@ -13,7 +13,7 @@ private const val DRAWN_DP = 960
  * attachBaseContext, so that its pages get the same picture, larger or smaller. Null: nothing.
  */
 internal fun tvScreen(context: Context): Configuration? {
-    if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return null
+    if (!BuildConfig.TV) return null
     val now = context.resources.configuration
     val wide = maxOf(now.screenWidthDp, now.screenHeightDp)
     if (wide == Configuration.SCREEN_WIDTH_DP_UNDEFINED || wide in DRAWN_DP - 10..DRAWN_DP + 10) return null

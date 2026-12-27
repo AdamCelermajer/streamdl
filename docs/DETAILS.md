@@ -43,9 +43,9 @@
   "LIVE", lets you go back as far as the channel's server allows, returns with "Go live", and opens
   the stream again by itself when it breaks off. What is live is never resumed, marked as watched or
   offered as a download.
-- **Television** (Android TV): pages of their own for a remote, sign-in with a QR code, and a Live page as
-  soon as an addon brings channels. Addons served by another app on the same device
-  (`http://127.0.0.1:<port>`) work too.
+- **Television**: StreamDL TV, an app of its own for Android TV and TV boxes, with pages for a remote,
+  sign-in with a QR code, and a Live page as soon as an addon brings channels. Addons served by
+  another app on the same device (`http://127.0.0.1:<port>`) work too.
 - **Radio, music and podcasts**: streams without a picture play with the
   station's logo and the name of the song. On Android they go on in the background and with the
   screen off, with controls in the notification, on the lock screen and on a headset, and with a bar

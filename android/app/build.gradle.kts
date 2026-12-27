@@ -16,8 +16,19 @@ composeCompiler {
 //                     only arm64-v8a: every phone of the last years, and half the size. The
 //                     emulator needs x86_64).
 val skipRust = providers.gradleProperty("skipRust").isPresent
+// -PtvBuild         : build StreamDL TV, the app for televisions, in place of the one for phones: an
+//                     app of its own, with its own id and version and what is in src/tv
+//                     (docs/BUILD.md). Without it every task and file keeps its name.
+val tvBuild = providers.gradleProperty("tvBuild").isPresent
 val releaseBuild = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
-val rustAbis = (providers.gradleProperty("rustAbis").orNull ?: if (releaseBuild) "arm64-v8a" else "arm64-v8a,x86_64")
+val rustAbis = (
+    providers.gradleProperty("rustAbis").orNull ?: when {
+        // Many TVs run 32-bit apps only, also on a 64-bit processor: one file for all of them.
+        tvBuild -> "armeabi-v7a,arm64-v8a"
+        releaseBuild -> "arm64-v8a"
+        else -> "arm64-v8a,x86_64"
+    }
+    )
     .split(",").map { it.trim() }.filter { it.isNotEmpty() }
 // -PrustProfile=... : cargo profile of the Rust library (rust/Cargo.toml). Default: `android-release`
 //                     (LTO, slow to build) when a requested task name contains "release",
@@ -39,19 +50,29 @@ android {
 
     defaultConfig {
         applicationId = "io.github.adamcelermajer.streamdl"
-        // -PtvBuild: a build for TV boxes beside the official app, never in its place (other key).
-        if (providers.gradleProperty("tvBuild").isPresent) applicationIdSuffix = ".tv"
         minSdk = 26
         targetSdk = 37
         versionCode = 26
         versionName = "0.7.5"
-        if (providers.gradleProperty("tvBuild").isPresent) versionNameSuffix = "-tv"
         ndk {
             // What the Rust library is built for: an app without it for the phone's ABI cannot
             // start. Also the FFmpeg decoders' and JNA's libraries.
             abiFilters += rustAbis
         }
         buildConfigField("boolean", "FAKE_CORE", skipRust.toString())
+        buildConfigField("boolean", "TV", tvBuild.toString())
+    }
+
+    if (tvBuild) {
+        flavorDimensions += "device"
+        productFlavors {
+            create("tv") {
+                applicationIdSuffix = ".tv"
+                // Its own numbers: it can have a release when the phone's app has none.
+                versionCode = 26
+                versionName = "0.7.5-tv"
+            }
+        }
     }
 
     signingConfigs {
@@ -172,7 +193,6 @@ val cargoExe: String = run {
 }
 val abiToTriple = mapOf(
     "arm64-v8a" to "aarch64-linux-android",
-    // Many TVs and TV boxes run 32-bit apps only, also on a 64-bit processor.
     "armeabi-v7a" to "armv7-linux-androideabi",
     "x86_64" to "x86_64-linux-android",
 )

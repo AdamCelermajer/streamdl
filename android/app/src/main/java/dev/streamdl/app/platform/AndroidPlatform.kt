@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.foundation.layout.size
@@ -61,7 +60,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override val appVersion: String = BuildConfig.VERSION_NAME
     override val isDebug: Boolean = BuildConfig.DEBUG
     override val name: String = "Android"
-    override val isTv: Boolean = app.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    override val isTv: Boolean = BuildConfig.TV
 
     override suspend fun sample(source: String, width: Int, height: Int): Sample? = withContext(Dispatchers.IO) {
         // Under a name of its own: it must not take the place of the full picture in memory.
@@ -82,8 +81,9 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         LaunchedEffect(view) { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f) }
     }
 
-    override val lettering: FontFamily? by lazy { if (isTv) family(R.font.albertsans, 400, 500, 600, 700) else null }
-    override val posterLettering: FontFamily? by lazy { if (isTv) family(R.font.alumnisans, 400, 500, 600, 700, 800) else null }
+    // (BuildConfig.TV and not isTv: so the files of the letters are left out of the phone's app.)
+    override val lettering: FontFamily? by lazy { if (BuildConfig.TV) family(R.font.albertsans, 400, 500, 600, 700) else null }
+    override val posterLettering: FontFamily? by lazy { if (BuildConfig.TV) family(R.font.alumnisans, 400, 500, 600, 700, 800) else null }
 
     /** Both files hold every weight. */
     @OptIn(ExperimentalTextApi::class)
@@ -147,7 +147,8 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override fun picture(name: String): ByteArray? = runCatching { app.assets.open("pictures/$name.webp").use { it.readBytes() } }.getOrNull()
     override val licenceNotice: String =
         "GNU GPL, version 3. Uses librqbit by Igor Katson, modified (Apache License 2.0), " +
-            "stremio-core (MIT), AndroidX (Apache License 2.0), FFmpeg through nextlib (GPL version 3), and on televisions the typefaces Alumni Sans and Albert Sans (SIL Open Font License 1.1)."
+            "stremio-core (MIT), AndroidX (Apache License 2.0), and FFmpeg through nextlib (GPL version 3)." +
+            if (BuildConfig.TV) " The typefaces are Alumni Sans and Albert Sans (SIL Open Font License 1.1)." else ""
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(pictureFetcher())
