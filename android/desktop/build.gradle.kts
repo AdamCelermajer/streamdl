@@ -50,6 +50,7 @@ kotlin {
             kotlin.srcDir("../shared/src/skikoMain/kotlin")
             kotlin.exclude("**/PlayerMenus.android.kt", "**/Window.android.kt")
             resources.srcDir("../app/src/main/assets")
+            resources.srcDir("src/main/resources")
             dependencies {
                 implementation(compose.desktop.currentOs) { exclude("org.jetbrains.compose.material", "material") }
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")

@@ -38,13 +38,12 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import dev.streamdl.app.ui.icons.Check
-import dev.streamdl.app.ui.icons.ExpandMore
-import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.theme.Palette
 
 // Menus on a computer: low lines, and one menu for a whole page that opens where it is asked for.
@@ -52,8 +51,8 @@ import dev.streamdl.app.ui.theme.Palette
 /** A line of a menu. [danger]: it throws something away. [apart]: a rule is above it. */
 internal class MenuLine(val text: String, val icon: ImageVector? = null, val chosen: Boolean = false, val danger: Boolean = false, val apart: Boolean = false, val run: () -> Unit)
 
-private val LineHeight = 33.dp
-private val MostHeight = 420.dp
+private val LineHeight = 42.dp
+private val MostHeight = 520.dp
 
 /** Opens under what it stands in, at the line that is chosen. The arrow keys go through it. */
 @Composable
@@ -66,8 +65,8 @@ internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, lines: () -> Lis
     // (After a click of the mouse nothing takes the focus.)
     LaunchedEffect(focus) { if (all.isNotEmpty()) focus.requestFocus() }
     DropdownMenu(
-        expanded = true, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = MostHeight).widthIn(min = 160.dp, max = 380.dp).padding(horizontal = 5.dp), offset = DpOffset(0.dp, 4.dp), scrollState = scroll,
-        shape = RoundedCornerShape(9.dp), containerColor = Palette.Slate, border = BorderStroke(1.dp, Color(0x24F5F1EB)), shadowElevation = 12.dp,
+        expanded = true, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = MostHeight).widthIn(min = 200.dp, max = 460.dp).padding(horizontal = 5.dp), offset = DpOffset(0.dp, 4.dp), scrollState = scroll,
+        shape = RoundedCornerShape(12.dp), containerColor = Palette.Slate, border = BorderStroke(1.dp, Color(0x14F3F2EF)), shadowElevation = 12.dp,
     ) {
         // A list of icons, or of what can be chosen: the text starts at the same place in all lines.
         val icons = all.any { it.icon != null }
@@ -75,15 +74,15 @@ internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, lines: () -> Lis
         all.forEachIndexed { index, line ->
             if (line.apart) Box(Modifier.padding(horizontal = 4.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(Palette.Line))
             Row(
-                Modifier.fillMaxWidth().heightIn(min = LineHeight).then(if (index == first) Modifier.focusRequester(focus) else Modifier).press(6.dp) {
+                Modifier.fillMaxWidth().heightIn(min = LineHeight).then(if (index == first) Modifier.focusRequester(focus) else Modifier).press(7.dp) {
                     onDismiss()
                     line.run()
-                }.then(if (choice) Modifier.semantics { selected = line.chosen } else Modifier).padding(start = 10.dp, end = 12.dp),
+                }.then(if (choice) Modifier.semantics { selected = line.chosen } else Modifier).padding(start = 14.dp, end = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (icons) Box(Modifier.size(17.dp)) { line.icon?.let { Icon(it, contentDescription = null, tint = if (line.danger) Palette.Rose else Palette.TextDim) } }
+                if (icons) Box(Modifier.size(22.dp)) { line.icon?.let { Icon(it, contentDescription = null, tint = if (line.danger) Palette.Rose else Palette.TextDim) } }
                 Text(line.text, style = DeskText.Body, color = if (line.danger) Palette.Rose else Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 5.dp))
-                if (choice) Box(Modifier.size(16.dp)) { if (line.chosen) Icon(Icons.Rounded.Check, contentDescription = null, tint = Palette.Amber) }
+                if (choice) Box(Modifier.size(20.dp)) { if (line.chosen) Icon(Ph.Check, contentDescription = null, tint = Palette.Amber) }
             }
         }
     }
@@ -128,16 +127,16 @@ internal fun Modifier.pressWithMenu(
 
 /** What is chosen, and all there is to choose from in a menu under it. [name]: what these are, for a screen reader. */
 @Composable
-internal fun Select(text: String, modifier: Modifier = Modifier, name: String? = null, quiet: Boolean = false, lines: () -> List<MenuLine>) {
+internal fun Select(text: String, modifier: Modifier = Modifier, name: String? = null, quiet: Boolean = false, style: TextStyle = DeskText.Strong, lines: () -> List<MenuLine>) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
-            Modifier.height(32.dp).press(role = Role.DropdownList) { open = true }.background(if (quiet) Color.Transparent else Palette.Slate).padding(start = 12.dp, end = 8.dp)
+            Modifier.height(42.dp).press(8.dp, role = Role.DropdownList) { open = true }.padding(horizontal = 12.dp)
                 .then(if (name == null) Modifier else Modifier.semantics { contentDescription = "$name: $text" }),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text, style = DeskText.Body, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).then(if (name == null) Modifier else Modifier.clearAndSetSemantics { }))
-            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = if (quiet) Palette.TextDim else Palette.Text, modifier = Modifier.size(18.dp))
+            Text(text, style = style, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).then(if (name == null) Modifier else Modifier.clearAndSetSemantics { }))
+            Icon(Ph.Down, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
         }
         DeskMenu(open, onDismiss = { open = false }, lines)
     }

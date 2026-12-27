@@ -11,19 +11,18 @@ import dev.streamdl.app.ui.common.windowDp
 // window can be anything from a narrow strip to the whole of a large screen.
 
 /** The bar with the places at the side. */
-internal val SideWidth = 84.dp
+internal val SideWidth = 88.dp
 
 /** The bar with the search. */
-internal val TopHeight = 56.dp
+internal val TopHeight = 78.dp
 
 /** A page with one list: wider than this its rows are hard to read across. */
 val ListWidth = 960.dp
 
 internal fun posterDp(desk: Boolean, window: Int): Int = when {
     !desk -> 116
-    window < 700 -> 124
-    window < 1600 -> 150
-    else -> 172
+    window < 1300 -> 170
+    else -> 206
 }
 
 /** A poster in a row. */

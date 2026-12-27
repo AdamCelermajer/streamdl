@@ -10,13 +10,16 @@ import androidx.compose.ui.unit.Density
 import kotlin.math.roundToInt
 
 /**
- * How large everything is drawn. In a window larger than [WIDTH] x [HEIGHT] all of it grows with the window, so that a large
- * screen shows the same page larger and not a small page with much room around it. Ctrl (Cmd) with + and - changes it on top of that.
+ * How large everything is drawn: as the pages were drawn for a window of [WIDTH] x [HEIGHT], and larger or smaller with the window, so
+ * that a large screen shows the same page larger and not a small page with much room around it. Ctrl (Cmd) with + and - changes it on top of that.
  */
 internal object PageSize {
-    private const val WIDTH = 1800f
-    private const val HEIGHT = 1000f
+    private const val WIDTH = 1880f
+    private const val HEIGHT = 1030f
     private const val MOST = 2.5f
+
+    /** In a small window more has to fit in. */
+    private const val LEAST = 0.86f
 
     /** In percent, as in a browser. */
     private val STEPS = listOf(70, 80, 90, 100, 110, 125, 150, 175, 200)
@@ -36,7 +39,7 @@ internal object PageSize {
     }
 
     /** How much larger than usual in a window of [width] x [height] dp. (In steps: the pages are not laid out anew for each point of a window that is drawn larger.) */
-    fun grown(width: Float, height: Float): Float = ((minOf(width / WIDTH, height / HEIGHT)).coerceIn(1f, MOST) * 20).roundToInt() / 20f
+    fun grown(width: Float, height: Float): Float = ((minOf(width / WIDTH, height / HEIGHT)).coerceIn(LEAST, MOST) * 50).roundToInt() / 50f
 
     @Composable
     fun density(): Density {

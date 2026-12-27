@@ -268,7 +268,7 @@ fun PosterTile(
 
 /** A flat progress line (no animation, cheap in lists). */
 @Composable
-fun ThinProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Amber, height: Dp = 3.dp) {
+fun ThinProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Lamp, height: Dp = 3.dp) {
     Box(modifier.fillMaxWidth().height(height).background(Color(0x55000000))) {
         // A title only just started still shows that it was: a sliver, never nothing.
         val shown = progress.coerceIn(0f, 1f).let { if (it > 0f) it.coerceAtLeast(0.04f) else 0f }

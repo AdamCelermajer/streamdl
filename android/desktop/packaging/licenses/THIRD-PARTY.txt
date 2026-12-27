@@ -19,6 +19,8 @@ Java (OpenJDK 25.0.5.1+2, Eclipse Temurin), GPL 2 with the Classpath Exception.
   Its own notices are in the folder "legal" of the runtime.
 
 Kotlin and its libraries, Compose Multiplatform, AndroidX, Coil, OkHttp, Okio, Skiko, JNA: Apache 2.0 (Apache-2.0.txt).
+Sofia Sans and Sofia Sans Extra Condensed (the letters): SIL Open Font License 1.1 (OFL-SofiaSans.txt).
+Phosphor Icons: MIT (MIT-Phosphor.txt).
 Skia: BSD 3-Clause.
 stremio-core: MIT.
 librqbit: Apache 2.0, changed: rust/librqbit/CHANGES.md in the source of StreamDL.

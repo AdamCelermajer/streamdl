@@ -7,6 +7,7 @@ import dev.streamdl.app.bridge.initLogging
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.FakeCore
 import dev.streamdl.app.core.RustCore
+import dev.streamdl.app.core.SampleFilms
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.desktop.update.Installation
 import dev.streamdl.app.desktop.update.Updater
@@ -112,7 +113,7 @@ internal class DesktopPlatform : AppPlatform {
 
     private fun createCore(): StreamCore {
         val torrents = TorrentPrefsStore(settings(TorrentPrefsStore.NAME)).load().options()
-        if (System.getProperty("streamdl.fake") == "true") return FakeCore().also { it.setTorrentOptions(torrents) }
+        if (System.getProperty("streamdl.fake") == "true") return FakeCore(SampleFilms.of(System.getProperty("streamdl.sample"))).also { it.setTorrentOptions(torrents) }
         System.setProperty("uniffi.component.stremio_bridge.libraryOverride", Folders.library("stremio_bridge"))
         for (folder in listOf(Folders.data, Folders.cache)) folder.mkdirs()
         initLogging(false)

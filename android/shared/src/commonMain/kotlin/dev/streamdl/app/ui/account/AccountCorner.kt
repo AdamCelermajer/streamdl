@@ -42,8 +42,8 @@ internal fun AccountCorner(app: AppViewModel, onSignIn: () -> Unit) {
     val known by app.userKnown.collectAsStateWithLifecycle()
     val current = user
     when {
-        !known -> Spacer(Modifier.size(30.dp))
-        current == null -> DeskButton("Sign in", Modifier.height(32.dp), onClick = onSignIn)
+        !known -> Spacer(Modifier.size(36.dp))
+        current == null -> DeskButton("Sign in", onClick = onSignIn)
         else -> Circle(app, current)
     }
 }
@@ -64,8 +64,8 @@ private fun Circle(app: AppViewModel, user: User, vm: AccountViewModel = viewMod
         }
     }
     Box {
-        Box(Modifier.press(15.dp, source = source, enabled = !state.busy) { open = true }.semantics { contentDescription = "Signed in as ${user.email}" }) {
-            Avatar(user, 30.dp, back = Palette.AmberDeep, letter = Palette.Amber)
+        Box(Modifier.press(18.dp, source = source, enabled = !state.busy) { open = true }.semantics { contentDescription = "Signed in as ${user.email}" }) {
+            Avatar(user, 36.dp, back = Palette.AmberDeep, letter = Palette.Amber)
             if (!open) Hint(user.email, source)
         }
         Menu(expanded = open, onDismiss = { open = false }) {
@@ -78,7 +78,7 @@ private fun Circle(app: AppViewModel, user: User, vm: AccountViewModel = viewMod
                 Modifier.fillMaxWidth().press(6.dp) {
                     open = false
                     signingOut = true
-                }.heightIn(min = 36.dp).padding(horizontal = 14.dp),
+                }.heightIn(min = 42.dp).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) { Text("Sign out", style = DeskText.Body, color = Palette.Rose) }
         }

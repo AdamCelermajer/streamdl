@@ -31,6 +31,7 @@ fun main(args: Array<String>) {
     if (Check.wanted) Check.libraries()
     if (Os.current == Os.MAC) MacApp.setUp(AppWindow::quit)
     CrashLog.install()
+    Look.setUp()
     val argument = args.firstOrNull()
     val link = argument?.takeIf(::isAppLink)
     val one = OneInstance(Folders.data)

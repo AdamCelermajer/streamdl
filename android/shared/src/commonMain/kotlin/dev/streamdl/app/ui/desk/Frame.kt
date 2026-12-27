@@ -1,7 +1,6 @@
 package dev.streamdl.app.ui.desk
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -50,11 +49,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -83,19 +82,7 @@ import dev.streamdl.app.ui.account.AccountCorner
 import dev.streamdl.app.ui.account.AppPicture
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.goTab
-import dev.streamdl.app.ui.icons.ArrowBack
-import dev.streamdl.app.ui.icons.Close
-import dev.streamdl.app.ui.icons.Download
-import dev.streamdl.app.ui.icons.Explore
-import dev.streamdl.app.ui.icons.Extension
-import dev.streamdl.app.ui.icons.FullScreen
-import dev.streamdl.app.ui.icons.FullScreenExit
-import dev.streamdl.app.ui.icons.Home
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.Schedule
-import dev.streamdl.app.ui.icons.Search
-import dev.streamdl.app.ui.icons.Settings
-import dev.streamdl.app.ui.icons.VideoLibrary
+import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.listen.belowListenBar
 import dev.streamdl.app.ui.search.FirstFound
 import dev.streamdl.app.ui.search.RecentSearchesViewModel
@@ -109,13 +96,13 @@ import kotlinx.coroutines.flow.map
 // the full screen and the account. A page of a title is under both, with its picture.
 
 /** The places in the bar at the side. */
-internal enum class Place(val route: String, val label: String, val icon: ImageVector) {
-    Home(Routes.HOME, "Home", Icons.Rounded.Home),
-    Discover(Routes.DISCOVER, "Discover", Icons.Rounded.Explore),
-    Library(Routes.LIBRARY, "Library", Icons.Rounded.VideoLibrary),
-    Downloads(Routes.DOWNLOADS, "Downloads", Icons.Rounded.Download),
-    Addons(Routes.ADDONS, "Addons", Icons.Rounded.Extension),
-    Settings(Routes.SETTINGS, "Settings", Icons.Rounded.Settings),
+internal enum class Place(val route: String, val label: String, val icon: ImageVector, val chosen: ImageVector) {
+    Home(Routes.HOME, "Home", Ph.Home, Ph.HomeOn),
+    Discover(Routes.DISCOVER, "Discover", Ph.Discover, Ph.DiscoverOn),
+    Library(Routes.LIBRARY, "Library", Ph.Library, Ph.LibraryOn),
+    Downloads(Routes.DOWNLOADS, "Downloads", Ph.Download, Ph.DownloadOn),
+    Addons(Routes.ADDONS, "Addons", Ph.Addons, Ph.AddonsOn),
+    Settings(Routes.SETTINGS, "Settings", Ph.Settings, Ph.SettingsOn),
 }
 
 /** What the bars leave of the window for a page. */
@@ -152,10 +139,14 @@ internal fun DeskFrame(
         }
     }
     val menu = remember { PageMenu() }
-    CompositionLocalProvider(LocalTextStyle provides DeskText.Body, LocalContentColor provides Palette.Text, LocalPageMenu provides menu) {
+    val ground = remember { Ground() }
+    ground.Follow()
+    // (A page with a film sets it when its picture is there.)
+    LaunchedEffect(route) { if (route != Routes.DETAIL && route != Routes.HOME && route != Routes.DISCOVER) ground.plain() }
+    CompositionLocalProvider(LocalGround provides ground, LocalTextStyle provides DeskText.Body, LocalContentColor provides Palette.Text, LocalPageMenu provides menu) {
         // (Signing in has a page without anything around it.)
         val bars = route != Routes.SIGN_IN
-        Box(Modifier.fillMaxSize().background(Palette.Ink).arrowKeysMoveFocus()) {
+        Box(Modifier.fillMaxSize().onGround().arrowKeysMoveFocus()) {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
                     pages()
@@ -172,21 +163,21 @@ internal fun DeskFrame(
                 }
                 Box(Modifier.padding(start = if (bars) SideWidth else 0.dp)) { belowListenBar(atTheEdge = true) { }() }
             }
-            if (bars) SideBar(app, if (top && route != null) route else from, clear = route == Routes.DETAIL, onPlace = goTo)
+            if (bars) SideBar(app, if (top && route != null) route else from, onPlace = goTo)
             PageMenuPopup(menu)
         }
     }
 }
 
-/** [place]: the route of the one that is marked. [clear]: there is a picture behind the bar. */
+/** [place]: the route of the one that is marked. What is behind it goes on under it. */
 @Composable
-internal fun SideBar(app: AppViewModel, place: String, clear: Boolean, onPlace: (Place) -> Unit) {
+internal fun SideBar(app: AppViewModel, place: String, onPlace: (Place) -> Unit) {
     OnDeskKey(DeskKeys.place) { number -> Place.entries.getOrNull(number)?.let(onPlace) }
     Column(
-        Modifier.width(SideWidth).fillMaxHeight().background(if (clear) Color.Transparent else Palette.Night).padding(top = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.width(SideWidth).fillMaxHeight().padding(top = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        AppPicture("mark", Modifier.padding(bottom = 12.dp).size(40.dp).clip(RoundedCornerShape(9.dp)))
+        AppPicture("mark", Modifier.padding(bottom = 20.dp).size(38.dp).clip(RoundedCornerShape(9.dp)))
         Place.entries.forEach { SideButton(app, it, on = it.route == place) { onPlace(it) } }
     }
 }
@@ -196,13 +187,13 @@ private fun SideButton(app: AppViewModel, place: Place, on: Boolean, onClick: ()
     val source = remember { MutableInteractionSource() }
     val over by source.collectIsHoveredAsState()
     val running = if (place == Place.Downloads) downloading(app) else null
-    val tint = if (on) Palette.Amber else if (over || running != null) Palette.Text else Palette.TextFaint
+    val tint = if (on || over) Palette.Text else Palette.Text.copy(alpha = 0.55f)
     Box(
-        Modifier.size(58.dp).press(12.dp, source = source, role = Role.Tab, onClick = onClick).background(if (on) Color(0x12F5F1EB) else Color.Transparent)
-            .semantics { selected = on }.then(if (running == null) Modifier else Modifier.ring(running)),
+        Modifier.size(60.dp).press(10.dp, source = source, role = Role.Tab, onClick = onClick)
+            .semantics { selected = on }.then(if (running == null) Modifier else Modifier.partBelow(running)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(place.icon, contentDescription = place.label, tint = tint, modifier = Modifier.size(if (running != null) 25.dp else 29.dp))
+        Icon(if (on) place.chosen else place.icon, contentDescription = place.label, tint = tint, modifier = Modifier.size(30.dp))
         Hint(place.label, source, right = true)
     }
 }
@@ -224,13 +215,14 @@ internal fun partOf(items: List<DownloadItem>): Int? {
     return if (all <= 0) 0 else (sized.sumOf { it.downloadedBytes } * 100 / all).toInt().coerceIn(0, 100)
 }
 
-private fun Modifier.ring(part: State<Int?>): Modifier = drawBehind {
+/** How far the downloads are: a short line under the arrow. */
+private fun Modifier.partBelow(part: State<Int?>): Modifier = drawBehind {
     val line = 3.dp.toPx()
-    val edge = line * 1.5f
-    val at = Offset(edge, edge)
-    val whole = Size(size.width - 2 * edge, size.height - 2 * edge)
-    drawArc(Color(0x26F5F1EB), 0f, 360f, useCenter = false, topLeft = at, size = whole, style = Stroke(line))
-    drawArc(Palette.Amber, -90f, 3.6f * (part.value ?: 0), useCenter = false, topLeft = at, size = whole, style = Stroke(line))
+    val round = CornerRadius(line / 2)
+    val at = Offset(16.dp.toPx(), size.height - 7.dp.toPx() - line)
+    val whole = Size(size.width - 2 * at.x, line)
+    drawRoundRect(Palette.Text.copy(alpha = 0.2f), at, whole, round)
+    drawRoundRect(Palette.Text, at, whole.copy(width = whole.width * (part.value ?: 0) / 100f), round)
 }
 
 /** The bar at the top. It has no colour of its own: what is under it goes up to the window's edge. [onBack] null: there is no page before this one. */
@@ -239,16 +231,16 @@ internal fun TopBar(app: AppViewModel, onBack: (() -> Unit)?, onSignIn: () -> Un
     val desk = LocalDesk.current ?: return
     val narrow = windowDp().width <= 1000
     Row(
-        modifier.fillMaxWidth().height(TopHeight).padding(start = 14.dp, end = 20.dp),
+        modifier.fillMaxWidth().height(TopHeight).padding(start = PageSide - 9.dp, end = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(if (narrow) Modifier else Modifier.weight(1f)) {
-            SquareButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", enabled = onBack != null) { onBack?.invoke() }
+            SquareButton(Ph.Back, "Back", enabled = onBack != null) { onBack?.invoke() }
         }
         if (narrow) Box(Modifier.weight(1f)) { search(Modifier.widthIn(max = 320.dp).fillMaxWidth()) } else search(Modifier.width(400.dp))
-        Row(if (narrow) Modifier else Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        Row(if (narrow) Modifier else Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             val full = desk.isFullScreen
-            SquareButton(if (full) Icons.Rounded.FullScreenExit else Icons.Rounded.FullScreen, if (full) "Leave the full screen" else "Full screen") { desk.toggleFullScreen() }
+            SquareButton(if (full) Ph.FullScreenExit else Ph.FullScreen, if (full) "Leave the full screen" else "Full screen") { desk.toggleFullScreen() }
             AccountCorner(app, onSignIn)
         }
     }
@@ -281,12 +273,12 @@ internal fun SearchField(vm: SearchViewModel, recent: RecentSearchesViewModel, h
         type(it)
         vm.searchNow()
     }
-    BoxWithConstraints(modifier.heightIn(max = 34.dp)) {
+    BoxWithConstraints(modifier.heightIn(max = 42.dp)) {
         BasicTextField(
             text, type, singleLine = true, textStyle = DeskText.Body.copy(color = Palette.Text), cursorBrush = SolidColor(Palette.Amber),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { (lately.getOrNull(picked) ?: text).takeIf { it.isNotBlank() }?.let(look) }),
-            modifier = Modifier.fillMaxWidth().height(34.dp).focusRequester(field).onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { event ->
+            modifier = Modifier.fillMaxWidth().height(42.dp).focusRequester(field).onFocusChanged { focused = it.isFocused }.onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when {
                     event.key == Key.Escape && !here -> focus.clearFocus()
@@ -302,17 +294,16 @@ internal fun SearchField(vm: SearchViewModel, recent: RecentSearchesViewModel, h
             },
             decorationBox = { inner ->
                 Row(
-                    Modifier.clip(RoundedCornerShape(8.dp)).background(Palette.Slate.copy(alpha = 0.85f))
-                        .border(if (focused) 2.dp else 1.dp, if (focused) Palette.Amber else Color(0x22F5F1EB), RoundedCornerShape(8.dp)).padding(start = 12.dp, end = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                    Modifier.clip(RoundedCornerShape(21.dp)).background(Color(if (focused) 0x33F3F2EF else 0x1CF3F2EF)).padding(start = 18.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                    Icon(Ph.Search, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                     Box(Modifier.weight(1f)) {
                         if (text.isEmpty()) Text("Search", style = DeskText.Body, color = Palette.TextDim)
                         inner()
                     }
                     if (here && state.loading) SmallWait()
-                    if (text.isNotEmpty()) SquareButton(Icons.Rounded.Close, "Clear", size = 30.dp, iconSize = 16.dp, tint = Palette.TextDim) {
+                    if (text.isNotEmpty()) SquareButton(Ph.Close, "Clear", size = 34.dp, iconSize = 18.dp, tint = Palette.TextDim) {
                         type("")
                         field.requestFocus()
                     }
@@ -321,21 +312,21 @@ internal fun SearchField(vm: SearchViewModel, recent: RecentSearchesViewModel, h
         )
         val wide = maxWidth
         if (lately.isNotEmpty()) Popup(
-            offset = IntOffset(0, with(LocalDensity.current) { 40.dp.roundToPx() }), onDismissRequest = { focus.clearFocus() },
+            offset = IntOffset(0, with(LocalDensity.current) { 48.dp.roundToPx() }), onDismissRequest = { focus.clearFocus() },
         ) {
             Column(
-                Modifier.width(wide).shadow(12.dp, RoundedCornerShape(10.dp)).background(Palette.Slate).border(1.dp, Palette.Line, RoundedCornerShape(10.dp)).padding(5.dp)
+                Modifier.width(wide).shadow(12.dp, RoundedCornerShape(12.dp)).background(Palette.Slate).padding(5.dp)
                     // The field keeps the focus, and with it this list.
                     .focusProperties { canFocus = false },
             ) {
                 lately.forEachIndexed { index, search ->
                     Row(
-                        Modifier.fillMaxWidth().height(34.dp).press(6.dp) { look(search) }.background(if (index == picked) Palette.SlateHigh else Color.Transparent).padding(start = 10.dp, end = 2.dp),
+                        Modifier.fillMaxWidth().height(42.dp).press(7.dp) { look(search) }.background(if (index == picked) Palette.SlateHigh else Color.Transparent).padding(start = 10.dp, end = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.size(16.dp))
+                        Icon(Ph.Clock, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.size(20.dp))
                         Text(search, style = DeskText.Body, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        SquareButton(Icons.Rounded.Close, "Remove $search", size = 28.dp, iconSize = 15.dp, tint = Palette.TextFaint) { recent.forget(search) }
+                        SquareButton(Ph.Close, "Remove $search", size = 34.dp, iconSize = 17.dp, tint = Palette.TextFaint) { recent.forget(search) }
                     }
                 }
             }
