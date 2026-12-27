@@ -161,7 +161,7 @@ def hidden():
 
 
 def player():
-    log = start("play", f"-Dstreamdl.play={CLIP}" + ("" if windows else " -Dstreamdl.mpv=profile=fast"), "home")
+    log = start("play", f"-Dstreamdl.play={CLIP}", "home")
     if not until("the video begins", 40, lambda: "TIME first picture" in log()):
         shot("play-0")
         return
@@ -253,7 +253,7 @@ def states(text):
     print("\n".join(said[:1] + said[-2:]))
     if len(said) < 3 or "codec=hevc" not in said[-1] or "yuv420p10" not in said[-1] and "p010" not in said[-1]:
         failed.append("the state of the video")
-    if system == "macos-arm64" and "hwdec=videotoolbox" not in said[-1]:
+    if not windows and "hwdec=videotoolbox" not in said[-1]:
         failed.append("the video is not decoded by the graphics chip")
 
 
@@ -339,7 +339,7 @@ for part in (player,) + ((tray,) if windows else ()):
         part()
         if part is player:
             close("closing the window ends the app")
-            log = start("play-close", f"-Dstreamdl.play={CLIP}" + ("" if windows else " -Dstreamdl.mpv=profile=fast"), "home")
+            log = start("play-close", f"-Dstreamdl.play={CLIP}", "home")
             until("the video begins again", 40, lambda: "TIME first picture" in log())
             time.sleep(3)
             close("closing the window ends a playing app")

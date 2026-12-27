@@ -50,8 +50,8 @@ internal class MpvWindowSurface : VideoSurface {
 
     override fun whenReady(ready: (Long) -> Unit) = Cocoa.onMain {
         val graphics = graphics
-        // A Mac that is a virtual one: its graphics say that they know argument buffers, and end the program that uses them.
-        if (graphics != null && "Paravirtual" in graphics) setEnvironment("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0")
+        // (With an Intel processor they say that they know argument buffers, and end the program that uses them.)
+        if (isVirtual) setEnvironment("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0")
         brightScreen = hasBrightScreen()
         // ("-1": no window of someone else.)
         SwingUtilities.invokeLater { ready(if (graphics == null) VideoSurface.NONE else -1) }
@@ -76,7 +76,7 @@ internal class MpvWindowSurface : VideoSurface {
             "border" to "no", "keepaspect-window" to "no", "auto-window-resize" to "no",
             // The keys and the mouse belong to the controls.
             "focus-on" to "never", "cursor-passthrough" to "yes", "cursor-autohide" to "no", "drag-and-drop" to "no",
-        )
+        ) + if (isVirtual) FEW_TEXTURES else emptyMap()
 
     private fun place(): String {
         if (!component.isShowing) return "1280x720"
@@ -210,5 +210,11 @@ internal class MpvWindowSurface : VideoSurface {
                 Cocoa.pointer(Cocoa.pointer(device, "name")!!, "UTF8String")!!.getString(0, "UTF-8")
             }.getOrNull()
         }
+
+        /** The graphics of a Mac that runs in another one. They end the program at some things the real ones can do. */
+        val isVirtual get() = "Paravirtual" in graphics.orEmpty()
+
+        /** (At textures that are filled by the processor.) */
+        val FEW_TEXTURES = mapOf("profile" to "fast", "tone-mapping" to "clip", "gamut-mapping-mode" to "clip")
     }
 }
