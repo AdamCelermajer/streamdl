@@ -58,9 +58,3 @@ internal fun cardLook(item: LibraryItem, meta: MetaDetail?): CardLook {
 
 /** Its card shows more than the library knows: channels and stations have nothing but their logo. */
 internal val LibraryItem.hasScenes: Boolean get() = !Kinds.hasLogo(kind)
-
-/** How wide things in a row are, in pixels, for whole ones to fill [room]: at least [least], [gap] apart. */
-internal fun cellWidth(room: Int, least: Int, gap: Int): Int {
-    val count = ((room + gap) / (least + gap)).coerceAtLeast(1)
-    return ((room - (count - 1) * gap) / count).coerceAtLeast(1)
-}

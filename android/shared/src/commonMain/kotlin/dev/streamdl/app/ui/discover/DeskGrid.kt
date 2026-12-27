@@ -4,21 +4,26 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -32,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -54,9 +59,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -70,57 +75,81 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
-import dev.streamdl.app.ui.common.BlankLine
-import dev.streamdl.app.ui.common.ThinProgress
 import dev.streamdl.app.ui.common.TitlePicture
 import dev.streamdl.app.ui.common.imageModel
-import dev.streamdl.app.ui.common.kindIcon
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.pulse
 import dev.streamdl.app.ui.common.ratio
+import dev.streamdl.app.ui.common.showsAsText
 import dev.streamdl.app.ui.common.tileText
-import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.desk.DeskText
+import dev.streamdl.app.ui.desk.Hint
+import dev.streamdl.app.ui.desk.LocalGround
+import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.PageSide
-import dev.streamdl.app.ui.desk.SideWidth
+import dev.streamdl.app.ui.desk.Select
+import dev.streamdl.app.ui.desk.TimeLine
 import dev.streamdl.app.ui.desk.handOverLink
 import dev.streamdl.app.ui.desk.scrolls
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.Movie
+import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.theme.Palette
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
-// A page full of posters on a computer, and the small lists above it: for Discover, the library and the search.
+// A page full of posters on a computer, and what is above it: for Discover and the library; the rows are in DeskRows.kt.
 
-/** Between two posters. */
-internal val PosterGap = 14.dp
-private val RowGap = 18.dp
-private val Round = 6.dp
+private val GridGap = 20.dp
+private val LineGap = 26.dp
 
-/** The least width of a poster, by the window's. */
-internal fun posterLeast(window: Int): Int = (window * 8 / 100).coerceIn(120, 170)
+/** Between a poster and what is outside of the line around it. */
+internal val RingRoom = 8.dp
 
-/** A poster in a row, as wide as those of a grid over all of the page. */
-@Composable
-internal fun rowPosterWidth(): Dp = rowPoster(windowDp().width).dp
+/** The corners of a picture. */
+internal val PictureShape = RoundedCornerShape(6.dp)
 
-internal fun rowPoster(window: Int): Float {
-    val gap = PosterGap.value
-    val room = window - SideWidth.value - 2 * PageSide.value
-    val count = ((room + gap) / (posterLeast(window) + gap)).toInt().coerceAtLeast(1)
-    return (room - gap * (count - 1)) / count
+/** Narrower than this no poster of a grid is. */
+private const val LEAST = 140
+
+/** How many posters of [usual] width or a little more fill [room] (all in dp); at least [few], where they are not too small then. */
+internal fun postersIn(room: Float, usual: Float, few: Int, gap: Float = GridGap.value): Int {
+    fun fit(width: Float) = ((room + gap) / (width + gap)).toInt()
+    return maxOf(fit(usual), minOf(few, fit(LEAST.toFloat())), 1)
 }
+
+/** What a page is called, in the poster letters, and beside that what is chosen from. [title] null: the name is such a choice itself. [atEnd]: at the right. */
+@Composable
+internal fun DeskHead(title: String?, modifier: Modifier = Modifier, end: Dp = PageSide, atEnd: @Composable () -> Unit = {}, beside: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        modifier.fillMaxWidth().padding(start = PageSide, end = end, top = 18.dp, bottom = LineGap - RingRoom).height(54.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy((-2).dp), verticalAlignment = Alignment.CenterVertically) {
+            if (title != null) Text(title, style = DeskText.Page, color = Palette.Text, maxLines = 1, modifier = Modifier.padding(end = 37.dp).semantics { heading() })
+            beside()
+        }
+        atEnd()
+    }
+}
+
+/** One of the choices in a [DeskHead]. */
+@Composable
+internal fun RowScope.HeadSelect(text: String, name: String, lines: () -> List<MenuLine>) =
+    Select(text, Modifier.weight(1f, fill = false), name = name, style = DeskText.Body.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium), gap = 10.dp, lines = lines)
 
 /** The poster of a grid the keys are on. Read when it is drawn: nothing is composed again when it moves. */
 @Stable
@@ -158,15 +187,16 @@ internal fun step(at: Int, count: Int, columns: Int, to: FocusDirection): Int? {
 
 /**
  * [items] as posters. All of it is one stop for the Tab key; the arrow keys go from poster to poster ([place]) and
- * Enter opens one. [marked]: the ring stays on it, else it is there for the keys only. [below]: after the posters.
+ * Enter opens one. [marked]: the ring stays on it, else it is there for the keys only. [end]: free at the right. [usual], [few]:
+ * see [postersIn]. [below]: after the posters.
  */
 @Composable
 internal fun <T> PosterGrid(
     items: List<T>, id: (T) -> Any, name: (T) -> String, place: GridPlace, state: LazyGridState, marked: Boolean, onClick: (Int) -> Unit, onOpen: (Int) -> Unit,
-    modifier: Modifier = Modifier, below: LazyGridScope.() -> Unit = {}, poster: @Composable (item: T, ring: () -> Color?, onClick: () -> Unit) -> Unit,
+    modifier: Modifier = Modifier, end: Dp = PageSide, usual: Dp = 190.dp, few: Int = 1, below: LazyGridScope.() -> Unit = {},
+    poster: @Composable (item: T, ring: () -> Boolean, onClick: () -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val least = posterLeast(windowDp().width)
     val input = LocalInputModeManager.current
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
@@ -176,7 +206,7 @@ internal fun <T> PosterGrid(
     val all by rememberUpdatedState(items)
     val click by rememberUpdatedState(onClick)
     LazyVerticalGrid(
-        columns = remember(least) { Alike(least.dp) },
+        columns = remember(usual, few) { Alike(usual, few) },
         modifier = modifier.fillMaxSize().onKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown || !focused || event.isAltPressed || event.isCtrlPressed || event.isMetaPressed || event.isShiftPressed) return@onKeyEvent false
             val to = when (event.key) {
@@ -201,19 +231,18 @@ internal fun <T> PosterGrid(
             true
         }.focusRequester(focus).onFocusChanged { focused = it.isFocused }.focusTarget()
             .semantics { all.getOrNull(place.index)?.let { if (focused) contentDescription = name(it) } }
-            .scrolls(state),
+            .scrolls(state).fadesAtTop { if (state.canScrollBackward) 1f else 0f },
         state = state,
-        contentPadding = PaddingValues(start = PageSide, end = PageSide, top = 5.dp, bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(PosterGap),
-        verticalArrangement = Arrangement.spacedBy(RowGap),
+        contentPadding = PaddingValues(start = PageSide, end = end, top = RingRoom, bottom = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(GridGap),
+        verticalArrangement = Arrangement.spacedBy(LineGap),
     ) {
         itemsIndexed(items, key = { _, item -> id(item) }, contentType = { _, _ -> "poster" }) { index, item ->
             val at by rememberUpdatedState(index)
             val ring = remember(place, marked) {
-                {
-                    val keys = focused && input.inputMode == InputMode.Keyboard
-                    if (place.index != at || !(marked || keys)) null else if (keys) Palette.Amber else Palette.Text
-                }
+                // (Only the one it leaves and the one it comes to are drawn again.)
+                val here by derivedStateOf { place.index == at };
+                { here && (marked || focused && input.inputMode == InputMode.Keyboard) }
             }
             val onPoster = remember(focus) {
                 {
@@ -227,10 +256,10 @@ internal fun <T> PosterGrid(
     }
 }
 
-/** As many columns as there is room for, all of the very same width: the names under them stand on one line. */
-private class Alike(private val least: Dp) : GridCells {
+/** As many columns as [postersIn] says, all of the very same width. */
+private class Alike(private val usual: Dp, private val few: Int) : GridCells {
     override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
-        val count = ((availableSize + spacing) / (least.roundToPx() + spacing)).coerceAtLeast(1)
+        val count = postersIn(availableSize.toDp().value, usual.value, few)
         return List(count) { (availableSize - spacing * (count - 1)) / count }
     }
 }
@@ -254,74 +283,106 @@ internal fun LazyGridScope.blankPosters(light: State<Float>) = items(BLANKS, key
 }
 
 @Composable
-internal fun BlankTile(modifier: Modifier = Modifier) = Column(modifier) {
-    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.Slate, RoundedCornerShape(Round)))
-    BlankLine(DeskText.Under, 84.dp, Modifier.padding(top = 7.dp))
-    BlankLine(DeskText.Small, 32.dp)
-}
+internal fun BlankTile(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.Slate, PictureShape))
 
 private const val BLANKS = 40
 
+/** A title of a catalog. */
+@Composable
+internal fun TitlePoster(item: MetaPreview, onClick: () -> Unit, modifier: Modifier = Modifier, ring: () -> Boolean = NoRing, keys: Boolean = false) = TitlePoster(
+    item.poster, item.name, item.kind, item.posterShape, onClick, modifier, ring, asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }, keys = keys,
+)
+
+private val NoRing = { false }
+
 /**
- * A title's poster with its name, and [year] under that. The name is there once: a title without a picture has it in the
- * picture's place. [ring]: around the picture, asked for when it is drawn; under the mouse there always is one.
+ * A title's poster. Its name is said by a screen reader and shown under the mouse; a title without a picture has it in the
+ * picture's place. [ring]: there is a line around it, asked for when it is drawn; under the mouse there always is one.
+ * [watched]: how far, under the poster; null: nothing is ever there.
  */
 @Composable
 internal fun TitlePoster(
-    picture: String?, name: String, kind: String, shape: PosterShape, ring: () -> Color?, onClick: () -> Unit, modifier: Modifier = Modifier, year: String? = null,
-    progress: Float = 0f, asText: Boolean = picture.isNullOrBlank(),
+    picture: String?, name: String, kind: String, shape: PosterShape, onClick: () -> Unit, modifier: Modifier = Modifier, ring: () -> Boolean = NoRing,
+    watched: Float? = null, asText: Boolean = picture.isNullOrBlank(),
     /** False: the grid it is in has the keys. */
     keys: Boolean = false,
     corner: @Composable BoxScope.() -> Unit = {},
 ) {
     val source = remember { MutableInteractionSource() }
-    val over = source.collectIsHoveredAsState()
     var failed by remember(picture) { mutableStateOf(false) }
     val text = asText || failed
-    Column(modifier.focusProperties { canFocus = keys }.clickable(source, null, onClick = onClick).handOverLink()) {
-        Box(
-            Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).drawWithContent {
-                drawContent()
-                (ring() ?: if (over.value) Palette.Text else null)?.let { outline(it) }
-            },
-        ) {
-            Box(Modifier.matchParentSize().clip(RoundedCornerShape(Round))) {
+    Column(modifier.focusProperties { canFocus = keys }.clickable(source, null, role = Role.Button, onClick = onClick).semantics { contentDescription = name }.handOverLink()) {
+        Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).outlined(source, ring)) {
+            Box(Modifier.matchParentSize().clip(PictureShape)) {
                 if (text) NameTile(name, kind, picture.takeIf { !failed })
-                else TitlePicture(kind, picture, name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
-                if (progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
+                else TitlePicture(kind, picture, name, shape, Modifier.fillMaxSize().clearAndSetSemantics { }, showTitle = false, onFailed = { failed = true })
             }
             corner()
+            if (!text) Hint(name, source)
         }
-        if (!text) Text(name, style = DeskText.Under, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp))
-        if (year != null) Text(year, style = DeskText.Small, color = Palette.TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (text) Modifier.padding(top = 7.dp) else Modifier)
+        if (watched != null) WatchedLine(watched)
     }
 }
 
-/** A little outside of what it is around. */
-private fun DrawScope.outline(color: Color) {
-    val line = 2.dp.toPx()
-    val out = 3.dp.toPx()
-    drawRoundRect(
-        color, topLeft = Offset(-out, -out), size = Size(size.width + 2 * out, size.height + 2 * out),
-        cornerRadius = CornerRadius(Round.toPx() + out), style = Stroke(line),
-    )
+/** Under a picture: how far it was watched. The room is there also when it was not, what stands beside it is as high. */
+@Composable
+internal fun WatchedLine(part: Float) {
+    if (part > 0f) TimeLine({ part }, Modifier.padding(top = 10.dp)) else Spacer(Modifier.height(14.dp))
+}
+
+/** A white line a little outside of a picture: under the mouse, where the keys are, and when it is [chosen]. Only drawn. */
+@Composable
+internal fun Modifier.outlined(source: InteractionSource, chosen: () -> Boolean = NoRing): Modifier {
+    val over = source.collectIsHoveredAsState()
+    val focused = source.collectIsFocusedAsState()
+    val input = LocalInputModeManager.current
+    return drawWithContent {
+        drawContent()
+        if (!over.value && !chosen() && !(focused.value && input.inputMode == InputMode.Keyboard)) return@drawWithContent
+        val line = 3.dp.toPx()
+        val out = 4.dp.toPx() + line / 2
+        drawRoundRect(
+            Palette.Text, topLeft = Offset(-out, -out), size = Size(size.width + 2 * out, size.height + 2 * out), cornerRadius = CornerRadius(6.dp.toPx() + out), style = Stroke(line),
+        )
+    }
 }
 
 /** [behind]: what its addon calls a poster, for a file. */
 @Composable
 private fun NameTile(name: String, kind: String, behind: String?) {
-    Box(Modifier.fillMaxSize().background(Palette.SlateHigh)) {
+    Box(Modifier.fillMaxSize().background(Palette.Slate).clearAndSetSemantics { }) {
         if (!behind.isNullOrBlank()) AsyncImage(imageModel(behind), contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.18f, modifier = Modifier.fillMaxSize())
         val icon = kindIcon(kind)
-        val marked = icon != Icons.Rounded.Movie
-        if (marked) Icon(icon, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.padding(10.dp).size(18.dp))
+        if (icon != Ph.Film) Icon(icon, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.padding(14.dp).size(24.dp))
         Text(
-            tileText(name), style = DeskText.Under, color = Palette.Text, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, top = if (marked) 34.dp else 10.dp, bottom = 10.dp).semantics { contentDescription = name },
+            tileText(name), style = DeskText.Quality.copy(fontSize = 30.sp, lineHeight = 30.sp), color = Palette.Text, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 14.dp, top = 44.dp, bottom = 14.dp),
         )
     }
 }
 
-/** The end of what stays above a list: a line, once something of the list is behind it. Only drawn. */
+/** What a title without a picture is. */
+internal fun kindIcon(kind: String): ImageVector = when {
+    Kinds.isForListening(kind) -> Ph.Listen
+    Kinds.isOnAir(kind) || Kinds.isChannel(kind) -> Ph.Live
+    else -> Ph.Film
+}
+
+/** A type of titles, as the computer's pages call it. */
+internal fun kindName(kind: String): String = if (kind == "movie") "Films" else Kinds.label(kind)
+
+/** What was scrolled away at the top goes softly into the page's colour, below a bar [bar] high. [part]: how much of that is to be seen. Only drawn. */
 @Composable
-internal fun ScrolledLine(state: ScrollableState) = Box(Modifier.fillMaxWidth().height(1.dp).drawBehind { if (state.canScrollBackward) drawRect(Palette.Line) })
+internal fun Modifier.fadesAtTop(bar: Dp = 0.dp, part: Density.() -> Float): Modifier {
+    val ground = LocalGround.current
+    return drawWithContent {
+        drawContent()
+        val alpha = part()
+        if (alpha <= 0f) return@drawWithContent
+        val high = bar.toPx()
+        val soft = 26.dp.toPx()
+        val color = ground.color
+        if (high > 0f) drawRect(color, size = Size(size.width, high), alpha = alpha)
+        drawRect(Brush.verticalGradient(listOf(color, color.copy(alpha = 0f)), startY = high, endY = high + soft), Offset(0f, high), Size(size.width, soft), alpha)
+    }
+}

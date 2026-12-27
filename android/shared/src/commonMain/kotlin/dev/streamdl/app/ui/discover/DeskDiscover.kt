@@ -1,32 +1,25 @@
 package dev.streamdl.app.ui.discover
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,26 +28,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.compose.AsyncImage
 import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.MetaPreview
@@ -68,41 +49,28 @@ import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.Provides
 import dev.streamdl.app.ui.common.MessageBox
-import dev.streamdl.app.ui.common.NoPicture
-import dev.streamdl.app.ui.common.WidePicture
-import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.common.openOutside
-import dev.streamdl.app.ui.common.rememberDownloads
-import dev.streamdl.app.ui.common.showsAsText
 import dev.streamdl.app.ui.common.windowDp
-import dev.streamdl.app.ui.desk.MenuLine
-import dev.streamdl.app.ui.desk.Select
+import dev.streamdl.app.ui.desk.Credit
+import dev.streamdl.app.ui.desk.Credits
 import dev.streamdl.app.ui.desk.DeskButton
+import dev.streamdl.app.ui.desk.DeskMenu
 import dev.streamdl.app.ui.desk.DeskText
-import dev.streamdl.app.ui.desk.Hint
+import dev.streamdl.app.ui.desk.Fade
+import dev.streamdl.app.ui.desk.LocalGround
+import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.Prose
-import dev.streamdl.app.ui.desk.Raised
+import dev.streamdl.app.ui.desk.Select
 import dev.streamdl.app.ui.desk.SmallWait
 import dev.streamdl.app.ui.desk.SquareButton
-import dev.streamdl.app.ui.desk.press
+import dev.streamdl.app.ui.desk.TopHeight
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.detail.targetOf
-import dev.streamdl.app.ui.icons.Add
-import dev.streamdl.app.ui.icons.CloudOff
 import dev.streamdl.app.ui.icons.Download
-import dev.streamdl.app.ui.icons.DownloadDone
-import dev.streamdl.app.ui.icons.Extension
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.Movie
-import dev.streamdl.app.ui.icons.Pause
-import dev.streamdl.app.ui.icons.PlayArrow
-import dev.streamdl.app.ui.icons.Refresh
-import dev.streamdl.app.ui.icons.Schedule
-import dev.streamdl.app.ui.icons.VideoLibrary
+import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.offlineKey
 import dev.streamdl.app.ui.streams.ArrowState
-import dev.streamdl.app.ui.streams.Ring
 import dev.streamdl.app.ui.streams.arrowState
 import dev.streamdl.app.ui.theme.Palette
 import kotlin.time.Clock
@@ -112,14 +80,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // Discover on a computer: the lists of what is shown, its posters, and what the chosen title is about beside them.
 
 /** A narrower window has no room for the details beside three posters: a click opens a title there. */
-private const val BESIDE = 860
+private const val BESIDE = 1150
+
+/** The column of the details, and what is free before it. */
+private val AboutWidth = 500.dp
+private val AboutGap = 60.dp
 
 /** So long a title is looked at before its pictures and then its details are asked for: not of all that are passed. */
 private const val PICTURES_MS = 180L
@@ -233,24 +204,28 @@ internal fun DeskDiscover(
         TitleCache.tapped(it)
         onOpen(it.kind, it.id)
     }
+    val nothing = !asking && state.ready && state.items.isEmpty()
+    // Without a title there is nothing to tell about.
+    val about = beside && !nothing
+    val ground = LocalGround.current
+    LaunchedEffect(about) { if (!about) ground.plain() }
     when {
         state.catalog == null && state.ready && state.error != null && !reconnecting ->
-            return MessageBox(Icons.Rounded.CloudOff, "Could not load the catalogs", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
+            return MessageBox(Ph.Offline, "Could not load the catalogs", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
         state.catalog == null && state.ready && state.error == null ->
-            return MessageBox(Icons.Rounded.Extension, "No catalogs", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
+            return MessageBox(Ph.Addons, "No catalogs", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
     }
-    val nothing = !asking && state.ready && state.items.isEmpty()
-    Row(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            Lists(state, vm, Modifier.fillMaxWidth().padding(start = PageSide, end = PageSide, top = 8.dp, bottom = 12.dp))
-            ScrolledLine(grid)
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(top = TopHeight, end = if (about) AboutWidth else 0.dp)) {
+            val end = if (about) AboutGap else PageSide
+            Heads(state, vm, end)
             val failed = nothing && state.error != null
             when {
-                failed -> MessageBox(Icons.Rounded.CloudOff, "Could not load this catalog", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
-                nothing -> MessageBox(Icons.Rounded.Extension, "Nothing here")
+                failed -> MessageBox(Ph.Offline, "Could not load this catalog", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
+                nothing -> MessageBox(Ph.Addons, "Nothing here")
                 else -> {
                     PosterGrid(
-                        state.items, id = { it.id }, name = { it.name }, place, grid, marked = beside,
+                        state.items, id = { it.id }, name = { it.name }, place, grid, marked = beside, end = end, usual = if (about) 230.dp else 190.dp, few = if (about) 5 else 1,
                         onClick = { index ->
                             val item = state.items[index]
                             if (!beside || place.index == index) open(item)
@@ -268,36 +243,30 @@ internal fun DeskDiscover(
                                 }
                             }
                         },
-                    ) { item, ring, onClick ->
-                        TitlePoster(
-                            item.poster, item.name, item.kind, item.posterShape, ring, onClick, year = item.year?.toString(), asText = remember(item.poster, item.name, item.kind) { item.showsAsText() },
-                        )
-                    }
+                    ) { item, ring, onClick -> TitlePoster(item, onClick, ring = ring) }
                 }
             }
         }
-        // Without a title there is nothing to tell about.
-        if (beside && !nothing) {
-            val now by chosen.state.collectAsStateWithLifecycle()
-            About(app, chosen, now, onOpen = open, onOpenDownloads, Modifier.padding(top = 4.dp, end = 16.dp, bottom = 16.dp).width(320.dp).fillMaxHeight())
-        }
+        if (about) About(app, chosen, onOpen = open, onOpenDownloads, Modifier.align(Alignment.TopEnd))
     }
 }
 
-/** Type, catalog and genre: each only where there is something to choose. */
+/** Type (the page's name), catalog and genre: each only where there is something to choose. */
 @Composable
-private fun Lists(state: DiscoverState, vm: DiscoverViewModel, modifier: Modifier) {
-    Row(modifier.height(32.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val catalog = state.catalog ?: return@Row
-        val one = Modifier.weight(1f, fill = false)
-        if (state.kinds.size > 1) Select(Kinds.label(catalog.kind), one, name = "Type") { state.kinds.map { kind -> MenuLine(Kinds.label(kind), chosen = kind == state.kind) { vm.selectKind(kind) } } }
+private fun Heads(state: DiscoverState, vm: DiscoverViewModel, end: Dp) {
+    val catalog = state.catalog ?: return DeskHead(null, end = end)
+    val one = state.kinds.size <= 1
+    DeskHead(kindName(catalog.kind).takeIf { one }, end = end) {
+        if (!one) Select(kindName(catalog.kind), Modifier.offset(x = (-12).dp).padding(end = 23.dp), name = "Type", style = DeskText.Page, gap = 14.dp) {
+            state.kinds.map { kind -> MenuLine(kindName(kind), chosen = kind == state.kind) { vm.selectKind(kind) } }
+        }
         val catalogs = state.catalogsOfKind
         val labels = remember(catalogs) { chipLabels(catalogs) }
-        if (catalogs.size > 1 || catalogs.none { it.key() == catalog.key() }) Select(labels[catalog.key()] ?: catalog.name, one, name = "Catalog") {
+        if (catalogs.size > 1 || catalogs.none { it.key() == catalog.key() }) HeadSelect(labels[catalog.key()] ?: catalog.name, name = "Catalog") {
             catalogs.map { MenuLine(labels[it.key()] ?: it.name, chosen = it.key() == catalog.key()) { if (it.key() != catalog.key()) vm.selectCatalog(it) } }
         }
         val genres = remember(catalog) { catalog.genres.distinct() }
-        if (genres.isNotEmpty()) Select(state.genre ?: ALL_GENRES, one, name = "Genre") {
+        if (genres.isNotEmpty()) HeadSelect(state.genre ?: ALL_GENRES, name = "Genre") {
             buildList {
                 if (!catalog.genreRequired) add(MenuLine(ALL_GENRES, chosen = state.genre == null) { vm.showGenre(null) })
                 genres.forEach { add(MenuLine(it, chosen = it == state.genre) { vm.showGenre(it) }) }
@@ -310,132 +279,83 @@ private const val ALL_GENRES = "All genres"
 
 /** What the chosen title is about, and what can be done with it. */
 @Composable
-private fun About(app: AppViewModel, vm: ChosenViewModel, now: Chosen, onOpen: (MetaPreview) -> Unit, onOpenDownloads: () -> Unit, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(12.dp)).background(Palette.Night)) {
-        val item = now.item ?: return@Column
-        val meta = now.meta
-        val channel = remember(item, meta) { meta?.isChannelPage(LiveTitles.shared.isLive(meta.id), Clock.System.now()) ?: Kinds.isOnAir(item.kind) }
-        // Each title from its top.
-        val scroll = remember(item.id) { ScrollState(0) }
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
-            Picture(item, meta, channel, now.pictures)
-            Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 156.dp, bottom = 12.dp)) {
-                Name((meta?.logo?.takeIf { it.isNotBlank() } ?: item.logo).takeIf { now.pictures && !channel }, meta?.name ?: item.name)
-                val year = meta?.releaseInfo ?: item.releaseInfo ?: (meta?.year ?: item.year)?.toString()
-                Facts(listOfNotNull(year, meta?.runtime).filter { !channel && it.isNotBlank() }, (meta?.imdbRating ?: item.imdbRating)?.takeIf { it.isNotBlank() })
-                val genres = meta?.genres?.takeIf { it.isNotEmpty() } ?: item.genres
-                if (genres.isNotEmpty()) Text(genres.take(4).joinToString(", "), style = DeskText.Body, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                val description = meta?.description?.takeIf { it.isNotBlank() } ?: item.description
-                if (!description.isNullOrBlank()) Text(description, style = DeskText.Body, color = Prose, modifier = Modifier.padding(top = 12.dp))
-                Column(Modifier.padding(top = 12.dp)) {
-                    People("With", meta?.cast.orEmpty().take(5))
-                    People("Directed by", meta?.directors.orEmpty().take(3))
-                }
+private fun About(app: AppViewModel, vm: ChosenViewModel, onOpen: (MetaPreview) -> Unit, onOpenDownloads: () -> Unit, modifier: Modifier) {
+    val now by vm.state.collectAsStateWithLifecycle()
+    val item = now.item
+    val meta = now.meta
+    val channel = remember(item, meta) { meta?.isChannelPage(LiveTitles.shared.isLive(meta.id), Clock.System.now()) ?: Kinds.isOnAir(item?.kind.orEmpty()) }
+    // In a low window the text comes first.
+    val window = windowDp().height
+    val low = window < 900
+    val art = if (low) window.dp * 0.54f else 560.dp
+    Box(modifier.width(AboutWidth).fillMaxHeight()) {
+        Picture(item, meta, channel, now.pictures, Modifier.fillMaxWidth().height(art))
+        if (item == null) return@Box
+        Column(Modifier.fillMaxHeight().padding(top = art - 133.dp, end = PageSide, bottom = if (low) 40.dp else 126.dp)) {
+            TitleName((meta?.logo?.ifBlank { null } ?: item.logo).takeIf { now.pictures && !channel }, meta?.name ?: item.name, 360.dp, 130.dp, size = 64, meanwhile = true)
+            val year = meta?.releaseInfo ?: item.releaseInfo ?: (meta?.year ?: item.year)?.toString()
+            val rating = (meta?.imdbRating ?: item.imdbRating)?.ifBlank { null }?.let { "$it on IMDb" }
+            FactsLine(if (channel) emptyList() else listOf(year, runtimeText(meta?.runtime), rating), size = 17, gap = 20.dp, Modifier.padding(top = 25.dp))
+            (meta?.description?.ifBlank { null } ?: item.description?.ifBlank { null })?.let {
+                Text(it, style = DeskText.Body, color = Prose, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(top = 12.dp))
             }
+            WatchAndLibrary(item.kind, now.inLibrary, now.libraryBusy, { onOpen(item) }, { vm.toggleLibrary(app::say) }, Modifier.padding(top = 26.dp)) { if (!channel) More(app, item, meta, onOpenDownloads) }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val listen = Kinds.isSoundOnly(item.kind)
-            DeskButton(if (listen) "Listen" else "Watch", Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, main = true) { onOpen(item) }
-            val series = if (meta != null) meta.defaultVideoId == null && meta.videos.isNotEmpty() else item.kind == "series"
-            if (!series && !channel) FilmDownload(app, meta, onOpenDownloads)
-            SquareButton(
-                if (now.inLibrary) Icons.Rounded.VideoLibrary else Icons.Rounded.Add, if (now.inLibrary) "Remove from the library" else "Add to the library", size = 36.dp,
-                tint = if (now.inLibrary) Palette.Amber else Palette.Text, back = Raised, enabled = !now.libraryBusy,
-            ) { vm.toggleLibrary(app::say) }
-            val uriHandler = LocalUriHandler.current
-            val trailer = meta?.trailerUrl
-            // (It keeps its place while it is not known whether there is one.)
-            if (!channel) SquareButton(Icons.Rounded.Movie, "Trailer", size = 36.dp, back = Raised, enabled = trailer != null) {
-                if (trailer != null && !uriHandler.openOutside(trailer)) app.say("No app can open the trailer")
-            }
-        }
+        if (!low) Credits(remember(meta) { creditsOf(meta) }, Modifier.align(Alignment.BottomStart).padding(bottom = 46.dp).width(440.dp), small = true)
     }
 }
 
+private fun creditsOf(meta: MetaDetail?): List<Credit> = buildList {
+    meta?.cast.orEmpty().take(2).forEach { add(Credit(it)) }
+    val directors = meta?.directors.orEmpty().take(2)
+    if (directors.isNotEmpty()) add(Credit("directed by", link = true))
+    directors.forEach { add(Credit(it)) }
+}
+
+/** The backdrop, else the poster; those of the title before stay while titles are only passed. */
 @Composable
-private fun Picture(item: MetaPreview, meta: MetaDetail?, channel: Boolean, wanted: Boolean) {
-    val back = (meta?.background ?: item.background)?.takeIf { it.isNotBlank() }
-    val poster = (item.poster ?: meta?.poster)?.takeIf { it.isNotBlank() }
+private fun Picture(item: MetaPreview?, meta: MetaDetail?, channel: Boolean, wanted: Boolean, modifier: Modifier) {
+    val back = (meta?.background ?: item?.background)?.ifBlank { null }
     var failed by remember(back) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().height(190.dp)) {
-        if (wanted) key(item.id) {
-            val picture = back?.takeIf { !failed } ?: poster
-            if ((back == null || failed) && (channel || Kinds.hasLogo(item.kind))) WidePicture(item.kind, null, poster ?: item.logo, item.name, Modifier.matchParentSize(), logo = true)
-            else if (picture == null) NoPicture(Modifier.matchParentSize())
-            else AsyncImage(
-                imageModel(picture), contentDescription = null, contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.6f), onError = { failed = true }, modifier = Modifier.matchParentSize(),
-            )
-        }
-        Spacer(Modifier.matchParentSize().drawWithCache {
-            val shade = Brush.verticalGradient(0.4f to Palette.Night.copy(alpha = 0f), 1f to Palette.Night)
-            onDrawBehind { drawRect(shade) }
-        })
-    }
+    var art by remember { mutableStateOf<String?>(null) }
+    val logo = item != null && (back == null || failed) && (channel || Kinds.hasLogo(item.kind))
+    if (wanted || item == null) art = if (logo) null else back.takeIf { !failed } ?: (item?.poster ?: meta?.poster)?.ifBlank { null }
+    TitleArt(art, Fade.Column, BiasAlignment(0.24f, -0.6f), modifier, onFailed = { failed = true })
+    if (logo && wanted) LogoPicture(item, modifier.padding(top = TopHeight, end = PageSide, bottom = 133.dp))
 }
 
-/** As its own lettering once that is there, until then as text. The room is the same. */
+/** What else can be done with it: the film's download, where the app picks the stream, and the trailer. [meta]: null until it is known. */
 @Composable
-private fun Name(logo: String?, name: String) {
-    var shown by remember(logo) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).heightIn(min = 74.dp), contentAlignment = Alignment.BottomStart) {
-        if (!shown) Text(name, style = DeskText.Page, color = Palette.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (!logo.isNullOrBlank()) AsyncImage(
-            imageModel(logo), contentDescription = name, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, onSuccess = { shown = true }, modifier = Modifier.width(230.dp).height(74.dp),
-        )
-    }
-}
-
-@Composable
-private fun Facts(facts: List<String>, rating: String?) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        facts.forEach { Text(it, style = DeskText.Body, color = Palette.TextDim) }
-        if (rating != null) Text(
-            remember(rating) {
-                buildAnnotatedString {
-                    append("IMDb ")
-                    withStyle(SpanStyle(color = Palette.Text, fontWeight = FontWeight.SemiBold)) { append(rating) }
-                }
-            },
-            style = DeskText.Body, color = Palette.TextDim,
-        )
-    }
-}
-
-@Composable
-private fun People(what: String, names: List<String>) {
-    if (names.isNotEmpty()) Text("$what ${names.joinToString(", ")}", style = DeskText.Under.copy(lineHeight = DeskText.Body.lineHeight), color = Palette.TextFaint, maxLines = 3, overflow = TextOverflow.Ellipsis)
-}
-
-/** The film's download, where the app picks the stream. [meta]: null until it is known. */
-@Composable
-private fun FilmDownload(app: AppViewModel, meta: MetaDetail?, onShow: () -> Unit) {
-    val video = meta?.let { it.defaultVideoId ?: it.id }
-    val items by rememberDownloads(app, meta?.id, video) { it.metaId == meta?.id && it.videoId == video }
-    val files by app.offlineFiles.collectAsStateWithLifecycle()
-    val picking by app.picking.collectAsStateWithLifecycle()
-    val key = if (meta != null && video != null) offlineKey(meta.id, video) else null
-    val saved = key != null && key in files
-    val item = items.firstOrNull()
-    val ready = meta != null
-    when (val arrow = arrowState(item.takeIf { !saved }, done = saved, starting = key != null && key in picking)) {
-        ArrowState.Idle -> SmallButton(Icons.Rounded.Download, "Download", Palette.Text, ready) {
-            if (meta != null) app.smartDownload(targetOf(meta, null).snapshot, meta.runtime) { reason -> app.say("${meta.name} was not downloaded. ${reason ?: "No streams were found."}") }
-        }
-        ArrowState.Starting -> Box(Modifier.size(36.dp).clip(RoundedCornerShape(7.dp)).background(Raised), contentAlignment = Alignment.Center) { SmallWait(Modifier.semantics { contentDescription = "Finding a stream" }) }
-        ArrowState.Queued -> SmallButton(Icons.Rounded.Schedule, "Queued", Palette.Text, ready, onShow)
-        is ArrowState.Running -> {
-            val source = remember { MutableInteractionSource() }
-            val part = "${(arrow.progress * 100).toInt()}%"
-            Box(Modifier.size(36.dp).press(source = source, onClick = onShow).background(Raised).semantics { contentDescription = "Downloading, $part" }, contentAlignment = Alignment.Center) {
-                Ring(arrow.progress, Palette.Amber, 22.dp)
-                Hint(part, source)
+private fun More(app: AppViewModel, item: MetaPreview, meta: MetaDetail?, onOpenDownloads: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+    val series = if (meta != null) meta.defaultVideoId == null && meta.videos.isNotEmpty() else item.kind == "series"
+    val trailer = meta?.trailerUrl
+    Box {
+        SquareButton(Ph.More, "More", size = 54.dp, enabled = meta != null && (!series || trailer != null)) { open = true }
+        DeskMenu(open, onDismiss = { open = false }) {
+            buildList {
+                if (meta != null && !series) add(downloadLine(app, meta, onOpenDownloads))
+                if (trailer != null) add(MenuLine("Trailer", Ph.Trailer) { if (!uriHandler.openOutside(trailer)) app.say("No app can open the trailer") })
             }
         }
-        is ArrowState.Paused -> SmallButton(Icons.Rounded.Pause, "Paused", Palette.Text, ready) { item?.let { app.resume(it.id) } }
-        ArrowState.Failed -> SmallButton(Icons.Rounded.Refresh, "Failed", Palette.Rose, ready) { item?.let { app.retry(it.id) } }
-        ArrowState.Done -> SmallButton(Icons.Rounded.DownloadDone, "Downloaded", Palette.Mint, ready, onShow)
     }
 }
 
-@Composable
-private fun SmallButton(icon: ImageVector, name: String, tint: Color, enabled: Boolean, onClick: () -> Unit) = SquareButton(icon, name, size = 36.dp, tint = tint, enabled = enabled, back = Raised, onClick = onClick)
+private fun downloadLine(app: AppViewModel, meta: MetaDetail, onShow: () -> Unit): MenuLine {
+    val video = meta.defaultVideoId ?: meta.id
+    val key = offlineKey(meta.id, video)
+    val saved = key in app.offlineFiles.value
+    val item = app.downloads.value.firstOrNull { it.metaId == meta.id && it.videoId == video }
+    return when (val arrow = arrowState(item.takeIf { !saved }, done = saved, starting = key in app.picking.value)) {
+        ArrowState.Idle -> MenuLine("Download", Ph.Download) {
+            app.smartDownload(targetOf(meta, null).snapshot, meta.runtime) { reason -> app.say("${meta.name} was not downloaded. ${reason ?: "No streams were found."}") }
+        }
+        ArrowState.Starting -> MenuLine("Finding a stream", Ph.Download, run = onShow)
+        ArrowState.Queued -> MenuLine("Queued", Ph.Clock, run = onShow)
+        is ArrowState.Running -> MenuLine("Downloading, ${(arrow.progress * 100).toInt()}%", Ph.Download, run = onShow)
+        is ArrowState.Paused -> MenuLine("Resume the download", Ph.Play) { item?.let { app.resume(it.id) } }
+        ArrowState.Failed -> MenuLine("Try the download again", Ph.Retry) { item?.let { app.retry(it.id) } }
+        ArrowState.Done -> MenuLine("Downloaded", Ph.Check, run = onShow)
+    }
+}

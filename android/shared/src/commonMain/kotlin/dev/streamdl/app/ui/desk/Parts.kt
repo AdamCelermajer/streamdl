@@ -93,7 +93,7 @@ internal fun Modifier.press(
     round: Dp = 7.dp, enabled: Boolean = true, label: String? = null, role: Role? = Role.Button, source: MutableInteractionSource? = null, onClick: () -> Unit,
 ): Modifier = clip(RoundedCornerShape(round)).clickable(source, DeskLight(round), enabled, label, role, onClick)
 
-/** The name of what is under the mouse, or of what the keys are on. [right]: beside it, at once; else below it, after a moment. */
+/** The name of what is under the mouse, or of what the keys are on. [right]: beside it, at once; else below it (or as low as there is room), after a moment. */
 @Composable
 internal fun Hint(text: String, source: InteractionSource, right: Boolean = false) {
     val over by source.collectIsHoveredAsState()
@@ -111,7 +111,7 @@ internal fun Hint(text: String, source: InteractionSource, right: Boolean = fals
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
                 if (right) return IntOffset(anchorBounds.right + gap, anchorBounds.center.y - popupContentSize.height / 2)
                 val x = anchorBounds.center.x - popupContentSize.width / 2
-                return IntOffset(x.coerceIn(gap, maxOf(gap, windowSize.width - popupContentSize.width - gap)), anchorBounds.bottom + gap)
+                return IntOffset(x.coerceIn(gap, maxOf(gap, windowSize.width - popupContentSize.width - gap)), minOf(anchorBounds.bottom, windowSize.height - popupContentSize.height - gap * 2) + gap)
             }
         }
     }

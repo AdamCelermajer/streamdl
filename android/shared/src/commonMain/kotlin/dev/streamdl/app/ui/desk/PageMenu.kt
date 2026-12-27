@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -127,15 +128,15 @@ internal fun Modifier.pressWithMenu(
 
 /** What is chosen, and all there is to choose from in a menu under it. [name]: what these are, for a screen reader. */
 @Composable
-internal fun Select(text: String, modifier: Modifier = Modifier, name: String? = null, quiet: Boolean = false, style: TextStyle = DeskText.Strong, lines: () -> List<MenuLine>) {
+internal fun Select(text: String, modifier: Modifier = Modifier, name: String? = null, quiet: Boolean = false, style: TextStyle = DeskText.Strong, gap: Dp = 6.dp, lines: () -> List<MenuLine>) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
             Modifier.height(42.dp).press(8.dp, role = Role.DropdownList) { open = true }.padding(horizontal = 12.dp)
                 .then(if (name == null) Modifier else Modifier.semantics { contentDescription = "$name: $text" }),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text, style = style, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).then(if (name == null) Modifier else Modifier.clearAndSetSemantics { }))
+            Text(text, style = style, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).wrapContentHeight(unbounded = true).then(if (name == null) Modifier else Modifier.clearAndSetSemantics { }))
             Icon(Ph.Down, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
         }
         DeskMenu(open, onDismiss = { open = false }, lines)
