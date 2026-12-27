@@ -25,6 +25,7 @@
 
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavutil/dict.h>
 #include <libavutil/pixdesc.h>
 }
 
@@ -50,6 +51,8 @@ struct Ffmpeg {
     FF(av_frame_free);
     FF(av_mallocz);
     FF(av_pix_fmt_desc_get);
+    FF(av_dict_set);
+    FF(av_dict_free);
 #undef FF
     bool ready = false;
 
@@ -72,6 +75,8 @@ struct Ffmpeg {
         FF(util, av_frame_free);
         FF(util, av_mallocz);
         FF(util, av_pix_fmt_desc_get);
+        FF(util, av_dict_set);
+        FF(util, av_dict_free);
 #undef FF
         // The structures are those of cpp/ffmpeg: another major version may have others.
         ready = all && avcodec_version() >> 16 == LIBAVCODEC_VERSION_MAJOR;
@@ -103,8 +108,10 @@ void main() {
 constexpr char FRAGMENT[] = R"(
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
+precision highp sampler2D;
 #else
 precision mediump float;
+precision mediump sampler2D;
 #endif
 varying vec2 y;
 varying vec2 c;
@@ -159,7 +166,12 @@ GLuint shader(GLenum kind, const std::string &text) {
 // ---- Colours ----
 
 /** From Y'CbCr to R'G'B', by columns, for 8-bit values as 0..1. */
-void matrixOf(const AVFrame &frame, float out[9], float zero[3]) {
+void matrixOf(const AVFrame &frame, bool rgb, float out[9], float zero[3]) {
+    if (rgb) {
+        for (int i = 0; i < 9; i++) out[i] = i % 4 == 0;
+        std::fill(zero, zero + 3, 0.f);
+        return;
+    }
     float kr = 0.2126f, kb = 0.0722f;
     if (frame.colorspace == AVCOL_SPC_BT470BG || frame.colorspace == AVCOL_SPC_SMPTE170M || frame.colorspace == AVCOL_SPC_FCC) kr = 0.299f, kb = 0.114f;
     else if (frame.colorspace == AVCOL_SPC_BT2020_NCL || frame.colorspace == AVCOL_SPC_BT2020_CL) kr = 0.2627f, kb = 0.0593f;
@@ -254,15 +266,15 @@ public:
         Planes &planes = ring[turn = (turn + 1) % RING];
         const int across = -((-frame.width) >> format.log2_chroma_w), down = -((-frame.height) >> format.log2_chroma_h);
         const bool colour = format.nb_components >= 3;
-        load(planes, 0, frame, frame.width, frame.height, deep);
+        load(planes, 0, frame, format, frame.width, frame.height, deep);
         for (int i = 1; i < 3; i++) {
-            if (colour) load(planes, i, frame, across, down, deep);
+            if (colour) load(planes, i, frame, format, across, down, deep);
             else grey(planes, i, deep, format.comp[0].depth);
         }
 
         glUseProgram(program);
         float matrix[9], zero[3];
-        matrixOf(frame, matrix, zero);
+        matrixOf(frame, format.flags & AV_PIX_FMT_FLAG_RGB, matrix, zero);
         glUniformMatrix3fv(place("colours"), 1, GL_FALSE, matrix);
         glUniform3fv(place("zero"), 1, zero);
         glUniform4f(place("luma"), static_cast<float>(frame.width) / planes.wide[0], 1, 0, 0);
@@ -294,7 +306,7 @@ public:
     }
 
 private:
-    static constexpr int RING = 3;  // the graphics chip may still read the picture before
+    static constexpr int RING = 2;  // the graphics chip may still read the picture before
 
     struct Planes {
         GLuint id[3] = {};
@@ -404,13 +416,14 @@ private:
         if (i == 2) planes.deep = deep;
     }
 
-    void load(Planes &planes, int i, const AVFrame &frame, int w, int h, bool deep) const {
+    void load(Planes &planes, int i, const AVFrame &frame, const AVPixFmtDescriptor &format, int w, int h, bool deep) const {
+        const int plane = format.comp[i].plane, row = frame.linesize[plane];
         // The rows of the texture are as long as those of the decoder, so that a plane goes over in one piece.
-        const int wide = frame.linesize[i] / (deep ? 2 : 1);
+        const int wide = row / (deep ? 2 : 1);
         room(planes, i, wide, h, deep);
         // (The last row alone: behind its picture there may be no memory, if the decoder has cut off an edge.)
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, wide, h - 1, kindOf(deep), GL_UNSIGNED_BYTE, frame.data[i]);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, h - 1, w, 1, kindOf(deep), GL_UNSIGNED_BYTE, frame.data[i] + static_cast<ptrdiff_t>(frame.linesize[i]) * (h - 1));
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, wide, h - 1, kindOf(deep), GL_UNSIGNED_BYTE, frame.data[plane]);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, h - 1, w, 1, kindOf(deep), GL_UNSIGNED_BYTE, frame.data[plane] + static_cast<ptrdiff_t>(row) * (h - 1));
     }
 
     void grey(Planes &planes, int i, bool deep, int depth) const {
@@ -446,10 +459,10 @@ Film *film(jlong at) { return reinterpret_cast<Film *>(at); }
 
 /** Planes of up to 16 bits in the processor's order: every kind of video but a few that no film is in. */
 bool canDraw(const AVPixFmtDescriptor *format) {
-    if (!format || format->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BITSTREAM | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_FLOAT)) return false;
+    if (!format || format->nb_components == 2 || format->flags & (AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BITSTREAM | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_FLOAT)) return false;
     for (int i = 0; i < std::min<int>(format->nb_components, 3); i++) {
         const AVComponentDescriptor &c = format->comp[i];
-        if (c.plane != i || c.shift || c.step != (c.depth > 8 ? 2 : 1)) return false;
+        if ((c.plane != i && !(format->flags & AV_PIX_FMT_FLAG_RGB && format->flags & AV_PIX_FMT_FLAG_PLANAR)) || c.shift || c.step != (c.depth > 8 ? 2 : 1)) return false;
     }
     return true;
 }
@@ -463,7 +476,7 @@ constexpr jint AGAIN = -1, END = -2, DAMAGED = -3, FAILED = -4, CANNOT_DRAW = -5
 
 FILM(jboolean, isThere)(JNIEnv *, jobject) { return ff().ready; }
 
-FILM(jlong, open)(JNIEnv *env, jobject, jstring name, jbyteArray extra, jint threads, jboolean grain) {
+FILM(jlong, open)(JNIEnv *env, jobject, jstring name, jbyteArray extra, jint threads, jboolean grain, jboolean small) {
     const char *text = env->GetStringUTFChars(name, nullptr);
     const AVCodec *codec = ff().avcodec_find_decoder_by_name(text);
     env->ReleaseStringUTFChars(name, text);
@@ -481,7 +494,12 @@ FILM(jlong, open)(JNIEnv *env, jobject, jstring name, jbyteArray extra, jint thr
     it->codec->thread_count = threads;
     it->codec->err_recognition = AV_EF_IGNORE_ERR;
     if (!grain) it->codec->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
-    if (ff().avcodec_open2(it->codec, codec, nullptr) < 0) return 0;
+    // (AV1's decoder works on few pictures at a time unless it is told to, and a part of the processor waits. Large ones need the memory.)
+    AVDictionary *options = nullptr;
+    if (small && !strcmp(codec->name, "libdav1d")) ff().av_dict_set(&options, "max_frame_delay", std::to_string(threads).c_str(), 0);
+    const int result = ff().avcodec_open2(it->codec, codec, &options);
+    ff().av_dict_free(&options);
+    if (result < 0) return 0;
     return reinterpret_cast<jlong>(it.release());
 }
 

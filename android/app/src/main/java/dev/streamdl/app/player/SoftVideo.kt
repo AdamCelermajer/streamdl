@@ -40,7 +40,7 @@ internal object Film {
     const val DAMAGED = -3
 
     private external fun isThere(): Boolean
-    external fun open(codec: String, extra: ByteArray?, threads: Int, grain: Boolean): Long
+    external fun open(codec: String, extra: ByteArray?, threads: Int, grain: Boolean, small: Boolean): Long
     external fun close(film: Long)
     external fun flush(film: Long)
 
@@ -166,11 +166,14 @@ internal class SoftVideoRenderer(allowedJoiningTimeMs: Long, handler: Handler, l
 private class SoftVideoDecoder(private val format: Format, @Volatile var step: Int) :
     Decoder<DecoderInputBuffer, VideoDecoderOutputBuffer, SoftVideoException> {
     private val codec = CODECS.getValue(format.sampleMimeType!!)
+    /** As wide as it is to be seen: the pixels of a DVD are not square. (A damaged file may say anything.) */
+    private val stretch = format.pixelWidthHeightRatio.takeIf { it > 0.1f && it < 10 } ?: 1f
     private val turned = Math.floorMod(format.rotationDegrees, 360).let { if (it % 90 == 0) it else 0 }
-    private val film = Film.open(codec, extraData(format), THREADS, grain = Process.is64Bit())
+    private val film = open()
 
     private val lock = Object()
     private val free = ArrayDeque<DecoderInputBuffer>()
+    private var given: DecoderInputBuffer? = null // that the renderer has, still empty
     private val waiting = ArrayDeque<DecoderInputBuffer>()
     private val ready = ArrayDeque<VideoDecoderOutputBuffer>()
     private val pictures = HashSet<VideoDecoderOutputBuffer>() // that exist, ready or with the renderer
@@ -191,6 +194,17 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
         thread.start()
     }
 
+    /** FFmpeg's threads get the priority of the one that makes them. The player's own is above all: drawing and sound go before decoding. */
+    private fun open(): Long {
+        val before = Process.getThreadPriority(Process.myTid())
+        Process.setThreadPriority(PRIORITY)
+        try {
+            return Film.open(codec, extraData(format), THREADS, grain = Process.is64Bit(), small = format.width in 1..2048)
+        } finally {
+            Process.setThreadPriority(before)
+        }
+    }
+
     override fun getName() = "film-$codec"
 
     override fun setCallback(callback: Decoder.Callback, executor: Executor) = synchronized(lock) {
@@ -203,11 +217,12 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
 
     override fun dequeueInputBuffer(): DecoderInputBuffer? = synchronized(lock) {
         failure?.let { throw it }
-        free.pollFirst()
+        free.pollFirst().also { given = it }
     }
 
     override fun queueInputBuffer(inputBuffer: DecoderInputBuffer) = synchronized(lock) {
         failure?.let { throw it }
+        given = null
         waiting += inputBuffer
         lock.notifyAll()
     }
@@ -220,6 +235,9 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
     override fun flush() = synchronized(lock) {
         flushed = true
         skipped = 0
+        // (The renderer forgets it at a jump: without this there is none left after some jumps while the film loads.)
+        given?.let(::giveBack)
+        given = null
         while (waiting.isNotEmpty()) giveBack(waiting.removeFirst())
         while (ready.isNotEmpty()) ready.removeFirst().release()
         lock.notifyAll()
@@ -259,6 +277,7 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
     }
 
     private fun run() {
+        Process.setThreadPriority(PRIORITY)
         val picture = LongArray(5)
         var set = 0
         var skips = false
@@ -308,9 +327,9 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
                     }
                 }
             }
-        } catch (e: SoftVideoException) {
+        } catch (e: Throwable) {
             synchronized(lock) {
-                failure = e
+                failure = e as? SoftVideoException ?: SoftVideoException("The decoder stopped: $e")
                 executor?.execute(onOutput!!)
             }
         }
@@ -334,8 +353,7 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
                 decoderPrivate = out[0]
                 init(out[1], C.VIDEO_OUTPUT_MODE_SURFACE_YUV, null)
                 format = this@SoftVideoDecoder.format
-                // As wide as it is to be seen: the pixels of a DVD are not square.
-                val wide = (out[2] * this@SoftVideoDecoder.format.pixelWidthHeightRatio).roundToInt()
+                val wide = (out[2] * stretch).roundToInt()
                 if (turned % 180 == 0) initForPrivateFrame(wide, out[3].toInt()) else initForPrivateFrame(out[3].toInt(), wide)
             }
             pictures += picture
@@ -361,6 +379,7 @@ private class SoftVideoDecoder(private val format: Format, @Volatile var step: I
 
         /** One more than can work at a time: with several pictures at once one of them often waits for another. */
         val THREADS = (Runtime.getRuntime().availableProcessors() + 1).coerceAtMost(16)
+        const val PRIORITY = Process.THREAD_PRIORITY_URGENT_DISPLAY // after the menus, before downloads
         const val PADDING = 64            // AV_INPUT_BUFFER_PADDING_SIZE
         const val MEMORY = 64L shl 20
 
