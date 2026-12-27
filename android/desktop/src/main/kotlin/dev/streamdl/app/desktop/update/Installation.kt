@@ -43,7 +43,9 @@ internal class WindowsInstallation private constructor(private val program: File
         fun of(program: File): WindowsInstallation? {
             val folder = program.absoluteFile.parentFile
             val installed = folder.resolve("unins000.exe").isFile && folder.resolve("app/files.txt").isFile
-            return if (installed && folder.canWriteInto()) WindowsInstallation(program.absoluteFile) else null
+            // (Tried: Windows' own answer to this question depends on more than the folder.)
+            fun mayWrite() = runCatching { File.createTempFile("StreamDL", null, folder).delete() }.getOrDefault(false)
+            return if (installed && mayWrite()) WindowsInstallation(program.absoluteFile) else null
         }
     }
 }

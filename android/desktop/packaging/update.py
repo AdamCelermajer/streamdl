@@ -3,7 +3,7 @@
 
     update.py <folder with the files of a release> <key file>
 
-By hand, for a release: the files StreamDL-<version>-windows-x64-setup.exe, -macos-arm64.dmg and -macos-x64.dmg lie in the
+tools/release.sh calls it: the files StreamDL-<version>-windows-x64-setup.exe, -macos-arm64.dmg and -macos-x64.dmg lie in the
 folder (a system without a file gets no update), and both new files go to the release beside them. The key (Ed25519, PEM) never
 goes to a server that builds. Its other half is in Updater.kt.
 """
