@@ -140,8 +140,9 @@ internal class Mpv(
     fun seekTo(ms: Long, exact: Boolean) {
         positionMs = ms
         ask {
-            positionMs = ms
-            file.jumping = true
+            // A server that cannot do it: mpv only goes where it has loaded the video, and says itself where it is.
+            file.jumping = property("seekable") != "no"
+            positionMs = if (file.jumping) ms else maxOf(place() ?: 0, 1)
             Times.mark("jump asked for")
             run("seek", seconds(ms), if (exact) "absolute+exact" else "absolute+keyframes")
         }
@@ -325,11 +326,13 @@ internal class Mpv(
         }
     }
 
+    private fun place(): Long? = double("time-pos")?.let { (it * 1000).toLong().coerceAtLeast(0) }
+
     /** What moves by itself. */
     private fun look() {
         val state = now.value
         if (!state.started) return
-        if (!file.jumping) double("time-pos")?.let { positionMs = (it * 1000).toLong().coerceAtLeast(0) }
+        if (!file.jumping) place()?.let { positionMs = it }
         if (watched || state.starved || state.seeking) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
         quality.look(playing = !state.paused && !state.seeking && !state.starved && !state.ended)
     }
