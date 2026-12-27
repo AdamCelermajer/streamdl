@@ -23,10 +23,13 @@ fun formatBytes(bytes: Long): String {
 
 fun formatSpeed(bps: Long): String = formatBytes(bps) + "/s"
 
-fun formatEta(secs: Long): String = when {
-    secs < 60 -> "$secs\u00A0s left"
-    secs < 3600 -> "${secs / 60}\u00A0min left"
-    else -> "${secs / 3600}\u00A0h ${(secs % 3600) / 60}\u00A0min left"
+fun formatEta(secs: Long): String = formatSpan(secs) + " left"
+
+/** "40 s", "12 min", "1 h 5 min". */
+fun formatSpan(secs: Long): String = when {
+    secs < 60 -> "$secs\u00A0s"
+    secs < 3600 -> "${secs / 60}\u00A0min"
+    else -> "${secs / 3600}\u00A0h ${(secs % 3600) / 60}\u00A0min"
 }
 
 fun formatDuration(ms: Long): String {

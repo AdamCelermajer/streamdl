@@ -28,7 +28,7 @@ import dev.streamdl.app.ui.settings.MenuItem
 import dev.streamdl.app.ui.settings.MenuRow
 import dev.streamdl.app.ui.theme.Palette
 
-private fun videos(n: Int) = if (n == 1) "1 video" else "$n videos"
+internal fun videos(n: Int) = if (n == 1) "1 video" else "$n videos"
 
 /** Settings, Downloads: where they go, and what is still somewhere else. */
 @Composable

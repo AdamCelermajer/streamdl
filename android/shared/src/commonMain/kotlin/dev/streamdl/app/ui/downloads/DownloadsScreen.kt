@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.downloads
 
+import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.sideRoom
 import dev.streamdl.app.ui.desk.ListWidth
 import dev.streamdl.app.ui.desk.scrolls
@@ -89,10 +90,10 @@ import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
 /** What a confirmation dialog is about to delete. */
-private class PendingDelete(val title: String, val text: String, val confirm: String = "Delete", val run: () -> Unit)
+internal class PendingDelete(val title: String, val text: String, val confirm: String = "Delete", val run: () -> Unit)
 
 @Composable
-private fun ConfirmDelete(pending: PendingDelete?, onDone: () -> Unit) {
+internal fun ConfirmDelete(pending: PendingDelete?, onDone: () -> Unit) {
     if (pending == null) return
     AlertDialog(
         onDismissRequest = onDone,
@@ -114,6 +115,10 @@ fun DownloadsScreen(
     /** The title's page. "Choose another stream" on a failed download opens it with the streams of that video. */
     onOpenTitle: (kind: String, metaId: String) -> Unit,
 ) {
+    if (LocalDesk.current != null) {
+        DownloadsTable(app, onBrowse, onOpenTitle)
+        return
+    }
     val downloads by app.downloads.collectAsStateWithLifecycle()
     val offline by app.offline.collectAsStateWithLifecycle()
     val storage by app.storage.collectAsStateWithLifecycle()
@@ -240,7 +245,7 @@ fun DownloadsScreen(
     folder?.let { MoveQuestion(app, it, storage) }
 }
 
-private fun OfflineMovie.playRequest() = PlayRequest(
+internal fun OfflineMovie.playRequest() = PlayRequest(
     url = filePath, title = name, subtitle = year?.toString(),
     kind = kind, metaId = metaId, videoId = videoId, poster = posterPath,
 )
@@ -385,15 +390,21 @@ internal fun downloadLines(item: DownloadItem): List<List<String>> {
     }
     val status = when (item.state) {
         DownloadState.DOWNLOADING -> listOfNotNull(formatSpeed(item.speedBps), item.etaSecs?.let(::formatEta))
-        DownloadState.QUEUED -> listOf(item.error ?: "Queued")
-        DownloadState.PREPARING -> listOf(item.error ?: "Preparing")
-        DownloadState.PAUSED -> listOf("Paused")
-        DownloadState.FAILED -> listOf(item.error ?: "Failed")
-        DownloadState.COMPLETED -> listOf("Finishing")
+        else -> listOf(waitText(item.state, item.error))
     }.filter { it.isNotBlank() }
     // A download that waits shows how far it got only when it got anywhere.
     val first = sizes.takeIf { item.downloadedBytes > 0 || item.state == DownloadState.DOWNLOADING }
     return listOfNotNull(first, status.takeIf { it.isNotEmpty() })
+}
+
+/** What a download that does not run now says of itself. [note]: what the core says, `DownloadItem.error`. */
+internal fun waitText(state: DownloadState, note: String?): String = when (state) {
+    DownloadState.DOWNLOADING -> ""
+    DownloadState.QUEUED -> note ?: "Queued"
+    DownloadState.PREPARING -> note ?: "Preparing"
+    DownloadState.PAUSED -> "Paused"
+    DownloadState.FAILED -> note ?: "Failed"
+    DownloadState.COMPLETED -> "Finishing"
 }
 
 @Composable
@@ -424,7 +435,7 @@ private fun TitleRow(
 }
 
 /** What can be done with a downloaded file. [delete] asks first. */
-private fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> PlayRequest): List<RowAction> = listOfNotNull(
+internal fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> PlayRequest): List<RowAction> = listOfNotNull(
     OtherPlayer.labelForFile()?.let { RowAction(it) { app.openElsewhere(request()) } },
     RowAction(Platform.current.shareVideoLabel) { app.shareVideo(request()) },
     RowAction("Delete", danger = true, run = delete),
@@ -506,7 +517,7 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
     ConfirmDelete(pending) { pending = null }
 }
 
-private fun OfflineEpisode.playRequest(show: OfflineShow) = PlayRequest(
+internal fun OfflineEpisode.playRequest(show: OfflineShow) = PlayRequest(
     url = filePath, title = show.name, subtitle = "${episodeCode(season, episode)} - $title",
     kind = show.kind, metaId = show.metaId, videoId = videoId, poster = show.posterPath,
     season = season, episode = episode,
