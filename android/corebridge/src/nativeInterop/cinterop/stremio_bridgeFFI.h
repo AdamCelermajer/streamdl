@@ -699,6 +699,11 @@ void uniffi_stremio_bridge_fn_method_bridge_set_metered(uint64_t ptr, int8_t met
 void uniffi_stremio_bridge_fn_method_bridge_set_online(uint64_t ptr, int8_t online, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_PLAYING
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_PLAYING
+void uniffi_stremio_bridge_fn_method_bridge_set_playing(uint64_t ptr, RustBuffer playing, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 void uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(uint64_t ptr, RustBuffer options, RustCallStatus *_Nonnull out_status
@@ -1532,6 +1537,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_metered(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_ONLINE
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_ONLINE
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_online(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_PLAYING
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_PLAYING
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_playing(void
     
 );
 #endif

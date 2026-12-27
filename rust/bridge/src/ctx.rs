@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use tokio::runtime::Runtime;
+use tokio::sync::watch;
 
-use crate::types::{BridgeConfig, CoreError, CoreEvent, CoreResult, TorrentOptions};
+use crate::types::{BridgeConfig, CoreError, CoreEvent, CoreResult, Playing, TorrentOptions};
 use crate::EventListener;
 
 /// The one tokio runtime of the app (multi-thread). Everything async runs on it: exported async
@@ -108,6 +109,7 @@ pub struct Ctx {
     online: AtomicBool,
     torrents: RwLock<Option<TorrentOptions>>,
     metered: AtomicBool,
+    playing: watch::Sender<Playing>,
     who: RwLock<String>,
 }
 
@@ -138,6 +140,7 @@ impl Ctx {
             online: AtomicBool::new(config.online),
             torrents: RwLock::new(config.torrents.clone()),
             metered: AtomicBool::new(config.metered),
+            playing: watch::Sender::new(Playing::Nothing),
             who: RwLock::default(),
             config,
         });
@@ -219,6 +222,20 @@ impl Ctx {
 
     pub fn set_online(&self, online: bool) {
         self.online.store(online, Relaxed);
+    }
+
+    /// What the player last said (`set_playing`).
+    pub fn playing(&self) -> Playing {
+        *self.playing.borrow()
+    }
+
+    pub fn set_playing(&self, playing: Playing) {
+        self.playing.send_replace(playing);
+    }
+
+    /// Returns when no film plays.
+    pub async fn film_over(&self) {
+        let _ = self.playing.subscribe().wait_for(|p| *p == Playing::Nothing).await;
     }
 
     /// What Settings say about torrents. None where the app has no torrent engine (iOS, or an app

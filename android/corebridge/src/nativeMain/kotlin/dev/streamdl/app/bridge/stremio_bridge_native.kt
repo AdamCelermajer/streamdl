@@ -88,6 +88,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_set_library_dir(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_library_dir().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_metered(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_metered().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_online(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_online().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_set_playing(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_playing().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_start_best_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_best_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_start_browser_login(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_start_browser_login().toInt()
@@ -201,6 +202,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_set_metered(p0: Long, p1: Byte, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_metered(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_online(p0: Long, p1: Byte, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_online(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_set_playing(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_playing(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0.toULong()).toLong()
@@ -508,6 +510,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_online() and 0xFFFF) != 14283) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_playing() and 0xFFFF) != 64862) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options() and 0xFFFF) != 42315) {
@@ -2124,6 +2129,23 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         it,
         
         FfiConverterBoolean.lower(`online`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The player says what plays: downloads and copies make room for a film (`Playing`), and go on
+     * with `Nothing`.
+     */override fun `setPlaying`(`playing`: Playing)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_set_playing(
+        it,
+        
+        FfiConverterTypePlaying.lower(`playing`),_status)
 }
     }
     
@@ -4898,6 +4920,23 @@ public object FfiConverterTypePlaybackEvent: FfiConverterRustBuffer<PlaybackEven
     override fun allocationSize(value: PlaybackEvent) = 4UL
 
     override fun write(value: PlaybackEvent, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePlaying: FfiConverterRustBuffer<Playing> {
+    override fun read(buf: ByteBuffer) = try {
+        Playing.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: Playing) = 4UL
+
+    override fun write(value: Playing, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }

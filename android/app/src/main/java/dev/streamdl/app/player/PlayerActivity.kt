@@ -228,6 +228,7 @@ class PlayerActivity : ComponentActivity() {
     private var prefs: PlayerPrefs? = null
 
     /** The next episode: which one, when and from what. This activity only does what it says ([nextUpPlayer]). */
+    private val filmWatch by lazy { FilmWatch(lifecycleScope) }
     private val nextUp by lazy { NextUp(lifecycleScope, CoreNextUpSource, nextUpPlayer, autoplay = { prefs?.autoplayNext != false }) }
     private val skipIntro = SkipIntro()
 
@@ -463,6 +464,7 @@ class PlayerActivity : ComponentActivity() {
         player.addListener(listener)
         player.addAnalyticsListener(decoderLog)
         if (choices.speed != 1f) player.setPlaybackSpeed(choices.speed)
+        filmWatch.start(player, localFile)
         return player
     }
 
@@ -979,6 +981,7 @@ class PlayerActivity : ComponentActivity() {
     private fun release() {
         main.removeCallbacksAndMessages(null)
         live?.release()
+        filmWatch.stop()
         nextUp.stop()
         closeSession()
         val player = player ?: return

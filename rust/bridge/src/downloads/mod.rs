@@ -207,7 +207,7 @@ impl Downloads {
         self.any_active()
     }
 
-    /// Connectivity changed (already stored in `ctx`): back online = retry what waits.
+    /// Connectivity, or what plays, changed (already stored in `ctx`): back online = retry what waits.
     pub fn online_changed(&self) {
         self.apply_online();
     }

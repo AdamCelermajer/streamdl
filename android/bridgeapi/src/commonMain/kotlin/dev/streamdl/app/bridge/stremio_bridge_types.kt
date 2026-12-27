@@ -590,6 +590,12 @@ public interface BridgeInterface {
     fun `setOnline`(`online`: kotlin.Boolean)
     
     /**
+     * The player says what plays: downloads and copies make room for a film (`Playing`), and go on
+     * with `Nothing`.
+     */
+    fun `setPlaying`(`playing`: Playing)
+    
+    /**
      * What Settings say about torrents from now on (Android; `BridgeConfig.torrents` at the next
      * start). Turned on: the downloads that failed because torrents were off start. Turned off:
      * the unfinished ones stop, and what is there of them is deleted.
@@ -2761,6 +2767,28 @@ enum class PlaybackEvent {
      * Played to the end.
      */
     ENDED;
+
+    
+
+
+    companion object
+}
+
+/**
+ * What plays in the app now (`Bridge.set_playing`).
+ */
+
+enum class Playing {
+    
+    NOTHING,
+    /**
+     * A film: no finished file is copied meanwhile.
+     */
+    FILM,
+    /**
+     * A film that needs the whole line: the downloads wait too.
+     */
+    NEEDS_ALL;
 
     
 

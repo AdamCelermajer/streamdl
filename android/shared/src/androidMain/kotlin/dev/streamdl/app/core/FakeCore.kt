@@ -28,6 +28,7 @@ import dev.streamdl.app.bridge.OfflineSeason
 import dev.streamdl.app.bridge.OfflineShow
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.PlaybackEvent
+import dev.streamdl.app.bridge.Playing
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.bridge.Profile
 import dev.streamdl.app.bridge.ProgressReport
@@ -911,6 +912,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
 
     override fun setOnline(online: Boolean) {}
     override fun setMetered(metered: Boolean) {}
+    override fun setPlaying(playing: Playing) {}
 
     override fun setTorrentOptions(options: TorrentOptions) {
         torrents = options

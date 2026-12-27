@@ -3,6 +3,7 @@ package dev.streamdl.app.player
 import dev.streamdl.app.bridge.CoreException
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.PlaybackEvent
+import dev.streamdl.app.bridge.Playing
 import dev.streamdl.app.bridge.ProgressReport
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
@@ -211,10 +212,11 @@ class PlaybackSessionTest {
         val clock = Now()
         var closes = 0
         val chapters = ArrayList<Chapter>()
+        val said = ArrayList<Playing>()
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val session = PlaybackSession(
             request, engine, host, carried, follows, onChapters = { chapters += it }, onOver = { staysOpen }, onClose = { closes++ },
-            source = source, prefs = PlayerPrefs(store), clock = { clock.ms }, launch = { work -> scope.launch { work() } },
+            source = source, prefs = PlayerPrefs(store), clock = { clock.ms }, film = FilmFirst(false, { clock.ms }) { said += it }, launch = { work -> scope.launch { work() } },
         )
         val ui get() = session.ui
 
@@ -237,6 +239,18 @@ class PlaybackSessionTest {
             engine.plays(durationMs, atMs)
             ticks()
         }
+    }
+
+    @Test
+    fun theDownloadsHearHowTheFilmGoes() {
+        val p = Player().playing()
+        p.ticks(12)
+        p.engine.starved = true
+        p.ticks(14)
+        p.engine.starved = false
+        p.ticks(4)
+        p.session.close()
+        assertEquals(listOf(Playing.FILM, Playing.NEEDS_ALL, Playing.NOTHING), p.said)
     }
 
     // ---- Opening -----------------------------------------------------------------------------
