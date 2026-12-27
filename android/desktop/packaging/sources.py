@@ -128,7 +128,7 @@ def collect(folder):
                 source = Path(temp) / file.name.removesuffix(".tar.gz")
                 source.mkdir()
                 git(source, "checkout", "-q", fetch(address, version, source))
-                git(source, "submodule", "update", "-q", "--init", "--recursive", "--depth", "1")
+                git(source, "-c", "url.https://github.com/.insteadOf=git://github.com/", "submodule", "update", "-q", "--init", "--recursive", "--depth", "1")
                 with tarfile.open(new, "w:gz") as out:
                     out.add(source, source.name, filter=lambda entry: None if entry.name.endswith("/.git") else entry)
         new.rename(file)
