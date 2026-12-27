@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -386,12 +387,12 @@ class AppViewModel : ViewModel() {
      * The subtitles that go with a download, in the language chosen in Settings. When there are
      * none the core asks once more at the end of the download; the file can have its own, too.
      */
-    private suspend fun saveSubtitles(core: StreamCore, downloadId: String, stream: StreamItem, video: MetaSnapshot) {
+    private suspend fun saveSubtitles(core: StreamCore, downloadId: String, stream: StreamItem, video: MetaSnapshot, quiet: Boolean = false) {
         val language = _smartPrefs.value.subtitles
         // No addon: the developer's test clip.
         if (language.isEmpty() || stream.addonUrl.isEmpty()) return
         try {
-            if (core.saveSubtitles(downloadId, language) == 0) {
+            if (core.saveSubtitles(downloadId, language) == 0 && !quiet) {
                 val name = SmartPrefs.SUBTITLE_CHOICES.firstOrNull { it.first == language }?.second ?: return
                 say("No $name subtitles found for ${episodeCode(video.season, video.episode) ?: video.name}")
             }
@@ -425,17 +426,17 @@ class AppViewModel : ViewModel() {
      * fits the settings ([smartPrefs]) and queues it, with its subtitles; the core goes on with
      * the next best one when that is of no use. It goes on when the
      * page is left. [onNothing] gets the reason when no stream fits (null: there are none), so
-     * that the user can pick one: a limit is never exceeded without asking.
+     * that the user can pick one: a limit is never exceeded without asking. [quiet]: one of many, its start is not said.
      */
-    fun smartDownload(video: MetaSnapshot, runtime: String?, onNothing: (String?) -> Unit) {
+    fun smartDownload(video: MetaSnapshot, runtime: String?, quiet: Boolean = false, onNothing: (String?) -> Unit): Job? {
         val key = offlineKey(video.metaId, video.videoId)
-        if (key in _picking.value) return
+        if (key in _picking.value) return null
         if (!_online.value) {
             say("You are offline")
-            return
+            return null
         }
         _picking.update { it + key }
-        viewModelScope.launch {
+        return viewModelScope.launch {
             val name = episodeCode(video.season, video.episode) ?: video.name
             try {
                 val core = CoreProvider.await()
@@ -459,14 +460,26 @@ class AppViewModel : ViewModel() {
                 val id = queue(core) { startBestDownload(picked, video) }
                 _picking.update { it - key }
                 val what = if (Torrents.gate.waitsForWifi(stream)) "$name waits for Wi-Fi" else "Downloading $name"
-                say(listOf(what, describePick(stream, video.name)).filter { it.isNotEmpty() }.joinToString(": "))
-                saveSubtitles(core, id, stream, video)
+                if (!quiet) say(listOf(what, describePick(stream, video.name)).filter { it.isNotEmpty() }.joinToString(": "))
+                saveSubtitles(core, id, stream, video, quiet)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 say("$name was not downloaded: ${t.userMessage()}")
             } finally {
                 _picking.update { it - key }
             }
+        }
+    }
+
+    /** [smartDownload] for each of [episodes]. How many had no stream that fits is said once, at the end. */
+    fun smartDownloadAll(episodes: List<MetaSnapshot>, runtime: String?) {
+        if (!_online.value) return say("You are offline")
+        fun many(count: Int) = if (count == 1) "1 episode" else "$count episodes"
+        say("Downloading ${many(episodes.size)}")
+        viewModelScope.launch {
+            var missed = 0
+            episodes.mapNotNull { smartDownload(it, runtime, quiet = true) { missed++ } }.joinAll()
+            if (missed > 0) say("No stream fits your settings for ${many(missed)}")
         }
     }
 

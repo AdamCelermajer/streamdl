@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -98,7 +99,12 @@ internal fun Modifier.press(
 internal fun Hint(text: String, source: InteractionSource, right: Boolean = false) {
     val over by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
-    val wanted = over || (focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard)
+    Hint(text, over || (focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard), right)
+}
+
+/** As above, where it is known if it is [wanted]. [lines]: as many as it may have. */
+@Composable
+internal fun Hint(text: String, wanted: Boolean, right: Boolean = false, lines: Int = 1) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(wanted) {
         if (wanted && !right) delay(500)
@@ -117,8 +123,8 @@ internal fun Hint(text: String, source: InteractionSource, right: Boolean = fals
     }
     Popup(place) {
         Text(
-            text, style = DeskText.Body, color = Palette.Text, maxLines = 1,
-            modifier = Modifier.shadow(6.dp, RoundedCornerShape(6.dp)).background(Palette.SlateHigh).padding(horizontal = 10.dp, vertical = 4.dp),
+            text, style = DeskText.Body, color = Palette.Text, maxLines = lines, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 640.dp).shadow(6.dp, RoundedCornerShape(6.dp)).background(Palette.SlateHigh).padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
 }

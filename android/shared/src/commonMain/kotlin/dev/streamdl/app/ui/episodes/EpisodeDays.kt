@@ -74,6 +74,9 @@ fun releaseDay(at: Instant, now: Instant, offset: UtcOffset): String {
     return dayLabel(day, today).let { if (day - today in -1L..1L) it.lowercase() else it }
 }
 
+/** "26 September 2012". */
+internal fun longDate(at: Instant, offset: UtcOffset): String = civil(localDay(at, offset)).let { "${it.day} ${LONG_MONTHS[it.month - 1]} ${it.year}" }
+
 /** By day. [out]: what is out, the newest day first; else what is to come, the next day first. */
 fun episodeDays(episodes: List<CalendarEpisode>, out: Boolean, now: Instant, offset: UtcOffset): List<EpisodeDay> {
     val today = localDay(now, offset)
@@ -132,3 +135,4 @@ private const val ROW_PAST_DAYS = 14
 private const val ROW_AHEAD_DAYS = 31
 private val WEEKDAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+private val LONG_MONTHS = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
