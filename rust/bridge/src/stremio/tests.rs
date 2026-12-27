@@ -229,6 +229,16 @@ fn periodic_progress_reports_are_throttled_but_pause_is_not() {
 }
 
 #[test]
+fn only_the_desktop_apps_own_addons_are_left_out() {
+    let left_out = |url: &str| is_desktop_server(&url.parse().unwrap());
+    assert!(left_out("http://127.0.0.1:11470/local-addon/manifest.json"));
+    assert!(left_out("http://localhost:11470/local-addon/manifest.json"));
+    assert!(!left_out("http://127.0.0.1:7117/manifest.json"), "served by another app on this device");
+    assert!(!left_out("http://192.168.1.2:11470/manifest.json"), "on another device");
+    assert!(!left_out("https://v3-cinemeta.strem.io/manifest.json"));
+}
+
+#[test]
 fn addon_addresses_are_normalised() {
     let url = |text: &str| addon_url(text).map(|u| u.to_string());
     assert_eq!(url("stremio://example.com/abc/manifest.json").unwrap(), "https://example.com/abc/manifest.json");
