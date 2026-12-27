@@ -21,7 +21,7 @@ internal class DownloadWatch {
     private val _busy = MutableStateFlow(false)
     private val _finished = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
-    /** Something downloads or waits for its turn, or finished videos go to another folder. */
+    /** Something, of any profile, downloads or waits for its turn, or finished videos go to another folder. */
     val active: StateFlow<Boolean> = _active
 
     /** [active], and for a moment after it: the last notification has to be seen. */
@@ -31,7 +31,6 @@ internal class DownloadWatch {
     val finished: SharedFlow<String> = _finished
 
     private var items: List<DownloadItem> = emptyList()
-    private var moving = false
     private var calm: Job? = null
 
     suspend fun run(core: StreamCore, scope: CoroutineScope) {
@@ -40,8 +39,8 @@ internal class DownloadWatch {
             .filter { it is CoreEvent.DownloadsChanged || it is CoreEvent.OfflineLibraryChanged }
             .collect { event ->
                 runCatching {
-                    if (event is CoreEvent.DownloadsChanged) queue(core, event.items) else moving = core.storageStats().moving
-                    show(moving || items.any(::isActive), scope)
+                    if (event is CoreEvent.DownloadsChanged) queue(core, event.items)
+                    show(core.hasActiveDownloads(), scope)
                 }
             }
     }

@@ -70,8 +70,8 @@ internal class DownloadMonitor(
     private var waitTicks = 0
 
     /** [tick]: a second has passed. */
-    private fun lookWhetherItWaits(tick: Boolean) {
-        val waits = DownloadNotifications.waitsForWifi(latest.orEmpty())
+    private fun lookWhetherItWaits(items: List<DownloadItem>, tick: Boolean) {
+        val waits = DownloadNotifications.waitsForWifi(items)
         val before = waitTicks >= WIFI_TICKS
         waitTicks = if (!waits) 0 else if (tick) (waitTicks + 1).coerceAtMost(WIFI_TICKS) else waitTicks
         val now = waitTicks >= WIFI_TICKS
@@ -94,13 +94,14 @@ internal class DownloadMonitor(
                     if (event is CoreEvent.DownloadsChanged) {
                         latest = event.items
                         eventCount++
-                        lookWhetherItWaits(tick = false)
+                        lookWhetherItWaits(event.items, tick = false)
                     }
                 }
             }
             var idleTicks = 0
             var shown: List<DownloadItem>? = null
             var shownMoving = false
+            var shownOthers = false
             var tick = 0
             while (isActive) {
                 // Events can be dropped (no replay): re-read the queue every few seconds.
@@ -114,15 +115,21 @@ internal class DownloadMonitor(
                 val items = latest ?: fresh.orEmpty()
                 tick++
                 track(core, items)
+                // What only other profiles have goes on too. (Read only where it makes a difference.)
+                val idle = active && items.none(DownloadNotifications::isActive)
+                val all = if (idle || DownloadNotifications.waitsForWifi(items)) withContext(Dispatchers.IO) { core.allDownloads() } else items
+                val others = idle && all.any(DownloadNotifications::isActive)
                 // Active without a download: finished videos go to another folder.
-                val moving = active && items.none(DownloadNotifications::isActive)
-                if ((items != shown || moving != shownMoving) && (active || items.any { it.state == DownloadState.PAUSED })) {
+                val moving = idle && !others
+                if ((items != shown || moving != shownMoving || others != shownOthers) && (active || items.any { it.state == DownloadState.PAUSED })) {
                     // Also when everything has just been paused: the notification says so at once.
                     shown = items
                     shownMoving = moving
-                    onUpdate(Update(DownloadNotifications.build(app, items, moving = moving), transferred, estimate(items)))
+                    shownOthers = others
+                    val notification = DownloadNotifications.build(app, items, moving = moving, others = others)
+                    onUpdate(Update(notification, transferred, if (others) UNKNOWN_BYTES else estimate(items)))
                 }
-                lookWhetherItWaits(tick = true)
+                lookWhetherItWaits(all, tick = true)
                 if (active) {
                     idleTicks = 0
                 } else if (++idleTicks >= 2) {

@@ -132,7 +132,7 @@ object DownloadWork {
                 if (AppStartup.isAppVisible) resumeSystemPaused(app, core)
                 core.hasActiveDownloads().also { active ->
                     if (active) {
-                        val items = core.downloads()
+                        val items = core.allDownloads()
                         remaining = DownloadMonitor.remainingBytes(items)
                         waitsForWifi = DownloadNotifications.waitsForWifi(items)
                     }
@@ -163,9 +163,11 @@ object DownloadWork {
 
     /**
      * The system (or the user, through it) has stopped the background work: pause every
-     * download in the Rust core too.
+     * download in the Rust core too, also those of other profiles.
      */
-    internal fun pauseAllNow() = pauseNow { core -> core.pauseAllDownloads() }
+    internal fun pauseAllNow() = pauseNow { core ->
+        core.allDownloads().filter(DownloadNotifications::isActive).forEach { core.pauseDownload(it.id) }
+    }
 
     /**
      * The system has stopped the background work for a reason of its own (a time limit, a quota,
@@ -176,7 +178,7 @@ object DownloadWork {
     internal fun pauseForSystemStop(context: Context) {
         val app = context.applicationContext
         pauseNow { core ->
-            val ids = core.downloads().filter(DownloadNotifications::isActive).map { it.id }
+            val ids = core.allDownloads().filter(DownloadNotifications::isActive).map { it.id }
             if (ids.isNotEmpty()) {
                 // Noted first, and on disk before the pause: the process can be killed right after.
                 val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -226,7 +228,7 @@ object DownloadWork {
         }
         if (ids.isEmpty()) return
         try {
-            core.downloads()
+            core.allDownloads()
                 .filter { it.state == DownloadState.PAUSED && it.id in ids }
                 .forEach { item -> runCatching { core.resumeDownload(item.id) } }
         } catch (t: Throwable) {
