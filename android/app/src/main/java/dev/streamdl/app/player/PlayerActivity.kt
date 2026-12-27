@@ -81,6 +81,7 @@ import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.live.continuesAsSound
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.still
 import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.platform.fileAddress
@@ -352,7 +353,7 @@ class PlayerActivity : ComponentActivity() {
             null
         }
 
-        setContent {
+        setContent(still()) {
             PlayerScreen(
                 state = ui,
                 videoView = view,

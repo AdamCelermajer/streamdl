@@ -3,7 +3,15 @@ package dev.streamdl.app.platform
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionContext
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import kotlin.math.roundToInt
+
+/** For an activity's pages on a weak device: everything there is at its end at once, as with the system's animations switched off. Null: as the system says. */
+internal fun ComponentActivity.still(): CompositionContext? =
+    if (Platform.current.weak) window.decorView.createLifecycleAwareWindowRecomposer(object : MotionDurationScale { override val scaleFactor = 0f }, lifecycle) else null
 
 /** How wide the pages of a television are drawn, in dp. */
 private const val DRAWN_DP = 960
