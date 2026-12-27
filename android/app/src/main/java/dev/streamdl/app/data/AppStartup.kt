@@ -1,5 +1,6 @@
 package dev.streamdl.app.data
 
+import dev.streamdl.app.platform.connectForPictures
 import dev.streamdl.app.ui.theme.Palette
 import android.app.Activity
 import android.app.Application
@@ -63,7 +64,10 @@ object AppStartup {
             override fun onActivityStarted(activity: Activity) {
                 startedCount++
                 // Background work cannot always be started from the background: catch up now.
-                if (startedCount == 1) DownloadWork.ensureRunning(activity)
+                if (startedCount == 1) {
+                    DownloadWork.ensureRunning(activity)
+                    appScope.launch(Dispatchers.IO) { connectForPictures() }
+                }
             }
 
             override fun onActivityStopped(activity: Activity) {
