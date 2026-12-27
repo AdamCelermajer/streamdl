@@ -240,18 +240,18 @@ jobs:
         with:
           path: rust/target/aarch64-apple-ios/${{ env.RUST_PROFILE }}/libstremio_bridge.a
           key: ${{ steps.setup.outputs.bridge-key }}
-      # The release framework (a debug Kotlin/Native binary makes Compose slow on a phone); if that
-      # link fails, the debug one, said in the log. Quick builds take the debug one, which is linked in a minute.
+      # The release framework (a debug Kotlin/Native binary makes Compose slow on a phone).
+      # Quick builds take the debug one, which is linked in a minute.
       - name: Kotlin framework with Compose and the bridge
         timeout-minutes: 35
         working-directory: android
         env:
           QUICK: ${{ inputs.quick }}
         run: |
-          if [ "$QUICK" != true ] && bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=aarch64-apple-ios :iosframework:linkReleaseFrameworkIosArm64; then
+          if [ "$QUICK" != true ]; then
+            bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=aarch64-apple-ios :iosframework:linkReleaseFrameworkIosArm64
             DEVICE=release
           else
-            [ "$QUICK" = true ] || echo "::warning::The release framework did not link; the IPA gets the debug framework"
             bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=aarch64-apple-ios :iosframework:linkDebugFrameworkIosArm64
             DEVICE=debug
           fi

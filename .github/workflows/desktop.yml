@@ -183,11 +183,13 @@ jobs:
           key: ${{ steps.libmpv.outputs.cache-primary-key }}
       # (The video that the finished app plays: made once, until its script changes.)
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ github.ref_type != 'tag' }}
         with:
           path: android/desktop/build/check
           key: clip-${{ hashFiles('android/desktop/packaging/clip.py') }}
           enableCrossOsArchive: true
       - run: python3 android/desktop/packaging/clip.py ${{ matrix.system }}
+        if: ${{ github.ref_type != 'tag' }}
       - name: The usual formats
         if: ${{ needs.plan.outputs.quick != 'true' && github.ref_type != 'tag' }}
         run: python3 android/desktop/packaging/formats.py ${{ matrix.system }} android/desktop/natives/${{ matrix.system }}/libmpv*
