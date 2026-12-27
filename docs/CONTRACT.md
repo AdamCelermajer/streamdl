@@ -305,7 +305,7 @@ keeps failing is kept for 3 days.
 
 Search is event-based like streams (3.8: pick the id and start collecting first, then
 call), so one slow addon holds back no other. `request_search(id, query)` asks every catalog
-that supports search (at most 10 at once, each with the 12 s catalog timeout). Each catalog with
+that supports search (at most 6 at once at one server and 32 in all, each with the 12 s catalog timeout). Each catalog with
 results comes as one `SearchRowLoaded` as soon as its addon answers; `index` is its place in
 addon order (installed order, then the addon's catalog order), so the UI shows the rows sorted
 by `index` and a late row goes in its place instead of moving the others. Catalogs with no

@@ -59,7 +59,8 @@ use stremio_core::types::search_history::SearchHistoryBucket;
 use stremio_core::types::server_urls::ServerUrlsBucket;
 use stremio_core::types::stream_presets::StreamPresetsBucket;
 use stremio_core::types::streams::StreamsBucket;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Semaphore};
+use tokio::task::JoinSet;
 use url::Url;
 
 pub use self::addons::parse_link;
@@ -95,8 +96,9 @@ const HOME_STORAGE_KEY: &str = "home_rows";
 const HOME_ROW_KEPT_SECS: i64 = 3 * 24 * 3600;
 /// Items of one home/search row (the row's "See all" opens Discover for the rest).
 const ROW_ITEMS: usize = 30;
-/// Addon requests in flight at once for the home board / search.
-const ROW_CONCURRENCY: usize = 10;
+/// Addon requests in flight at once for the home board / search: at one server, and in all.
+const ROWS_AT_ONE: usize = 6;
+const ROWS_AT_ONCE: usize = 32;
 /// A video counts as watched from here (stremio-core's WATCHED_THRESHOLD_COEF).
 const WATCHED_AT: f64 = 0.7;
 /// Periodic progress reports are saved (and pushed to the account) at most this often.
@@ -439,7 +441,7 @@ impl RowsOutcome {
 }
 
 /// Which catalog of its addon each one is: asked in this order, every addon has its first ones
-/// asked before one with many catalogs that does not answer takes all the places.
+/// asked before the others of one with many catalogs.
 fn turns<'a>(addons: impl Iterator<Item = &'a str>) -> Vec<usize> {
     let mut asked: HashMap<&str, usize> = HashMap::new();
     addons
@@ -451,8 +453,8 @@ fn turns<'a>(addons: impl Iterator<Item = &'a str>) -> Vec<usize> {
         .collect()
 }
 
-/// Asks every job (at most `ROW_CONCURRENCY` at once, each with `CATALOG_TIMEOUT`) and hands
-/// each row with items to `on_row` as soon as its addon answers, with the job's index (its
+/// Asks every job (at most `ROWS_AT_ONE` at one server and `ROWS_AT_ONCE` in all, each with
+/// `CATALOG_TIMEOUT`) and hands each row with items to `on_row` as soon as its addon answers, with the job's index (its
 /// place in `jobs`: the order to show the rows in, whatever order they arrive in). A slow addon
 /// holds back no other. Stops, with no further `on_row`, when `cancel` completes.
 async fn rows_as_they_come(
@@ -464,11 +466,20 @@ async fn rows_as_they_come(
     let mut order: Vec<(usize, RowJob)> = jobs.into_iter().enumerate().collect();
     let turns = turns(order.iter().map(|(_, job)| job.addon_url.as_str()));
     order.sort_by_key(|(index, _)| turns[*index]);
-    let mut pending = futures::stream::iter(order.into_iter().map(|(index, job)| async move {
-        let result = resource(&job.addon_url, &job.path, CATALOG_TIMEOUT).await;
-        (index, job, result)
-    }))
-    .buffer_unordered(ROW_CONCURRENCY);
+    let all = Arc::new(Semaphore::new(ROWS_AT_ONCE));
+    let mut servers: HashMap<String, Arc<Semaphore>> = HashMap::new();
+    // (Each a task of its own: large answers are read side by side. They end with the set.)
+    let mut pending = JoinSet::new();
+    for (index, job) in order {
+        let server = servers.entry(job.addon_url.authority().to_owned()).or_insert_with(|| Arc::new(Semaphore::new(ROWS_AT_ONE))).clone();
+        let all = all.clone();
+        pending.spawn(async move {
+            // First the server's: who waits for one that does not answer takes no place from the others.
+            let _places = (server.acquire().await, all.acquire().await);
+            let result = resource(&job.addon_url, &job.path, CATALOG_TIMEOUT).await;
+            (index, catalog_row(job, result))
+        });
+    }
     let mut seen = std::collections::HashSet::new();
     loop {
         tokio::select! {
@@ -477,9 +488,10 @@ async fn rows_as_they_come(
                 outcome.cancelled = true;
                 break;
             }
-            next = pending.next() => {
-                let Some((index, job, result)) = next else { break };
-                match catalog_row(job, result) {
+            next = pending.join_next() => {
+                let Some(next) = next else { break };
+                let Ok((index, row)) = next else { continue };
+                match row {
                     Ok(Some(row)) => {
                         if seen.insert(row.id.clone()) {
                             outcome.rows += 1;

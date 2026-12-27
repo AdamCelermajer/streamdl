@@ -133,3 +133,15 @@ fn who_asks_for_what_is_on_its_way_gets_that() {
     assert!(runtime().block_on(ask(0)).is_ok());
     assert_eq!(slow.asked.load(SeqCst), 2);
 }
+
+#[test]
+fn many_catalogs_do_not_wait_for_those_of_other_addons() {
+    let addons: Vec<Addon> = (0..5).map(|_| addon("rows", 150, "no-store")).collect();
+    let jobs = addons.iter().flat_map(|a| (0..10).map(|i| local_job(a.base.clone(), &format!("c{i}")))).collect();
+    let start = Instant::now();
+    let outcome = runtime().block_on(rows_as_they_come(jobs, std::future::pending::<()>(), |_, _| {}));
+    println!("50 catalogs of 5 addons, 150 ms each: {:?}", start.elapsed());
+    assert_eq!((outcome.rows, outcome.failed.len()), (50, 0));
+    assert!(start.elapsed() < Duration::from_millis(600));
+    assert!(addons.iter().all(|a| a.most.load(SeqCst) <= ROWS_AT_ONE));
+}
