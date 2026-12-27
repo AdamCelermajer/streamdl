@@ -98,8 +98,10 @@ import dev.streamdl.app.ui.icons.Search
 import dev.streamdl.app.ui.icons.Settings
 import dev.streamdl.app.ui.icons.VideoLibrary
 import dev.streamdl.app.ui.listen.belowListenBar
+import dev.streamdl.app.ui.search.FirstFound
 import dev.streamdl.app.ui.search.RecentSearchesViewModel
 import dev.streamdl.app.ui.search.SearchViewModel
+import dev.streamdl.app.ui.search.TheField
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -264,7 +266,7 @@ internal fun SearchField(vm: SearchViewModel, recent: RecentSearchesViewModel, h
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(here, state.query) { text = if (here) vm.state.value.query else "" }
     var focused by remember { mutableStateOf(false) }
-    val field = remember { FocusRequester() }
+    val field = TheField
     val focus = LocalFocusManager.current
     OnDeskKey(DeskKeys.search) { field.requestFocus() }
     val type: (String) -> Unit = {
@@ -279,7 +281,6 @@ internal fun SearchField(vm: SearchViewModel, recent: RecentSearchesViewModel, h
         recent.remember(it)
         type(it)
         vm.searchNow()
-        focus.clearFocus()
     }
     BoxWithConstraints(modifier.heightIn(max = 34.dp)) {
         BasicTextField(
@@ -292,7 +293,10 @@ internal fun SearchField(vm: SearchViewModel, recent: RecentSearchesViewModel, h
                     event.key == Key.Escape && !here -> focus.clearFocus()
                     event.key == Key.DirectionDown && lately.isNotEmpty() -> picked = (picked + 1) % lately.size
                     event.key == Key.DirectionUp && lately.isNotEmpty() -> picked = (if (picked <= 0) lately.size else picked) - 1
-                    event.key == Key.DirectionDown && here -> focus.moveFocus(FocusDirection.Down)
+                    event.key == Key.DirectionDown && here -> when {
+                        state.rows.isNotEmpty() || text.isEmpty() && searches.isNotEmpty() -> FirstFound.requestFocus(FocusDirection.Down)
+                        state.error != null -> focus.moveFocus(FocusDirection.Down)
+                    }
                     else -> return@onPreviewKeyEvent false
                 }
                 true

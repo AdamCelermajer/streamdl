@@ -2,26 +2,34 @@
 
 <p align="center">
   <a href="../../releases/latest"><b>Download for Android</b></a> &nbsp;·&nbsp;
+  <a href="docs/DESKTOP_INSTALL.md">Windows and Mac</a> &nbsp;·&nbsp;
   <a href="docs/IOS_INSTALL.md">iPhone</a> &nbsp;·&nbsp;
   <a href="PRIVACY.md">Privacy</a>
 </p>
 
 - **Save it, watch it anywhere.** Pause, resume, restart: nothing is lost, and it plays without a network.
-- **Your files.** On Android, downloads are normal videos in `Download/StreamDL`, or in any folder you choose.
+- **Your files.** On Android, Windows and Mac, downloads are normal videos in the folder `StreamDL` of your downloads, or in any folder you choose.
 - **One tap.** The arrow on an episode picks a good version within your size limit, and saves the subtitles too.
 - **Your addons.** Sign in with Stremio to bring them along, or start as a guest.
-- **A real player.** Subtitles, sound tracks, speed, picture-in-picture, skip intro, next episode. Slide a finger for the time, brightness and volume.
-- **Also** torrents (Android), live TV, radio and podcasts.
+- **A real player.** Subtitles, sound tracks, speed, skip intro, next episode, picture-in-picture (Android). On a phone, slide a finger for the time, brightness and volume; on a computer, use the keyboard.
+- **Also** torrents (not on iPhone), live TV, radio and podcasts.
 
 <img src="docs/images/screens.webp" alt="Three screens of the app: a film, the home page and the downloads">
+
+<!-- Windows and Mac, when the pictures are there:
+<img src="docs/images/desktop-home.png" alt="The home page on a computer">
+<img src="docs/images/desktop-film.png" width="49%" alt="A film and its streams"> <img src="docs/images/desktop-downloads.png" width="49%" alt="The downloads">
+-->
 
 ## Install
 
 **Android 8 or newer:** get the APK from [Releases](../../releases/latest), or add this page to
 [Obtainium](https://github.com/ImranR98/Obtainium) for updates.<br>
+**Windows 10 and 11 (64-bit), macOS 12 or newer:** get the installer or the disk image from [Releases](../../releases/latest).
+The first start takes [a few clicks more](docs/DESKTOP_INSTALL.md), because the app is not signed.<br>
 **iPhone and iPad (iOS 16 or newer):** get the IPA from [Releases](../../releases/latest). It installs with SideStore, [step by step](docs/IOS_INSTALL.md). No torrents there.
 
-This is a young app, tested mostly on emulators. If something breaks, please open an issue.
+This is a young app, tested mostly on emulators and virtual machines. If something breaks, please open an issue.
 
 ## Good to know
 
@@ -35,6 +43,7 @@ No ads, no tracking, no server of ours. It is not made by or affiliated with Str
 - [stremio-core](https://github.com/Stremio/stremio-core), the open-source engine of Stremio: addons, account and library run on it.
 - [rqbit](https://github.com/ikatson/rqbit) by Igor Katson: the torrent engine.
 - [nextlib](https://github.com/anilbeesetti/nextlib) by Anil Beesetti: plays the formats a phone cannot.
+- [mpv](https://mpv.io): the player on Windows and Mac.
 
 ## Support
 

@@ -2,7 +2,8 @@
 # Puts libmpv for the desktop app into natives/<system>: natives.sh windows-x64 | macos-arm64 | macos-x64
 # Every download is a fixed version, checked by its sha256.
 #
-# Windows: the library of mpv's own release (its LGPL build: without x264 and x265, which only encode).
+# Windows: the build of the media_kit project: LGPL, and only what plays films (no encoders, scripts, discs or filters).
+#          Its recipe and the commit of each part: build-x86_64.json beside it.
 # macOS:   MPVKit's static libraries (LGPL build, macOS 12 and newer), linked here into one libmpv.dylib
 #          that needs nothing but what comes with the system.
 set -euo pipefail
@@ -20,9 +21,11 @@ fetch() { # <address> <sha256>: the file, in $WORK
 
 case $SYSTEM in
 windows-x64)
-    fetch https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip \
-        8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce
-    7z e -y -o"$OUT" "$WORK"/libmpv-*.zip libmpv-2.dll >/dev/null
+    fetch https://github.com/media-kit/libmpv-win32-video-cmake/releases/download/20261123/mpv-dev-x86_64-20261123-git-b0841e8c4d.7z \
+        437191bc801cd6f9f87c24e79a7f4afd117d07f609d196184a031634bcc1dcd3
+    7z e -y -o"$OUT" "$WORK"/mpv-dev-*.7z libmpv-2.dll >/dev/null
+    # Parts of ZVBI are under the GPL version 2 only, which does not go with the GPL-3.0.
+    if grep -qaE 'enable-libzvbi|enable-nonfree|zvbi version' "$OUT/libmpv-2.dll"; then echo "a part whose licence does not fit" >&2; exit 1; fi
     ;;
 macos-arm64 | macos-x64)
     ARCH=${SYSTEM#macos-}; [ "$ARCH" = x64 ] && ARCH=x86_64

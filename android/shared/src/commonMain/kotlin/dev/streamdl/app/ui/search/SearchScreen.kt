@@ -228,11 +228,26 @@ fun SearchScreen(
             vm.setQuery(it)
         }
     }
+    if (LocalDesk.current != null) {
+        // The field is in the bar at the top, on every page.
+        DeskSearch(
+            state, recent, onForget = recentVm::forget, onAgain = { vm.setQuery(state.query) },
+            onSearch = {
+                recentVm.remember(it)
+                vm.setQuery(it)
+            },
+            onOpen = {
+                TitleCache.tapped(it)
+                recentVm.remember(state.resultQuery)
+                onOpen(it.kind, it.id)
+            },
+        )
+        return
+    }
     LaunchedEffect(Unit) { if (state.query.isEmpty() && linked.isNullOrEmpty()) runCatching { focus.requestFocus() } }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        // On a computer the field is in the bar at the top, on every page.
-        if (LocalDesk.current == null) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
             OutlinedTextField(
                 value = state.query,

@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.episodes
 
+import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.rowWidth
 import dev.streamdl.app.ui.desk.SideRow
@@ -138,7 +139,7 @@ private val CalendarEpisode.key: String get() = "$metaId|$videoId"
 internal val DeviceOffset = UtcOffset { Platform.current.utcOffsetSeconds(it) }
 
 /** Opens the title's page at the episode, with its list of streams if it is out. */
-private fun open(e: CalendarEpisode, onOpen: (kind: String, id: String) -> Unit) {
+internal fun open(e: CalendarEpisode, onOpen: (kind: String, id: String) -> Unit) {
     TitleCache.tapped(
         LibraryItem(
             id = e.metaId, kind = e.kind, name = e.name, poster = e.poster, posterShape = e.posterShape, videoId = null, season = null,
@@ -195,6 +196,7 @@ fun NewEpisodesScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
+    if (LocalDesk.current != null) return DeskNewEpisodes(state, online, vm::refresh, onOpen)
     Column(Modifier.fillMaxSize()) {
         val list = rememberLazyListState()
         val side = sideRoom(ListWidth)

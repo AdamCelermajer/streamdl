@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns the app that Gradle's `createDistributable` made into what is given to people.
+"""Turns the app that Gradle's `createReleaseDistributable` made into what is given to people.
 
     pack.py windows-x64 | macos-arm64 | macos-x64 | linux-x64      (linux only to try it: no installer)
 
@@ -7,6 +7,7 @@ In build/dist: StreamDL-<version>-<system>.dmg, or -setup.exe and .zip; the fini
 Nothing is signed with a certificate. On a Mac the app gets an ad hoc signature: without one it does not start there.
 """
 import os, plistlib, re, shutil, subprocess, sys, tempfile, time, zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 system = sys.argv[1]
@@ -32,7 +33,7 @@ def size(path):
 shutil.rmtree(dist, ignore_errors=True)
 name = "StreamDL.app" if mac else "StreamDL"
 app = dist / "app" / name
-shutil.copytree(desktop / "build/compose/binaries/main/app" / name, app, symlinks=True)
+shutil.copytree(desktop / "build/compose/binaries/main-release/app" / name, app, symlinks=True)
 if mac:
     jars, launcher = app / "Contents/app", app / "Contents/MacOS/StreamDL"
 elif windows:
@@ -104,7 +105,7 @@ for bytes_, part in sorted(parts, reverse=True)[:14]:
 
 base = dist / f"StreamDL-{version}-{system}"
 if mac:
-    disk = dist / "disk"
+    disk, plain = dist / "disk", dist / "plain.dmg"
     disk.mkdir()
     run("ditto", app, disk / name)
     (disk / "Applications").symlink_to("/Applications")
@@ -112,18 +113,25 @@ if mac:
     shutil.copy(packaging / "disk.DS_Store", disk / ".DS_Store")
     for attempt in range(5):
         try:
-            run("hdiutil", "create", "-volname", "StreamDL", "-srcfolder", disk, "-fs", "HFS+", "-format", "ULMO", "-ov", f"{base}.dmg")
+            run("hdiutil", "create", "-volname", "StreamDL", "-srcfolder", disk, "-fs", "HFS+", "-format", "UDRO", "-ov", plain)
             break
         except subprocess.CalledProcessError:  # "Resource busy": the runner's Spotlight looks at it
             if attempt == 4:
                 raise
             time.sleep(5)
+    # (A step of its own: only so it is packed with all processors.)
+    run("hdiutil", "convert", plain, "-format", "ULMO", "-ov", "-o", f"{base}.dmg")
+    plain.unlink()
     shutil.rmtree(disk)
 elif windows:
-    with zipfile.ZipFile(f"{base}.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
-        for file in sorted(app.rglob("*")):
-            out.write(file, file.relative_to(app.parent))
+    inside = sorted(app.rglob("*"))
+    # Both at once: each of them uses one processor.
     inno = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
-    run(inno, "/Qp", f"/DVersion={version}", f"/DApp={app}", f"/O{dist}", f"/F{base.name}-setup", packaging / "StreamDL.iss")
+    with ThreadPoolExecutor() as side:
+        installer = side.submit(run, inno, "/Qp", f"/DVersion={version}", f"/DApp={app}", f"/O{dist}", f"/F{base.name}-setup", packaging / "StreamDL.iss")
+        with zipfile.ZipFile(f"{base}.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
+            for file in inside:
+                out.write(file, file.relative_to(app.parent))
+        installer.result()
 for file in sorted(dist.glob("StreamDL-*")):
     print(f"{file.stat().st_size / 1e6:8.1f} MB  {file.name}")

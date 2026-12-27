@@ -325,7 +325,7 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
             SignInScreen(app, onBack = back(it), onDone = back(it))
         }
         page(Tab.Discover.route) {
-            DiscoverScreen(app = app, onOpen = open(it), onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } })
+            DiscoverScreen(app = app, onOpen = open(it), onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } }, onOpenDownloads = { nav.goTab(Tab.Downloads.route) })
         }
         page(Tab.Library.route) {
             LibraryScreen(

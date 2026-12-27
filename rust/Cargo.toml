@@ -17,6 +17,11 @@ lto = true
 codegen-units = 1
 strip = true
 
+# The library of the finished desktop app: small, as for Android below.
+[profile.desktop]
+inherits = "release"
+opt-level = "s"
+
 # Used by the Gradle build for the Android .so of debug APKs: optimized, but no
 # LTO and many codegen units, so rebuilds stay fast.
 [profile.android]
