@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.discover
 
 import androidx.compose.foundation.lazy.grid.GridCells
+import dev.streamdl.app.ui.common.expectPictures
 import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.posterCells
@@ -379,7 +380,7 @@ fun DiscoverScreen(
                             PosterTile(item.poster, item.name, item.posterShape, onClick = {
                                 TitleCache.tapped(item)
                                 onOpen(item.kind, item.id)
-                            }, year = item.year, asFile = asFile, kind = item.kind)
+                            }, modifier = Modifier.expectPictures(item.poster, item.background), year = item.year, asFile = asFile, kind = item.kind)
                         }
                         if (state.hasMore || state.loadingMore) {
                             item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {

@@ -1,12 +1,24 @@
 package dev.streamdl.app.ui.common
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.lazy.LazyListDefaults
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridDefaults
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
+import coil3.memory.MemoryCache
+import coil3.request.ImageRequest
+import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.platform.Platform
+import kotlinx.coroutines.withContext
 
 // Pictures that are fetched before they are looked at.
 
@@ -19,3 +31,45 @@ fun picturesAhead(state: LazyListState): LazyLayoutCacheWindow = if (Platform.cu
 
 @Composable
 fun picturesAhead(state: LazyGridState): LazyLayoutCacheWindow = if (Platform.current.picturesAhead) Ahead else LazyGridDefaults.cacheWindow(state)
+
+private val OwnStill = Regex("/background/(medium|large)/(?=[^/]+/img$)")
+private val SizedStill = Regex("/t/p/(original|w1280|w780)/(?=[^/]+\\.jpg$)")
+
+/** The address of a large picture in small, a twentieth of the bytes. Null: there is none that is known. */
+internal fun smallOf(source: String): String? = when {
+    OwnStill.containsMatchIn(source) -> source.replace(OwnStill, "/background/small/")
+    SizedStill.containsMatchIn(source) -> source.replace(SizedStill, "/t/p/w300/")
+    else -> null
+}
+
+internal fun isInMemory(context: PlatformContext, source: String): Boolean = SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(source)) != null
+
+internal suspend fun isOnDevice(context: PlatformContext, source: String): Boolean =
+    withContext(ioDispatcher) { SingletonImageLoader.get(context).diskCache?.openSnapshot(source)?.close() != null }
+
+/** Longer than a finger that scrolls stays in one place. */
+private const val HELD_MS = 40L
+
+/** While a finger is on a title: what its page shows first of its pictures. */
+@Composable
+fun Modifier.expectPictures(poster: String?, background: String?): Modifier {
+    val context = LocalPlatformContext.current
+    return pointerInput(poster, background) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            var gone = false
+            withTimeoutOrNull(HELD_MS) {
+                waitForUpOrCancellation()
+                gone = true
+            }
+            if (!gone) expectPictures(context, poster, background)
+        }
+    }
+}
+
+private fun expectPictures(context: PlatformContext, poster: String?, background: String?) {
+    val loader = SingletonImageLoader.get(context)
+    if (!poster.isNullOrBlank()) loader.enqueue(softRequest(context, poster))
+    val small = background?.let(::smallOf) ?: return
+    if (!isInMemory(context, background)) loader.enqueue(ImageRequest.Builder(context).data(small).build())
+}

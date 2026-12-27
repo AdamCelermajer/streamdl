@@ -1,5 +1,9 @@
 package dev.streamdl.app.ui.common
 
+import androidx.compose.runtime.LaunchedEffect
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import dev.streamdl.app.ui.desk.DeskButton
 import dev.streamdl.app.ui.desk.rememberPartLight
 import dev.streamdl.app.ui.desk.lightsUp
@@ -111,6 +115,8 @@ fun Artwork(
     tile: Brush = PlaceholderBrush,
     /** Without a title: something quiet to look at when there is no picture. For large ones. */
     mark: Boolean = false,
+    /** A large one: a small one of it stands in until it is there. */
+    large: Boolean = false,
     onShown: () -> Unit = {},
     onFailed: () -> Unit = {},
     /** Lies over the picture. */
@@ -139,19 +145,32 @@ fun Artwork(
         }
         if (mark && (model == null || failed)) if (onTv) PrintedGround(title, Modifier.fillMaxSize()) else NoPicture(Modifier.fillMaxSize())
         if (model != null) {
+            val context = LocalPlatformContext.current
+            val small = remember(model) { source?.takeIf { large && !isInMemory(context, it) }?.let(::smallOf) }
+            var first by remember(model) { mutableStateOf(small != null) }
+            if (first && source != null) LaunchedEffect(model) { if (isOnDevice(context, source)) first = false }
             AsyncImage(
-                model = model,
+                model = when {
+                    first -> small
+                    small != null -> remember(model) { ImageRequest.Builder(context).data(model).placeholderMemoryCacheKey(small).crossfade(200).build() }
+                    else -> model
+                },
                 contentDescription = title,
                 contentScale = contentScale,
                 alignment = keep,
                 modifier = Modifier.fillMaxSize().padding(imagePadding),
                 onSuccess = {
+                    first = false
                     loaded = true
                     onShown()
                 },
                 onError = {
-                    failed = true
-                    onFailed()
+                    if (first) {
+                        first = false
+                    } else {
+                        failed = true
+                        onFailed()
+                    }
                 },
             )
         }
@@ -264,7 +283,7 @@ private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, sou
 fun PosterCard(item: MetaPreview, width: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (onTv) return TvTile(remember(item) { item.front() }, item.posterShape, onClick, modifier, width = PosterWidth, asText = remember(item) { item.showsAsText() })
     val light = rememberPartLight()
-    Column(modifier.width(width).clickable(light, onClick)) {
+    Column(modifier.width(width).expectPictures(item.poster, item.background).clickable(light, onClick)) {
         val asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }
         Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText, light)
     }
