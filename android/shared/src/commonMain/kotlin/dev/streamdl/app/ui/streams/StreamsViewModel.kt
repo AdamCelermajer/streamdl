@@ -147,7 +147,7 @@ class StreamsViewModel : ViewModel() {
             if (t is CancellationException) throw t
             return
         }
-        _state.update { if (it.target == target) it.copy(doneKeys = done) else it }
+        _state.update { if (it.target.sameVideo(target)) it.copy(doneKeys = done) else it }
     }
 
     /** Which row Resume would start: the stream this video was last played with (memory or a local file, no network). */
@@ -165,13 +165,20 @@ class StreamsViewModel : ViewModel() {
             if (t is CancellationException) throw t
             null
         }
-        _state.update { if (it.target == target) it.copy(lastKey = key?.takeIf(String::isNotEmpty), lastSource = source) else it }
+        _state.update { if (it.target.sameVideo(target)) it.copy(lastKey = key?.takeIf(String::isNotEmpty), lastSource = source) else it }
     }
 
     /** Something was played: another stream may be the last one now. */
     fun lookAtLast() {
         val target = _state.value.target ?: return
         viewModelScope.launch { ready.await().let { loadLastKey(it, target) } }
+    }
+
+    private fun StreamsTarget?.sameVideo(other: StreamsTarget) = this?.snapshot?.videoId == other.snapshot.videoId
+
+    /** Opens [target]. If its streams are the ones shown, only what is known of the title is new. */
+    fun show(target: StreamsTarget) {
+        if (_state.value.target.sameVideo(target)) _state.update { it.copy(target = target) } else open(target)
     }
 
     /** [notice]: a stream did not play, so the addons are asked for new links. */
