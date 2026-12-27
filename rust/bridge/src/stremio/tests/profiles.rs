@@ -412,9 +412,12 @@ fn a_switch_brings_everything_and_takes_everything_along() {
             app.switch(KIDS, None).unwrap();
             app.is(KIDS);
             assert!(app.recent_searches().is_empty());
-            wait_until("the events", Duration::from_secs(5), || EVENTS.lock().unwrap().iter().any(|e| matches!(e, CoreEvent::LibraryChanged)));
-            let told = events();
-            assert!(told.iter().any(|e| matches!(e, CoreEvent::AccountChanged { user: Some(user) } if user.id == KIDS)));
+            // (Those of signing in can still come before them.)
+            let of_kids = |e: &CoreEvent| matches!(e, CoreEvent::AccountChanged { user: Some(user) } if user.id == KIDS);
+            wait_until("the events", Duration::from_secs(5), || {
+                EVENTS.lock().unwrap().iter().skip_while(|e| !of_kids(e)).any(|e| matches!(e, CoreEvent::LibraryChanged))
+            });
+            let told: Vec<_> = events().into_iter().skip_while(|e| !of_kids(e)).collect();
             assert!(told.iter().any(|e| matches!(e, CoreEvent::ProfilesChanged)) && told.iter().any(|e| matches!(e, CoreEvent::AddonsChanged)));
 
             // The PIN: none, a wrong one, the right one.

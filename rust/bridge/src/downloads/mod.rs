@@ -207,12 +207,6 @@ impl Downloads {
         self.any_active()
     }
 
-    /// `Ctx::who` is another profile now; `before` was the one until now.
-    pub fn person_changed(&self, _before: &str) {}
-
-    /// The account of `main` has these profiles now.
-    pub fn profiles_known(&self, _ids: &[String], _main: &str) {}
-
     /// Connectivity changed (already stored in `ctx`): back online = retry what waits.
     pub fn online_changed(&self) {
         self.apply_online();
