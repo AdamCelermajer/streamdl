@@ -17,12 +17,16 @@ use crate::EventListener;
 pub fn runtime() -> &'static Runtime {
     static RT: OnceLock<Runtime> = OnceLock::new();
     RT.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .thread_name("streamdl-rt")
-            .enable_all()
-            .build()
-            .expect("cannot start the tokio runtime")
+        let mut runtime = tokio::runtime::Builder::new_multi_thread();
+        runtime.worker_threads(4).thread_name("streamdl-rt").enable_all();
+        // The picture and the sound go first, on a box with few slow cores. (Not as low as Android's
+        // "background": that keeps threads on the smallest cores.) And file work brings no crowd.
+        #[cfg(target_os = "android")]
+        runtime.max_blocking_threads(16).on_thread_start(|| {
+            // SAFETY: plain numbers; 0 is this thread.
+            unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 5) };
+        });
+        runtime.build().expect("cannot start the tokio runtime")
     })
 }
 

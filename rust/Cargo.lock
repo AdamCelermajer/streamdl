@@ -313,6 +313,7 @@ dependencies = [
  "hex",
  "http",
  "itertools",
+ "libc",
  "librqbit",
  "log",
  "once_cell",
