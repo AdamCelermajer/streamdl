@@ -25,7 +25,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
 
 // Android's half of [OtherPlayer]: the video in an intent for VLC, MX Player, mpv, Just Player, ...
 // They share the names MX Player gave the extras (mx.j2inter.com/api, mpv-android's intent.html);
