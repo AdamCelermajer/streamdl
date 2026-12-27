@@ -277,8 +277,8 @@ What people get (the installer and a zip for Windows 10 1809 and newer, a disk i
 python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                            # installs, starts and removes it
 ```
 
-- `pack.py` starts the app once to make Java's start-up cache (`start.aot`). Java takes it only with the same jars, dates
-  included, and the same Java, so it is made for each build.
+- `pack.py` joins all jars into one, `StreamDL.jar`, which is quicker to open, and starts the app once to make Java's start-up
+  cache (`start.aot`). Java takes it only with the same jar, its date included, and the same Java, so it is made for each build.
 - `smoke.py` and `play.py` are for a computer that is there for it: they end every StreamDL that runs, use the mouse and the
   keys, take pictures of the screen, install and remove the app, and change the time zone while they run. Without `--here`
   (or on CI) they do nothing.
