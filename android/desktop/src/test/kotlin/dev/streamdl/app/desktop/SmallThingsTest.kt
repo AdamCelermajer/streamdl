@@ -2,7 +2,9 @@ package dev.streamdl.app.desktop
 
 import java.io.File
 import java.io.IOException
+import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -13,6 +15,17 @@ class SmallThingsTest {
         val text = CrashLog.describe("window", error)
         assertFalse("key123" in text || "example" in text, text)
         assertTrue("java.lang.IllegalStateException" in text && "because of java.io.IOException" in text && "SmallThingsTest" in text, text)
+    }
+
+    @Test
+    fun a_library_that_did_not_come_with_the_app_is_not_looked_for_elsewhere() {
+        val folder = createTempDirectory().toFile()
+        val file = folder.resolve(System.mapLibraryName("b"))
+        assertEquals(folder.resolve(System.mapLibraryName("a")).path, Folders.library(folder, isWhole = true, "a", "b"))
+        assertEquals("a", Folders.library(folder, isWhole = false, "a", "b"))
+        file.writeText("")
+        for (whole in listOf(true, false)) assertEquals(file.path, Folders.library(folder, whole, "a", "b"))
+        folder.deleteRecursively()
     }
 
     @Test
