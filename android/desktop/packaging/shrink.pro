@@ -12,3 +12,10 @@
 
 # The Rust bridge.
 -keep class dev.streamdl.app.bridge.** { *; }
+
+# What is not in the app, and only asked for where it is: other TLS libraries and Android (OkHttp), and Material 2 (Compose).
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.openjsse.**
+-dontwarn android.**
+-dontwarn androidx.compose.material.**
