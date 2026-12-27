@@ -185,12 +185,12 @@ class MpvTest {
         }
     }
 
-    /** 10 s of grey. */
+    /** 10 s of black. (Its bytes are no text, which would be taken for a playlist.) */
     private fun pictures(): ByteArray = ByteArrayOutputStream().apply {
         write("YUV4MPEG2 W64 H64 F10:1 Ip A1:1 C420jpeg\n".toByteArray())
         repeat(100) {
             write("FRAME\n".toByteArray())
-            write(ByteArray(64 * 64 * 3 / 2) { 0x80.toByte() })
+            write(ByteArray(64 * 64 * 3 / 2) { if (it < 64 * 64) 16 else 0x80.toByte() })
         }
     }.toByteArray()
 }
