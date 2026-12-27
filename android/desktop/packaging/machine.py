@@ -8,6 +8,8 @@ if not os.environ.get("CI") and "--here" not in sys.argv:
 
 system = sys.argv[1]
 windows = system.startswith("windows")
+# Only what breaks most easily (desktop.yml): a version is checked completely.
+quick = os.environ.get("QUICK") == "true"
 work = Path(tempfile.mkdtemp())
 sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 

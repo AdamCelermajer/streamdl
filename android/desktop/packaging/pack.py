@@ -4,6 +4,7 @@
     pack.py windows-x64 | macos-arm64 | macos-x64 | linux-x64      (linux only to try it: no installer)
 
 In build/dist: StreamDL-<version>-<system>.dmg, or -setup.exe and .zip; the finished app itself in build/dist/app.
+With QUICK=true in the environment it is packed fast and larger, and without the .zip.
 Nothing is signed with a certificate. On a Mac the app gets an ad hoc signature: without one it does not start there.
 """
 import hashlib, os, plistlib, re, shutil, subprocess, sys, tempfile, time, zipfile
@@ -17,6 +18,7 @@ packaging = desktop / "packaging"
 version = re.search(r'versionName = "(.+)"', (desktop.parent / "app/build.gradle.kts").read_text(encoding="utf-8"))[1]
 mac, windows = system.startswith("macos"), system.startswith("windows")
 dist = desktop / "build/dist"
+quick = os.environ.get("QUICK") == "true"
 # The date of all jars (seconds, even: zips count in steps of two).
 DATE = 1_767_225_600
 
@@ -104,7 +106,11 @@ shutil.copy(root / "LICENSE", licenses / "StreamDL-GPL-3.0.txt")
 shutil.copy(packaging / "sources.txt", licenses / "SOURCES.txt")
 if mac or windows:
     target = {"windows-x64": "x86_64-pc-windows-msvc", "macos-arm64": "aarch64-apple-darwin", "macos-x64": "x86_64-apple-darwin"}[system]
-    run(sys.executable, packaging / "sources.py", "rust", target, licenses / "NOTICES-RUST.txt")
+    # (Made with the bridge and kept with it, desktop.yml: cargo fetches all sources for it.)
+    if (notices := desktop / "build/notices" / f"{system}.txt").exists():
+        shutil.copy(notices, licenses / "NOTICES-RUST.txt")
+    else:
+        run(sys.executable, packaging / "sources.py", "rust", target, licenses / "NOTICES-RUST.txt")
 java = next(app.rglob("release")).read_text(encoding="utf-8")
 fixed = re.search(r"/jdk-([\d.]+)%2B", (packaging / "java.sh").read_text(encoding="utf-8"))[1]
 assert not (mac or windows) or f'JAVA_VERSION="{fixed}"' in java, f"another Java than {fixed}: {java}"
@@ -171,7 +177,7 @@ if mac:
                 raise
             time.sleep(5)
     # (A step of its own: only so it is packed with all processors.)
-    run("hdiutil", "convert", plain, "-format", "ULMO", "-ov", "-o", f"{base}.dmg")
+    run("hdiutil", "convert", plain, "-format", "ULFO" if quick else "ULMO", "-ov", "-o", f"{base}.dmg")
     plain.unlink()
     shutil.rmtree(disk)
 elif windows:
@@ -182,10 +188,11 @@ elif windows:
     # Both at once: each of them uses one processor.
     inno = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
     with ThreadPoolExecutor() as side:
-        installer = side.submit(run, inno, "/Qp", f"/DVersion={version}", f"/DApp={app}", f"/O{dist}", f"/F{base.name}-setup", packaging / "StreamDL.iss")
-        with zipfile.ZipFile(f"{base}.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
-            for file in inside:
-                out.write(file, file.relative_to(app.parent))
+        installer = side.submit(run, inno, "/Qp", f"/DVersion={version}", f"/DApp={app}", f"/O{dist}", f"/F{base.name}-setup", *(["/DQuick"] if quick else []), packaging / "StreamDL.iss")
+        if not quick:
+            with zipfile.ZipFile(f"{base}.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
+                for file in inside:
+                    out.write(file, file.relative_to(app.parent))
         installer.result()
 for file in sorted(dist.glob("StreamDL-*")):
     print(f"{file.stat().st_size / 1e6:8.1f} MB  {file.name}")

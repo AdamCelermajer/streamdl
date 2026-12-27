@@ -248,8 +248,8 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
   against a fresh UniFFI run, and the Kotlin/Native and iOS-klib compiles.
 - **macOS jobs, side by side:** `Unsigned IPA` (its artifact is there as soon as that job is done), the
   logic tests on the simulator, and the UI tests on an iPhone and on an iPad simulator. By hand
-  (Actions -> iOS -> Run workflow) and for a version's tag (`v*`); pushes to `master` only build the
-  IPA, which also fills the caches other branches use.
+  (Actions -> iOS -> Run workflow) and for a version's tag (`v*`); pushes to `master` only compile,
+  which also fills the caches other branches use.
 - **A tag builds nothing again** when a run by hand of the same commit has passed: it takes that IPA.
 - **Release job:** only for a version's tag. When everything passed it adds
   `StreamDL-ios-<version>.ipa` to the draft of that release (see "A release"). The tag must be the
@@ -299,9 +299,11 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                
   stays on one computer, with a copy in a safe place, and never goes to GitHub: with it lost, nobody gets an update by itself
   any more. A release without the two files offers no update.
 - The version is Android's (`versionName`), the icons come from `docs/icon`.
-- `.github/workflows/desktop.yml` does all of this for `master`, branches `desktop-**`, a version's tag, and by hand. Only what
-  `master` has cached is there for tags and new branches. The bridge has a job of its own (both Mac libraries are built on
-  Apple's processor) and is built only when `rust/` or the compiler changed. Tests always run, also when nothing changed.
+- `.github/workflows/desktop.yml` does this in two ways. A push to `master` or a branch `desktop-**` makes it **quickly**: Windows
+  and Macs with an Apple chip, packed fast (larger, no zip), and a short check of the finished app. **Everything**, as people get it
+  and with all checks, is made for a version's tag, by hand, and on the branch `desktop-release`. Only what `master` has cached
+  is there for tags and new branches. The bridge has a job of its own (both Mac libraries are built on Apple's processor); it is
+  built, and the Rust tests run, only when `rust/` changed.
 
 ## Emulator
 

@@ -2,7 +2,8 @@
 # - the IPA is a job of its own and is there after minutes; the simulator tests run beside it;
 # - they run by hand (workflow_dispatch) and for a version's tag (v*). A tag takes the IPA of a run of
 #   the same commit in which every job passed, if there is one, and builds nothing again;
-# - master builds the IPA too: only what is cached there is there for other branches;
+# - master compiles and fills the caches (only what is cached there is there for other branches), without the IPA, whose
+#   framework alone takes a quarter of an hour;
 # - cargo, Gradle and Kotlin/Native downloads are cached; every step has a time limit.
 name: iOS
 
@@ -37,6 +38,8 @@ jobs:
   # Rust tests on a non-Windows, non-Android cfg: the closest cheap stand-in for iOS.
   rust-linux:
     name: Bridge tests (Linux)
+    needs: earlier
+    if: ${{ needs.earlier.outputs.run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -51,6 +54,8 @@ jobs:
 
   linux:
     name: Header and Kotlin/Native compile (Linux)
+    needs: earlier
+    if: ${{ needs.earlier.outputs.run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -123,10 +128,28 @@ jobs:
           echo "earlier run: ${RUN:-none}"
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
 
+  caches:
+    name: The caches for other branches
+    if: ${{ github.ref == 'refs/heads/master' && github.event_name == 'push' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/ios-bridge
+        with:
+          target: aarch64-apple-ios
+          profile: ${{ env.RUST_PROFILE }}
+      - name: Everything up to the framework
+        working-directory: android
+        run: bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=aarch64-apple-ios :iosframework:compileKotlinIosArm64
+
   ipa:
     name: Unsigned IPA
     needs: earlier
-    if: ${{ needs.earlier.outputs.run == '' }}
+    if: ${{ needs.earlier.outputs.run == '' && github.ref != 'refs/heads/master' || github.event_name == 'workflow_dispatch' }}
     runs-on: macos-26
     timeout-minutes: 60
     env:

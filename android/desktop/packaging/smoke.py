@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Installs what pack.py made, as a user would, and starts it: smoke.py <system> <folder for logs and screenshots>
 
+With QUICK=true in the environment only the installed app is started, once, and plays a video.
 Fails when a library does not load, the window or its pictures do not come, the start-up cache is not taken or the app writes an error.
 """
 import os, re, subprocess, sys, time, zipfile
 from pathlib import Path
-from machine import another_time_zone, memory, processes, screenshot, start, stop, system, windows, work
+from machine import another_time_zone, memory, processes, quick, screenshot, start, stop, system, windows, work
 
 out = Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
@@ -35,9 +36,14 @@ def check(launcher, name):
         failed.append(f"{name}: exit {code}")
 
 
-def window(launcher, name, options, *args, seconds=10):
-    """Does the window come? With a picture of it."""
-    start(launcher, out / f"{name}.txt", options_of(name, options), *args)
+def window(launcher, name, options, *args, seconds=2):
+    """Does the window come? With a picture of it, [seconds] after its first picture is shown."""
+    log = out / f"{name}.txt"
+    start(launcher, log, options_of(name, options), *args)
+    for _ in range(80):
+        if log.exists() and "TIME picture" in log.read_text(encoding="utf-8", errors="replace"):
+            break
+        time.sleep(0.25)
     time.sleep(seconds)
     runs = processes()
     print(f"{name}: memory {memory() if runs else 'none'}")
@@ -69,24 +75,27 @@ else:
 
     install("install")
     installed = Path(os.environ["LOCALAPPDATA"]) / "Programs/StreamDL"
-    with zipfile.ZipFile(next(dist.glob("*.zip"))) as file:
-        file.extractall(work / "portable")
-    apps = {"installed": installed / "StreamDL.exe", "portable": work / "portable/StreamDL/StreamDL.exe"}
+    apps = {"installed": installed / "StreamDL.exe"}
+    if not quick:
+        with zipfile.ZipFile(next(dist.glob("*.zip"))) as file:
+            file.extractall(work / "portable")
+        apps["portable"] = work / "portable/StreamDL/StreamDL.exe"
 
+if quick:
+    apps = dict([next(iter(apps.items()))])
 for name, launcher in apps.items():
     check(launcher, f"{name}-check")
     first = window(launcher, f"{name}-first", "-Dstreamdl.fake=true", "home")
-    second = window(launcher, f"{name}-second", "-Dstreamdl.fake=true", "detail/series/fake%3Ashow1")
+    second = first if quick else window(launcher, f"{name}-second", "-Dstreamdl.fake=true", "detail/series/fake%3Ashow1")
     # The start-up cache is taken; in an unpacked zip from the second start on (JarDates).
     if "[aot]" in second or ("[aot]" in first and name != "portable"):
         failed.append(f"{name}: the start-up cache is not taken")
 name, launcher = next(iter(apps.items()))
-window(launcher, f"{name}-real", "", seconds=20)
-# What the start-up cache brings.
-window(launcher, f"{name}-no-cache", "-Dstreamdl.fake=true -XX:AOTMode=off", "home")
-player = next((launcher.parent if windows else launcher.parent.parent).glob("app/resources/libmpv*"))
-if subprocess.run([sys.executable, Path(__file__).with_name("formats.py"), system, player]).returncode != 0:
-    failed.append("the usual formats: see above")
+if not quick:
+    window(launcher, f"{name}-real", "", seconds=8)
+    player = next((launcher.parent if windows else launcher.parent.parent).glob("app/resources/libmpv*"))
+    if subprocess.run([sys.executable, Path(__file__).with_name("formats.py"), system, player]).returncode != 0:
+        failed.append("the usual formats: see above")
 if subprocess.run([sys.executable, Path(__file__).with_name("play.py"), system, launcher, out, *sys.argv[3:]]).returncode != 0:
     failed.append("playing a video: see above")
 
@@ -97,6 +106,7 @@ if windows:
     link = ["reg", "query", r"HKCU\Software\Classes\stremio\shell\open\command", "/ve"]
     if str(launcher) not in subprocess.run(link, capture_output=True, text=True).stdout:
         failed.append("stremio links do not open it")
+if windows and not quick:
     # Once more over a running one, which ends by itself; what an older version had goes, and what is the user's stays.
     listed, old, own = installed / "app/files.txt", installed / "app/old/old.jar", [installed / "mine.txt", installed / "app/mine.txt"]
     old.parent.mkdir()

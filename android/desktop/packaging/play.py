@@ -8,7 +8,7 @@ import ctypes, json, re, shutil, subprocess, sys, time
 from pathlib import Path
 import machine
 from clip import clip
-from machine import ask, ffmpeg, processes, stop, system, windows, work
+from machine import ask, ffmpeg, processes, quick, stop, system, windows, work
 
 launcher, out = Path(sys.argv[2]), Path(sys.argv[3])
 out.mkdir(parents=True, exist_ok=True)
@@ -254,7 +254,7 @@ def player():
     shot("play-2-controls-hidden")
     until("the picture moves", 5, moves)
 
-    if windows:
+    if windows and not quick:
         for step in range(1, 6):
             mouse(x + 12 * step, y)
             time.sleep(0.03)
@@ -292,7 +292,7 @@ def player():
     time.sleep(1)
     shot("play-8-back")
 
-    if windows:
+    if windows and not quick:
         hidden()
         click()
         until("a click pauses", 5, lambda: not moves())
@@ -417,17 +417,18 @@ def tray():
         failed.append("the app does not end after the download")
 
 
-for part in (player,) + ((tray,) if windows else ()):
+for part in (player,) + ((tray,) if windows and not quick else ()):
     print(f"--- {part.__name__}", flush=True)
     try:
         part()
         if part is player:
             close("closing the window ends the app")
-            log = start("play-close", f"-Dstreamdl.play={CLIP}", "home")
-            until("the video begins again", 40, lambda: "TIME first picture" in log())
-            time.sleep(3)
-            close("closing the window ends a playing app")
-            clean("play-close")
+            if not quick:
+                log = start("play-close", f"-Dstreamdl.play={CLIP}", "home")
+                until("the video begins again", 40, lambda: "TIME first picture" in log())
+                time.sleep(3)
+                close("closing the window ends a playing app")
+                clean("play-close")
         clean("play" if part is player else "tray")
     except Exception as error:  # (The rest is tried, too.)
         failed.append(f"{part.__name__}: {error!r}")

@@ -20,7 +20,11 @@ SetupIconFile=StreamDL.ico
 UninstallDisplayIcon={app}\StreamDL.exe
 UninstallDisplayName=StreamDL
 WizardStyle=modern
+#ifdef Quick
+Compression=lzma2/fast
+#else
 Compression=lzma2/max
+#endif
 SolidCompression=yes
 TimeStampsInUTC=yes
 LZMAUseSeparateProcess=yes

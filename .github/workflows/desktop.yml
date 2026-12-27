@@ -4,6 +4,10 @@
 #   and is a video played as it should (packaging/play.py);
 # - the tests of the Rust code and of the app run beside it, on the same systems;
 # - nothing is signed with a certificate;
+# - a push to a branch makes it quickly: Windows and Macs with an Apple chip only, the bridge and the packing without the
+#   slow last percents, and a short check of the finished app;
+# - everything, as people get it and with all checks, is made for a version's tag, by hand, and on the branch desktop-release;
+# - what does not change is not made or tested again: the bridge and the Rust tests go by the Rust code;
 # - a version's tag (v*) puts the files into the draft of its release (tools/release.sh), beside the iPhone's and without
 #   waiting for it. It takes those of a run of the same commit in which every job passed, if there is one, and builds nothing again;
 # - master fills the caches: only what is cached there is there for tags and new branches.
@@ -36,16 +40,32 @@ env:
   MACOSX_DEPLOYMENT_TARGET: "12.0"
 
 jobs:
-  # A version's tag: has a run of this very commit made the files and passed all tests?
-  earlier:
-    name: An earlier run of this commit
+  # What is to be done? And for a version's tag: has a run of this very commit made the files and passed all tests?
+  plan:
+    name: What to build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: read
     outputs:
       run: ${{ steps.find.outputs.run }}
+      quick: ${{ steps.systems.outputs.quick }}
+      systems: ${{ steps.systems.outputs.systems }}
+    env:
+      QUICK: ${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != 'desktop-release' }}
+      # builder: where the bridge is made; runner: where the app is made and tried.
+      # (Windows: the C runtime inside the bridge, a fresh Windows has none. Intel: the bridge is built on Apple's own
+      # processor, which needs half the time. Not macos-26-intel: on its virtual graphics a window that goes full screen
+      # never arrives there, with or without a video, and programs of macOS itself end with errors.)
+      SYSTEMS: |
+        [{"system": "windows-x64", "builder": "windows-2025", "runner": "windows-2025", "target": "x86_64-pc-windows-msvc", "library": "stremio_bridge.dll", "rustflags": "-C target-feature=+crt-static"},
+         {"system": "macos-arm64", "builder": "macos-26", "runner": "macos-26", "target": "aarch64-apple-darwin", "library": "libstremio_bridge.dylib", "rustflags": ""},
+         {"system": "macos-x64", "builder": "macos-26", "runner": "macos-15-intel", "target": "x86_64-apple-darwin", "library": "libstremio_bridge.dylib", "rustflags": ""}]
     steps:
+      - id: systems
+        run: |
+          echo "quick=$QUICK" >> "$GITHUB_OUTPUT"
+          echo "systems=$(jq -c --argjson quick "$QUICK" '[.[] | select(($quick | not) or .system != "macos-x64")]' <<< "$SYSTEMS")" >> "$GITHUB_OUTPUT"
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,8 +84,8 @@ jobs:
 
   tests:
     name: Tests (${{ matrix.system }})
-    needs: earlier
-    if: ${{ needs.earlier.outputs.run == '' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -76,14 +96,30 @@ jobs:
           - { system: macos-arm64, runner: macos-26 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # (Kept after the tests passed: the same Rust code is not tested again.)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: tested
+        with:
+          path: rust/tested
+          key: rust-tested-${{ matrix.system }}-${{ hashFiles('rust/**') }}
+          lookup-only: true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ steps.tested.outputs.cache-hit != 'true' }}
         with:
           workspaces: rust -> target
           # (Not after a failure: what is saved half way stays, and all is built again each time.)
           key: tests
       - name: cargo test
+        if: ${{ steps.tested.outputs.cache-hit != 'true' }}
         working-directory: rust
-        run: cargo test --locked --no-fail-fast -p bridge -p fastdl
+        run: |
+          cargo test --locked --no-fail-fast -p bridge -p fastdl
+          date > tested
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.tested.outputs.cache-hit != 'true' }}
+        with:
+          path: rust/tested
+          key: ${{ steps.tested.outputs.cache-primary-key }}
       - name: Java
         id: java
         if: ${{ !cancelled() }}
@@ -108,19 +144,20 @@ jobs:
   # The Rust bridge takes the longest, and is the same as long as the Rust code, its compiler and the flags are.
   bridge:
     name: The Rust bridge (${{ matrix.system }})
-    needs: earlier
-    if: ${{ needs.earlier.outputs.run == '' }}
-    runs-on: ${{ matrix.runner }}
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: ${{ matrix.builder }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # (The C runtime inside the bridge: a fresh Windows has none.)
-          - { system: windows-x64, runner: windows-2025, target: x86_64-pc-windows-msvc, library: stremio_bridge.dll, rustflags: "-C target-feature=+crt-static" }
-          - { system: macos-arm64, runner: macos-26, target: aarch64-apple-darwin, library: libstremio_bridge.dylib }
-          # (Built on Apple's own processor, which needs half the time; the app for Intel is tried on a Mac with Intel below.)
-          - { system: macos-x64, runner: macos-26, target: x86_64-apple-darwin, library: libstremio_bridge.dylib }
+        include: ${{ fromJSON(needs.plan.outputs.systems) }}
+    env:
+      # (android: without the slow last optimisation over all libraries.)
+      PROFILE: ${{ needs.plan.outputs.quick == 'true' && 'android' || 'desktop' }}
+      FILES: |
+        android/desktop/natives/${{ matrix.system }}/${{ matrix.library }}
+        android/desktop/build/notices
     outputs:
       windows-x64: ${{ steps.key.outputs.windows-x64 }}
       macos-arm64: ${{ steps.key.outputs.macos-arm64 }}
@@ -132,19 +169,19 @@ jobs:
         run: echo "version=$(rustc -V | tr -c 'a-zA-Z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
       - id: key
         env:
-          KEY: bridge-${{ matrix.system }}-${{ matrix.runner }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust/**') }}${{ matrix.rustflags }}
+          KEY: bridge-${{ matrix.system }}-${{ matrix.builder }}-${{ env.PROFILE }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust/**', 'android/desktop/packaging/sources.py') }}${{ matrix.rustflags }}
         run: echo "${{ matrix.system }}=$KEY" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: bridge
         with:
-          path: android/desktop/natives/${{ matrix.system }}/${{ matrix.library }}
+          path: ${{ env.FILES }}
           key: ${{ steps.key.outputs[matrix.system] }}
           lookup-only: true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
         with:
           workspaces: rust -> target
-          key: desktop-${{ matrix.target }}
+          key: ${{ env.PROFILE }}-${{ matrix.target }}
       - name: The Rust bridge
         if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
         working-directory: rust
@@ -152,38 +189,38 @@ jobs:
           RUSTFLAGS: ${{ matrix.rustflags }}
         run: |
           rustup target add ${{ matrix.target }}
-          cargo rustc --locked -p bridge --lib --profile desktop --target ${{ matrix.target }} --crate-type cdylib
+          cargo rustc --locked -p bridge --lib --profile "$PROFILE" --target ${{ matrix.target }} --crate-type cdylib
           mkdir -p "../android/desktop/natives/${{ matrix.system }}"
-          cp "target/${{ matrix.target }}/desktop/${{ matrix.library }}" "../android/desktop/natives/${{ matrix.system }}/"
+          cp "target/${{ matrix.target }}/$PROFILE/${{ matrix.library }}" "../android/desktop/natives/${{ matrix.system }}/"
+          mkdir -p ../android/desktop/build/notices
+          python3 ../android/desktop/packaging/sources.py rust ${{ matrix.target }} "$PWD/../android/desktop/build/notices/${{ matrix.system }}.txt"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
         with:
-          path: android/desktop/natives/${{ matrix.system }}/${{ matrix.library }}
+          path: ${{ env.FILES }}
           key: ${{ steps.key.outputs[matrix.system] }}
 
   app:
     name: The app (${{ matrix.system }})
-    needs: bridge
+    needs: [plan, bridge]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { system: windows-x64, runner: windows-2025, library: stremio_bridge.dll }
-          - { system: macos-arm64, runner: macos-26, library: libstremio_bridge.dylib }
-          # (Not macos-26-intel: on its virtual graphics a window that goes full screen never arrives there, with or without a
-          # video, and programs of macOS itself end with errors.)
-          - { system: macos-x64, runner: macos-15-intel, library: libstremio_bridge.dylib }
+        include: ${{ fromJSON(needs.plan.outputs.systems) }}
     env:
       SYSTEM: ${{ matrix.system }}
+      QUICK: ${{ needs.plan.outputs.quick }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: android/desktop/natives/${{ matrix.system }}/${{ matrix.library }}
-          key: ${{ needs.bridge.outputs[matrix.system] }}
+          path: |
+            android/desktop/natives/${{ matrix.system }}/${{ matrix.library }}
+            android/desktop/build/notices
           fail-on-cache-miss: true
+          key: ${{ needs.bridge.outputs[matrix.system] }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: libmpv
         with:
@@ -243,9 +280,9 @@ jobs:
 
   release:
     name: The files into the release
-    needs: [earlier, tests, app]
+    needs: [plan, tests, app]
     # Every job passed, or was not needed because an earlier run of the commit has them all. Never from a branch.
-    if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/tags/v') && needs.earlier.result == 'success' }}
+    if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/tags/v') && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -255,7 +292,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
-      RUN: ${{ needs.earlier.outputs.run || github.run_id }}
+      RUN: ${{ needs.plan.outputs.run || github.run_id }}
     steps:
       - name: Add the Windows and Mac files
         run: |
