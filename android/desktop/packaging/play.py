@@ -210,18 +210,81 @@ def player():
             time.sleep(1)
             click(2)
             time.sleep(1)
+    hidden()
+    print("  windows:", shown_windows())
+    shot("play-2-controls-hidden")
+    until("the picture moves", 5, moves)
+
+    if windows:
+        for step in range(1, 6):
+            mouse(x + 12 * step, y)
+            time.sleep(0.03)
+        until("the mouse brings the controls", 2, controls)
+        shot("play-3-mouse")
+        hidden()
+        user.mouse_event(0x0800, 0, 0, -120 & 0xFFFFFFFF, 0)
+        until("the wheel brings the controls", 2, controls)
+        shot("play-4-wheel")
+        hidden()
+
+    key("space")
+    until("a key brings the controls", 3, controls)
+    time.sleep(0.5)
+    until("the space bar pauses", 5, lambda: not moves())
+    shot("play-5-paused")
+    key("space")
+    until("the space bar plays on", 5, moves)
+    hidden()
+
+    key("f")
+    until("F makes it full screen", 8, full)
+    time.sleep(1)
+    shot("play-6-full")
+    print("  windows:", shown_windows())
     if windows:
         hidden()
+    else:  # (macOS has windows of its own there, which cannot be told from the controls.)
+        time.sleep(4)
+    shot("play-7-full-hidden")
+    until("the picture moves in full screen", 5, moves)
+    key("escape")
+    until("Escape leaves full screen", 8, lambda: not full())
+    until("the video plays on", 5, moves)
+    time.sleep(1)
+    shot("play-8-back")
+
+    if windows:
+        hidden()
+        click()
+        until("a click pauses", 5, lambda: not moves())
+        click()
+        until("a click plays on", 5, moves)
+        hidden()
+        click(2)
+        until("two clicks make it full screen", 5, full)
+        hidden()
+        click(2)
+        until("two clicks bring it back", 5, lambda: not full())
+        until("the video still plays", 5, moves)
         there_and_back("normal")
         user.ShowWindow(main_window()[1], 3)
         time.sleep(1)
         there_and_back("maximised")
-        there_and_back("maximised")
-        there_and_back("maximised")
         user.ShowWindow(main_window()[1], 9)
         time.sleep(1)
         until("the video plays after all that", 5, moves)
-    print("\n".join(l for l in log().splitlines() if l.startswith("FOLLOW")))
+    hidden()
+    key("c")
+    time.sleep(1)
+    shot("play-9-menu")
+    key("escape")
+    time.sleep(1)
+    until("Escape closes only the menu", 5, lambda: main_window() is not None and moves())
+    key("escape")
+    time.sleep(2)
+    until("Escape ends the video", 5, lambda: not controls() and not moves())
+    shot("play-10-ended")
+    states(log())
 
 
 def states(text):
@@ -310,7 +373,7 @@ def tray():
         failed.append("the app does not end after the download")
 
 
-for part in (player,) :
+for part in (player,) + ((tray,) if windows else ()):
     print(f"--- {part.__name__}", flush=True)
     try:
         part()
