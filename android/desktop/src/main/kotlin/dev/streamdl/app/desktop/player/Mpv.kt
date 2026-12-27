@@ -167,7 +167,12 @@ internal class Mpv(
 
     fun selectAudio(id: Int) = set("aid", id.toString())
     fun selectSubtitle(id: Int) = set("sid", if (id < 0) "no" else id.toString())
-    fun addSubtitle(path: String, title: String, language: String) = command("sub-add", path, "select", title, language)
+
+    /** It was fetched, but for mpv it is a file of this computer, and such a one may name any other: it is told to open no other. */
+    fun addSubtitle(path: String, title: String, language: String) = ask {
+        run("set", "access-references", "no")
+        run("sub-add", path, "select", title, language)
+    }
 
     /** Whether the video can be seen, as far as that is known: only then dropped pictures mean something. */
     fun setInSight(inSight: Boolean) {

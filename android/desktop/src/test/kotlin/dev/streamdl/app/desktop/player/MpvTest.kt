@@ -6,6 +6,7 @@ import dev.streamdl.app.platform.KeyValueStore
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.EngineState
 import dev.streamdl.app.player.EngineVideo
+import dev.streamdl.app.player.SubtitleFile
 import dev.streamdl.app.player.SubtitleStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,11 +17,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assume.assumeTrue
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.lang.reflect.Proxy
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+
+private const val SUBTITLE = "1\n00:00:00,000 --> 00:00:50,000\nHello\n"
 
 /** With a real mpv, where the system has one. */
 class MpvTest {
@@ -139,6 +144,44 @@ class MpvTest {
                 assertTrue(watch.isActive, "$step")
             }
             watch.cancel()
+        }
+    }
+
+    /** (With the core only: -Pnatives=<its folder>.) */
+    @Test
+    fun a_list_in_the_place_of_a_film_opens_no_file_here() = withFile("private.wav", SmallServer.wav(10)) { file ->
+        assumeTrue(FilmBytes.opener != null)
+        // (The byte 1: with it this is no text, and not handed to mpv as a playlist.)
+        val lists = listOf("#EXTM3U\n#\u0001\n$file\n", "# mpv EDL v0\n#\u0001\n$file\n")
+        for (list in lists) SmallServer { _, _ -> Reply(list.toByteArray(), "video/x-matroska") }.use { server ->
+            play("${server.url}/a.mkv") { assertTrue(wait { assertFalse(engine.isPlaying()); engine.state() == EngineState.ERROR }) }
+        }
+    }
+
+    @Test
+    fun a_subtitle_file_opens_no_other_file() = withFile("private.srt", SUBTITLE.toByteArray()) { file ->
+        val list = "# mpv EDL v0\n$file\n"
+        SmallServer { path, _ -> if (path == "/a.wav") Reply(SmallServer.wav(60), "audio/wav") else Reply((if (path == "/list") list else SUBTITLE).toByteArray()) }.use { server ->
+            play("${server.url}/a.wav") {
+                assertTrue(wait { engine.isPlaying() })
+                for (path in listOf("list", "plain")) engine.addSubtitle(SubtitleFile("${server.url}/$path", false, "eng", path, "Test"), select = false)
+                fun added() = mpv.state.value.tracks.filter { it.kind == "sub" }.map { it.title }
+                engine.selectSubtitle(engine.subtitleTracks()[0].id)
+                assertTrue(wait { "/list" in server.asked })
+                delay(1000)
+                assertEquals(emptyList(), added())
+                engine.selectSubtitle(engine.subtitleTracks()[1].id)
+                assertTrue(wait { added() == listOf("plain") })
+            }
+        }
+    }
+
+    private fun withFile(name: String, bytes: ByteArray, test: (File) -> Unit) {
+        val folder = Files.createTempDirectory("mpv").toFile()
+        try {
+            test(folder.resolve(name).apply { writeBytes(bytes) })
+        } finally {
+            folder.deleteRecursively()
         }
     }
 

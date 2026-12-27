@@ -42,8 +42,8 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         rate = 1f
         loadedAt = 0
         torrent = isTorrentAddress(video.url)
-        fun open(url: String, headers: List<Pair<String, String>>) {
-            this.video = mpv.open(url, headers, video.startMs, options + ("speed" to rate.toString()))
+        fun open(url: String, headers: List<Pair<String, String>>, more: Map<String, String> = emptyMap()) {
+            this.video = mpv.open(url, headers, video.startMs, options + more + ("speed" to rate.toString()))
         }
         fun openByItself() {
             if (video.local || video.headers.none { isSecretHeader(it.first) }) return open(video.url, video.headers)
@@ -55,7 +55,9 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         FilmBytes.stop(film)
         film = if (video.local) 0 else FilmBytes.open(video.url, video.headers)
         this.openByItself = ::openByItself
-        if (film == 0L) openByItself() else open(FilmBytes.address(film), emptyList())
+        if (film == 0L) return openByItself()
+        // (mpv does not know that it comes from the net: a list in the place of the film could name files of this computer.)
+        open(FilmBytes.address(film), emptyList(), mapOf("access-references" to "no"))
     }
 
     private var checking: Job? = null
