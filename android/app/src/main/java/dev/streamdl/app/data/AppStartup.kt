@@ -1,5 +1,6 @@
 package dev.streamdl.app.data
 
+import dev.streamdl.app.ui.theme.Palette
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
@@ -52,6 +53,8 @@ object AppStartup {
         // the data key of its own files and the connectivity it starts with.
         val platform = AndroidPlatform(app)
         Platform.current = platform
+        // Before anything is drawn.
+        if (platform.isTv) Palette.onTelevision()
         SingletonImageLoader.setSafe(::pictureLoader)
         CoreProvider.factory = platform::createCore
         DownloadNotifications.createChannels(app)

@@ -48,6 +48,9 @@
   "LIVE", lets you go back as far as the channel's server allows, returns with "Go live", and opens
   the stream again by itself when it breaks off. What is live is never resumed, marked as watched or
   offered as a download.
+- **Television** (Android TV): pages of their own for a remote, sign-in with a QR code, and a Live page as
+  soon as an addon brings channels. Addons served by another app on the same device
+  (`http://127.0.0.1:<port>`) work too.
 - **Radio, music and podcasts**: streams without a picture play with the
   station's logo and the name of the song. On Android they go on in the background and with the
   screen off, with controls in the notification, on the lock screen and on a headset, and with a bar
@@ -141,7 +144,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
   its link names another type (`.vtt`, `.ass`/`.ssa`, `.ttml`). They are asked for by the video's id
   only (no file hash), so a file may be out of sync: pick the other one. ASS/SSA subtitles are
   shown with basic styling only; there is no subtitle delay setting.
-- No casting and no TV layout. On a phone, videos do not play in the background, except in Android's small window.
+- No casting. On a phone, videos do not play in the background, except in Android's small window.
 - Live TV and radio were tested on simulated Android with made-up servers and a few public streams,
   not yet on a phone. There is no switching from channel to channel in the player, and no programme
   guide beyond what an addon puts on a channel's page.

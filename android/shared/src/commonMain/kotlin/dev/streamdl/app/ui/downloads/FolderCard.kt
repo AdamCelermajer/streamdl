@@ -2,12 +2,12 @@ package dev.streamdl.app.ui.downloads
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +24,9 @@ import dev.streamdl.app.platform.DownloadFolder.Usual
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.desk.Question
+import dev.streamdl.app.ui.common.AlertDialog
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.settings.MenuItem
 import dev.streamdl.app.ui.settings.MenuRow
 import dev.streamdl.app.ui.theme.Palette

@@ -11,9 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,18 +21,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.MoreVert
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.tv.PanelRow
+import dev.streamdl.app.ui.tv.SidePanel
 
 /** One line of a row's menu. [danger]: it throws something away. */
-class RowAction(val label: String, val danger: Boolean = false, val run: () -> Unit)
+class RowAction(val label: String, val danger: Boolean = false, val icon: ImageVector? = null, val run: () -> Unit)
 
-/** The small menus of the app, all of one shape. */
+/** The small menus of the app, all of one shape. On a television a list at the right, under [title]. */
 @Composable
-fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun Menu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    if (onTv) {
+        if (expanded) SidePanel(title, onDismiss, content = content)
+        return
+    }
     // Nothing is made for it until it is opened: every row of a long list has one. Then it stays, to close smoothly.
     var used by remember { mutableStateOf(false) }
     if (expanded && !used) used = true
@@ -49,7 +54,7 @@ fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnSc
 }
 
 /** A small menu, opened by a long press on a row (and by [RowMenuButton]). No [actions]: there is none. */
-class RowMenu internal constructor(open: MutableState<Boolean>, internal val actions: List<RowAction>) {
+class RowMenu internal constructor(open: MutableState<Boolean>, internal val actions: List<RowAction>, internal val title: String?, internal val facts: List<String>) {
     internal var open by open
 
     /** Where the mouse asked for it, in the window. */
@@ -61,13 +66,14 @@ class RowMenu internal constructor(open: MutableState<Boolean>, internal val act
     }
 
     val hasActions: Boolean get() = actions.isNotEmpty()
+    fun show() { open = true }
 }
 
 @Composable
-fun rememberRowMenu(actions: List<RowAction>): RowMenu {
+fun rememberRowMenu(actions: List<RowAction>, title: String? = null, facts: List<String> = emptyList()): RowMenu {
     val open = remember { mutableStateOf(false) }
     // The actions are no state: a row that sets them and also asks for them would be composed again and again.
-    return remember(actions) { RowMenu(open, actions) }
+    return remember(actions, title) { RowMenu(open, actions, title, facts) }
 }
 
 /** `clickable`, and a long press or the mouse's right button opens [menu]. */
@@ -84,6 +90,17 @@ fun Modifier.clickableWithMenu(menu: RowMenu, enabled: Boolean = true, onClickLa
 @Composable
 fun RowMenuPopup(menu: RowMenu) {
     if (menu.actions.isEmpty()) return
+    if (onTv) {
+        if (menu.open) SidePanel(menu.title, { menu.open = false }, menu.facts) {
+            menu.actions.forEach { action ->
+                PanelRow(action.label, {
+                    menu.open = false
+                    action.run()
+                }, icon = action.icon)
+            }
+        }
+        return
+    }
     Box(Modifier.atMouse(menu.mouse)) {
         Menu(expanded = menu.open, onDismiss = { menu.open = false }) {
             menu.actions.forEach { action ->

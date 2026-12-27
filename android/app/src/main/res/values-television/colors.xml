@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same as ui/theme Stage.Room: the dark room the start scene begins in. -->
+    <color name="ink">#0D0B0A</color>
+</resources>

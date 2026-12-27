@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.theme.Palette
 
 /**
@@ -90,9 +91,10 @@ class SkipIntro {
     }
 }
 
-/** The button of [SkipIntro], at the bottom right, [bottom] from its edge: above the seek bar. [side]: the width of a camera cut-out. */
+/** The button of [SkipIntro], at the bottom right, [bottom] from its edge: above the seek bar. [side]: the width of a camera cut-out. [onGone]: it had the remote and is no longer there. */
 @Composable
-fun BoxScope.SkipIntroLayer(skipIntro: SkipIntro, controls: Boolean, onSeekTo: (Long) -> Unit, side: Dp = 0.dp, bottom: Dp = 88.dp) {
+fun BoxScope.SkipIntroLayer(skipIntro: SkipIntro, controls: Boolean, onSeekTo: (Long) -> Unit, side: Dp = 0.dp, bottom: Dp = 88.dp, onGone: () -> Unit = {}) {
+    if (onTv) return TvSkip(skipIntro, controls, onSeekTo, onGone)
     AnimatedVisibility(
         visible = skipIntro.offered && (skipIntro.fresh || controls),
         enter = fadeIn(), exit = fadeOut(),

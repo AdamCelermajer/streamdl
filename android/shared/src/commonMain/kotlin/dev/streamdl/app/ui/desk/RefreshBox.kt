@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.desk
 
+import dev.streamdl.app.ui.common.onTv
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -16,7 +17,7 @@ import androidx.compose.ui.Modifier
 @Composable
 fun RefreshBox(isRefreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     if (LocalDesk.current == null) {
-        PullToRefreshBox(isRefreshing = isRefreshing, onRefresh = onRefresh, modifier = modifier, content = content)
+        PullToRefreshBox(isRefreshing = isRefreshing, onRefresh = onRefresh, modifier = modifier, enabled = !onTv, content = content)
         return
     }
     OnDeskKey(DeskKeys.refresh) { onRefresh() }

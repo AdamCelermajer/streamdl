@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,6 +54,9 @@ import dev.streamdl.app.player.amberChip
 import dev.streamdl.app.player.speedLabel
 import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.common.LogoTile
+import dev.streamdl.app.ui.common.SheetTop
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.sheetHandle
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.icons.Forward10
 import dev.streamdl.app.ui.icons.Icons
@@ -60,6 +64,7 @@ import dev.streamdl.app.ui.icons.Pause
 import dev.streamdl.app.ui.icons.PlayArrow
 import dev.streamdl.app.ui.icons.Replay10
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.poster
 
 private const val STEP_MS = 10_000L
 

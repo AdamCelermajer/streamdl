@@ -22,10 +22,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -54,16 +53,20 @@ import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.common.EpisodeArtwork
+import dev.streamdl.app.ui.common.IconButton
 import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
+import dev.streamdl.app.ui.common.PageSide
 import dev.streamdl.app.ui.common.RoundProgress
 import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.RowMenu
 import dev.streamdl.app.ui.common.RowMenuButton
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.SectionLabel
+import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.ThinProgress
 import dev.streamdl.app.ui.common.clickableWithMenu
 import dev.streamdl.app.ui.common.episodeCode
@@ -86,8 +89,14 @@ import dev.streamdl.app.ui.icons.KeyboardArrowRight
 import dev.streamdl.app.ui.icons.Pause
 import dev.streamdl.app.ui.icons.PlayArrow
 import dev.streamdl.app.ui.icons.Refresh
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.icons.House
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.tv.episodeWords
+import kotlin.coroutines.resume
+import kotlinx.coroutines.cancel
 
 /** What a confirmation dialog is about to delete. */
 internal class PendingDelete(val title: String, val text: String, val confirm: String = "Delete", val run: () -> Unit)
@@ -129,7 +138,28 @@ fun DownloadsScreen(
     val folder = Platform.current.downloadFolder
     val folderNow = folder?.now?.collectAsStateWithLifecycle()?.value
 
-    Column(Modifier.fillMaxSize()) {
+    val otherStream = { item: DownloadItem ->
+        // The page opens the streams sheet of this video (as "Other streams" in the player does).
+        PlayerLauncher.requestOtherStreams(PlayRequest(url = "", title = item.title, subtitle = item.subtitle, kind = item.kind, metaId = item.metaId, videoId = item.videoId))
+        onOpenTitle(item.kind, item.metaId)
+    }
+    val cancel = { item: DownloadItem ->
+        // The X sits next to Pause: a slip must not throw away gigabytes.
+        val what = listOf(item.title, item.subtitle).filter { it.isNotBlank() }.joinToString(" ")
+        pending = PendingDelete("Cancel this download?", what, confirm = "Cancel download") { app.cancel(item.id) }
+    }
+    val deleteShow = { show: OfflineShow ->
+        pending = PendingDelete("Delete ${show.name}?", "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(show.sizeBytes)}") { app.deleteTitle(show.metaId) }
+    }
+    val deleteMovie = { movie: OfflineMovie ->
+        pending = PendingDelete("Delete ${movie.name}?", formatBytes(movie.sizeBytes)) { app.deleteOffline(listOf(movie.downloadId)) }
+    }
+    if (onTv) when {
+        library == null -> LoadingBox()
+        !hasOffline && downloads.isEmpty() -> MessageBox(House.download, "No downloads yet", detail = "Movies and episodes you download play without a connection.", actionLabel = if (online) "Browse" else null, onAction = if (online) onBrowse else null)
+        else -> TvDownloads(app, downloads, shows, movies, storage, folderNow, onOpenShow, onOpenTitle, otherStream, cancel, deleteShow, deleteMovie) { delete, request -> fileActions(app, delete, request) }
+    }
+    else Column(Modifier.fillMaxSize()) {
         val list = rememberLazyListState()
         val side = sideRoom(ListWidth)
         ScreenHeader("Downloads", Modifier.padding(horizontal = side)) {
@@ -144,11 +174,11 @@ fun DownloadsScreen(
             val stats = storage
             if (stats != null) {
                 item(key = "storage", contentType = "storage") { StorageBar(stats, online) }
-                if (stats.moving) item(key = "moving", contentType = "moving") { MoveRow(app, stats, Modifier.padding(start = 20.dp, end = 8.dp)) }
+                if (stats.moving) item(key = "moving", contentType = "moving") { MoveRow(app, stats, Modifier.padding(start = PageSide, end = PageSide - 12.dp)) }
             }
             if (folderNow?.hasOlder == true) {
                 item(key = "older", contentType = "moving") {
-                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(start = PageSide, end = PageSide - 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Downloads from before in ${folderNow.name}", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.weight(1f))
                         TextButton(onClick = { app.changeFolder { it.pick(older = true) } }) { Text("Add") }
                     }
@@ -167,20 +197,8 @@ fun DownloadsScreen(
                 items(downloads, key = { "q:${it.id}" }, contentType = { "download" }) { item ->
                     DownloadRow(
                         item, onOpen = { onOpenTitle(item.kind, item.metaId) }, onPause = { app.pause(item.id) }, onResume = { app.resume(item.id) }, onRetry = { app.retry(item.id) },
-                        onOtherStream = {
-                            // The page opens the streams sheet of this video (as "Other streams" in the player does).
-                            PlayerLauncher.requestOtherStreams(
-                                PlayRequest(url = "", title = item.title, subtitle = item.subtitle, kind = item.kind, metaId = item.metaId, videoId = item.videoId),
-                            )
-                            onOpenTitle(item.kind, item.metaId)
-                        },
-                        onCancel = {
-                            // The X sits next to Pause: a slip must not throw away gigabytes.
-                            val what = listOf(item.title, item.subtitle).filter { it.isNotBlank() }.joinToString(" ")
-                            pending = PendingDelete("Cancel this download?", what, confirm = "Cancel download") {
-                                app.cancel(item.id)
-                            }
-                        },
+                        onOtherStream = { otherStream(item) },
+                        onCancel = { cancel(item) },
                     )
                 }
             }
@@ -194,20 +212,12 @@ fun DownloadsScreen(
                         editing = editing,
                         progress = null,
                         onClick = { onOpenShow(show.metaId) },
-                        onDelete = {
-                            pending = PendingDelete("Delete ${show.name}?", "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(show.sizeBytes)}") {
-                                app.deleteTitle(show.metaId)
-                            }
-                        },
+                        onDelete = { deleteShow(show) },
                         chevron = true,
                     )
                 }
                 items(movies, key = { "movie:${it.downloadId}" }, contentType = { "title" }) { movie ->
-                    val delete = {
-                        pending = PendingDelete("Delete ${movie.name}?", formatBytes(movie.sizeBytes)) {
-                            app.deleteOffline(listOf(movie.downloadId))
-                        }
-                    }
+                    val delete = { deleteMovie(movie) }
                     TitleRow(
                         poster = movie.posterPath,
                         name = movie.name,
@@ -244,7 +254,7 @@ internal fun OfflineMovie.playRequest() = PlayRequest(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StorageBar(stats: StorageStats, online: Boolean) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = PageSide, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The volume's size is not always known (0): then there are two figures and no bar.
         val known = stats.totalBytes > 0
         val otherBytes = (stats.totalBytes - stats.freeBytes - stats.downloadsBytes).coerceAtLeast(0)
@@ -293,7 +303,7 @@ private fun DownloadRow(
     onOtherStream: () -> Unit,
 ) {
     val failed = item.state == DownloadState.FAILED
-    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${item.title}", onClick = onOpen).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${item.title}", onClick = onOpen).padding(start = PageSide, end = PageSide - 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Artwork(item.poster, item.title, Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall), showTitle = false)
         Column(Modifier.weight(1f).padding(start = 14.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -329,7 +339,7 @@ private fun DownloadRow(
             DownloadState.COMPLETED -> Unit
             else -> IconButton(onClick = onPause) { Icon(Icons.Rounded.Pause, contentDescription = "Pause") }
         }
-        IconButton(onClick = onCancel) { Icon(Icons.Rounded.Close, contentDescription = if (failed) "Remove download" else "Cancel download", tint = Palette.TextDim) }
+        IconButton(onClick = onCancel) { Icon(Icons.Rounded.Close, contentDescription = if (failed) "Remove download" else "Cancel download", tint = shade(Palette.TextDim)) }
     }
 }
 
@@ -406,7 +416,7 @@ private fun TitleRow(
 ) {
     val actions = menu ?: rememberRowMenu(emptyList())
     Row(
-        Modifier.fillMaxWidth().clickableWithMenu(actions, onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickableWithMenu(actions, onClick = onClick).padding(start = PageSide, end = PageSide - 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall)) {
@@ -418,7 +428,7 @@ private fun TitleRow(
             Text(line, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when {
-            editing -> IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete $name", tint = Palette.Rose) }
+            editing -> IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete $name", tint = shade(Palette.Rose)) }
             chevron -> Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.padding(end = 12.dp))
             else -> RowMenuButton(actions, name)
         }
@@ -427,9 +437,9 @@ private fun TitleRow(
 
 /** What can be done with a downloaded file. [delete] asks first. */
 internal fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> PlayRequest): List<RowAction> = listOfNotNull(
-    OtherPlayer.labelForFile()?.let { RowAction(it) { app.openElsewhere(request()) } },
-    RowAction(Platform.current.shareVideoLabel) { app.shareVideo(request()) },
-    RowAction("Delete", danger = true, run = delete),
+    OtherPlayer.labelForFile()?.let { RowAction(it, icon = House.external) { app.openElsewhere(request()) } },
+    if (onTv) null else RowAction(Platform.current.shareVideoLabel) { app.shareVideo(request()) },
+    RowAction("Delete", danger = true, icon = House.trash, run = delete),
 )
 
 /** The downloaded episodes of one show, by season. Works offline. A tap on the show itself opens its page, with every episode. */
@@ -450,7 +460,15 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    if (onTv) {
+        if (show == null) LoadingBox()
+        else TvOfflineShow(
+            show, onOpen = { onOpenTitle(show.kind, show.metaId) },
+            onDeleteAll = { pending = PendingDelete("Delete ${show.name}?", "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(show.sizeBytes)}") { app.deleteTitle(show.metaId) } },
+            onDelete = { episode -> pending = PendingDelete("Delete this episode?", "${episodeWords(episode.season, episode.episode)} ${episode.title}, ${formatBytes(episode.sizeBytes)}") { app.deleteOffline(listOf(episode.downloadId)) } },
+        ) { delete, request -> fileActions(app, delete, request) }
+    }
+    else Column(Modifier.fillMaxSize()) {
         // The name is large at the top of the page: up here only when that has been scrolled away.
         val list = rememberLazyListState()
         val far = with(LocalDensity.current) { 40.dp.toPx() }
@@ -477,7 +495,7 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
                             }
                         },
                         modifier = Modifier.padding(horizontal = 12.dp),
-                    ) { Text("Delete all episodes", color = Palette.Rose) }
+                    ) { Text("Delete all episodes", color = shade(Palette.Rose)) }
                 }
             }
             show.seasons.forEach { season ->
@@ -517,7 +535,7 @@ internal fun OfflineEpisode.playRequest(show: OfflineShow) = PlayRequest(
 @Composable
 private fun ShowSummary(show: OfflineShow, onOpen: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = "All episodes", onClick = onOpen).padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClickLabel = "All episodes", onClick = onOpen).padding(start = PageSide, end = PageSide - 8.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(show.posterPath, show.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false)
@@ -539,7 +557,7 @@ private fun ShowSummary(show: OfflineShow, onOpen: () -> Unit) {
 @Composable
 private fun OfflineEpisodeRow(episode: OfflineEpisode, showPicture: String?, editing: Boolean, onClick: () -> Unit, menu: RowMenu, onDelete: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickableWithMenu(menu, onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickableWithMenu(menu, onClick = onClick).padding(start = PageSide, end = PageSide - 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.extraSmall)) {
@@ -555,7 +573,7 @@ private fun OfflineEpisodeRow(episode: OfflineEpisode, showPicture: String?, edi
             Text(formatBytes(episode.sizeBytes), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
         }
         if (editing) {
-            IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete episode ${episode.episode}, ${episode.title}", tint = Palette.Rose) }
+            IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete episode ${episode.episode}, ${episode.title}", tint = shade(Palette.Rose)) }
         } else {
             RowMenuButton(menu, "episode ${episode.episode}, ${episode.title}")
         }

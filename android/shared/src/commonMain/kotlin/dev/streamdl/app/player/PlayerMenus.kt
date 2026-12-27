@@ -1,5 +1,6 @@
 package dev.streamdl.app.player
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,28 +27,34 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Switch
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.Check
-import dev.streamdl.app.ui.icons.Close
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.common.FilterChip
+import dev.streamdl.app.ui.common.IconButton
+import dev.streamdl.app.ui.common.Lit
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.hasRemote
+import dev.streamdl.app.ui.common.lit
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.icons.Check
+import dev.streamdl.app.ui.icons.Close
+import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
@@ -104,24 +111,24 @@ fun BoxScope.PlayerMenuPanel(
     Surface(
         color = Palette.Night,
         contentColor = Palette.Text,
-        shape = MaterialTheme.shapes.large,
+        shape = if (onTv) RectangleShape else MaterialTheme.shapes.large,
         tonalElevation = 0.dp,
         shadowElevation = 8.dp,
         modifier = Modifier
             .align(Alignment.CenterEnd)
             .windowInsetsPadding(WindowInsets.displayCutout)
-            .padding(12.dp)
-            .width(340.dp)
+            .padding(if (onTv) 0.dp else 12.dp)
+            .width(if (onTv) 440.dp else 340.dp)
             .fillMaxHeight(),
     ) {
         Column {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = if (onTv) 28.dp else 20.dp, end = 4.dp, top = if (onTv) 28.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (menu == PlayerMenu.SUBTITLES) "Subtitles" else "Playback settings",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (onTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close the menu") }
+                if (!onTv) IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close the menu") }
             }
             LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 12.dp)) {
                 when (menu) {
@@ -206,39 +213,43 @@ private fun LazyListScope.choices(list: List<MenuChoice>, onChoose: (Int) -> Uni
 @Composable
 private fun SectionTitle(text: String) {
     Text(
-        text.uppercase(),
-        style = Overline,
-        color = Palette.Amber,
+        if (onTv) text else text.uppercase(),
+        style = if (onTv) MaterialTheme.typography.titleMedium else Overline,
+        color = if (onTv) Palette.Text else Palette.Amber,
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
     )
 }
 
 @Composable
 private fun ChoiceRow(choice: MenuChoice, onClick: () -> Unit) {
+    val touches = remember { MutableInteractionSource() }
+    val on = touches.hasRemote()
     Row(
         Modifier
+            .padding(horizontal = if (onTv) 12.dp else 0.dp)
             .fillMaxWidth()
-            .selectable(selected = choice.selected, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .then(if (onTv) Modifier.lit(on) else Modifier)
+            .selectable(selected = choice.selected, interactionSource = touches, indication = if (onTv) null else LocalIndication.current, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = if (onTv) 16.dp else 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-    ) {
+    ) { Lit(on) {
         Column(Modifier.weight(1f)) {
             Text(
                 choice.title,
                 style = MaterialTheme.typography.bodyLarge,
-                color = if (choice.selected) Palette.Amber else Palette.Text,
+                color = shade(if (choice.selected) Palette.Amber else Palette.Text),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             choice.detail?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = shade(Palette.TextDim), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.width(12.dp))
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            if (choice.selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = Palette.Amber)
+            if (choice.selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = shade(Palette.Amber))
         }
-    }
+    } }
 }
 
 /** "Normal", "1.25x", "0.5x", "2x". */

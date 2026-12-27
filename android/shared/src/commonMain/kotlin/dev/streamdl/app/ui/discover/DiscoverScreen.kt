@@ -1,83 +1,112 @@
 package dev.streamdl.app.ui.discover
 
+import androidx.compose.foundation.lazy.grid.GridCells
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.posterCells
 import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.OnDeskKey
 import dev.streamdl.app.ui.desk.DeskKeys
-import dev.streamdl.app.ui.common.rememberPulse
-import dev.streamdl.app.ui.common.pulse
-import dev.streamdl.app.ui.common.loading
-import dev.streamdl.app.ui.common.BlankPoster
-import dev.streamdl.app.ui.common.Blank
-import dev.streamdl.app.player.amberChip
-import androidx.compose.runtime.State
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.CloudOff
-import dev.streamdl.app.ui.icons.Extension
-import dev.streamdl.app.ui.icons.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
-import dev.streamdl.app.ui.common.retryOnReconnect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import dev.streamdl.app.ui.common.windowDp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.bridge.DiscoverCatalog
 import dev.streamdl.app.bridge.DiscoverQuery
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.player.amberChip
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.Routes
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.Provides
-import dev.streamdl.app.ui.Routes
+import dev.streamdl.app.ui.common.Blank
+import dev.streamdl.app.ui.common.BlankPoster
+import dev.streamdl.app.ui.common.Button
+import dev.streamdl.app.ui.common.FilterChip
+import dev.streamdl.app.ui.common.IconButton
 import dev.streamdl.app.ui.common.MessageBox
+import dev.streamdl.app.ui.common.PageSide
 import dev.streamdl.app.ui.common.PosterTile
+import dev.streamdl.app.ui.common.RemotePlace
 import dev.streamdl.app.ui.common.ScreenHeader
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.loading
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.pulse
+import dev.streamdl.app.ui.common.rememberPulse
+import dev.streamdl.app.ui.common.rememberRemotePlace
+import dev.streamdl.app.ui.common.remotePlace
+import dev.streamdl.app.ui.common.retryOnReconnect
 import dev.streamdl.app.ui.common.showsAsText
+import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.detail.TitleCache
+import dev.streamdl.app.ui.icons.CloudOff
+import dev.streamdl.app.ui.icons.Extension
+import dev.streamdl.app.ui.icons.House
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Search
+import dev.streamdl.app.ui.streams.asSentence
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.Stage
+import dev.streamdl.app.ui.theme.poster
+import dev.streamdl.app.ui.tv.BlankGrid
+import dev.streamdl.app.ui.tv.GridFrom
+import dev.streamdl.app.ui.tv.GridRoom
+import dev.streamdl.app.ui.tv.POSTERS_ACROSS
+import dev.streamdl.app.ui.tv.Plan
+import dev.streamdl.app.ui.tv.PosterGap
+import dev.streamdl.app.ui.tv.TvGridPage
+import dev.streamdl.app.ui.tv.TvPick
+import dev.streamdl.app.ui.tv.TvStrip
+import dev.streamdl.app.ui.tv.TvTile
+import dev.streamdl.app.ui.tv.front
+import dev.streamdl.app.ui.tv.isTelevision
+import dev.streamdl.app.ui.tv.rememberSpotlight
 import kotlinx.coroutines.CancellationException
-import dev.streamdl.app.core.ioDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -117,7 +146,8 @@ data class DiscoverState(
     val catalogsOfKind: List<DiscoverCatalog> get() = catalogs.filter { it.kind == kind }
 }
 
-class DiscoverViewModel : ViewModel() {
+/** [takes]: the kinds it is about. [waits]: it asks for no titles until it is [open]ed. */
+class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true }, private var waits: Boolean = false) : ViewModel() {
     private val _state = MutableStateFlow(DiscoverState())
     val state: StateFlow<DiscoverState> = _state
     private var pageJob: Job? = null
@@ -133,11 +163,17 @@ class DiscoverViewModel : ViewModel() {
         }
     }
 
+    fun open() {
+        if (!waits) return
+        waits = false
+        if (_state.value.catalog != null) loadPage(reset = true)
+    }
+
     fun loadCatalogs() {
         viewModelScope.launch {
             try {
                 val core = CoreProvider.await()
-                val catalogs = withContext(ioDispatcher) { core.discoverCatalogs().distinctBy { it.key() } }
+                val catalogs = withContext(ioDispatcher) { core.discoverCatalogs().filter { takes(it.kind) }.distinctBy { it.key() } }
                 val kinds = catalogs.map { it.kind }.distinct()
                 val old = _state.value
                 _state.update { it.copy(ready = true, catalogs = catalogs, kinds = kinds, error = null) }
@@ -146,7 +182,12 @@ class DiscoverViewModel : ViewModel() {
                 when {
                     wanted != null -> apply(wanted)
                     old.catalog != null && catalogs.any { it.key() == old.catalog.key() } -> if (old.items.isEmpty()) loadPage(reset = true)
-                    else -> catalogs.firstOrNull()?.let(::selectCatalog) ?: _state.update { it.copy(kind = null, catalog = null, items = emptyList(), hasMore = false) }
+                    catalogs.isNotEmpty() -> selectCatalog(catalogs.first())
+                    else -> {
+                        // (Also what is on its way from one that is gone.)
+                        pageJob?.cancel()
+                        _state.update { it.copy(kind = null, catalog = null, genre = null, items = emptyList(), hasMore = false, loading = false, loadingMore = false, error = null) }
+                    }
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -216,6 +257,7 @@ class DiscoverViewModel : ViewModel() {
     private fun loadPage(reset: Boolean) {
         val s = _state.value
         val catalog = s.catalog ?: return
+        if (waits) return
         pageJob?.cancel()
         pageJob = viewModelScope.launch {
             _state.update {
@@ -248,7 +290,7 @@ fun DiscoverScreen(
     onOpen: (kind: String, id: String) -> Unit,
     onSearch: () -> Unit,
     onOpenDownloads: () -> Unit = {},
-    vm: DiscoverViewModel = viewModel { DiscoverViewModel() },
+    vm: DiscoverViewModel = viewModel { DiscoverViewModel(takes = { !onTv || !isTelevision(it) }) },
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val pending by app.pendingDiscover.collectAsStateWithLifecycle()
@@ -260,6 +302,7 @@ fun DiscoverScreen(
     }
 
     val gridState = rememberLazyGridState()
+    val remote = rememberRemotePlace()
     // A tap on the Discover tab while Discover is shown: back to the top (and to the filters).
     LaunchedEffect(gridState) {
         app.tabReselected.collect { if (it == Routes.DISCOVER) gridState.animateScrollToItem(0) }
@@ -292,12 +335,13 @@ fun DiscoverScreen(
     }
     if (LocalDesk.current != null) return DeskDiscover(app, state, vm, gridState, asking, reconnecting, light, onOpen, onOpenDownloads)
 
+    if (onTv) return TvDiscover(state, vm, gridState, remote, asking, reconnecting, onOpen)
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Discover") {
             IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, contentDescription = "Search") }
         }
         if (pinned && state.ready && state.catalog != null) {
-            Filters(state, vm, PaddingValues(horizontal = 20.dp), Modifier.padding(bottom = 8.dp))
+            Filters(state, vm, PaddingValues(horizontal = PageSide), Modifier.padding(bottom = 8.dp))
         }
         when {
             !state.ready || (state.catalog == null && state.error != null && reconnecting) -> BlankCatalog(light)
@@ -307,7 +351,7 @@ fun DiscoverScreen(
                 columns = posterCells(),
                 modifier = Modifier.fillMaxSize().scrolls(gridState),
                 state = gridState,
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(start = PageSide, end = PageSide, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -357,6 +401,63 @@ fun DiscoverScreen(
     }
 }
 
+/** On a television: the kinds as words, what else can be chosen behind one key each, and seven posters across. */
+@Composable
+private fun TvDiscover(state: DiscoverState, vm: DiscoverViewModel, grid: LazyGridState, remote: RemotePlace, asking: Boolean, reconnecting: Boolean, onOpen: (kind: String, id: String) -> Unit) {
+    val spotlight = rememberSpotlight(state.items.firstOrNull()?.front(), Plan.Dark)
+    if (state.ready && state.catalog == null && !(state.error != null && reconnecting)) {
+        if (state.error != null) MessageBox(House.offline, "Could not load the catalogs", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
+        else MessageBox(House.addon, "No catalogs", detail = "Addons bring the lists of films and series.", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
+        return
+    }
+    TvGridPage(
+        spotlight,
+        strip = { TvStrip(state.kinds, { Kinds.label(it) }, { it == state.kind }, vm::selectKind) },
+        choices = {
+            val catalogs = state.catalogsOfKind
+            val labels = remember(catalogs) { chipLabels(catalogs) }
+            if (catalogs.size > 1) TvPick("List", state.catalog?.let { labels[it.key()] ?: it.name }.orEmpty(), catalogs, { labels[it.key()] ?: it.name }, { it.key() == state.catalog?.key() }, vm::selectCatalog)
+            val genres = state.catalog?.genres.orEmpty().distinct()
+            if (genres.isNotEmpty()) {
+                val all = if (state.catalog?.genreRequired == true) genres else listOf<String?>(null) + genres
+                TvPick("Genre", state.genre ?: "All genres", all, { it ?: "All genres" }, { it == state.genre }, { genre -> if (genre != state.genre) vm.selectGenre(genre ?: state.genre.orEmpty()) })
+            }
+        },
+    ) {
+        when {
+            asking || !state.ready || state.catalog == null -> BlankGrid()
+            state.items.isEmpty() -> Column(Modifier.padding(start = PageSide, top = 12.dp)) {
+                Text(if (state.error != null) "Could not load this list" else "Nothing in this list", style = MaterialTheme.typography.headlineMedium)
+                Text(if (state.error != null) asSentence(state.error) else "Another genre or list may have more.", Modifier.padding(top = 6.dp).widthIn(max = 480.dp), style = MaterialTheme.typography.bodyLarge, color = Stage.Read)
+                if (state.error != null) Button(vm::retry, Modifier.padding(top = 20.dp).remotePlace(remote, "retry", first = true)) { Text("Try again") }
+            }
+            else -> GridFrom {
+                LazyVerticalGrid(GridCells.Fixed(POSTERS_ACROSS), Modifier.fillMaxSize(), grid, contentPadding = GridRoom, horizontalArrangement = Arrangement.spacedBy(PosterGap), verticalArrangement = Arrangement.spacedBy(PosterGap)) {
+                    items(state.items, key = { it.id }, contentType = { "poster" }) { item ->
+                        TvTile(
+                            remember(item) { item.front() }, item.posterShape,
+                            onClick = {
+                                TitleCache.tapped(item)
+                                onOpen(item.kind, item.id)
+                            },
+                            modifier = Modifier.remotePlace(remote, item.id, first = item === state.items.first()), asText = remember(item) { item.showsAsText() },
+                        )
+                    }
+                    if (state.hasMore || state.loadingMore) item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
+                        LaunchedEffect(state.nextSkip, state.items.size) { vm.loadMore() }
+                        Spacer(Modifier.height(60.dp))
+                    } else if (state.error != null) item(key = "moreError", span = { GridItemSpan(maxLineSpan) }, contentType = "moreError") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Button(vm::retry) { Text("Load more") }
+                            Text(state.error, style = MaterialTheme.typography.bodyMedium, color = Stage.Mid, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private const val BLANKS = 30
 
 /** The page before its catalogs are known. */
@@ -364,12 +465,12 @@ private const val BLANKS = 30
 private fun BlankCatalog(light: State<Float>) {
     Column(Modifier.fillMaxSize().pulse(light).loading()) {
         repeat(2) { row ->
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp).height(50.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = PageSide).height(50.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 (if (row == 0) listOf(72, 72) else listOf(92, 76, 104)).forEach { Blank(Modifier.size(it.dp, 32.dp)) }
             }
         }
         LazyVerticalGrid(
-            columns = posterCells(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp),
+            columns = posterCells(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = PageSide, end = PageSide, top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp), userScrollEnabled = false,
         ) {
             items(BLANKS) { Column { BlankPoster() } }

@@ -9,7 +9,6 @@ import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.rightClick
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import dev.streamdl.app.player.amberChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,16 +29,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,18 +61,27 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.player.amberChip
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.common.Button
 import dev.streamdl.app.ui.common.DragOrder
 import dev.streamdl.app.ui.common.DragPlace
+import dev.streamdl.app.ui.common.FilterChip
+import dev.streamdl.app.ui.common.IconButton
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.RowMenuButton
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.Tag
+import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.dragHandle
+import dev.streamdl.app.ui.common.leftByArrows
+import dev.streamdl.app.ui.common.markIn
+import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.rememberDragOrder
 import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.common.retryOnReconnect
+import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.icons.Close
 import dev.streamdl.app.ui.icons.CloudOff
@@ -86,9 +90,11 @@ import dev.streamdl.app.ui.icons.Search
 import dev.streamdl.app.ui.settings.addonAddress
 import dev.streamdl.app.ui.settings.addonHost
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.tv.Show
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -172,7 +178,11 @@ fun BrowseAddonsScreen(
     val pinned = windowDp().height >= 480
     val controls = @Composable { Controls(query, { query = it }, filter, { filterName = it?.name }) }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    val user by app.user.collectAsStateWithLifecycle()
+    if (onTv) TvAddons(
+        state, installed, busy, online, waiting = state.loading || reconnecting, signedIn = user != null, addons, query, { query = it }, filter, { filterName = it?.name }, startAtShop = provides != null, onRetry = vm::load,
+    )
+    else Column(Modifier.fillMaxSize().imePadding()) {
         ScreenHeader("Addons", Modifier.padding(horizontal = sideRoom(640.dp)), onBack = onBack)
         if (pinned) controls()
         RefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
@@ -236,7 +246,7 @@ private fun AddressCard(query: String, busy: Set<String>, addons: AddonsViewMode
             // Only the server: what follows can hold keys.
             Text(addonHost(query), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (working) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-            Button(onClick = { addons.installAddress(query) { problem = it; if (it == null) onInstalled() } }, enabled = !working) { Text("Install") }
+            Button(onClick = { addons.installAddress(query) { why, _ -> problem = why; if (why == null) onInstalled() } }, enabled = !working) { Text("Install") }
         }
         problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose) }
     }
@@ -263,7 +273,7 @@ private fun InstalledRow(
     )
     Row(
         Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.medium).background(if (held) Palette.Slate else Palette.Night)
-            .clickable(onClickLabel = "Show the addon") { vm.show(addon.transportUrl, addon.host, addon) }
+            .clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.medium), onClickLabel = "Show the addon") { vm.show(addon.transportUrl, addon.host, addon) }
             .then(if (menu.hasActions && addon.transportUrl !in busy) Modifier.rightClick { menu.open(it) } else Modifier)
             .then(
                 if (drag == null) Modifier
@@ -296,7 +306,7 @@ private fun Controls(query: String, onQuery: (String) -> Unit, filter: Provides?
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") } },
             // An address can carry the user's keys: the keyboard must not learn it.
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = side).focusRequester(focus),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = side).focusRequester(focus).leftByArrows(),
         )
         SideRow(contentPadding = PaddingValues(horizontal = side), spacing = 8.dp) {
             items(listOf<Provides?>(null) + Provides.entries) { choice ->
@@ -328,7 +338,7 @@ private fun AddonCard(addon: Addon, installed: List<Addon>, busy: Set<String>, v
     val own = remember(addon, installed) { installedAs(addon, installed) }
     Column(
         Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Palette.Night)
-            .clickable(onClickLabel = "Show the addon") { vm.show((own ?: addon).transportUrl, addon.host, own ?: addon) }
+            .clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.medium), onClickLabel = "Show the addon") { vm.show((own ?: addon).transportUrl, addon.host, own ?: addon) }
             .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -356,7 +366,7 @@ private fun AddonCard(addon: Addon, installed: List<Addon>, busy: Set<String>, v
                 else -> Button(onClick = { vm.installFromList(addon) }, enabled = idle) { Text("Install") }
             }
             if (page.configureUrl != null && (own != null || !addon.configurationRequired)) TextButton(onClick = { vm.configure(page, browser) }) { Text("Configure") }
-            if (own != null && !own.`protected`) TextButton(onClick = { vm.askRemove(own) }, enabled = idle) { Text("Remove", color = Palette.Rose) }
+            if (own != null && !own.`protected`) TextButton(onClick = { vm.askRemove(own) }, enabled = idle) { Text("Remove", color = shade(Palette.Rose)) }
             if (!idle) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
             if (addon.adult) Tag("For adults", Palette.Rose)
         }

@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -69,14 +68,29 @@ import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.Question
 import dev.streamdl.app.ui.desk.Sheet
 import dev.streamdl.app.ui.desk.closeRoom
+import dev.streamdl.app.ui.common.AlertDialog
+import dev.streamdl.app.ui.common.ModalBottomSheet
+import dev.streamdl.app.ui.common.OutlinedButton
+import dev.streamdl.app.ui.common.SheetTop
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.markIn
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.common.sheetHandle
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Person
 import dev.streamdl.app.ui.theme.Palette
+import kotlin.math.sign
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class AccountState(
@@ -139,11 +153,23 @@ class AccountViewModel : ViewModel() {
                 // [page] stays: the way out is from the waiting, not over the choice.
                 _state.update { it.copy(pageError = null, signedIn = user) }
             } catch (t: Throwable) {
-                if (t is CancellationException) throw t
+                // (One that was ended says nothing any more: another may have begun.)
+                currentCoroutineContext().ensureActive()
                 val why = if (t is CoreException.Auth) "Stremio did not accept the sign-in." else t.userMessage()
                 _state.update { it.copy(opening = false, page = null, pageError = why) }
             }
         }
+    }
+
+    /**
+     * The same on a television, where the browser is the one of a phone: it reads the address off the screen. No
+     * password is typed with a remote, and none is seen here. Another code replaces the one that is shown.
+     */
+    fun loginOnPhone(register: Boolean = false) {
+        browsing?.cancel()
+        browsing = null
+        _state.update { it.copy(page = null) }
+        loginInBrowser(register) { true }
     }
 
     fun openAgain(open: (String) -> Boolean) {
@@ -206,14 +232,14 @@ fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
         current != null -> {
             Box(
                 Modifier.size(48.dp).clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = "Open your account") { open = true }
+                    .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Open your account") { open = true }
                     .semantics { contentDescription = "Signed in as ${current.email}" },
                 contentAlignment = Alignment.Center,
             ) { Avatar(current, 36.dp) }
             if (open) AccountSheet(app, current, onDismiss = { open = false })
         }
         else -> Box(
-            Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSignIn),
+            Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClick = onSignIn),
             contentAlignment = Alignment.Center,
         ) {
             Row(
@@ -313,7 +339,7 @@ private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Uni
                 Text("Sync now")
             }
         }
-        TextButton(onClick = { signingOut = true }, enabled = !state.busy) { Text("Sign out", color = Palette.Rose) }
+        TextButton(onClick = { signingOut = true }, enabled = !state.busy) { Text("Sign out", color = shade(Palette.Rose)) }
     }
     if (state.synced) Text("Up to date.", style = MaterialTheme.typography.bodySmall, color = Palette.Mint)
     state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose) }

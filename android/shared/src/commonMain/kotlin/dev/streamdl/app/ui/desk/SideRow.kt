@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.desk
 
+import dev.streamdl.app.ui.common.PageSide
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -54,7 +55,7 @@ import kotlinx.coroutines.launch
 fun SideRow(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
-    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = PageSide),
     spacing: Dp = 10.dp,
     pictures: Dp? = null,
     content: LazyListScope.() -> Unit,

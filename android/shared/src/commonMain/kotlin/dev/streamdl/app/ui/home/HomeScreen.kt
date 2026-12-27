@@ -10,75 +10,57 @@ import dev.streamdl.app.ui.desk.rightClick
 import dev.streamdl.app.ui.desk.atMouse
 import dev.streamdl.app.ui.desk.handOverLink
 import androidx.compose.ui.geometry.Offset
-import dev.streamdl.app.ui.common.rememberPulse
-import dev.streamdl.app.ui.common.pulse
-import dev.streamdl.app.ui.common.loading
-import dev.streamdl.app.ui.common.TextScale
-import dev.streamdl.app.ui.common.BlankPosterRow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.statusBarsPadding
-import dev.streamdl.app.ui.account.AppPicture
-import dev.streamdl.app.ui.account.AccountButton
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.size
-import dev.streamdl.app.ui.common.Menu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.remember
-import dev.streamdl.app.ui.icons.Close
-import dev.streamdl.app.ui.icons.MoreVert
-import dev.streamdl.app.ui.icons.PlayArrow
-import dev.streamdl.app.ui.common.formatEta
-import dev.streamdl.app.ui.common.retryOnReconnect
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.CloudOff
-import dev.streamdl.app.ui.icons.Extension
-import dev.streamdl.app.ui.icons.Search
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import dev.streamdl.app.ui.common.windowDp
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,31 +73,78 @@ import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.Routes
+import dev.streamdl.app.ui.account.AccountButton
+import dev.streamdl.app.ui.account.AppPicture
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.Provides
-import dev.streamdl.app.ui.Routes
 import dev.streamdl.app.ui.common.Artwork
-import dev.streamdl.app.ui.common.PullableMessage
+import dev.streamdl.app.ui.common.BlankPosterRow
+import dev.streamdl.app.ui.common.DropdownMenuItem
+import dev.streamdl.app.ui.common.FromTop
+import dev.streamdl.app.ui.common.IconButton
+import dev.streamdl.app.ui.common.Menu
+import dev.streamdl.app.ui.common.PageSide
+import dev.streamdl.app.ui.common.PageTop
 import dev.streamdl.app.ui.common.PosterCard
+import dev.streamdl.app.ui.common.PullableMessage
+import dev.streamdl.app.ui.common.RemotePlace
+import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.SectionLabel
+import dev.streamdl.app.ui.common.SidePicture
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.TextScale
 import dev.streamdl.app.ui.common.ThinProgress
+import dev.streamdl.app.ui.common.Titled
 import dev.streamdl.app.ui.common.WidePicture
 import dev.streamdl.app.ui.common.episodeCode
+import dev.streamdl.app.ui.common.formatEta
+import dev.streamdl.app.ui.common.hasRemote
+import dev.streamdl.app.ui.common.loading
+import dev.streamdl.app.ui.common.markIn
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.posterClick
+import dev.streamdl.app.ui.common.pulse
+import dev.streamdl.app.ui.common.rememberPulse
+import dev.streamdl.app.ui.common.rememberRemotePlace
+import dev.streamdl.app.ui.common.rememberRowMenu
+import dev.streamdl.app.ui.common.remoteFrame
+import dev.streamdl.app.ui.common.remotePlace
+import dev.streamdl.app.ui.common.retryOnReconnect
+import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.episodes.NewMark
+import dev.streamdl.app.ui.icons.Close
+import dev.streamdl.app.ui.icons.CloudOff
+import dev.streamdl.app.ui.icons.Extension
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.MoreVert
+import dev.streamdl.app.ui.icons.PlayArrow
+import dev.streamdl.app.ui.icons.Search
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.poster
+import dev.streamdl.app.ui.tv.MessagePage
+import dev.streamdl.app.ui.tv.Plan
+import dev.streamdl.app.ui.tv.PosterWidth
+import dev.streamdl.app.ui.tv.Show
+import dev.streamdl.app.ui.tv.TvBlankHome
+import dev.streamdl.app.ui.tv.TvHome
+import dev.streamdl.app.ui.tv.TvTile
+import dev.streamdl.app.ui.tv.front
 import kotlinx.coroutines.CancellationException
-import dev.streamdl.app.core.ioDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onSubscription
@@ -287,7 +316,7 @@ class HomeViewModel : ViewModel() {
             val keep = if (final && it.refreshing && error == null) null else it.featured
             it.copy(
                 loading = rows.isEmpty() && !final && !it.refreshing, updating = !final, filling = filling && !final,
-                rows = rows, featured = featuredOf(rows, keep), error = error,
+                rows = rows, featured = featuredOf(rows, keep, pictured = onTv), error = error,
             )
         }
     }
@@ -352,8 +381,9 @@ fun HomeScreen(
         }
     }
 
+    val remote = rememberRemotePlace()
     Column(Modifier.fillMaxSize()) {
-        HomeBar(app, onSearch, onSignIn)
+        if (!onTv) HomeBar(app, onSearch, onSignIn)
         // Offline, or the catalogs failed: when the connection is there they load by themselves
         // (no second error screen that says to check a connection that is back). Also when the
         // rows of the last time are shown meanwhile.
@@ -364,14 +394,19 @@ fun HomeScreen(
             retry = vm::load,
         )
         if (state.loading || (reconnecting && state.rows.isEmpty())) {
-            BlankHome()
+            if (onTv) TvBlankHome() else BlankHome()
             return@Column
+        }
+        if (onTv && state.rows.isEmpty() && state.continueWatching.isEmpty()) {
+            Show(null, Plan.Dark)
         }
         // Pulling down syncs the account and loads the catalogs again, also from an empty or failed screen.
         RefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
             when {
                 state.error != null && state.rows.isEmpty() -> {
-                    if (!online) {
+                    if (!online && onTv) {
+                        MessagePage("No connection", "Your downloads still play.", "Try again", vm::load, lit = false, more = listOf("Downloads" to onOpenDownloads))
+                    } else if (!online) {
                         PullableMessage(
                             Icons.Rounded.CloudOff, "You are offline",
                             actionLabel = "Open downloads", onAction = onOpenDownloads,
@@ -384,6 +419,7 @@ fun HomeScreen(
                     Icons.Rounded.Extension, "Nothing to show yet",
                     actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) },
                 )
+                onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
                 else -> LazyColumn(Modifier.fillMaxSize().scrolls(listState), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                     val featured = state.featured
                     if (featured != null) {
@@ -433,7 +469,7 @@ fun HomeScreen(
 @Composable
 private fun BlankHome() {
     Column(Modifier.fillMaxSize().clipToBounds().wrapContentHeight(Alignment.Top, unbounded = true).pulse(rememberPulse()).loading()) {
-        Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(featuredHeight()).background(Palette.Slate, MaterialTheme.shapes.large))
+        Box(Modifier.padding(horizontal = PageSide, vertical = 6.dp).fillMaxWidth().height(featuredHeight()).background(Palette.Slate, MaterialTheme.shapes.large))
         repeat(3) { BlankPosterRow() }
     }
 }
@@ -443,6 +479,8 @@ private fun BlankHome() {
 private fun featuredHeight(): Dp {
     val window = windowDp()
     return when {
+        // With a whole row below it.
+        onTv -> 156.dp
         window.height < 480 -> 168.dp
         window.width >= 600 -> 260.dp
         else -> 210.dp
@@ -453,7 +491,7 @@ private fun featuredHeight(): Dp {
 @Composable
 private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = PageSide, end = PageSide - 8.dp, top = PageTop, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AppPicture("mark", Modifier.size(40.dp).clip(CircleShape))
@@ -461,7 +499,7 @@ private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Uni
         Box(Modifier.weight(1f)) {
             Row(
                 Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Palette.Slate)
-                    .clickable(role = Role.Button, onClickLabel = "Search", onClick = onSearch).padding(horizontal = 16.dp),
+                    .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Search", onClick = onSearch).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -478,7 +516,7 @@ private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Uni
 private fun Featured(item: MetaPreview, onClick: () -> Unit) {
     Box(
         Modifier
-            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .padding(horizontal = PageSide, vertical = 6.dp)
             .fillMaxWidth()
             .heightIn(min = featuredHeight())
             .clip(MaterialTheme.shapes.large)

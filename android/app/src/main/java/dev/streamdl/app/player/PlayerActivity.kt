@@ -19,22 +19,25 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.animate
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.clip
 import androidx.core.os.BundleCompat
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -55,10 +58,12 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.session.MediaSession
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import dev.streamdl.app.R
 import dev.streamdl.app.bridge.CoreException
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.PlaybackEvent
@@ -67,43 +72,47 @@ import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.SubtitleTrack
 import dev.streamdl.app.bridge.TorrentStatus
 import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.data.AppStartup
+import dev.streamdl.app.data.Connectivity
+import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.live.LiveSigns
+import dev.streamdl.app.live.LiveTitles
+import dev.streamdl.app.live.continuesAsSound
 import dev.streamdl.app.platform.HomeNetwork
+import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.platform.fileAddress
 import dev.streamdl.app.platform.isDownloadedFile
 import dev.streamdl.app.platform.isFileThere
-import dev.streamdl.app.core.userMessage
-import dev.streamdl.app.data.AppStartup
-import dev.streamdl.app.data.Connectivity
-import dev.streamdl.app.live.LiveSigns
-import dev.streamdl.app.live.LiveTitles
-import dev.streamdl.app.live.continuesAsSound
-import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.torrents.StartProgress
 import dev.streamdl.app.torrents.Torrents
 import dev.streamdl.app.torrents.askTorrentStatus
 import dev.streamdl.app.torrents.isTorrentAddress
 import dev.streamdl.app.torrents.releaseTorrent
-import dev.streamdl.app.torrents.StartProgress
-import dev.streamdl.app.torrents.torrentStatusText
 import dev.streamdl.app.torrents.torrentErrorMessage
+import dev.streamdl.app.torrents.torrentStatusText
+import dev.streamdl.app.ui.common.onTv
+import java.lang.ref.WeakReference
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
-import java.lang.ref.WeakReference
-import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The way of the progress reports to the core: one after the other, in the order the players
@@ -187,8 +196,14 @@ internal class PlayerUiState {
     var live by mutableStateOf(false)
     var behindLive by mutableStateOf(false)
 
+    /** There is no seek bar: a broadcast that cannot be wound back. */
+    var unseekable by mutableStateOf(false)
+
     /** A live stream broke off and is opened anew. */
     var reconnecting by mutableStateOf(false)
+
+    /** What the controls on a television show. */
+    val film = TvFilm()
 }
 
 /**
@@ -282,6 +297,11 @@ class PlayerActivity : ComponentActivity() {
     // Life cycle
     // ------------------------------------------------------------------------------------
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        tvScreen(newBase)?.let(::applyOverrideConfiguration)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Made again by the system: with the episode that played last, not the one it was opened with.
@@ -302,6 +322,7 @@ class PlayerActivity : ComponentActivity() {
         current = WeakReference(this)
         ui.title = request.title
         ui.subtitle = request.subtitle
+        ui.film.shows(request)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -336,6 +357,7 @@ class PlayerActivity : ComponentActivity() {
                 state = ui,
                 videoView = view,
                 onBack = { finish() },
+                onHideControls = ::hideControls,
                 onRetry = ::retry,
                 onOtherStreams = ::otherStreams,
                 hasOthers = request.stream != null && !localFile,
@@ -343,13 +365,16 @@ class PlayerActivity : ComponentActivity() {
                 onSubtitleChoice = ::chooseSubtitle,
                 onAudioChoice = ::chooseAudio,
                 onSpeedChoice = ::chooseSpeed,
-                onCloseMenu = { ui.menu = null },
+                onCloseMenu = ::closeMenu,
                 nextUp = nextUp,
                 skipIntro = skipIntro,
                 onSeekTo = { player?.seekTo(it) },
                 onGoLive = { live?.goLive() },
                 otherPlayer = ui.otherPlayer,
                 onOtherPlayer = ::openElsewhere,
+                tv = if (onTv) tvDoes else null,
+                playingId = { this.request?.videoId.orEmpty() },
+                season = { this.request?.season },
             )
         }
 
@@ -451,7 +476,9 @@ class PlayerActivity : ComponentActivity() {
     private fun forControls(player: ExoPlayer): Player = if (torrent) LoadedPlayer(player) { status } else player
 
     private fun createView(): PlayerView {
-        val view = PlayerView(this)
+        val tv = Platform.current.isTv
+        val view = if (tv) layoutInflater.inflate(R.layout.player_tv, FrameLayout(this), false) as PlayerView else PlayerView(this)
+        if (tv) quietForTv(view)
         playerView = view
         view.setBackgroundColor(Color.BLACK)
         // Until the video is ready the screen shows its own spinner ([PlayerUiState.waiting]) and no
@@ -461,9 +488,11 @@ class PlayerActivity : ComponentActivity() {
         view.setShowSubtitleButton(true)
         view.setShowPreviousButton(false)
         view.setShowNextButton(false)
-        view.controllerShowTimeoutMs = CONTROLS_HIDE_MS
+        view.controllerShowTimeoutMs = if (tv) TV_CONTROLS_HIDE_MS else CONTROLS_HIDE_MS
         view.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
+                // (They also come by themselves, when the film is paused by something else.)
+                if (tv && visibility == View.VISIBLE && !ui.controlsVisible) ui.film.goTo(TvKey.Play)
                 ui.controlsVisible = visibility == View.VISIBLE
                 placeSubtitles()
             },
@@ -857,7 +886,7 @@ class PlayerActivity : ComponentActivity() {
         val item = mediaItem(request, subtitleFiles + lateSubtitles)
         lateSubtitles = emptyList()
         // An open menu lists the tracks of before.
-        ui.menu = null
+        closePanels()
         // The picture stays on screen until the next one is there, instead of turning black.
         playerView?.setKeepContentOnPlayerReset(true)
         // Playing goes on by itself once it is loaded; a paused video stays paused.
@@ -1056,7 +1085,8 @@ class PlayerActivity : ComponentActivity() {
         intent = PlayerIntents.intent(this, next)
         ui.title = next.title
         ui.subtitle = next.subtitle
-        ui.menu = null
+        ui.film.shows(next)
+        closePanels()
         ui.error = null
         ui.waiting = true
         view.hideController()
@@ -1099,7 +1129,7 @@ class PlayerActivity : ComponentActivity() {
         ended = true
         report(PlaybackEvent.ENDED)
         // Nothing to control any more; the card has its own buttons.
-        ui.menu = null
+        closePanels()
         playerView?.let { view ->
             view.hideController()
             view.useController = false
@@ -1150,9 +1180,114 @@ class PlayerActivity : ComponentActivity() {
         nextUp.touched()
     }
 
+    /** What the keys of a television's controls do. */
+    private val tvDoes by lazy {
+        TvDoes(
+            place = {
+                val shown = playerView?.player
+                TvPlace(shown?.currentPosition ?: 0, shown?.bufferedPosition ?: 0, shown?.duration?.takeIf { it != C.TIME_UNSET } ?: 0, shown?.playWhenReady == true, shown?.playbackParameters?.speed ?: 1f)
+            },
+            seekTo = { player?.seekTo(it) },
+            playPause = { playerView?.player?.let { if (it.playWhenReady) it.pause() else it.play() } },
+            step = { forward -> playerView?.player?.let { if (forward) it.seekForward() else it.seekBack() } },
+            fit = ::nextFit,
+            episodes = {
+                if (!failed && !ui.inPip) {
+                    ui.film.episodesOpen = true
+                    hideControls()
+                }
+            },
+            leaveEpisodes = {
+                ui.film.episodesOpen = false
+                placeSubtitles()
+                showControls(TvKey.Episodes)
+            },
+            subtitles = { openMenu(PlayerMenu.SUBTITLES) },
+            sound = {
+                ui.film.forSpeed = false
+                openMenu(PlayerMenu.SETTINGS)
+            },
+            speed = {
+                ui.film.forSpeed = true
+                openMenu(PlayerMenu.SETTINGS)
+            },
+            elsewhere = ::openElsewhere,
+        )
+    }
+
+    private fun nextFit() {
+        val fit = PictureFit.entries[(ui.film.fit.ordinal + 1) % PictureFit.entries.size]
+        ui.film.fit = fit
+        playerView?.resizeMode = when (fit) {
+            PictureFit.Whole -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            PictureFit.Fill -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            PictureFit.Stretch -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
+    }
+
+    /** What lies beside the film goes, and the subtitles have its place again. */
+    private fun closePanels() {
+        ui.menu = null
+        if (!onTv) return
+        ui.film.episodesOpen = false
+        placeSubtitles()
+    }
+
+    /** Closed without a choice: the remote is back on the key that opened it. */
+    private fun closeMenu() {
+        val menu = ui.menu
+        ui.menu = null
+        placeSubtitles()
+        if (!onTv || menu == null) return
+        showControls(if (menu == PlayerMenu.SUBTITLES) TvKey.Subtitles else if (ui.film.forSpeed || !ui.film.sounds) TvKey.Speed else TvKey.Sound)
+    }
+
+    private fun showControls(key: TvKey) {
+        val view = playerView ?: return
+        view.showController()
+        ui.film.goTo(key)
+    }
+
+    /**
+     * A remote's arrows and OK while no controls are shown: left and right go 10 s back and forward and on to the
+     * line, the others show the controls with the focus on play/pause. OK skips the opening titles while that is offered.
+     */
+    private fun remoteWithoutControls(event: KeyEvent): Boolean {
+        val view = playerView ?: return false
+        if (!onTv || event.keyCode !in REMOTE_KEYS || !view.useController || ui.menu != null || ui.film.episodesOpen || ui.inPip || failed || !loaded || ended) return false
+        if (ui.controlsVisible) return false
+        // The card of the next episode has keys of its own.
+        if (nextUp.state.value.card != null && (event.keyCode in OK_KEYS || event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) return false
+        if (event.action != KeyEvent.ACTION_DOWN) return true
+        if (event.keyCode in OK_KEYS && skipIntro.fresh && skipIntro.offered) {
+            skipIntro.skip()?.let { player?.seekTo(it) }
+            return true
+        }
+        val player = view.player
+        val seeks = player != null && player.isCurrentMediaItemSeekable && live?.let { !it.live || it.window } != false
+        val back = seeks && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+        val forward = seeks && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+        if (back) player?.seekBack() else if (forward) player?.seekForward()
+        showControls(if (back || forward) TvKey.Line else TvKey.Play)
+        return true
+    }
+
+    /** Said at once, not at the end of the fade-out: a second Back in that moment leaves. */
+    private fun hideControls() {
+        playerView?.hideController()
+        ui.controlsVisible = false
+        placeSubtitles()
+    }
+
     /** The "next" key of a headset or a keyboard: the controller would take it for a playlist, and there is none. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode != KeyEvent.KEYCODE_MEDIA_NEXT || nextUp.state.value.next == null || failed || ui.live) return super.dispatchKeyEvent(event)
+        if (remoteWithoutControls(event)) return true
+        if (event.keyCode != KeyEvent.KEYCODE_MEDIA_NEXT || nextUp.state.value.next == null || failed || ui.live) {
+            val taken = super.dispatchKeyEvent(event)
+            // As long as keys are pressed the controls stay.
+            if (onTv && ui.controlsVisible && event.keyCode in REMOTE_KEYS && ui.menu == null && !ui.film.episodesOpen) playerView?.showController()
+            return taken
+        }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) nextUp.next()
         return true
     }
@@ -1216,7 +1351,10 @@ class PlayerActivity : ComponentActivity() {
         ui.inPip = isInPictureInPictureMode
         screenAndSound.small(isInPictureInPictureMode)
         nextUp.small = isInPictureInPictureMode
-        if (isInPictureInPictureMode) ui.menu = null
+        if (isInPictureInPictureMode) {
+            ui.menu = null
+            ui.film.episodesOpen = false
+        }
         // The small window shows the video only; its play/pause button is the system's.
         playerView?.let { view ->
             view.useController = !isInPictureInPictureMode && !failed && loaded && !ended
@@ -1261,7 +1399,8 @@ class PlayerActivity : ComponentActivity() {
     private fun placeSubtitles() {
         val subtitles = playerView?.subtitleView ?: return
         val raised = ui.controlsVisible && !ui.inPip && !failed
-        val target = if (raised) -SUBTITLE_LIFT_DP * resources.displayMetrics.density else 0f
+        val target = if (raised) -(if (onTv) TV_SUBTITLE_LIFT_DP else SUBTITLE_LIFT_DP) * resources.displayMetrics.density else 0f
+        if (onTv) playerView?.let { besidePanel(it, panel = ui.menu != null || ui.film.episodesOpen) }
         if (subtitles.translationY != target) subtitles.animate().translationY(target).setDuration(150).start()
     }
 
@@ -1305,7 +1444,7 @@ class PlayerActivity : ComponentActivity() {
         if (failed || ui.inPip) return
         ui.menuContent = menuContent(player)
         ui.menu = menu
-        playerView?.hideController()
+        if (onTv) hideControls() else playerView?.hideController()
     }
 
     /** The tracks of [type] a menu can offer: supported, and not forced (those are always shown). */
@@ -1400,6 +1539,7 @@ class PlayerActivity : ComponentActivity() {
     /** A line of the subtitle menu: -1 is "Off" (only forced subtitles are shown). */
     private fun chooseSubtitle(id: Int) {
         ui.menu = null
+        placeSubtitles()
         val player = player ?: return
         menuLateSubtitles.getOrNull(id - menuSubtitles.size)?.let { file ->
             // Remembered as any other choice ([noteSubtitleChoice] sees it when it is made below).
@@ -1424,6 +1564,7 @@ class PlayerActivity : ComponentActivity() {
     /** A line of the audio menu: -1 is "Auto" (the device's languages first). */
     private fun chooseAudio(id: Int) {
         ui.menu = null
+        placeSubtitles()
         val player = player ?: return
         val parameters = player.trackSelectionParameters.buildUpon()
         val track = menuAudio.getOrNull(id)
@@ -1438,6 +1579,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun chooseSpeed(speed: Float) {
         ui.menu = null
+        placeSubtitles()
         player?.setPlaybackSpeed(speed)
     }
 
@@ -1519,7 +1661,7 @@ class PlayerActivity : ComponentActivity() {
         notePosition()
         val startMs = if (ui.live) 0 else lastPositionMs.takeIf { started }
         player?.pause()
-        ui.menu = null
+        closePanels()
         lifecycleScope.launch {
             val problem = try {
                 OtherPlayer.open(request, startMs)
@@ -1546,6 +1688,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            ui.film.playing = playWhenReady
             val player = player ?: return
             if (playWhenReady && (failed || !foreground)) {
                 // A media button while nobody sees the player: nothing plays behind the scenes.
@@ -1648,11 +1791,14 @@ class PlayerActivity : ComponentActivity() {
 
     /**
      * Notes the stream as this video's last one (what Resume starts with). Only now that it is
-     * ready to play: a link that does not load must not replace a good one.
+     * ready to play: a link that does not load must not replace a good one. Of what is live only
+     * a channel on a TV is noted: there "Watch" starts it at once, in the format it was left in.
      */
     private fun rememberStream() {
-        if (remembered || ui.live) return
-        val stream = request?.stream ?: return
+        if (remembered) return
+        val request = request ?: return
+        if (ui.live && !(Platform.current.isTv && Kinds.isOnAir(request.kind))) return
+        val stream = request.stream ?: return
         remembered = true
         val app = applicationContext
         AppStartup.appScope.launch(Dispatchers.IO) {
@@ -1826,9 +1972,18 @@ class PlayerActivity : ComponentActivity() {
         view.setShowFastForwardButton(seeks)
         view.findViewById<View>(androidx.media3.ui.R.id.exo_progress)?.visibility = if (seeks) View.VISIBLE else View.INVISIBLE
         view.findViewById<View>(androidx.media3.ui.R.id.exo_time)?.visibility = if (ui.live) View.GONE else View.VISIBLE
+        if (onTv) {
+            ui.unseekable = !seeks
+            player?.currentTracks?.let(::noteTracks)
+        }
         // Its menu has the speed, the sound tracks and "Open in another app": it can have none of them.
         val settings = !ui.live || request?.let(OtherPlayer::labelFor) != null || player?.let { menuTracks(it.currentTracks, C.TRACK_TYPE_AUDIO).size > 1 } == true
         view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility = if (settings) View.VISIBLE else View.GONE
+    }
+
+    private fun noteTracks(tracks: Tracks) {
+        ui.film.sounds = menuTracks(tracks, C.TRACK_TYPE_AUDIO).size > 1
+        ui.film.subtitlesOn = menuTracks(tracks, C.TRACK_TYPE_TEXT).any { (group, i) -> group.isTrackSelected(i) }
     }
 
     /** There is no picture: it goes on as sound, also when the app is left. True: this player closes. */
@@ -1954,7 +2109,7 @@ class PlayerActivity : ComponentActivity() {
         ui.waiting = false
         ui.buffering = false
         ui.controlsVisible = false
-        ui.menu = null
+        closePanels()
         ui.error = request?.let { HomeNetwork.explained(message, it.url) } ?: message
         ui.canRetry = canRetry
     }
@@ -2027,9 +2182,20 @@ class PlayerActivity : ComponentActivity() {
 
         /** The controls go away after this long without a touch. */
         private const val CONTROLS_HIDE_MS = 5_000
+        private const val TV_CONTROLS_HIDE_MS = 4_000
+
+        private val OK_KEYS = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
+
+        private val REMOTE_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+        )
 
         /** The controller's bottom bar and seek bar, which the subtitles must clear. */
         private const val SUBTITLE_LIFT_DP = 84
+
+        /** Above the name of the film. */
+        private const val TV_SUBTITLE_LIFT_DP = 200
 
         /** The dark box behind subtitles, if the user wants one. */
         private const val SUBTITLE_BOX_COLOR = 0xB3000000.toInt()

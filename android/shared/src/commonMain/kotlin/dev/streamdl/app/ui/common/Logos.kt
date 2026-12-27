@@ -3,12 +3,15 @@ package dev.streamdl.app.ui.common
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -65,14 +68,14 @@ private const val COVERED_MS = 400L
 
 /** [source] as a few soft patches of its colours: decoded tiny and drawn large, which costs next to nothing. */
 @Composable
-private fun SoftPicture(source: String, modifier: Modifier = Modifier) {
+private fun SoftPicture(source: String, modifier: Modifier = Modifier, keep: Alignment = Alignment.Center) {
     val context = LocalPlatformContext.current
     val request = remember(source) {
         ImageRequest.Builder(context).data(imageModel(source)).size(16, 24).precision(Precision.EXACT).crossfade(false)
             // Under a name of its own: it must not take the place of the full poster in memory.
             .memoryCacheKey("soft|$source").build()
     }
-    AsyncImage(request, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.7f, modifier = modifier)
+    AsyncImage(request, contentDescription = null, contentScale = ContentScale.Crop, alignment = keep, alpha = 0.7f, modifier = modifier)
 }
 
 /**
@@ -87,6 +90,7 @@ fun WidePicture(
     soft: Boolean = false,
     /** A backdrop may still come: the poster does not take its place yet. */
     waiting: Boolean = false,
+    keep: Alignment = Alignment.Center,
     onFailed: () -> Unit = {},
 ) {
     if (soft && !logo && !poster.isNullOrBlank()) {
@@ -101,14 +105,14 @@ fun WidePicture(
         Box(modifier.background(Palette.Slate)) {
             // (The first one stays: the addon may name another poster than the row did.)
             val under = remember { poster }
-            if (!covered) SoftPicture(under, Modifier.matchParentSize())
+            if (!covered) SoftPicture(under, Modifier.matchParentSize(), keep)
             if (picture != null) Artwork(
                 picture, name, Modifier.matchParentSize(), showTitle = false, tile = SolidColor(Color.Transparent),
-                onShown = { shown = true }, onFailed = onFailed,
+                keep = keep, onShown = { shown = true }, onFailed = onFailed,
             )
         }
     } else if (!background.isNullOrBlank() || !logo) {
-        Artwork(background?.takeIf { it.isNotBlank() } ?: poster, name, modifier, showTitle = false, mark = true)
+        Artwork(background?.takeIf { it.isNotBlank() } ?: poster, name, modifier, showTitle = false, mark = true, keep = keep)
     } else {
         Box(modifier.background(LogoTile)) {
             Artwork(
@@ -116,5 +120,25 @@ fun WidePicture(
                 showTitle = false, contentScale = ContentScale.Fit, tile = SolidColor(Color.Transparent),
             )
         }
+    }
+}
+
+/** Where people have their heads. */
+private val UpperPart = BiasAlignment(0f, -0.6f)
+
+/**
+ * A [WidePicture] for the right side of something wide, nearly whole. It runs out to [ground] at the left, where the words
+ * are, and with [foot] at its lower end. Over the full width of a television only a strip of it would be left.
+ */
+@Composable
+fun SidePicture(
+    kind: String, background: String?, poster: String?, name: String, modifier: Modifier = Modifier, logo: Boolean = Kinds.hasLogo(kind),
+    soft: Boolean = false, waiting: Boolean = false, ground: Color = Palette.Ink, foot: Boolean = false, onFailed: () -> Unit = {},
+) {
+    if (background.isNullOrBlank() && poster.isNullOrBlank()) return
+    Box(modifier) {
+        WidePicture(kind, background, poster, name, Modifier.matchParentSize(), logo, soft, waiting, UpperPart, onFailed)
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to ground, 0.15f to ground.copy(alpha = 0.85f), 0.6f to Color.Transparent)))
+        if (foot) Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to ground)))
     }
 }

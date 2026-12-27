@@ -104,6 +104,10 @@ Differences from the debug build:
 - **ABI**: only arm64-v8a (every phone of the last years), which makes the APK half as large. It
   does not start on the x86_64 emulator: build it there with
   `./gradlew assembleRelease -PrustAbis=x86_64`. `-PrustAbis=arm64-v8a,x86_64` gives one for both.
+- **Televisions**: many run 32-bit apps only, also on a 64-bit processor. For those:
+  `rustup target add armv7-linux-androideabi`, then `./gradlew assembleRelease -PrustAbis=armeabi-v7a`.
+  `-PtvBuild` gives the app its own id (`.tv`), so that a build with another key installs beside the
+  official one. `-PdebugSigned` signs with the debug key, `-PndkVersion=<version>` takes another NDK.
 - **Rust**: the Cargo profile `android-release` instead of `android` (`opt-level = "s"`, fat LTO,
   1 codegen unit, `strip = "debuginfo"`, `panic = "unwind"`). The Gradle script picks it when a
   requested task name contains "release"; `-PrustProfile=<name>` overrides the choice. A clean

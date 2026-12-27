@@ -10,46 +10,31 @@ import dev.streamdl.app.ui.desk.onGround
 import dev.streamdl.app.ui.search.RecentSearchesViewModel
 import dev.streamdl.app.ui.search.SearchViewModel
 import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.unit.Dp
-import androidx.navigation.NavGraphBuilder
-import dev.streamdl.app.ui.common.BAR_TEXT_MOST
-import dev.streamdl.app.ui.common.TextScale
-import dev.streamdl.app.ui.common.fittingTextScale
-import dev.streamdl.app.ui.account.SignInScreen
-import dev.streamdl.app.ui.account.FirstStart
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.CloudOff
-import dev.streamdl.app.ui.icons.Download
-import dev.streamdl.app.ui.icons.Explore
-import dev.streamdl.app.ui.icons.Home
-import dev.streamdl.app.ui.icons.Settings
-import dev.streamdl.app.ui.icons.VideoLibrary
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -61,6 +46,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -69,27 +55,36 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.DefaultNavTransitions
 import androidx.navigation.compose.NavHost
@@ -102,22 +97,38 @@ import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayerLauncher
+import dev.streamdl.app.ui.account.AccountSheet
+import dev.streamdl.app.ui.account.FirstStart
+import dev.streamdl.app.ui.account.SignInScreen
 import dev.streamdl.app.ui.addons.AddonHost
 import dev.streamdl.app.ui.addons.AddonsViewModel
 import dev.streamdl.app.ui.addons.BrowseAddonsScreen
 import dev.streamdl.app.ui.addons.DeskAddAddon
 import dev.streamdl.app.ui.addons.DeskAddons
 import dev.streamdl.app.ui.addons.Provides
+import dev.streamdl.app.ui.common.BAR_TEXT_MOST
 import dev.streamdl.app.ui.common.MessageBox
+import dev.streamdl.app.ui.common.TextScale
+import dev.streamdl.app.ui.common.fittingTextScale
+import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.pictureLoader
 import dev.streamdl.app.ui.common.takesClearedFocus
 import dev.streamdl.app.ui.common.uriEncode
 import dev.streamdl.app.ui.detail.DetailScreen
 import dev.streamdl.app.ui.discover.DiscoverScreen
+import dev.streamdl.app.ui.discover.DiscoverViewModel
 import dev.streamdl.app.ui.downloads.DownloadsScreen
 import dev.streamdl.app.ui.downloads.OfflineShowScreen
 import dev.streamdl.app.ui.episodes.NewEpisodesScreen
 import dev.streamdl.app.ui.home.HomeScreen
+import dev.streamdl.app.ui.icons.CloudOff
+import dev.streamdl.app.ui.icons.Download
+import dev.streamdl.app.ui.icons.Explore
+import dev.streamdl.app.ui.icons.Home
+import dev.streamdl.app.ui.icons.House
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Settings
+import dev.streamdl.app.ui.icons.VideoLibrary
 import dev.streamdl.app.ui.library.LibraryScreen
 import dev.streamdl.app.ui.listen.belowListenBar
 import dev.streamdl.app.ui.search.SearchScreen
@@ -126,6 +137,28 @@ import dev.streamdl.app.ui.settings.SettingsScreen
 import dev.streamdl.app.ui.streams.TorrentQuestions
 import dev.streamdl.app.ui.theme.Palette
 import dev.streamdl.app.ui.theme.StreamDlTheme
+import dev.streamdl.app.ui.tv.BarPlace
+import dev.streamdl.app.ui.tv.LocalInFront
+import dev.streamdl.app.ui.tv.Plan
+import dev.streamdl.app.ui.tv.Scene
+import dev.streamdl.app.ui.tv.SceneLayer
+import dev.streamdl.app.ui.tv.Show
+import dev.streamdl.app.ui.tv.Start
+import dev.streamdl.app.ui.tv.StartScene
+import dev.streamdl.app.ui.tv.TvBar
+import dev.streamdl.app.ui.tv.TvLive
+import dev.streamdl.app.ui.tv.TvNote
+import dev.streamdl.app.ui.tv.givesWay
+import dev.streamdl.app.ui.tv.isTelevision
+import dev.streamdl.app.ui.tv.watched
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     Home(Routes.HOME, "Home", Icons.Rounded.Home),
@@ -142,6 +175,8 @@ object Routes {
     const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val SEARCH = "search"
+    /** The channels, on a television. */
+    const val LIVE = "live"
     const val ADDONS = "addons?provides={provides}"
     const val ADD_ADDON = "addons/add?provides={provides}"
     const val DETAIL = "detail/{kind}/{id}"
@@ -195,6 +230,8 @@ fun StreamDlRoot(startRoute: String? = null) {
         val firstStart by app.firstStart.collectAsStateWithLifecycle()
         if (startRoute == null && firstStart != false) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { if (firstStart == true) FirstStart(app) }
+            if (onTv) StartScene()
+            LaunchedEffect(firstStart) { if (firstStart == true) Start.ready = true }
             return@StreamDlTheme
         }
         // Started in a profile with a PIN: nothing of it is there before that was entered.
@@ -215,10 +252,14 @@ fun StreamDlRoot(startRoute: String? = null) {
             return@StreamDlTheme
         }
 
-        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        BoxWithConstraints(Modifier.fillMaxSize().then(if (onTv) Modifier.watched() else Modifier.background(MaterialTheme.colorScheme.background))) {
+            // Everything on a television stands before one picture.
+            if (onTv) SceneLayer()
             val sizeClass = WindowSizeClass.calculateFromSize(DpSize(maxWidth, maxHeight))
             val wide = sizeClass.widthSizeClass != WindowWidthSizeClass.Compact
             val topLevel = Tab.entries.any { it.route == route }
+            // The channels have a page of their own there, when an addon brings some.
+            val channels = if (onTv) viewModel(key = "live") { DiscoverViewModel(::isTelevision, waits = true) } else null
             // The tab a pushed page (a title, Search) was opened from: it stays marked in the
             // rail, and a tap on it goes back to it.
             var parentTab by rememberSaveable { mutableStateOf(start) }
@@ -234,11 +275,13 @@ fun StreamDlRoot(startRoute: String? = null) {
             // whole screen there, as they do in portrait (no bottom bar). Tablets keep the rail.
             val lowWindow = maxHeight < 480.dp
             val barWidth = maxWidth
-            val showRail = wide && (topLevel || !lowWindow)
+            val showRail = !onTv && wide && (topLevel || !lowWindow)
 
             Row(Modifier.fillMaxSize()) {
                 if (showRail) {
-                    NavigationRail(containerColor = Palette.Night) {
+                    val shown = remember { FocusRequester() }
+                    // From the page, the remote comes to the tab that is open, not to the one beside it.
+                    NavigationRail(if (onTv) Modifier.focusProperties { onEnter = { shown.requestFocus() } }.focusGroup() else Modifier, containerColor = Palette.Night) {
                         Spacer(Modifier.size(8.dp))
                         Tab.entries.forEach { tab ->
                             NavigationRailItem(
@@ -246,6 +289,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                                 onClick = { tabTap(tab) },
                                 icon = { TabIcon(tab, activeCount) },
                                 label = { TabLabel(tab) },
+                                modifier = if ((if (topLevel) route else parentTab) == tab.route) Modifier.focusRequester(shown) else Modifier,
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = Palette.Amber, selectedTextColor = Palette.Amber,
                                     indicatorColor = Palette.AmberDeep,
@@ -258,9 +302,9 @@ fun StreamDlRoot(startRoute: String? = null) {
                 Scaffold(
                     // Without the rail nothing keeps the page clear of a camera cut-out at the side.
                     modifier = Modifier.weight(1f).then(if (showRail) Modifier else Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))),
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = if (onTv) Color.Transparent else MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets.navigationBars,
-                    snackbarHost = { SnackbarHost(snackbar) },
+                    snackbarHost = { SnackbarHost(snackbar) { if (onTv) TvNote(it.visuals.message) else Snackbar(it) } },
                     bottomBar = belowListenBar(atTheEdge = wide || !topLevel) {
                         if (!wide && topLevel) {
                             val tabTextScale = barTextScale(barWidth)
@@ -290,18 +334,57 @@ fun StreamDlRoot(startRoute: String? = null) {
                     },
                 ) { padding ->
                     // Consumed: a page's imePadding() then adds only what the keyboard covers more than the bar.
-                    Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).takesClearedFocus()) {
-                        Pages(app, addons, nav, start)
+                    val coreError by app.coreError.collectAsStateWithLifecycle()
+                    // On a television a page that opens has the remote, not the tabs beside it.
+                    val page = remember { FocusRequester() }
+                    var inPage by remember { mutableStateOf(false) }
+                    if (onTv) LaunchedEffect(entry?.id) {
+                        delay(450)
+                        if (!inPage) page.requestFocus()
+                    }
+                    Box(Modifier.fillMaxSize().then(if (onTv) Modifier.givesWay() else Modifier).padding(padding).consumeWindowInsets(padding).focusRequester(page).onFocusChanged { inPage = it.hasFocus }.focusRestorer().takesClearedFocus()) {
+                        CompositionLocalProvider(LocalFrontPage provides entry?.id) { Pages(app, addons, nav, start, channels = channels) }
+                        // An addon that brings channels: they are what it was installed for, and they have their own page.
+                        if (channels != null) LaunchedEffect(channels) {
+                            addons.added.collectLatest { url ->
+                                val brought = withTimeoutOrNull(3_000) { channels.state.mapNotNull { s -> s.catalogs.firstOrNull { it.addonUrl == url } }.first() } ?: return@collectLatest
+                                channels.selectCatalog(brought)
+                                nav.goTab(Routes.LIVE)
+                            }
+                        }
+                        // Over the page and after it: Up from the first thing on a page leads here.
+                        if (onTv && coreError == null && (topLevel || route == Routes.SEARCH || route == Routes.LIVE || route == Routes.ADDONS)) {
+                            val settings = route == Tab.Settings.route || route == Routes.ADDONS
+                            val user by app.user.collectAsStateWithLifecycle()
+                            val known by app.userKnown.collectAsStateWithLifecycle()
+                            var account by remember { mutableStateOf(false) }
+                            val search = BarPlace("Search", route == Routes.SEARCH) { nav.navigate(Routes.SEARCH) { launchSingleTop = true } }
+                            val live = channels?.let { vm ->
+                                val has by remember(vm) { vm.state.map { it.catalogs.isNotEmpty() }.distinctUntilChanged() }.collectAsStateWithLifecycle(vm.state.value.catalogs.isNotEmpty())
+                                if (has || route == Routes.LIVE) BarPlace("Live", route == Routes.LIVE) { if (route != Routes.LIVE) nav.goTab(Routes.LIVE) } else null
+                            }
+                            val words = Tab.entries.filter { it != Tab.Settings }.map { tab -> BarPlace(tab.label, route == tab.route, activeCount.takeIf { tab == Tab.Downloads && it > 0 }?.toString()) { tabTap(tab) } }
+                            TvBar(
+                                places = words.take(1) + search + words.drop(1).take(1) + listOfNotNull(live) + words.drop(2),
+                                ends = listOfNotNull(
+                                    BarPlace(Tab.Settings.label, settings, icon = if (settings) House.settingsOn else House.settings) { tabTap(Tab.Settings) },
+                                    if (!known) null else if (user == null) BarPlace("Sign in", false, icon = House.person, go = { nav.navigate(Routes.SIGN_IN) { launchSingleTop = true } }) else BarPlace("Account", account, icon = if (account) House.personOn else House.person) { account = true },
+                                ),
+                                shown = Scene.menu,
+                            )
+                            user?.let { if (account) AccountSheet(app, it, onDismiss = { account = false }) }
+                        }
                     }
                 }
             }
+            if (onTv) StartScene()
         }
     }
 }
 
 /** All pages, and what opens over them. [search]: the one of the bar at the top, on a computer. */
 @Composable
-private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostController, start: String, search: SearchViewModel? = null, recent: RecentSearchesViewModel? = null) {
+private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostController, start: String, search: SearchViewModel? = null, recent: RecentSearchesViewModel? = null, channels: DiscoverViewModel? = null) {
     val coreError by app.coreError.collectAsStateWithLifecycle()
     coreError?.let {
         MessageBox(Icons.Rounded.CloudOff, "The app could not start", detail = it)
@@ -331,8 +414,13 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
                 onOpen = open(it),
                 onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } },
                 onSeeAll = { query ->
-                    app.pendingDiscover.value = query
-                    nav.goTab(Tab.Discover.route)
+                    if (channels != null && isTelevision(query.kind)) {
+                        channels.apply(query)
+                        nav.goTab(Routes.LIVE)
+                    } else {
+                        app.pendingDiscover.value = query
+                        nav.goTab(Tab.Discover.route)
+                    }
                 },
                 onOpenDownloads = { nav.goTab(Tab.Downloads.route) },
                 onSignIn = signIn,
@@ -351,6 +439,7 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
             LibraryScreen(
                 app = app, onOpen = open(it), onSignIn = signIn,
                 onNewEpisodes = { nav.navigate(Routes.NEW_EPISODES) { launchSingleTop = true } },
+                onBrowse = { nav.goTab(Tab.Home.route) },
             )
         }
         page(Routes.NEW_EPISODES) {
@@ -367,6 +456,7 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
         page(Tab.Settings.route) {
             if (LocalDesk.current != null) DeskSettings(app, onSignIn = signIn) else SettingsScreen(app = app, addons = addons, onSignIn = signIn)
         }
+        if (channels != null) page(Routes.LIVE) { TvLive(channels, onOpen = open(it)) }
         page(Routes.SEARCH) {
             if (search == null || recent == null) SearchScreen(onOpen = open(it), onBack = back(it))
             else SearchScreen(onOpen = open(it), onBack = back(it), vm = search, recentVm = recent)
@@ -499,21 +589,21 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     route,
     enterTransition = {
         when (move(targetState)) {
-            Move.Fade -> fadeIn(tween(150))
+            Move.Fade -> if (onTv) fadeIn(tween(220, delayMillis = 60)) else fadeIn(tween(150))
             Move.Push -> slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(200))
             Move.System -> null
         }
     },
     exitTransition = {
         when (move(targetState)) {
-            Move.Fade -> fadeOut(tween(1, delayMillis = 150))
+            Move.Fade -> if (onTv) fadeOut(tween(120)) else fadeOut(tween(1, delayMillis = 150))
             Move.Push -> slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 12 }
             Move.System -> null
         }
     },
     popEnterTransition = {
         when (move(initialState)) {
-            Move.Fade -> EnterTransition.None
+            Move.Fade -> if (onTv) fadeIn(tween(200, delayMillis = 60)) else EnterTransition.None
             Move.Push -> slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 12 }
             Move.System -> null
         }
@@ -528,15 +618,26 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     // Not see-through: two pages lie over each other while one of them moves.
     content = { entry ->
         val scope = this
-        Box(Modifier.fillMaxSize().then(if (LocalDesk.current == null) Modifier.background(MaterialTheme.colorScheme.background) else Modifier.onGround().padding(besideBars(route)))) { scope.content(entry) }
+        if (onTv) {
+            CompositionLocalProvider(LocalInFront provides (LocalFrontPage.current == entry.id)) {
+                if (route !in TitledPages) Show(null, Plan.Dark)
+                scope.content(entry)
+            }
+        } else Box(Modifier.fillMaxSize().then(if (LocalDesk.current == null) Modifier.background(MaterialTheme.colorScheme.background) else Modifier.onGround().padding(besideBars(route)))) { scope.content(entry) }
     },
 )
+
+/** The page the user is on, while another one goes. */
+private val LocalFrontPage = compositionLocalOf<String?> { null }
+
+/** On a television these say themselves what stands behind them; the others have nothing there. */
+private val TitledPages = setOf(Tab.Home.route, Tab.Discover.route, Tab.Library.route, Routes.SEARCH, Routes.DETAIL)
 
 private enum class Move { Fade, Push, System }
 
 /** By the page [top] that comes or goes over the other. */
 private fun move(top: NavBackStackEntry): Move = when {
-    top.destination.route == Routes.SEARCH || Tab.entries.any { it.route == top.destination.route } -> Move.Fade
+    onTv || top.destination.route == Routes.SEARCH || Tab.entries.any { it.route == top.destination.route } -> Move.Fade
     Platform.current.name == "iOS" -> Move.System
     Platform.current.name == "Android" -> Move.Push
     // A page as large as a computer's window does not go sideways.

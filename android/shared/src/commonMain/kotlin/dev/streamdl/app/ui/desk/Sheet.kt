@@ -17,12 +17,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +35,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.streamdl.app.ui.common.AlertDialog
+import dev.streamdl.app.ui.common.ModalBottomSheet
+import dev.streamdl.app.ui.common.SheetTop
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.common.sheetHandle
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.icons.Close
 import dev.streamdl.app.ui.icons.Ph
@@ -47,19 +51,24 @@ import kotlinx.coroutines.launch
 
 /**
  * What opens over a page: from below, as far as a finger reaches. In a computer's window it is a box
- * in the middle, or with [side] a panel at the right edge, as high as the window.
+ * in the middle, or with [side] a panel at the right edge, as high as the window. On a television it is always at the right
+ * ([top]: with the room that the handle of a phone has).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(onClose: () -> Unit, side: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(onClose: () -> Unit, side: Boolean = false, top: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     val desk = LocalDesk.current
     if (desk == null || windowDp().width < 600) {
         ModalBottomSheet(
             onDismissRequest = onClose,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetGesturesEnabled = !onTv, dragHandle = sheetHandle(),
             containerColor = Palette.Night,
             contentColor = Palette.Text,
-        ) { if (desk == null) content() else desk.Around { Column { content() } } }
+        ) {
+            if (top) SheetTop()
+            if (desk == null) content() else desk.Around { Column { content() } }
+        }
         return
     }
     val close by rememberUpdatedState(onClose)
@@ -112,8 +121,8 @@ internal fun Question(title: String, text: String?, yes: String, no: String, dan
     if (desk == null) {
         AlertDialog(
             onDismissRequest = onClose, title = { Text(title) }, text = text?.let { { Text(it) } }, containerColor = Palette.Slate,
-            confirmButton = { TextButton(onClick = { run(); onClose() }) { if (danger) Text(yes, color = Palette.Rose) else Text(yes) } },
-            dismissButton = { TextButton(onClick = onClose) { Text(no, color = Palette.TextDim) } },
+            confirmButton = { TextButton(onClick = { run(); onClose() }) { if (danger) Text(yes, color = shade(Palette.Rose)) else Text(yes) } },
+            dismissButton = { TextButton(onClick = onClose) { Text(no, color = shade(Palette.TextDim)) } },
         )
         return
     }

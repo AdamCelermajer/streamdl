@@ -1,11 +1,17 @@
 package dev.streamdl.app.platform
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.font.FontFamily
 import coil3.ComponentRegistry
 import dev.streamdl.app.live.Listening
 import dev.streamdl.app.player.PlayRequest
+import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlin.time.TimeSource
+
+/** Some pixels (ARGB) of a picture. */
+class Sample(val width: Int, val height: Int, val pixels: IntArray)
 
 /**
  * What the shared UI needs from the platform it runs on (docs/IOS_DESIGN.md 1.1). Android: :app's
@@ -22,6 +28,28 @@ interface AppPlatform {
 
     /** "Android" / "iOS": for texts that name the platform. */
     val name: String
+
+    /** A television, worked with a remote. */
+    val isTv: Boolean get() = false
+
+    /** The typeface of a television's pages; null: the system's. */
+    val lettering: FontFamily? get() = null
+
+    /** The narrow one of its titles, headings and numbers; null: the system's. */
+    val posterLettering: FontFamily? get() = null
+
+    /** A picture decoded to fit in [width] x [height] pixels, to tell its colours by; null: there is none. */
+    suspend fun sample(source: String, width: Int, height: Int): Sample? = null
+
+    /** The time of day as the device writes it. */
+    fun clock(millis: Long): String = ""
+
+    /** Inside a dialog: what is behind it stays as bright as it is. */
+    @Composable
+    fun Undimmed() {}
+
+    /** A picture of nothing but shade: [alpha] has a byte for each of [width] x [height] pixels. */
+    fun mask(width: Int, height: Int, alpha: ByteArray): ImageBitmap? = null
 
     /** Whether the device has a usable network connection right now. */
     fun isOnline(): Boolean

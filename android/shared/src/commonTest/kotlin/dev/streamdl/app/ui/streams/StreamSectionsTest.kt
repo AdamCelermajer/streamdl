@@ -75,6 +75,18 @@ class StreamSectionsTest {
     }
 
     @Test
+    fun whatOnlyABrowserOpensComesLast() {
+        fun pages(name: String, host: String, vararg ids: String) = group(name, host, *ids).let { g -> g.copy(streams = g.streams.map { it.copy(source = StreamSource.External("https://shop.example")) }) }
+        val asked = startSections(listOf("Shops", "Films", "Both", "Slow"), listOf(url("s"), url("f"), url("b"), url("w")))
+        // Nothing moves before it has answered.
+        assertEquals(listOf("Shops", "Films", "Both", "Slow"), asked.pagesLast().map { it.addonName })
+        val mixed = pages("Both", "b", "4").let { it.copy(streams = it.streams + group("Both", "b", "5").streams) }
+        val sections = asked.answered(pages("Shops", "s", "1", "2")).answered(group("Films", "f", "3")).answered(mixed)
+        assertEquals(listOf("Films", "Both", "Slow", "Shops"), sections.pagesLast().map { it.addonName })
+        assertEquals(listOf("3", "5"), sections.pagesLast().flatMap { it.streams }.filter { it.playsHere }.map { it.id })
+    }
+
+    @Test
     fun whyThereIsNothing() {
         val asked = startSections(listOf("A", "B"), listOf(url("a"), url("b")))
         assertNull(commonFailure(emptyList()))

@@ -7,6 +7,8 @@ import dev.streamdl.app.bridge.Video
 import dev.streamdl.app.platform.isDownloadedFile
 import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.ui.common.episodeCode
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -17,10 +19,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
-import kotlin.time.Clock
-import kotlin.time.Instant
 
 /** What [NextUp] asks the core and the platform for ([CoreNextUpSource]). */
 interface NextUpSource {
@@ -87,7 +88,7 @@ sealed interface NextUpCard {
 }
 
 /** [next]: the episode after the one that plays (the "Next episode" button), null when there is none to offer. */
-data class NextUpState(val next: NextUpEpisode? = null, val card: NextUpCard? = null)
+data class NextUpState(val next: NextUpEpisode? = null, val card: NextUpCard? = null, val episodes: List<Video> = emptyList())
 
 /**
  * "Next episode" of the player: finds the episode after the one that plays and, before that one
@@ -321,6 +322,12 @@ class NextUp(
         if (!busy) request?.let { player.chooseNext(it.following(next.video, url = ""), isNearEnd()) }
     }
 
+    /** Another episode, from the list: its versions are shown. */
+    fun chooseEpisode(video: Video) {
+        touched()
+        if (!busy) request?.let { player.chooseNext(it.following(video, url = ""), finished = false) }
+    }
+
     /** "Keep watching" on the question whether anybody is there. */
     fun keepWatching() {
         touched()
@@ -407,6 +414,7 @@ class NextUp(
             mobileDataAgreed = false
         }
         _state.value = _state.value.copy(
+            episodes = if (request.season != null && list.complete) list.videos else emptyList(),
             next = after?.video?.let { NextUpEpisode(episodeCode(it.season, it.episode), it.title, it.thumbnail, request.poster) },
         )
     }

@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.library
 
+import androidx.compose.foundation.lazy.grid.GridCells
 import dev.streamdl.app.ui.desk.LocalDesk
 import dev.streamdl.app.ui.desk.RefreshBox
 import dev.streamdl.app.ui.desk.posterCells
@@ -10,13 +11,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.CloudOff
-import dev.streamdl.app.ui.icons.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,23 +34,51 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.ioDispatcher
+import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.LoadingBox
-import dev.streamdl.app.core.userMessage
-import dev.streamdl.app.ui.common.PullableMessage
+import dev.streamdl.app.ui.common.MessageBox
+import dev.streamdl.app.ui.common.PageSide
 import dev.streamdl.app.ui.common.PosterTile
+import dev.streamdl.app.ui.common.PullableMessage
+import dev.streamdl.app.ui.common.RemotePlace
 import dev.streamdl.app.ui.common.ScreenHeader
+import dev.streamdl.app.ui.common.Titled
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.rememberRemotePlace
+import dev.streamdl.app.ui.common.remotePlace
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.episodes.NewEpisodesRow
 import dev.streamdl.app.ui.episodes.NewEpisodesViewModel
 import dev.streamdl.app.ui.episodes.NewMark
 import dev.streamdl.app.ui.episodes.hasCards
 import dev.streamdl.app.ui.home.ContinueRow
+import dev.streamdl.app.ui.icons.CloudOff
+import dev.streamdl.app.ui.icons.House
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.VideoLibrary
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.Stage
+import dev.streamdl.app.ui.theme.poster
+import dev.streamdl.app.ui.tv.BlankGrid
+import dev.streamdl.app.ui.tv.GridFrom
+import dev.streamdl.app.ui.tv.GridRoom
+import dev.streamdl.app.ui.tv.MessagePage
+import dev.streamdl.app.ui.tv.POSTERS_ACROSS
+import dev.streamdl.app.ui.tv.Plan
+import dev.streamdl.app.ui.tv.PosterGap
+import dev.streamdl.app.ui.tv.TvGridPage
+import dev.streamdl.app.ui.tv.TvPick
+import dev.streamdl.app.ui.tv.TvStrip
+import dev.streamdl.app.ui.tv.TvTile
+import dev.streamdl.app.ui.tv.front
+import dev.streamdl.app.ui.tv.rememberSpotlight
 import kotlinx.coroutines.CancellationException
-import dev.streamdl.app.core.ioDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -136,6 +163,7 @@ fun LibraryScreen(
     onOpen: (kind: String, id: String) -> Unit,
     onSignIn: () -> Unit,
     onNewEpisodes: () -> Unit = {},
+    onBrowse: () -> Unit = {},
     vm: LibraryViewModel = viewModel { LibraryViewModel() },
     episodesVm: NewEpisodesViewModel = viewModel { NewEpisodesViewModel() },
     filterVm: LibraryFilterViewModel = viewModel { LibraryFilterViewModel() },
@@ -151,6 +179,8 @@ fun LibraryScreen(
     val filter = remember(chosen, kinds) { chosen.within(kinds) }
     val shown = remember(state.items, filter) { filter.of(state.items) }
 
+    val remote = rememberRemotePlace()
+    if (onTv) return TvLibrary(state, filter, kinds, shown, remote, user == null, filterVm::set, vm::reload, onSignIn, onBrowse, onOpen)
     val gridState = rememberLazyGridState()
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Library")
@@ -178,26 +208,26 @@ fun LibraryScreen(
                     columns = posterCells(),
                     modifier = Modifier.fillMaxSize().scrolls(gridState),
                     state = gridState,
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = PageSide, end = PageSide, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     if (state.continueWatching.isNotEmpty()) {
                         item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
-                            Column(Modifier.edgeToEdge()) {
-                                Text("Continue watching", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, bottom = 10.dp))
+                            Titled(Modifier.edgeToEdge()) {
+                                Text("Continue watching", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = PageSide, bottom = 10.dp))
                                 ContinueRow(state.continueWatching, onOpen, onRemove = app::dismissContinueWatching)
                             }
                         }
                     }
                     if (hasEpisodes) {
                         item(key = "episodes", span = { GridItemSpan(maxLineSpan) }, contentType = "episodes") {
-                            Column(Modifier.edgeToEdge()) { NewEpisodesRow(episodes, onOpen, onSeeAll = onNewEpisodes) }
+                            Titled(Modifier.edgeToEdge()) { NewEpisodesRow(episodes, onOpen, onSeeAll = onNewEpisodes) }
                         }
                     }
                     if (state.items.size > 1) {
                         item(key = "all", span = { GridItemSpan(maxLineSpan) }, contentType = "label") {
-                            Column(Modifier.edgeToEdge()) { LibraryFilterBar(filter, kinds, onChange = filterVm::set) }
+                            Titled(Modifier.edgeToEdge()) { LibraryFilterBar(filter, kinds, onChange = filterVm::set) }
                         }
                     }
                     if (shown.isEmpty() && state.items.isNotEmpty()) {
@@ -220,9 +250,58 @@ fun LibraryScreen(
     }
 }
 
+/** One of the words above the library of a television: a kind, or what was watched of all of them. */
+private data class LibraryView(val label: String, val kind: String? = null, val watched: Boolean? = null)
+
+/**
+ * The library on a television: posters alone, seven across. What is being watched and has new episodes is not in rows of
+ * its own: the order and the marks say it.
+ */
+@Composable
+private fun TvLibrary(
+    state: LibraryState, filter: LibraryFilter, kinds: List<String>, shown: List<LibraryItem>, remote: RemotePlace, signedOut: Boolean,
+    onFilter: (LibraryFilter) -> Unit, onRetry: () -> Unit, onSignIn: () -> Unit, onBrowse: () -> Unit, onOpen: (kind: String, id: String) -> Unit,
+) {
+    val spotlight = rememberSpotlight(shown.firstOrNull()?.front(), Plan.Dark)
+    if (state.items.isEmpty() && !state.loading) {
+        if (state.error != null) MessageBox(House.offline, "Could not load your library", detail = state.error, actionLabel = "Try again", onAction = onRetry)
+        else MessagePage("Your library is empty", "Add a title with the bookmark on its page.", "Browse", onBrowse, more = if (signedOut) listOf("Sign in" to onSignIn) else emptyList())
+        return
+    }
+    val views = remember(kinds) {
+        listOf(LibraryView("All")) + (if (kinds.size > 1) kinds.map { LibraryView(kindPlural(it), kind = it) } else emptyList()) + LibraryView("Not watched", watched = false) + LibraryView("Watched", watched = true)
+    }
+    // (A phone can ask for both at once. Here one word is chosen.)
+    val view = views.firstOrNull { it.kind == filter.kind && it.watched == filter.watched.takeIf { filter.kind == null } } ?: views.first()
+    TvGridPage(
+        spotlight,
+        strip = { TvStrip(views, { it.label }, { it == view }, { onFilter(filter.copy(kind = it.kind, watched = it.watched)) }) },
+        choices = { TvPick("Order", filter.sort.label, LibrarySort.entries, { it.label }, { it == filter.sort }, { onFilter(filter.copy(sort = it)) }) },
+    ) {
+        if (state.loading) return@TvGridPage BlankGrid()
+        if (shown.isEmpty()) return@TvGridPage Text("Nothing here.", Modifier.padding(start = PageSide, top = 12.dp), style = MaterialTheme.typography.bodyLarge, color = Stage.Mid)
+        val grid = rememberLazyGridState()
+        GridFrom {
+            LazyVerticalGrid(GridCells.Fixed(POSTERS_ACROSS), Modifier.fillMaxSize(), grid, contentPadding = GridRoom, horizontalArrangement = Arrangement.spacedBy(PosterGap), verticalArrangement = Arrangement.spacedBy(PosterGap)) {
+                items(shown, key = { it.id }, contentType = { "poster" }) { item ->
+                    TvTile(
+                        remember(item) { item.front() }, item.posterShape,
+                        onClick = {
+                            TitleCache.tapped(item)
+                            onOpen(item.kind, item.id)
+                        },
+                        modifier = Modifier.remotePlace(remote, item.id, first = item === shown.first()),
+                        progress = item.progress, fresh = item.newEpisodes, watched = item.timesWatched > 0,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** For a row in the grid that scrolls edge to edge: undoes the grid's side padding. */
 private fun Modifier.edgeToEdge(): Modifier = layout { measurable, constraints ->
-    val extra = 20.dp.roundToPx()
+    val extra = PageSide.roundToPx()
     val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + extra * 2, minWidth = constraints.maxWidth + extra * 2))
     layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
 }

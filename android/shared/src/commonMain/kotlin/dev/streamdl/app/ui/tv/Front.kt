@@ -1,0 +1,262 @@
+package dev.streamdl.app.ui.tv
+
+import androidx.compose.foundation.background
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.streamdl.app.bridge.LibraryItem
+import dev.streamdl.app.bridge.MetaPreview
+import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.Sample
+import dev.streamdl.app.ui.common.formatEta
+import dev.streamdl.app.ui.episodes.newEpisodesText
+import dev.streamdl.app.ui.theme.Letters
+import dev.streamdl.app.ui.theme.brightnessOf
+import dev.streamdl.app.ui.theme.glowOf
+import dev.streamdl.app.ui.theme.isPlain
+import dev.streamdl.app.ui.theme.lettersOf
+import dev.streamdl.app.ui.theme.poster
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** "S1 E2", as a television says it from afar. */
+fun episodeWords(season: Int?, episode: Int?): String? = if (season == null || episode == null) null else if (season == 0) "Special $episode" else "S$season E$episode"
+
+/** What a title card says, wherever the title comes from. */
+data class Front(
+    val id: String,
+    val kind: String,
+    val name: String,
+    val background: String? = null,
+    val poster: String? = null,
+    val logo: String? = null,
+    val facts: List<String> = emptyList(),
+    /** The name of the episode that is on, after the facts' first one. */
+    val episode: String? = null,
+    val rating: String? = null,
+    val description: String? = null,
+) {
+    /** A channel's picture is its logo: shown whole, and not as lettering. */
+    val onAir: Boolean get() = Kinds.hasLogo(kind)
+    val still: String? get() = background?.takeIf { it.isNotBlank() }
+}
+
+/** Catalogs of other addons have a poster and no still. The one on Stremio's own server goes by the title's IMDb number. */
+internal fun stillOf(id: String, kind: String) = if (!Kinds.isOnAir(kind) && Regex("tt\\d+").matches(id)) "https://images.metahub.space/background/medium/$id/img" else null
+
+internal fun logoOf(id: String, kind: String) = stillOf(id, kind)?.replace("/background/", "/logo/")
+
+fun MetaPreview.front() = Front(
+    id, kind, name, background?.takeIf { it.isNotBlank() } ?: stillOf(id, kind), poster, logo?.takeIf { it.isNotBlank() } ?: logoOf(id, kind),
+    if (Kinds.isOnAir(kind)) listOfNotNull("On air".takeIf { Kinds.isForListening(kind) }) + genres.take(1) else listOfNotNull(releaseInfo?.trimEnd('-', '–') ?: year?.toString()) + genres.take(1), rating = imdbRating?.takeIf { it.isNotBlank() }, description = description?.words(),
+)
+
+/** [known]: the same title in a catalog, which has more to say. */
+fun LibraryItem.front(known: MetaPreview? = null): Front {
+    val left = if (durationMs > positionMs && positionMs > 0) formatEta((durationMs - positionMs) / 1000) else null
+    // The server that has the poster has the still and the lettering beside it.
+    val beside = poster?.takeIf { "/poster/" in it && it.endsWith("/img") }
+    fun next(what: String) = beside?.replace(Regex("/poster/[a-z]+/"), "/$what/medium/")
+    return Front(
+        id, kind, name, known?.background ?: next("background"), poster, known?.logo?.takeIf { it.isNotBlank() } ?: next("logo") ?: logoOf(id, kind),
+        listOfNotNull(episodeWords(season, episode), left, newEpisodesText(newEpisodes).takeIf { newEpisodes > 0 && left == null }, "Watched".takeIf { timesWatched > 0 && left == null && newEpisodes == 0 }).ifEmpty { listOfNotNull(known?.releaseInfo) }, rating = known?.imdbRating?.takeIf { it.isNotBlank() }, description = known?.description?.words(),
+    )
+}
+
+/** A picture of the episode that is on, from the server Stremio's own catalog takes them from; null: a film, or a title of another addon. */
+fun LibraryItem.episodeStill(): String? {
+    val season = season ?: return null
+    val episode = episode ?: return null
+    return if (Regex("tt\\d+").matches(id)) "https://episodes.metahub.space/$id/$season/$episode/w780.jpg" else null
+}
+
+/** A title's own lettering. [ratio]: its width by its height; what is empty around it, in parts of the whole, is left out. */
+class Lettering(val source: String, val letters: Letters, val ratio: Float, val left: Float, val top: Float, val right: Float, val bottom: Float, /** How much of it is letters: thin ones may be larger. */ val filled: Float, /** It has no colour of its own. */ val plain: Boolean = false, /** It fills its picture: there is nothing to see through. */ val solid: Boolean = false, /** The one colour it stands on. */ val ground: Color? = null)
+
+/** A [front] with what was found in its pictures. */
+class Card(val front: Front, val shot: Shot, val lettering: Lettering?)
+
+private const val KEPT = 200
+
+/** What was found, by the picture's address; null: there is nothing to see in it. */
+private class Found<T : Any> {
+    private val found = LinkedHashMap<String, T?>()
+    operator fun contains(source: String) = source in found
+    operator fun get(source: String): T? = found[source]
+    operator fun set(source: String, what: T?) {
+        if (found.size >= KEPT) found.remove(found.keys.first())
+        found[source] = what
+    }
+}
+
+private val shots = Found<Shot>()
+private val letterings = Found<Lettering>()
+
+private suspend fun sample(source: String?, width: Int, height: Int): Sample? = if (source.isNullOrBlank()) null else try {
+    Platform.current.sample(source, width, height)
+} catch (t: Throwable) {
+    if (t is CancellationException) throw t
+    null
+}
+
+internal fun letteringOf(source: String, sample: Sample): Lettering? {
+    val letters = lettersOf(sample.pixels) ?: return null
+    var left = sample.width
+    var top = sample.height
+    var right = -1
+    var bottom = -1
+    var filled = 0
+    for (y in 0 until sample.height) for (x in 0 until sample.width) if (sample.pixels[y * sample.width + x] ushr 24 > 26) {
+        filled++
+        left = minOf(left, x)
+        right = maxOf(right, x)
+        top = minOf(top, y)
+        bottom = maxOf(bottom, y)
+    }
+    if (right < left) return null
+    val width = right - left + 1
+    val height = bottom - top + 1
+    // A speck in an empty picture would be drawn many times the size of the screen.
+    if (width * 16 < sample.width || height * 16 < sample.height || width * height * 33 < sample.pixels.size) return null
+    return Lettering(
+        source, letters, width / height.toFloat(), left / sample.width.toFloat(), top / sample.height.toFloat(), 1 - (right + 1) / sample.width.toFloat(), 1 - (bottom + 1) / sample.height.toFloat(),
+        filled / (width * height).toFloat(), isPlain(sample.pixels), solid = filled > sample.pixels.size * 0.97f, ground = groundOf(sample.width, sample.height, sample.pixels),
+    )
+}
+
+/** The colour along the edge of a picture, where that is one colour and solid. */
+internal fun groundOf(width: Int, height: Int, pixels: IntArray): Color? {
+    val edge = buildList {
+        for (x in 0 until width) { add(pixels[x]); add(pixels[(height - 1) * width + x]) }
+        for (y in 0 until height) { add(pixels[y * width]); add(pixels[y * width + width - 1]) }
+    }
+    if (edge.isEmpty() || edge.any { it ushr 24 < 250 }) return null
+    fun mean(shift: Int) = edge.sumOf { it ushr shift and 255 } / edge.size
+    val (r, g, b) = Triple(mean(16), mean(8), mean(0))
+    val far = edge.count { kotlin.math.abs((it ushr 16 and 255) - r) + kotlin.math.abs((it ushr 8 and 255) - g) + kotlin.math.abs((it and 255) - b) > 48 }
+    return if (far < edge.size / 12) Color(r, g, b) else null
+}
+
+/** The picture stands this much further right at most: then its left edge is under the words. */
+private const val MOST_SHIFT = 93f
+private const val LEAST_SHIFT = 24f
+
+/** What a picture is of should begin where the words end. Faces and people are busy places, a sky or a wall is not. */
+internal fun shotOf(front: Front, sample: Sample?): Shot {
+    if (sample == null) return Shot(front.still, front.poster)
+    val (width, height) = sample.width to sample.height
+    fun apart(a: Int, b: Int) = kotlin.math.abs((a ushr 16 and 255) - (b ushr 16 and 255)) + kotlin.math.abs((a ushr 8 and 255) - (b ushr 8 and 255)) + kotlin.math.abs((a and 255) - (b and 255))
+    val change = FloatArray(width * height) { at ->
+        val x = at % width
+        val y = at / width
+        ((if (x > 0) apart(sample.pixels[at], sample.pixels[at - 1]) else 0) + (if (y > 0) apart(sample.pixels[at], sample.pixels[at - width]) else 0)).toFloat()
+    }
+    val usual = change.sorted()[change.size / 2]
+    val columns = FloatArray(width)
+    for (y in 0 until height * 12 / 18) for (x in 0 until width) columns[x] += (change[y * width + x] - usual).coerceAtLeast(0f)
+    val all = columns.sum()
+    if (all <= 0f) return Shot(front.still, front.poster)
+    var middle = 0f
+    columns.forEachIndexed { x, much -> middle += (x + 0.5f) / width * much }
+    middle /= all
+    // Something stands at the right edge: it must not be pushed out of the picture.
+    val atTheEdge = columns.takeLast(width / 8).sum() / all
+    val shift = (((0.62f - middle) * 960).coerceIn(0f, MOST_SHIFT) * if (atTheEdge < 0.07f) 1f else 0.45f).takeIf { it >= LEAST_SHIFT } ?: 0f
+    return Shot(front.still, front.poster, shift, subject = middle.coerceIn(0f, 1f), bright = shift > 0f || brightnessOf(width, height, sample.pixels).bright)
+}
+
+private suspend fun letteringOf(logo: String?): Lettering? {
+    if (logo.isNullOrBlank()) return null
+    if (logo !in letterings) sample(logo, 160, 80)?.let { letterings[logo] = withContext(Dispatchers.Default) { letteringOf(logo, it) } } ?: return null
+    return letterings[logo]
+}
+
+/** What was seen of a title's lettering. [done] without any: the name has to be written. */
+internal class Looked(val lettering: Lettering?, val done: Boolean)
+
+@Composable
+internal fun rememberLettering(logo: String?): Looked {
+    var looked by remember(logo) { mutableStateOf(Looked(logo?.let { letterings[it] }, logo.isNullOrBlank() || logo in letterings)) }
+    LaunchedEffect(logo) { if (!looked.done) looked = Looked(letteringOf(logo), true) }
+    return looked
+}
+
+private suspend fun shotOf(front: Front): Shot {
+    if (front.onAir) return Shot(null, front.poster, channel = channelName(front.name).name)
+    val key = "${front.still}|${front.poster}"
+    shots[key]?.let { return it }
+    val still = sample(front.still, 32, 18)
+    // (No still, or an address where there is none.)
+    val shot = if (still != null) withContext(Dispatchers.Default) { shotOf(front, still) } else Shot(null, front.poster, glow = if (front.poster == null) inkOf(front.name).window else sample(front.poster, 32, 32)?.let { withContext(Dispatchers.Default) { glowOf(it.pixels) } })
+    return shot.also { shots[key] = it }
+}
+
+internal suspend fun cardOf(front: Front): Card = coroutineScope {
+    val lettering = async { if (front.onAir) null else letteringOf(front.logo) }
+    val shot = shotOf(front)
+    Card(front, shot, lettering.await())
+}
+
+/** The title that has the screen. One for each page, and still the same when the page is come back to. */
+class Spotlight : ViewModel() {
+    var wanted by mutableStateOf<Front?>(null)
+    var shown by mutableStateOf<Card?>(null)
+        internal set
+}
+
+/** While a row runs past under the remote the title stays: it changes when the remote stops. */
+private const val SETTLED_MS = 160L
+
+/** Lettering that takes longer than this is not waited for: the name stands there in our own. */
+private const val PATIENCE_MS = 400L
+
+/** What stands behind the page follows what the remote is on; [first] until it is on something. */
+@Composable
+fun rememberSpotlight(first: Front? = null, plan: Plan = Plan.Home): Spotlight {
+    val spotlight = viewModel { Spotlight() }
+    val front = spotlight.wanted ?: first
+    LaunchedEffect(front) {
+        if (front == null || spotlight.shown?.front == front) return@LaunchedEffect
+        if (spotlight.shown != null) delay(SETTLED_MS)
+        coroutineScope {
+            val card = async { cardOf(front) }
+            spotlight.shown = withTimeoutOrNull(PATIENCE_MS) { card.await() } ?: Card(front, Scene.card?.takeIf { it.front.id == front.id }?.shot ?: Shot.None, null).also { spotlight.shown = it }.let {
+                // (Late lettering stays away: it would take the place of words that are being read.)
+                Card(front, card.await().shot, null)
+            }
+        }
+    }
+    Show(spotlight.shown, if (spotlight.shown == null && front == null) Plan.Dark else plan)
+    return spotlight
+}
+
+val LocalSpotlight = staticCompositionLocalOf<Spotlight?> { null }
+
+/** What the remote is on takes the title card. */
+fun Modifier.spotlit(front: Front?): Modifier = if (front == null) this else composed {
+    val spotlight = LocalSpotlight.current ?: return@composed this
+    onFocusChanged { if (it.hasFocus) spotlight.wanted = front }
+}
+
+/** (Some descriptions begin with a score: "Rotten Tomatoes: 81% / When a disease ...". The score has its own place.) */
+private val LeadingScore = Regex("^Rotten Tomatoes: \\d+% / ")
+private fun String.words() = trim().replace(LeadingScore, "")

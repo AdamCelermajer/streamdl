@@ -1,8 +1,10 @@
 package dev.streamdl.app.ui.home
 
+import androidx.compose.foundation.background
 import dev.streamdl.app.bridge.CatalogRow
 import dev.streamdl.app.bridge.HomeRow
 import dev.streamdl.app.bridge.MetaPreview
+import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.ui.search.inOrder
 import dev.streamdl.app.ui.search.withoutDoubles
 
@@ -63,8 +65,15 @@ class HomeBoard {
  * next to nothing. It stays the title it is ([current]) for as long as a row has it: it must not
  * change under the user's eyes each time a row arrives. Else the first one of the first row that
  * has such a title.
+ *
+ * [pictured] (a TV, where it lies across the screen): a film or series with a backdrop out of any row comes
+ * first. The row that answers first may be the one of an addon on this device, with channels that have none.
  */
-fun featuredOf(rows: List<CatalogRow>, current: MetaPreview?): MetaPreview? {
+fun featuredOf(rows: List<CatalogRow>, current: MetaPreview?, pictured: Boolean = false): MetaPreview? {
+    if (pictured) {
+        val wide = rows.asSequence().flatMap { it.items }.filter { !it.background.isNullOrBlank() && !Kinds.isOnAir(it.kind) }
+        (wide.firstOrNull { it.id == current?.id && it.kind == current.kind } ?: wide.firstOrNull())?.let { return it }
+    }
     val still = current?.let { rows.firstNotNullOfOrNull { row -> row.items.firstOrNull { item -> item.id == it.id && item.kind == it.kind } } }
     if (still != null && !still.background.isNullOrBlank()) return still
     return rows.firstNotNullOfOrNull { row -> row.items.firstOrNull { !it.background.isNullOrBlank() } }

@@ -1,5 +1,7 @@
 package dev.streamdl.app.player
 
+import androidx.compose.foundation.layout.fillMaxSize
+import dev.streamdl.app.ui.common.onTv
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -20,6 +22,6 @@ fun StartBar(progress: Float) {
     val shown by animateFloatAsState(progress, tween(900, easing = LinearEasing), label = "start")
     LinearProgressIndicator(
         progress = { shown }, color = Palette.Amber, trackColor = Color.White.copy(alpha = 0.2f), drawStopIndicator = {},
-        modifier = Modifier.padding(bottom = 14.dp).width(220.dp).height(4.dp),
+        modifier = if (onTv) Modifier.fillMaxSize() else Modifier.padding(bottom = 14.dp).width(220.dp).height(4.dp),
     )
 }

@@ -1,13 +1,10 @@
 package dev.streamdl.app.ui.detail
 
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import dev.streamdl.app.ui.common.Menu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -33,6 +31,9 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.ui.common.DropdownMenuItem
+import dev.streamdl.app.ui.common.Menu
+import dev.streamdl.app.ui.common.markIn
 import dev.streamdl.app.ui.common.openOutside
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.MoreVert
@@ -71,7 +72,7 @@ internal fun Names(
 /** A button on the picture at the top: a circle of 40 dp in what a finger needs. */
 @Composable
 internal fun OverPicture(icon: ImageVector, spoken: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(modifier.size(48.dp).clip(CircleShape).clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Box(Modifier.size(40.dp).background(Palette.Ink.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) { Icon(icon, contentDescription = spoken) }
     }
 }

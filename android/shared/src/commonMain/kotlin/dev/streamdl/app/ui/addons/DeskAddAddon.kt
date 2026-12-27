@@ -103,7 +103,7 @@ internal fun DeskAddAddon(app: AppViewModel, vm: AddonsViewModel, provides: Prov
     }
     val address = isAddonAddress(query)
     var problem by remember(query) { mutableStateOf<String?>(null) }
-    val install = { if (address) vm.installAddress(query) { problem = it; if (it == null) query = "" } }
+    val install = { if (address) vm.installAddress(query) { why, _ -> problem = why; if (why == null) query = "" } }
 
     val grid = rememberLazyGridState()
     // Another search or filter: from the top.
