@@ -92,6 +92,22 @@ mpv.mpv_get_property_string.argtypes, mpv.mpv_get_property_string.restype = [P, 
 mpv.mpv_free.argtypes = [P]
 
 
+class Node(ctypes.Structure):  # (mpv_node: the value, or where it is, and its kind)
+    _fields_ = [("value", P), ("kind", ctypes.c_int)]
+
+
+class Nodes(ctypes.Structure):
+    _fields_ = [("count", ctypes.c_int), ("values", ctypes.POINTER(Node)), ("keys", ctypes.POINTER(S))]
+
+
+class Bytes(ctypes.Structure):
+    _fields_ = [("data", P), ("size", ctypes.c_size_t)]
+
+
+mpv.mpv_command_ret.argtypes = [P, ctypes.POINTER(S), ctypes.POINTER(Node)]
+mpv.mpv_free_node_contents.argtypes = [ctypes.POINTER(Node)]
+
+
 def play(clip):
     name, _, *wanted = clip
     player = mpv.mpv_create()
@@ -104,6 +120,17 @@ def play(clip):
 
     def do(*words):
         return mpv.mpv_command(player, (S * (len(words) + 1))(*[str(w).encode() for w in words], None))
+
+    def picture(kind):  # (As it is: not every library can write a PNG.)
+        answer = Node()
+        error = mpv.mpv_command_ret(player, (S * 3)(b"screenshot-raw", kind.encode(), None), answer)
+        assert error >= 0, f"no picture: {error}"
+        parts = ctypes.cast(answer.value, ctypes.POINTER(Nodes)).contents
+        data = next(parts.values[i].value for i in range(parts.count) if parts.keys[i] == b"data")
+        found = ctypes.cast(data, ctypes.POINTER(Bytes)).contents
+        found = ctypes.string_at(found.data, found.size)
+        mpv.mpv_free_node_contents(answer)
+        return found
 
     def until(what, true, seconds=20):
         begun = time.monotonic()
@@ -130,9 +157,7 @@ def play(clip):
             assert (get("video-params/gamma"), get("video-params/primaries")) == ("pq", "bt.2020"), "no HDR"
         if wanted[2]:
             until("its subtitles", lambda: "WWW 4 WWW" in (get("sub-text") or ""), 5)
-            for kind in ("video", "subtitles"):
-                do("screenshot-to-file", folder / f"{name}-{kind}.png", kind)
-            assert (folder / f"{name}-video.png").read_bytes() != (folder / f"{name}-subtitles.png").read_bytes(), "the subtitles are not drawn"
+            assert picture("video") != picture("subtitles"), "the subtitles are not drawn"
         do("set", "pause", "no")
         until("at the end", lambda: get("eof-reached") == "yes")
         return None
