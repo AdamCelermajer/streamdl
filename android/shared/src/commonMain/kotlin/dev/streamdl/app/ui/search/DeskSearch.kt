@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.search
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,9 +23,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -59,6 +66,12 @@ import dev.streamdl.app.ui.icons.Schedule
 import dev.streamdl.app.ui.icons.Search
 import dev.streamdl.app.ui.theme.Palette
 
+/** What was found: the arrow key goes there from the field. */
+internal val FirstFound = FocusRequester()
+
+/** The field in the bar at the top: the arrow key goes back there from the first row. */
+internal val TheField = FocusRequester()
+
 /** What the search in the bar at the top has found, on a computer: a row of posters for each catalog. */
 @Composable
 internal fun DeskSearch(
@@ -82,7 +95,25 @@ private fun Rows(state: SearchState, onOpen: (MetaPreview) -> Unit) {
     LaunchedEffect(state.resultQuery) { list.scrollToItem(0) }
     val width = rowPosterWidth()
     val input = LocalInputModeManager.current
-    LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+    // Back from a title that was opened with the keys: they go on from there.
+    var last by rememberSaveable { mutableStateOf<String?>(null) }
+    val again = remember { FocusRequester() }
+    val back = remember { last.takeIf { input.inputMode == InputMode.Keyboard } }
+    LaunchedEffect(Unit) {
+        if (back == null) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { again.requestFocus() }
+    }
+    // Beside and below the last poster there is nothing more: the arrow keys do not go on to the bar at the side.
+    val stay = Modifier.focusRequester(FirstFound).focusProperties {
+        onExit = {
+            when (requestedFocusDirection) {
+                FocusDirection.Up -> TheField.requestFocus()
+                FocusDirection.Down, FocusDirection.Left, FocusDirection.Right -> cancelFocusChange()
+            }
+        }
+    }.focusGroup()
+    LazyColumn(Modifier.fillMaxSize().then(stay).scrolls(list), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
         items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
             Text(
                 row.title, style = DeskText.Head, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -97,7 +128,11 @@ private fun Rows(state: SearchState, onOpen: (MetaPreview) -> Unit) {
                     var focused by remember { mutableStateOf(false) }
                     TitlePoster(
                         item.poster, item.name, item.kind, item.posterShape, ring = { Palette.Amber.takeIf { focused && input.inputMode == InputMode.Keyboard } }, onClick = { onOpen(item) },
-                        modifier = Modifier.width(if (item.posterShape == PosterShape.LANDSCAPE) width * WIDER else width).onFocusChanged { focused = it.isFocused },
+                        modifier = Modifier.width(if (item.posterShape == PosterShape.LANDSCAPE) width * WIDER else width).then(if (back == row.id + item.id) Modifier.focusRequester(again) else Modifier)
+                            .onFocusChanged {
+                                if (focused != it.isFocused) last = if (it.isFocused) row.id + item.id else last
+                                focused = it.isFocused
+                            },
                         year = item.year?.toString(), asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }, keys = true,
                     )
                 }
