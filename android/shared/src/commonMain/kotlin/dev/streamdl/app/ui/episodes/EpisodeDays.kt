@@ -49,6 +49,24 @@ fun Video.notOutYet(all: List<Video>, now: Instant): Boolean {
     return at > now
 }
 
+/** What the list of episodes says of one: its [day], as it is shown, and that it is [notOut]. */
+data class EpisodeDate(val day: String?, val notOut: Boolean)
+
+/** The dates of all episodes of a series, by id: worked out once, not by each row that comes into sight. */
+fun episodeDates(videos: List<Video>, now: Instant, offset: UtcOffset): Map<String, EpisodeDate> {
+    val times = videos.map { releasedAt(it.released) }
+    val dated = times.any { it != null }
+    val dates = HashMap<String, EpisodeDate>(videos.size * 2)
+    videos.forEachIndexed { i, video ->
+        if (video.id in dates) return@forEachIndexed
+        val at = times[i]
+        val notOut = if (at != null) at > now else dated && NO_TITLE_YET.matches(video.title.trim())
+        val day = if (at != null) (if (at > now) "Out " else "") + releaseDay(at, now, offset) else if (notOut) "Not out yet" else null
+        dates[video.id] = EpisodeDate(day, notOut)
+    }
+    return dates
+}
+
 /** The day of a moment within a sentence: "Fri 25 Dec", "tomorrow". */
 fun releaseDay(at: Instant, now: Instant, offset: UtcOffset): String {
     val day = localDay(at, offset)
