@@ -3,7 +3,10 @@ package dev.streamdl.app.ui.detail
 import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.MetaPreview
+import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.monotonicMillis
+import kotlinx.coroutines.CancellationException
 
 /**
  * What the app knows of a title before its addons are asked: the poster that was tapped (name,
@@ -74,6 +77,17 @@ object TitleCache {
         details.remove(key)
         details[key] = Loaded(meta, monotonicMillis())
         while (details.size > MAX_DETAILS) details.remove(details.keys.first())
+    }
+
+    /** The title may be opened in a moment: its details are asked for now. */
+    suspend fun expect(kind: String, id: String) {
+        if (details(kind, id) != null || !Platform.current.isOnline()) return
+        try {
+            loaded(kind, id, CoreProvider.await().meta(kind, id))
+        } catch (t: Throwable) {
+            // Its page says so, if it is opened.
+            if (t is CancellationException) throw t
+        }
     }
 
     /** The details as they were loaded last, if that was not long ago. */

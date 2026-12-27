@@ -45,6 +45,7 @@ import dev.streamdl.app.ui.common.PullableMessage
 import dev.streamdl.app.ui.common.RemotePlace
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.Titled
+import dev.streamdl.app.ui.common.asksAhead
 import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.rememberRemotePlace
 import dev.streamdl.app.ui.common.remotePlace
@@ -240,7 +241,7 @@ fun LibraryScreen(
                             PosterTile(item.poster, item.name, item.posterShape, onClick = {
                                 TitleCache.tapped(item)
                                 onOpen(item.kind, item.id)
-                            }, progress = item.progress.takeIf { it > 0f }, kind = item.kind)
+                            }, Modifier.asksAhead(item.kind, item.id), progress = item.progress.takeIf { it > 0f }, kind = item.kind)
                             NewMark(item.newEpisodes, Modifier.align(Alignment.TopEnd))
                         }
                     }

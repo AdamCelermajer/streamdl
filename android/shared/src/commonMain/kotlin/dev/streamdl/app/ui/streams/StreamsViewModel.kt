@@ -197,7 +197,7 @@ class StreamsViewModel : ViewModel() {
                 if (currentId != id) return@launch
                 val m = target.snapshot
                 withContext(ioDispatcher) {
-                    if (fresh) core.forgetStreams()
+                    if (fresh) core.forgetAnswers()
                     core.requestStreams(id, m.kind, m.metaId, m.videoId)
                 }
                 loadDoneKeys(core, target)

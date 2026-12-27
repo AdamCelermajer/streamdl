@@ -10,11 +10,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use futures::future::{self, BoxFuture};
+use futures::future::{self, BoxFuture, WeakShared};
 use futures::{Future, FutureExt};
 use http::{Method, Request};
 use serde::{Deserialize, Serialize};
@@ -34,32 +34,50 @@ pub(super) const CONNECT_REASON: &str = "cannot connect to the server";
 
 /// One request to the Stremio API or to an addon.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
-/// An addon's streams are kept as long as the addon allows (`Cache-Control: max-age`), at most this
-/// long: a list that is opened again is there at once.
+/// What addons answer is kept as long as they allow (`Cache-Control: max-age`), at most this long: what is opened
+/// again is there at once. The links of streams can end soon.
 const STREAMS_KEPT: Duration = Duration::from_secs(3 * 60);
-const STREAMS_KEPT_BYTES: usize = 4 * 1024 * 1024;
+const TITLES_KEPT: Duration = Duration::from_secs(3600);
+const KEPT_BYTES: usize = 16 * 1024 * 1024;
 /// The largest answer that is read from an addon. Many are asked at once, and none is trusted.
 const ADDON_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// And from the Stremio API: a whole library comes in one piece (a big one stays far below).
 const API_MAX_BYTES: usize = 64 * 1024 * 1024;
 
-/// Answers with streams: address, until when, the answer. The oldest first.
-static STREAMS: Mutex<Vec<(String, Instant, Arc<[u8]>)>> = Mutex::new(Vec::new());
+/// Answers of addons: address, until when, the answer. The oldest first. (An address can hold a key: in memory only.)
+static KEPT: Mutex<Vec<(String, Instant, Arc<[u8]>)>> = Mutex::new(Vec::new());
 
-fn kept_streams() -> std::sync::MutexGuard<'static, Vec<(String, Instant, Arc<[u8]>)>> {
-    let mut kept = STREAMS.lock().unwrap_or_else(|e| e.into_inner());
+/// The requests that run, by address: who asks the same meanwhile gets the same answer. One nobody waits for any more ends.
+static RUNNING: Mutex<Vec<(String, WeakShared<BoxFuture<'static, Result<Reply, EnvError>>>)>> = Mutex::new(Vec::new());
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn kept() -> MutexGuard<'static, Vec<(String, Instant, Arc<[u8]>)>> {
+    let mut kept = lock(&KEPT);
     kept.retain(|(_, until, _)| *until > Instant::now());
     kept
 }
 
-/// The addons are asked again for all streams.
-pub(super) fn forget_streams() {
-    kept_streams().clear();
+/// The addons are asked again for everything.
+pub(super) fn forget_answers() {
+    lock(&RUNNING).clear();
+    kept().clear();
 }
 
-/// `/stream/<type>/<id>.json`
-fn is_streams(url: &str) -> bool {
-    url.rsplit('/').nth(2) == Some("stream")
+/// How long an answer may be kept at most: `/stream/<type>/<id>.json`, `/meta/<type>/<id>.json`,
+/// `/catalog/<type>/<id>.json`, `/catalog/<type>/<id>/<extra>.json`. None: it never is.
+fn kept_for(url: &str) -> Option<Duration> {
+    let mut parts = url.rsplit('/');
+    if parts.next()? == "manifest.json" {
+        return None;
+    }
+    match (parts.nth(1)?, parts.next()) {
+        ("stream", _) => Some(STREAMS_KEPT),
+        ("meta" | "catalog", _) | (_, Some("catalog")) => Some(TITLES_KEPT),
+        _ => None,
+    }
 }
 
 fn max_age(headers: &http::HeaderMap) -> Option<Duration> {
@@ -68,16 +86,55 @@ fn max_age(headers: &http::HeaderMap) -> Option<Duration> {
         return None;
     }
     let secs = rules.split(',').find_map(|rule| rule.trim().strip_prefix("max-age="))?;
-    Some(Duration::from_secs(secs.parse().ok()?).min(STREAMS_KEPT)).filter(|age| !age.is_zero())
+    Some(Duration::from_secs(secs.parse().ok()?)).filter(|age| !age.is_zero())
 }
 
-fn keep_streams(url: String, age: Duration, answer: Arc<[u8]>) {
-    let mut kept = kept_streams();
+fn keep(url: String, age: Duration, answer: Arc<[u8]>) {
+    let mut kept = kept();
     kept.retain(|(of, ..)| *of != url);
     kept.push((url, Instant::now() + age, answer));
-    while kept.iter().map(|(.., answer)| answer.len()).sum::<usize>() > STREAMS_KEPT_BYTES {
+    while kept.iter().map(|(.., answer)| answer.len()).sum::<usize>() > KEPT_BYTES {
         kept.remove(0);
     }
+}
+
+/// What a server answered.
+#[derive(Clone)]
+struct Reply {
+    status: http::StatusCode,
+    from_api: bool,
+    age: Option<Duration>,
+    bytes: Arc<[u8]>,
+}
+
+async fn ask(request: reqwest::RequestBuilder) -> Result<Reply, EnvError> {
+    let resp = request.send().await.map_err(|e| EnvError::Fetch(net_reason(e)))?;
+    let (status, from_api, age) = (resp.status(), is_api(resp.url()), max_age(resp.headers()));
+    let bytes = read_capped(resp).await?;
+    if !from_api {
+        super::guard::check(&bytes).map_err(|e| match status.is_success() {
+            true => EnvError::Serde(json_fault(e)),
+            false => EnvError::Fetch(format!("{STATUS_REASON}{}", status.as_u16())),
+        })?;
+    }
+    Ok(Reply { status, from_api, age, bytes: bytes.into() })
+}
+
+/// The answer to this address, of the request that runs already if there is one.
+async fn ask_once(url: &str, request: reqwest::RequestBuilder) -> Result<Reply, EnvError> {
+    let reply = {
+        let mut running = lock(&RUNNING);
+        running.retain(|(_, reply)| reply.upgrade().is_some());
+        match running.iter().find(|(of, _)| of == url).and_then(|(_, reply)| reply.upgrade()) {
+            Some(reply) => reply,
+            None => {
+                let reply = ask(request).boxed().shared();
+                running.extend(reply.downgrade().map(|reply| (url.to_owned(), reply)));
+                reply
+            }
+        }
+    };
+    reply.await
 }
 
 #[cfg(not(test))]
@@ -174,10 +231,6 @@ pub fn init(ctx: &Arc<Ctx>) -> std::io::Result<()> {
         EnvState { ctx: ctx.clone(), dir, memory, sequential: tx }
     });
     Ok(())
-}
-
-fn lock(memory: &Memory) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Option<Vec<u8>>>> {
-    memory.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Every stored file that is still plain text (written by an older version) is read and written
@@ -315,10 +368,10 @@ impl Env for AppEnv {
             if !st.ctx.is_online() {
                 return Err(offline());
             }
-            let streams = parts.method == Method::GET && is_streams(&url);
-            if streams {
-                let kept = kept_streams().iter().find(|(of, ..)| *of == url).map(|(.., answer)| answer.clone());
-                if let Some(answer) = kept {
+            let keeps = kept_for(&url).filter(|_| parts.method == Method::GET);
+            if keeps.is_some() {
+                let known = kept().iter().find(|(of, ..)| *of == url).map(|(.., answer)| answer.clone());
+                if let Some(answer) = known {
                     return from_addon(&answer);
                 }
             }
@@ -326,17 +379,7 @@ impl Env for AppEnv {
             if let Some(body) = body {
                 req = req.header(http::header::CONTENT_TYPE, "application/json").body(body);
             }
-            let resp = req.send().await.map_err(|e| EnvError::Fetch(net_reason(e)))?;
-            let status = resp.status();
-            let from_api = is_api(resp.url());
-            let age = if streams { max_age(resp.headers()) } else { None };
-            let bytes = read_capped(resp).await?;
-            if !from_api {
-                super::guard::check(&bytes).map_err(|e| match status.is_success() {
-                    true => EnvError::Serde(json_fault(e)),
-                    false => EnvError::Fetch(format!("{STATUS_REASON}{}", status.as_u16())),
-                })?;
-            }
+            let Reply { status, from_api, age, bytes } = if keeps.is_some() { ask_once(&url, req).await? } else { ask(req).await? };
             if !status.is_success() {
                 // The API answers some errors with a JSON body and an error status.
                 return serde_json::from_slice::<OUT>(&bytes)
@@ -346,8 +389,8 @@ impl Env for AppEnv {
                 return serde_json::from_slice(&bytes).map_err(|e| EnvError::Serde(json_fault(e)));
             }
             let answer = from_addon(&bytes)?;
-            if let Some(age) = age {
-                keep_streams(url, age, bytes.into());
+            if let (Some(most), Some(age)) = (keeps, age) {
+                keep(url, age.min(most), bytes);
             }
             Ok(answer)
         }

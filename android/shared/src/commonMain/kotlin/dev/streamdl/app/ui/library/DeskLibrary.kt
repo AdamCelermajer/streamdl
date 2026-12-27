@@ -17,6 +17,7 @@ import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.Routes
 import dev.streamdl.app.ui.common.MessageBox
+import dev.streamdl.app.ui.common.asksAhead
 import dev.streamdl.app.ui.common.rememberPulse
 import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.RefreshBox
@@ -105,7 +106,7 @@ internal fun DeskLibrary(
                         shown, id = { it.id }, name = { it.name }, place, grid, marked = false, onClick = open, onOpen = open,
                         below = { if (state.loading && shown.isEmpty()) blankPosters(light) },
                     ) { item, ring, onClick ->
-                        TitlePoster(item.poster, item.name, item.kind, item.posterShape, onClick, ring = ring, watched = item.progress) { NewMark(item.newEpisodes, Modifier.align(Alignment.TopEnd)) }
+                        TitlePoster(item.poster, item.name, item.kind, item.posterShape, onClick, Modifier.asksAhead(item.kind, item.id), ring, watched = item.progress) { NewMark(item.newEpisodes, Modifier.align(Alignment.TopEnd)) }
                     }
                 }
             }

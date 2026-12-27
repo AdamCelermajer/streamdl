@@ -344,7 +344,8 @@ class DetailViewModel : ViewModel() {
     /** [DetailState.backdrop] cannot be loaded. */
     fun backdropFailed() = _state.update { it.copy(backdrop = it.meta?.background) }
 
-    fun load(quiet: Boolean = false) {
+    /** [fresh]: not what the addons answered a while ago. */
+    fun load(quiet: Boolean = false, fresh: Boolean = false) {
         loadJob?.cancel()
         stale = false
         loadJob = viewModelScope.launch {
@@ -352,6 +353,7 @@ class DetailViewModel : ViewModel() {
             try {
                 val marksBefore = marks.snapshot()
                 val core = CoreProvider.await()
+                if (fresh) core.forgetAnswers()
                 val place = withContext(ioDispatcher) { core.titleState(id) }.item
                 placeAtLoad = stopOf(place)
                 val meta = core.meta(kind, id)
@@ -943,7 +945,7 @@ fun DetailScreen(
                     )
                 }
             }
-            OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true) }
+            OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true, fresh = true) }
             LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
                 about()
                 episodes()

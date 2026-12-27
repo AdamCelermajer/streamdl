@@ -618,7 +618,7 @@ fn streams_are_kept_as_long_as_the_addon_allows() {
     assert_eq!([ask("never"), ask("never"), ask("unsaid"), ask("unsaid"), ask("kept")], [1, 1, 1, 1, 1]);
     // (Another test may ask for new streams at the same time.)
     assert!((0..5).any(|_| ask("kept") == 0));
-    env::forget_streams();
+    env::forget_answers();
     assert_eq!(ask("kept"), 1);
 }
 

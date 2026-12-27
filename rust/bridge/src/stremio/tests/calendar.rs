@@ -68,6 +68,7 @@ fn only_titles_with_episodes_are_asked_for() {
 
 #[test]
 fn the_calendar_has_the_episodes_around_today_with_their_marks() {
+    stremio(); // the Env (fetch) is set up with it
     let site = Site::new();
     let (first, second) = (series_addon(&site, "one"), series_addon(&site, "two"));
     let path = "catalog/series/calendar-videos/calendarVideosIds=cala%2Ccalb.json";

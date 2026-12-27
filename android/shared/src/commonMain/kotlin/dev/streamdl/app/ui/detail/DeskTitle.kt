@@ -73,7 +73,7 @@ internal fun DeskTitle(app: AppViewModel, vm: DetailViewModel, streams: StreamsV
     val state by vm.state.collectAsStateWithLifecycle()
     val meta = state.meta ?: state.hint.takeIf { state.loading }
     val series = state.isSeries || (state.meta == null && kind == "series")
-    OnDeskKey(DeskKeys.refresh) { vm.load(quiet = true) }
+    OnDeskKey(DeskKeys.refresh) { vm.load(quiet = true, fresh = true) }
     // (What is behind a page has no colour.)
     val page = Modifier.fillMaxSize().onGround()
 

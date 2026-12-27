@@ -68,6 +68,7 @@ import dev.streamdl.app.ui.common.PosterTile
 import dev.streamdl.app.ui.common.RemotePlace
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.asksAhead
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.pulse
@@ -241,7 +242,7 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
 
     /** Asks for all of it again. */
     fun reload() {
-        if (_state.value.catalog == null) loadCatalogs() else loadPage(reset = true)
+        if (_state.value.catalog == null) loadCatalogs() else loadPage(reset = true, fresh = true)
     }
 
     fun retry() {
@@ -254,7 +255,8 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
         loadPage(reset = false)
     }
 
-    private fun loadPage(reset: Boolean) {
+    /** [fresh]: not what the addon answered a while ago. */
+    private fun loadPage(reset: Boolean, fresh: Boolean = false) {
         val s = _state.value
         val catalog = s.catalog ?: return
         if (waits) return
@@ -266,6 +268,7 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
             }
             try {
                 val core = CoreProvider.await()
+                if (fresh) core.forgetAnswers()
                 val skip = if (reset) 0 else s.nextSkip
                 val page = core.discover(DiscoverQuery(catalog.addonUrl, catalog.catalogId, catalog.kind, s.genre, skip))
                 _state.update {
@@ -377,7 +380,7 @@ fun DiscoverScreen(
                             PosterTile(item.poster, item.name, item.posterShape, onClick = {
                                 TitleCache.tapped(item)
                                 onOpen(item.kind, item.id)
-                            }, year = item.year, asFile = asFile, kind = item.kind)
+                            }, Modifier.asksAhead(item.kind, item.id), year = item.year, asFile = asFile, kind = item.kind)
                         }
                         if (state.hasMore || state.loadingMore) {
                             item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {

@@ -310,14 +310,14 @@ public interface BridgeInterface {
     suspend fun `finishBrowserLogin`(`code`: kotlin.String): User
     
     /**
+     * Everything is asked of the addons again: streams, details, catalogs.
+     */
+    fun `forgetAnswers`()
+    
+    /**
      * Takes one search out of `recent_searches`, or with None all of them.
      */
     fun `forgetSearch`(`query`: kotlin.String?)
-    
-    /**
-     * The next `request_streams` asks every addon again.
-     */
-    fun `forgetStreams`()
     
     /**
      * For "Try again": `stream` as its addon gives it now. Links of addons expire, and
@@ -500,7 +500,7 @@ public interface BridgeInterface {
      * `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
      * counter) and starts listening for it BEFORE this call, so no event can be missed.
      * For a movie, `video_id` is `MetaDetail.default_video_id`.
-     * What an addon answered a moment ago is used again if the addon allows it (`forget_streams`).
+     * What an addon answered a moment ago is used again if the addon allows it (`forget_answers`).
      */
     fun `requestStreams`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String)
     

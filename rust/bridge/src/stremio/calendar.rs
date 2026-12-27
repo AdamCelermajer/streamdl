@@ -180,6 +180,9 @@ impl Stremio {
         if let Some(saved) = saved.as_ref().filter(|s| !refresh && s.asked == asked && (0..CALENDAR_FRESH_SECS).contains(&(at - s.at))) {
             return Ok(self.episodes_of(&saved.titles));
         }
+        if refresh {
+            env::forget_answers();
+        }
         match ask_calendar(&self.askable(), titles).await {
             Ok(titles) => {
                 let episodes = self.episodes_of(&titles);

@@ -413,7 +413,7 @@ impl Stremio {
     /// What is in memory, or on its way, belongs to the profile that was left.
     fn forget_what_was_shown(&self) {
         self.metas.clear();
-        env::forget_streams();
+        env::forget_answers();
         self.home_request.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.search_requests.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.stream_requests.lock().unwrap_or_else(|e| e.into_inner()).clear();

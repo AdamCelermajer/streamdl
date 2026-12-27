@@ -54,7 +54,7 @@ fn with_installed(addons: &[&Addon], then: impl FnOnce(&Arc<Stremio>)) {
     for addon in addons {
         runtime().block_on(s.install_addon(addon.base.to_string())).expect("install");
     }
-    env::forget_streams();
+    env::forget_answers();
     then(s);
     for addon in addons {
         runtime().block_on(s.remove_addon(addon.base.to_string())).expect("remove");
@@ -89,4 +89,47 @@ fn the_quicker_addons_details_are_there_before_the_better_ones() {
     with_installed(&[&quick, &better], |s| {
         assert_eq!((runtime().block_on(meta(s, "zz_first")).unwrap().as_str(), early("zz_first").len()), ("quick", 0));
     });
+}
+
+#[test]
+fn catalogs_and_details_are_kept_as_long_as_their_addon_allows() {
+    let (kept, new) = (addon("kept", 200, "public, max-age=600"), addon("new", 0, "max-age=600, no-store"));
+    with_installed(&[&kept, &new], |s| {
+        let took = |addon: &Addon, genre: Option<&str>| {
+            let query = DiscoverQuery { addon_url: addon.base.to_string(), catalog_id: "all".to_owned(), kind: "movie".to_owned(), genre: genre.map(str::to_owned), skip: 0 };
+            let start = Instant::now();
+            assert_eq!(runtime().block_on(s.discover(query)).unwrap().items.len(), 1);
+            (addon.asked.swap(0, SeqCst), start.elapsed())
+        };
+        let times = [took(&kept, None), took(&kept, Some("a")), took(&kept, None), took(&kept, Some("a"))];
+        println!("there, another genre, and both again: {times:?}");
+        assert_eq!(times.map(|(asked, _)| asked), [1, 1, 0, 0]);
+        assert!(times[2].1 < Duration::from_millis(100));
+        assert_eq!([took(&new, None).0, took(&new, None).0], [1, 1]);
+        env::forget_answers();
+        assert_eq!(took(&kept, None).0, 1);
+    });
+}
+
+#[test]
+fn who_asks_for_what_is_on_its_way_gets_that() {
+    let _home = home_lock(); // (Other tests forget the answers.)
+    let slow = addon("slow", 300, "no-store");
+    let ask = |after: u64| {
+        let (base, path) = (slow.base.clone(), ResourcePath::without_extra(META_RESOURCE_NAME, "movie", "zz_1"));
+        async move {
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            resource(&base, &path, META_TIMEOUT).await
+        }
+    };
+    let start = Instant::now();
+    let (first, second) = runtime().block_on(async { tokio::join!(ask(0), ask(200)) });
+    println!("asked 200 ms later, there after {:?}", start.elapsed());
+    assert!(first.is_ok() && first == second && start.elapsed() < Duration::from_millis(480));
+    assert_eq!(slow.asked.swap(0, SeqCst), 1);
+    // The one that asked first goes away: the other gets its answer. Then it is asked anew.
+    let (_, left) = runtime().block_on(async { tokio::join!(tokio::time::timeout(Duration::from_millis(100), ask(0)), ask(50)) });
+    assert!(left.is_ok());
+    assert!(runtime().block_on(ask(0)).is_ok());
+    assert_eq!(slow.asked.load(SeqCst), 2);
 }

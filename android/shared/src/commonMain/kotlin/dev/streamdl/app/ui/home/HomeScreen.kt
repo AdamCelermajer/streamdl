@@ -231,7 +231,9 @@ class HomeViewModel : ViewModel() {
                 var said = false
                 if (online) {
                     try {
-                        CoreProvider.await().sync()
+                        val core = CoreProvider.await()
+                        core.forgetAnswers()
+                        core.sync()
                     } catch (t: Throwable) {
                         if (t is CancellationException) throw t
                         said = true

@@ -846,6 +846,7 @@ impl Stremio {
         }
         self.lock().take();
         self.metas.clear();
+        env::forget_answers();
         Ok(())
     }
 
@@ -1411,8 +1412,8 @@ impl Stremio {
         (!streams.is_empty()).then_some(StreamGroup { addon_name, addon_url, streams, error: None, refused: false, keys })
     }
 
-    pub fn forget_streams(&self) {
-        env::forget_streams()
+    pub fn forget_answers(&self) {
+        env::forget_answers()
     }
 
     /// Stops a request: no more StreamsLoaded for it. Unknown or finished ids are ignored.
@@ -1446,7 +1447,7 @@ impl Stremio {
     async fn stream_again(&self, base: &Url, old: &StreamItem) -> CoreResult<StreamItem> {
         let gone = || CoreError::not_found(format!("{} no longer offers this stream", old.addon_name));
         let path = ResourcePath::without_extra(STREAM_RESOURCE_NAME, &old.kind, &old.video_id);
-        env::forget_streams();
+        env::forget_answers();
         let streams = match resource(base, &path, STREAM_TIMEOUT).await {
             Ok(ResourceResponse::Streams { streams }) => streams,
             Ok(_) => return Err(gone()),
