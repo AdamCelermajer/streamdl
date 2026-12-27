@@ -1,7 +1,10 @@
 package dev.streamdl.app.ui
 
+import dev.streamdl.app.ui.account.WhoPage
+import androidx.compose.ui.Alignment
 import dev.streamdl.app.ui.desk.DeskFrame
 import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.arrowKeysMoveFocus
 import dev.streamdl.app.ui.desk.besideBars
 import dev.streamdl.app.ui.desk.onGround
 import dev.streamdl.app.ui.search.RecentSearchesViewModel
@@ -145,7 +148,10 @@ object Routes {
     const val OFFLINE_SHOW = "offline/{metaId}"
     const val NEW_EPISODES = "episodes"
     const val SIGN_IN = "signin"
+    const val WHO = "who/{id}"
     fun detail(kind: String, id: String) = "detail/${uriEncode(kind)}/${uriEncode(id)}"
+    /** The PIN of the profile [id]. */
+    fun who(id: String) = "who/${uriEncode(id)}"
     /** [provides]: the name of a [Provides], the filter the list opens with. */
     fun addons(provides: String?) = if (provides == null) "addons" else "addons?provides=$provides"
     fun addAddon(provides: String?) = if (provides == null) "addons/add" else "addons/add?provides=$provides"
@@ -189,6 +195,16 @@ fun StreamDlRoot(startRoute: String? = null) {
         val firstStart by app.firstStart.collectAsStateWithLifecycle()
         if (startRoute == null && firstStart != false) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { if (firstStart == true) FirstStart(app) }
+            return@StreamDlTheme
+        }
+        // Started in a profile with a PIN: nothing of it is there before that was entered.
+        val locked by app.profiles.locked.collectAsStateWithLifecycle()
+        if (locked) {
+            val known by app.userKnown.collectAsStateWithLifecycle()
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                if (known) Box(Modifier.arrowKeysMoveFocus()) { WhoPage(app, first = null, onBack = null) }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { SnackbarHost(snackbar) }
+            }
             return@StreamDlTheme
         }
         TorrentQuestions()
@@ -325,6 +341,9 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
         page(Routes.SIGN_IN) {
             SignInScreen(app, onBack = back(it), onDone = back(it))
         }
+        page(Routes.WHO) {
+            WhoPage(app, first = it.arguments?.read { getStringOrNull("id") }, onBack = back(it))
+        }
         page(Tab.Discover.route) {
             DiscoverScreen(app = app, onOpen = open(it), onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } }, onOpenDownloads = { nav.goTab(Tab.Downloads.route) })
         }
@@ -382,6 +401,25 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
                 onBack = back(backStack),
                 onOpenTitle = open(backStack),
             )
+        }
+    }
+    val asked by app.profiles.asked.collectAsStateWithLifecycle()
+    LaunchedEffect(asked) {
+        asked?.let { nav.navigate(Routes.who(it)) { launchSingleTop = true } }
+        app.profiles.asked.value = null
+    }
+    // Another profile: every page is of the one before.
+    LaunchedEffect(nav) {
+        var before: String? = null
+        app.user.map { it?.id }.distinctUntilChanged().collect { id ->
+            if (before != null && id != null) {
+                app.pendingDiscover.value = null
+                PlayerLauncher.otherStreamsShown()
+                search?.setQuery("")
+                recent?.reload()
+                nav.startAgain(start)
+            }
+            before = id
         }
     }
     // [platform] A download notification was tapped (see DownloadWork.EXTRA_OPEN_DOWNLOADS).
@@ -511,6 +549,13 @@ internal fun NavHostController.goTab(route: String) {
         launchSingleTop = true
         restoreState = true
     }
+}
+
+/** As after a start, on Home. */
+private fun NavHostController.startAgain(start: String) {
+    (Tab.entries.map { it.route } + Routes.ADDONS).forEach { clearBackStack(it) }
+    navigate(start) { popUpTo(graph.findStartDestination().id) { inclusive = true } }
+    if (start != Tab.Home.route) goTab(Tab.Home.route)
 }
 
 private fun activeDownloads(items: List<DownloadItem>): Int =

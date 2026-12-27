@@ -113,7 +113,12 @@ internal class DesktopPlatform : AppPlatform {
 
     private fun createCore(): StreamCore {
         val torrents = TorrentPrefsStore(settings(TorrentPrefsStore.NAME)).load().options()
-        if (System.getProperty("streamdl.fake") == "true") return FakeCore(SampleFilms.of(System.getProperty("streamdl.sample"))).also { it.setTorrentOptions(torrents) }
+        // ("pin": as a start in a profile that has one.)
+        val sample = System.getProperty("streamdl.fake")
+        if (sample != null) return FakeCore(SampleFilms.of(System.getProperty("streamdl.sample"))).also {
+            it.setTorrentOptions(torrents)
+            if (sample == "pin") it.startWithPin()
+        }
         System.setProperty("uniffi.component.stremio_bridge.libraryOverride", Folders.library("stremio_bridge"))
         for (folder in listOf(Folders.data, Folders.cache)) folder.mkdirs()
         initLogging(false)

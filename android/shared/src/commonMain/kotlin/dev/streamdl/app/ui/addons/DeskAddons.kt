@@ -83,6 +83,7 @@ internal fun DeskAddons(vm: AddonsViewModel, onAdd: () -> Unit) {
     val installed by vm.installed.collectAsStateWithLifecycle()
     val known by vm.known.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val mayChange by vm.mayChange.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val drag = rememberDragOrder(list, installed.map { it.transportUrl }, vm::arrange)
@@ -100,7 +101,7 @@ internal fun DeskAddons(vm: AddonsViewModel, onAdd: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        PageHead("Addons", Modifier.widthIn(max = LinesPage)) { DeskButton("Add addon", icon = Ph.Add, main = true, onClick = onAdd) }
+        PageHead("Addons", Modifier.widthIn(max = LinesPage)) { if (mayChange) DeskButton("Add addon", icon = Ph.Add, main = true, onClick = onAdd) }
         if (known && installed.isEmpty()) Text("No addons installed", style = DeskText.Body, color = Palette.TextDim, modifier = Modifier.padding(start = PageSide, top = 26.dp))
         // (In the space beside the page are the dots by which one is dragged.)
         LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = PageSide - Dots, end = PageSide - RowEnd, top = 16.dp, bottom = 24.dp)) {
@@ -111,7 +112,7 @@ internal fun DeskAddons(vm: AddonsViewModel, onAdd: () -> Unit) {
                     val look = if (drag.held == addon.transportUrl) Modifier.shadow(12.dp, shape).background(Palette.Slate, shape)
                     else if (index < rows.lastIndex) Modifier.hairBelow(start = Dots, end = RowEnd) else Modifier
                     Box(Modifier.fillMaxWidth().wrapContentWidth(Alignment.Start).widthIn(max = LinesPage - PageSide * 2 + Dots + RowEnd).then(look)) {
-                        InstalledRow(addon, vm, working = addon.transportUrl in busy, drag = drag.takeIf { rows.size > 1 }, first = index == 0, last = index == rows.lastIndex, move = move)
+                        InstalledRow(addon, vm, working = addon.transportUrl in busy, drag = drag.takeIf { mayChange && rows.size > 1 }, first = !mayChange || index == 0, last = !mayChange || index == rows.lastIndex, move = move)
                     }
                 }
             }

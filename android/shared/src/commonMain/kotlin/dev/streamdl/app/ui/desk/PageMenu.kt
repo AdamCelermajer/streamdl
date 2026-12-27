@@ -1,10 +1,12 @@
 package dev.streamdl.app.ui.desk
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,16 +68,13 @@ internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? =
     val focus = remember { FocusRequester() }
     // (After a click of the mouse nothing takes the focus.)
     LaunchedEffect(focus) { if (all.isNotEmpty()) focus.requestFocus() }
-    DropdownMenu(
-        expanded = true, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = MostHeight).widthIn(min = 200.dp, max = 460.dp).padding(horizontal = 5.dp), offset = DpOffset(0.dp, 4.dp), scrollState = scroll,
-        shape = RoundedCornerShape(12.dp), containerColor = Palette.Slate, border = BorderStroke(1.dp, Color(0x14F3F2EF)), shadowElevation = 12.dp,
-    ) {
+    MenuGround(onDismiss, scroll = scroll) {
         // A list of icons, or of what can be chosen: the text starts at the same place in all lines.
         val icons = all.any { it.icon != null }
         val choice = all.any { it.chosen }
         if (title != null) Text(title, style = DeskText.Small, color = Palette.TextDim, maxLines = 1, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 6.dp))
         all.forEachIndexed { index, line ->
-            if (line.apart) Box(Modifier.padding(horizontal = 4.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(Palette.Line))
+            if (line.apart) MenuRule()
             Row(
                 Modifier.fillMaxWidth().heightIn(min = LineHeight).then(if (index == first) Modifier.focusRequester(focus) else Modifier).press(7.dp) {
                     onDismiss()
@@ -90,6 +89,17 @@ internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? =
         }
     }
 }
+
+/** What a menu's lines are on. */
+@Composable
+internal fun MenuGround(onDismiss: () -> Unit, modifier: Modifier = Modifier.widthIn(min = 200.dp, max = 460.dp), scroll: ScrollState = rememberScrollState(), lines: @Composable ColumnScope.() -> Unit) = DropdownMenu(
+    expanded = true, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = MostHeight).then(modifier).padding(horizontal = 5.dp), offset = DpOffset(0.dp, 4.dp), scrollState = scroll,
+    shape = RoundedCornerShape(12.dp), containerColor = Palette.Slate, border = BorderStroke(1.dp, Color(0x14F3F2EF)), shadowElevation = 12.dp, content = lines,
+)
+
+/** Between two groups of lines. */
+@Composable
+internal fun MenuRule() = Box(Modifier.padding(horizontal = 4.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(Palette.Line))
 
 /** The menu of what is on the page: made only when it is asked for, whatever the number of rows. */
 @Stable

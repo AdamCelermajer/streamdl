@@ -159,6 +159,7 @@ fun BrowseAddonsScreen(
     }
     val listState = rememberLazyListState()
     // Held, a row can be dragged. Not in search results: those have an order of their own.
+    val mayChange by addons.mayChange.collectAsStateWithLifecycle()
     val drag = rememberDragOrder(listState, own.map { OWN + it.transportUrl }) { keys -> addons.arrange(keys.map { it.removePrefix(OWN) }) }
     val ownRows = drag.order?.let { order -> arranged(own, order) { OWN + it.transportUrl } } ?: own
     // Another search or filter: from the top.
@@ -188,7 +189,7 @@ fun BrowseAddonsScreen(
                     item(key = "installed") { Heading("Installed") }
                     items(ownRows, key = { OWN + it.transportUrl }, contentType = { "own" }) { addon ->
                         DragPlace(drag, OWN + addon.transportUrl) {
-                            InstalledRow(addon, busy, addons, drag.takeIf { query.isBlank() && own.size > 1 }) { by ->
+                            InstalledRow(addon, busy, addons, drag.takeIf { mayChange && query.isBlank() && own.size > 1 }) { by ->
                                 moved(own.map { it.transportUrl }, addon.transportUrl, by)?.let(addons::arrange) != null
                             }
                         }

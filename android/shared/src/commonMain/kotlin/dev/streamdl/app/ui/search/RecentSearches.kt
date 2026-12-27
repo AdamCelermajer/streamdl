@@ -54,6 +54,9 @@ class RecentSearchesViewModel : ViewModel() {
         change { }
     }
 
+    /** Another profile is open. */
+    fun reload() = change { }
+
     fun remember(query: String) {
         val text = query.trim()
         if (text.length >= 2) change { it.rememberSearch(text) }

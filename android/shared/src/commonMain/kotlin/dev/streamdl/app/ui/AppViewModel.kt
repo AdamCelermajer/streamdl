@@ -21,6 +21,7 @@ import dev.streamdl.app.platform.DownloadFolder
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.ui.account.Profiles
 import dev.streamdl.app.ui.common.episodeCode
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.streams.SmartPrefs
@@ -82,6 +83,8 @@ class AppViewModel : ViewModel() {
 
     private val appPrefs = Platform.current.settings("app")
 
+    val profiles = Profiles(viewModelScope, appPrefs)
+
     /** The app is new here and nobody is signed in: it opens on the welcome page. Null: not known yet. */
     private val _firstStart = MutableStateFlow(if (appPrefs.getBoolean(WELCOMED, false)) false else null)
     val firstStart: StateFlow<Boolean?> = _firstStart
@@ -138,6 +141,7 @@ class AppViewModel : ViewModel() {
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 _coreError.value = t.userMessage()
+                profiles.unknown()
                 // The app says so, not the welcome page.
                 if (_firstStart.value == null) _firstStart.value = false
                 return@launch
@@ -165,6 +169,7 @@ class AppViewModel : ViewModel() {
                             if (event.user?.id != _user.value?.id) TitleCache.clear()
                             _user.value = event.user
                         }
+                        is CoreEvent.ProfilesChanged -> profiles.read(core)
                         else -> Unit
                     }
                 }
@@ -207,6 +212,7 @@ class AppViewModel : ViewModel() {
 
     private suspend fun reloadAll(core: StreamCore) {
         try {
+            profiles.read(core)
             withContext(ioDispatcher) {
                 _user.value = core.user()
                 setDownloads(core.downloads())

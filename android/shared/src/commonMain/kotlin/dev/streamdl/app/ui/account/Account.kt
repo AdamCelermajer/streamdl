@@ -1,5 +1,11 @@
 package dev.streamdl.app.ui.account
 
+import dev.streamdl.app.ui.icons.Ph
+import dev.streamdl.app.ui.icons.Check
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -253,8 +259,41 @@ fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
                 Spacer(Modifier.width(14.dp))
                 Text(user.email, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
+            val profiles by app.profiles.state.collectAsStateWithLifecycle()
+            if (profiles.several) ProfileRows(app, profiles, onDismiss)
             AccountActions(app, user, onSignedOut = onDismiss)
         }
+    }
+}
+
+/** The profiles of the account on a phone. A tap opens one. */
+@Composable
+private fun ProfileRows(app: AppViewModel, profiles: ProfilesState, onDismiss: () -> Unit) {
+    val browser = LocalUriHandler.current
+    LaunchedEffect(Unit) {
+        app.profiles.clearProblem()
+        app.profiles.refresh()
+    }
+    Column {
+        profiles.all.forEach { profile ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.medium).clickable(enabled = profiles.opening == null, role = Role.Button) {
+                    if (profile.needsPin && !profile.`open`) onDismiss()
+                    app.profiles.choose(profile)
+                }.semantics { selected = profile.`open` }.alpha(if (profile.locked) 0.5f else 1f),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                ProfileFace(profile, profiles.all, 40.dp)
+                Text(profile.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                when {
+                    profiles.opening == profile.id -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    profile.`open` -> Icon(Icons.Rounded.Check, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(20.dp))
+                    profile.needsPin -> Icon(Ph.Lock, contentDescription = "Has a PIN", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+        profiles.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose, modifier = Modifier.padding(vertical = 6.dp)) }
+        TextButton(onClick = { runCatching { browser.openUri(PROFILES_PAGE) } }) { Text("Manage profiles") }
     }
 }
 

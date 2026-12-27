@@ -112,7 +112,7 @@ internal fun besideBars(route: String): PaddingValues = when (route) {
     // Their picture goes up to the window's edge.
     Routes.HOME, Routes.DISCOVER -> PaddingValues(start = SideWidth)
     // There are none.
-    Routes.SIGN_IN -> PaddingValues()
+    Routes.SIGN_IN, Routes.WHO -> PaddingValues()
     else -> PaddingValues(start = SideWidth, top = TopHeight)
 }
 
@@ -146,8 +146,8 @@ internal fun DeskFrame(
     // (A page with a film sets it when its picture is there.)
     LaunchedEffect(route) { if (route != Routes.DETAIL && route != Routes.HOME && route != Routes.DISCOVER) ground.plain() }
     CompositionLocalProvider(LocalGround provides ground, LocalTextStyle provides DeskText.Body, LocalContentColor provides Palette.Text, LocalPageMenu provides menu) {
-        // (Signing in has a page without anything around it.)
-        val bars = route != Routes.SIGN_IN
+        // (Signing in, and the PIN of a profile, have a page without anything around it.)
+        val bars = route != Routes.SIGN_IN && route != Routes.WHO
         Box(Modifier.fillMaxSize().onGround().arrowKeysMoveFocus()) {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
