@@ -45,15 +45,22 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import coil3.PlatformContext
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
 import dev.streamdl.app.player.MenuBackHandler
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.icons.Home
@@ -63,6 +70,7 @@ import dev.streamdl.app.ui.theme.Stage
 import dev.streamdl.app.ui.theme.poster
 import dev.streamdl.app.ui.theme.posterFor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -101,6 +109,9 @@ class Shot(
     /** The name of a channel: it has the large window in place of a picture. */
     val channel: String? = null,
 ) {
+    /** It is being loaded already. */
+    internal var coming: Job? = null
+
     val pictured: Boolean get() = source != null || poster != null || channel != null
 
     fun looksLike(other: Shot): Boolean = source == other.source && poster == other.poster && channel == other.channel && (pictured || glow == other.glow)
@@ -125,6 +136,10 @@ object Scene {
     /** How many keys have been pressed. */
     internal var presses = 0
 
+    /** Changes with each of them, and with whatever else counts as one ([Watching]). */
+    internal var signs by mutableIntStateOf(0)
+    internal var swallowed = false
+
     /** Things over the page that must not go dark: a menu, a question. */
     var over by mutableStateOf(0)
 
@@ -136,10 +151,6 @@ object Scene {
 
 /** Whether this is the page in front: two are there while one gives way to the other. */
 val LocalInFront = compositionLocalOf { true }
-    /** Changes with each of them, and with whatever else counts as one ([Watching]). */
-    internal var signs by mutableIntStateOf(0)
-    internal var swallowed = false
-
 
 /** Puts [card] behind this page, while it is the one in front. */
 @Composable
@@ -182,6 +193,7 @@ fun Modifier.watched(): Modifier = onPreviewKeyEvent { event ->
         Scene.swallowed = Scene.quiet || (Scene.swallowed && !Start.over)
         Scene.signs++
     }
+    Scene.swallowed
 }
 
 /** A page, which leaves the screen to the picture while something else has it. */
@@ -193,7 +205,6 @@ fun Modifier.givesWay(): Modifier {
         alpha = there * Start.arrival.value
         translationY = (1 - Start.arrival.value) * 16.dp.toPx()
     }
-    Scene.swallowed
 }
 
 internal val Arrive = CubicBezierEasing(0f, 0f, 0f, 1f)
@@ -235,10 +246,15 @@ private object Shades {
 @Composable
 fun SceneLayer() {
     val plan = Scene.now
+    val shade = Shades.of(plan, Scene.card?.shot?.bright == true)
+    // The one that is needed first, the others when there is time.
+    LaunchedEffect(shade) { withContext(Dispatchers.Default) { shade?.make() } }
+    LaunchedEffect(Start.over) { if (Start.over) withContext(Dispatchers.Default) { Shades.all.forEach { it.make() } } }
     Box(
         Modifier.fillMaxSize().background(Stage.Room).graphicsLayer {
             scaleX = 1.08f - 0.08f * Start.arrival.value
             scaleY = scaleX
+            alpha = if (Start.open) 1f else 0f
         },
     ) {
         Pictures(if (plan == Plan.Dark) Shot.None else Scene.card?.shot ?: Shot.None, plan)
@@ -246,15 +262,10 @@ fun SceneLayer() {
         TitleWords(Scene.card.takeIf { plan != Plan.Dark }, plan)
     }
 }
-    val shade = Shades.of(plan, Scene.card?.shot?.bright == true)
-    // The one that is needed first, the others when there is time.
-    LaunchedEffect(shade) { withContext(Dispatchers.Default) { shade?.make() } }
-    LaunchedEffect(Start.over) { if (Start.over) withContext(Dispatchers.Default) { Shades.all.forEach { it.make() } } }
 
 /** The new picture comes up over the one before, once it is there. */
 @Composable
 private fun Pictures(wanted: Shot, plan: Plan) {
-            alpha = if (Start.open) 1f else 0f
     val shots = remember { mutableStateListOf<Shot>() }
     val there = remember { mutableStateListOf<Shot>() }
     LaunchedEffect(wanted) {
@@ -287,6 +298,11 @@ private fun Pictures(wanted: Shot, plan: Plan) {
     }
 }
 
+/** A still as large as it is shown. */
+internal fun stillRequest(context: PlatformContext, source: String, density: Density): ImageRequest = with(density) {
+    ImageRequest.Builder(context).data(imageModel(source)).size(PictureWidth.roundToPx(), PictureHeight.roundToPx()).scale(Scale.FILL).precision(Precision.INEXACT).build()
+}
+
 @Composable
 private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
     val up = remember { Animatable(0f) }
@@ -310,8 +326,15 @@ private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
             LaunchedEffect(Unit) { show(false) }
             ChannelWindow(shot.channel, shot.poster)
         } else if (shot.source != null && !failed) {
-            AsyncImage(
-                imageModel(shot.source), null, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * still).dp.toPx() },
+            val context = LocalPlatformContext.current
+            val density = LocalDensity.current
+            // (Asked for a second time before it is there, it would be decoded twice.)
+            var asks by remember { mutableStateOf(shot.coming?.isActive != true) }
+            if (!asks) LaunchedEffect(Unit) {
+                shot.coming?.join()
+                asks = true
+            } else AsyncImage(
+                remember { stillRequest(context, shot.source, density) }, null, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * still).dp.toPx() },
                 contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = { show(false) }, onError = { failed = true },
             )
         } else {

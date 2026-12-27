@@ -12,8 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
 import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.live.Kinds
@@ -35,8 +39,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.Path.Companion.toPath
 
 /** "S1 E2", as a television says it from afar. */
 fun episodeWords(season: Int?, episode: Int?): String? = if (season == null || episode == null) null else if (season == 0) "Special $episode" else "S$season E$episode"
@@ -110,6 +116,24 @@ private class Found<T : Any> {
 
 private val shots = Found<Shot>()
 private val letterings = Found<Lettering>()
+
+/** (Another name when other things are looked for, or found in another way.) */
+private val kept by lazy { Kept(Platform.current.imageCacheDir.toPath() / "seen-1") }
+
+private fun Color?.said(): Any = this?.toArgb() ?: "-"
+private fun List<String>.flag(at: Int) = this[at] == "true"
+private fun List<String>.color(at: Int) = this[at].toIntOrNull()?.let { Color(it) }
+
+/** What [Kept] has of it, and back; null: that is no such line. */
+internal fun Lettering.numbers(): List<Any> = listOf(letters, ratio, left, top, right, bottom, filled, plain, solid, ground.said())
+internal fun letteringFrom(source: String, n: List<String>): Lettering? = runCatching {
+    Lettering(source, Letters.valueOf(n[0]), n[1].toFloat(), n[2].toFloat(), n[3].toFloat(), n[4].toFloat(), n[5].toFloat(), n[6].toFloat(), n.flag(7), n.flag(8), n.color(9))
+}.getOrNull()
+
+internal fun Shot.numbers(): List<Any> = listOf(shift, subject, bright, glow.said())
+internal fun shotFrom(front: Front, n: List<String>): Shot? = runCatching {
+    Shot(front.still, front.poster, n[0].toFloat(), n[1].toFloat(), n.flag(2), n.color(3))
+}.getOrNull()
 
 private suspend fun sample(source: String?, width: Int, height: Int): Sample? = if (source.isNullOrBlank()) null else try {
     Platform.current.sample(source, width, height)
@@ -186,8 +210,14 @@ internal fun shotOf(front: Front, sample: Sample?): Shot {
 
 private suspend fun letteringOf(logo: String?): Lettering? {
     if (logo.isNullOrBlank()) return null
-    if (logo !in letterings) sample(logo, 160, 80)?.let { letterings[logo] = withContext(Dispatchers.Default) { letteringOf(logo, it) } } ?: return null
-    return letterings[logo]
+    if (logo in letterings) return letterings[logo]
+    val known = kept.get(logo)
+    if (known != null) return letteringFrom(logo, known).also { letterings[logo] = it }
+    val sample = sample(logo, 160, 80) ?: return null
+    return withContext(Dispatchers.Default) { letteringOf(logo, sample) }.also {
+        letterings[logo] = it
+        kept.put(logo, it?.numbers() ?: listOf("-"))
+    }
 }
 
 /** What was seen of a title's lettering. [done] without any: the name has to be written. */
@@ -204,9 +234,12 @@ private suspend fun shotOf(front: Front): Shot {
     if (front.onAir) return Shot(null, front.poster, channel = channelName(front.name).name)
     val key = "${front.still}|${front.poster}"
     shots[key]?.let { return it }
+    kept.get(key)?.let { shotFrom(front, it) }?.let { return it.also { shots[key] = it } }
     val still = sample(front.still, 32, 18)
     // (No still, or an address where there is none.)
     val shot = if (still != null) withContext(Dispatchers.Default) { shotOf(front, still) } else Shot(null, front.poster, glow = if (front.poster == null) inkOf(front.name).window else sample(front.poster, 32, 32)?.let { withContext(Dispatchers.Default) { glowOf(it.pixels) } })
+    // (Not when there was a still and it did not come: next time it may.)
+    if (still != null || (front.still == null && shot.glow != null)) kept.put(key, shot.numbers())
     return shot.also { shots[key] = it }
 }
 
@@ -234,11 +267,15 @@ private const val PATIENCE_MS = 400L
 fun rememberSpotlight(first: Front? = null, plan: Plan = Plan.Home): Spotlight {
     val spotlight = viewModel { Spotlight() }
     val front = spotlight.wanted ?: first
+    val context = LocalPlatformContext.current
+    val density = LocalDensity.current
     LaunchedEffect(front) {
         if (front == null || spotlight.shown?.front == front) return@LaunchedEffect
         if (spotlight.shown != null) delay(SETTLED_MS)
         coroutineScope {
-            val card = async { cardOf(front) }
+            // The whole picture is on its way while a small one is looked at.
+            val whole = front.still?.takeIf { !front.onAir }?.let { launch { SingletonImageLoader.get(context).execute(stillRequest(context, it, density)) } }
+            val card = async { cardOf(front).also { it.shot.coming = whole } }
             spotlight.shown = withTimeoutOrNull(PATIENCE_MS) { card.await() } ?: Card(front, Scene.card?.takeIf { it.front.id == front.id }?.shot ?: Shot.None, null).also { spotlight.shown = it }.let {
                 // (Late lettering stays away: it would take the place of words that are being read.)
                 Card(front, card.await().shot, null)
