@@ -258,6 +258,7 @@ class Spotlight : ViewModel() {
 
 /** While a row runs past under the remote the title stays: it changes when the remote stops. */
 private const val SETTLED_MS = 160L
+private const val WEAK_SETTLED_MS = 300L
 
 /** Lettering that takes longer than this is not waited for: the name stands there in our own. */
 private const val PATIENCE_MS = 400L
@@ -271,7 +272,7 @@ fun rememberSpotlight(first: Front? = null, plan: Plan = Plan.Home): Spotlight {
     val density = LocalDensity.current
     LaunchedEffect(front) {
         if (front == null || spotlight.shown?.front == front) return@LaunchedEffect
-        if (spotlight.shown != null) delay(SETTLED_MS)
+        if (spotlight.shown != null) delay(if (Platform.current.weak) WEAK_SETTLED_MS else SETTLED_MS)
         coroutineScope {
             // The whole picture is on its way while a small one is looked at.
             val whole = front.still?.takeIf { !front.onAir }?.let { launch { SingletonImageLoader.get(context).execute(stillRequest(context, it, density)) } }

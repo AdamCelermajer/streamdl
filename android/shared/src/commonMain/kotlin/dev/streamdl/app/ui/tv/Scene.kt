@@ -61,6 +61,8 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import coil3.size.Scale
+import coil3.size.Size
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.MenuBackHandler
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.icons.Home
@@ -298,9 +300,10 @@ private fun Pictures(wanted: Shot, plan: Plan) {
     }
 }
 
-/** A still as large as it is shown. */
+/** A still as large as it is shown; on a weak device half of that, which the shade over it hides. */
 internal fun stillRequest(context: PlatformContext, source: String, density: Density): ImageRequest = with(density) {
-    ImageRequest.Builder(context).data(imageModel(source)).size(PictureWidth.roundToPx(), PictureHeight.roundToPx()).scale(Scale.FILL).precision(Precision.INEXACT).build()
+    val size = if (Platform.current.weak) Size(1280, 720) else Size(PictureWidth.roundToPx(), PictureHeight.roundToPx())
+    ImageRequest.Builder(context).data(imageModel(source)).size(size).scale(Scale.FILL).precision(Precision.INEXACT).build()
 }
 
 @Composable

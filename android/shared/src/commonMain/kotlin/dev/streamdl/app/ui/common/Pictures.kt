@@ -9,6 +9,7 @@ import coil3.memory.MemoryCache
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.request.crossfade
+import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.platform.Platform
 import okio.Path.Companion.toPath
 
@@ -31,9 +32,11 @@ private object NoFadeFromDisk : Interceptor {
  */
 fun pictureLoader(context: PlatformContext): ImageLoader =
     ImageLoader.Builder(context)
-        .crossfade(true)
+        .crossfade(!Platform.current.weak)
+        // (Coil's own four at a time would be all of a slow processor.)
+        .apply { if (Platform.current.weak) decoderCoroutineContext(ioDispatcher.limitedParallelism(2)) }
         // A quarter of what the app may use: Home's posters are still there after a few titles were looked at.
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, if (Platform.current.weak) 0.12 else 0.25).build() }
         .diskCache {
             DiskCache.Builder()
                 .directory(Platform.current.imageCacheDir.toPath().resolve("posters"))
