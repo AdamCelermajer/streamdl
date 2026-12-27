@@ -8,7 +8,7 @@ name: Desktop
 
 on:
   push:
-    branches: ["desktop-none"]
+    branches: ["desktop-**"]
     paths-ignore:
       - "docs/**"
       - "**/*.md"
@@ -78,7 +78,9 @@ jobs:
           # (The C runtime inside the bridge: a fresh Windows has none.)
           - { system: windows-x64, runner: windows-2025, library: stremio_bridge.dll, rustflags: "-C target-feature=+crt-static" }
           - { system: macos-arm64, runner: macos-26, library: libstremio_bridge.dylib }
-          - { system: macos-x64, runner: macos-26-intel, library: libstremio_bridge.dylib }
+          # (Not macos-26-intel: on its virtual graphics a window that goes full screen never arrives there, with or without a
+          # video, and programs of macOS itself end with errors.)
+          - { system: macos-x64, runner: macos-15-intel, library: libstremio_bridge.dylib }
     env:
       SYSTEM: ${{ matrix.system }}
     steps:
@@ -113,7 +115,7 @@ jobs:
         id: libmpv
         with:
           path: android/desktop/build/libmpv
-          key: libmpv-${{ matrix.system }}-${{ hashFiles('android/desktop/packaging/natives.sh', 'android/desktop/packaging/mpvkit.txt') }}
+          key: libmpv-${{ matrix.system }}-${{ matrix.runner }}-${{ hashFiles('android/desktop/packaging/natives.sh', 'android/desktop/packaging/mpvkit.txt') }}
       - name: libmpv
         timeout-minutes: 20
         run: android/desktop/packaging/natives.sh "$SYSTEM"
