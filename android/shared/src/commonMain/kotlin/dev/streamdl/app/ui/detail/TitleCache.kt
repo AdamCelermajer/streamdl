@@ -47,6 +47,17 @@ object TitleCache {
         ),
     )
 
+    /** A download was clicked: what is known of its title without asking. */
+    fun tapped(kind: String, id: String, name: String, poster: String?, year: Int? = null, description: String? = null) = hint(
+        MetaDetail(
+            id = id, kind = kind, name = name, poster = poster, background = null, logo = null,
+            description = description, releaseInfo = year?.toString(), year = year, runtime = null,
+            imdbRating = null, genres = emptyList(), cast = emptyList(), directors = emptyList(),
+            videos = emptyList(), defaultVideoId = null, inLibrary = false, watched = false,
+            resumeVideoId = null, resumePositionMs = 0,
+        ),
+    )
+
     private fun hint(meta: MetaDetail) {
         val key = key(meta.kind, meta.id)
         hints.remove(key)
