@@ -1,10 +1,5 @@
 package dev.streamdl.app.ui.account
 
-import dev.streamdl.app.ui.desk.Sheet
-import dev.streamdl.app.ui.desk.closeRoom
-import dev.streamdl.app.ui.desk.LocalDesk
-import androidx.compose.material3.OutlinedButton
-import dev.streamdl.app.ui.common.TextScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,11 +18,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,8 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -63,6 +58,11 @@ import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.common.TextScale
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.Question
+import dev.streamdl.app.ui.desk.Sheet
+import dev.streamdl.app.ui.desk.closeRoom
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Person
 import dev.streamdl.app.ui.theme.Palette
@@ -284,20 +284,12 @@ private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Uni
 
 @Composable
 internal fun SignOutQuestion(app: AppViewModel, vm: AccountViewModel, onClose: () -> Unit, onSignedOut: () -> Unit = {}) {
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Sign out?") },
-        text = { Text("Your downloads stay on this ${if (LocalDesk.current == null) "device" else "computer"}.") },
-        confirmButton = {
-            TextButton(onClick = {
-                onClose()
-                vm.logout {
-                    app.say("Signed out")
-                    onSignedOut()
-                }
-            }) { Text("Sign out", color = Palette.Rose) }
-        },
-        dismissButton = { TextButton(onClick = onClose) { Text("Stay signed in", color = Palette.TextDim) } },
-        containerColor = Palette.Slate,
-    )
+    Question(
+        "Sign out?", "Your downloads stay on this ${if (LocalDesk.current == null) "device" else "computer"}.", yes = "Sign out", no = "Stay signed in", danger = true, onClose = onClose,
+    ) {
+        vm.logout {
+            app.say("Signed out")
+            onSignedOut()
+        }
+    }
 }

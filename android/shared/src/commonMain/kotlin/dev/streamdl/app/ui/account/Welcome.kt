@@ -1,10 +1,5 @@
 package dev.streamdl.app.ui.account
 
-import dev.streamdl.app.ui.desk.LocalDesk
-import dev.streamdl.app.ui.desk.corners
-import dev.streamdl.app.ui.desk.hasFocusFirst
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -79,12 +74,14 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalAutofillManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -103,10 +100,18 @@ import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.MenuBackHandler
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.takesClearedFocus
+import dev.streamdl.app.ui.desk.DeskButton
+import dev.streamdl.app.ui.desk.DeskText
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.Raised
+import dev.streamdl.app.ui.desk.SquareButton
+import dev.streamdl.app.ui.desk.hasFocusFirst
 import dev.streamdl.app.ui.icons.ArrowBack
 import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.icons.Visibility
 import dev.streamdl.app.ui.icons.VisibilityOff
+import dev.streamdl.app.ui.settings.WordOnly
 import dev.streamdl.app.ui.theme.Palette
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withContext
@@ -174,7 +179,7 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, arrow:
                     Cat(waiting, Brush.horizontalGradient(0.78f to Color.Transparent, 1f to Palette.Ink), Modifier.weight(1f).fillMaxHeight())
                     Column(
                         Modifier.weight(1f).fillMaxHeight().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center, horizontalAlignment = if (LocalDesk.current == null) Alignment.CenterHorizontally else Alignment.Start,
                     ) { words() }
                 }
             } else {
@@ -203,35 +208,33 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, arrow:
                 }
             }
         }
-        if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.focusRequester(arrow).safeDrawingPadding().padding(4.dp).size(48.dp)) {
+        if (onBack != null && LocalDesk.current != null) SquareButton(Ph.Back, "Back", Modifier.padding(18.dp).focusRequester(arrow), onClick = onBack)
+        else if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.focusRequester(arrow).safeDrawingPadding().padding(4.dp).size(48.dp)) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Palette.Text)
         }
     }
 }
 
-/** What is under the picture: a title, a sentence, then buttons. */
+/** What is under the picture: a title, then buttons. */
 @Composable
-private fun Words(title: String, text: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.widthIn(max = if (LocalDesk.current == null) 420.dp else 360.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-        if (text != null) {
-            Spacer(Modifier.height(10.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, textAlign = TextAlign.Center)
-        }
-        Spacer(Modifier.height(if (text != null) 24.dp else 18.dp))
+private fun Words(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val desk = LocalDesk.current != null
+    Column(Modifier.widthIn(max = if (desk) 400.dp else 420.dp).fillMaxWidth(), horizontalAlignment = if (desk) Alignment.Start else Alignment.CenterHorizontally) {
+        if (desk) Text(title, style = DeskText.Page) else Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(if (desk) 26.dp else 18.dp))
         content()
     }
 }
 
-/** What a finger needs, and what a mouse needs. */
-@Composable
-private fun Modifier.asButton(): Modifier = fillMaxWidth().heightIn(min = if (LocalDesk.current == null) 52.dp else 44.dp)
-
 /** The one thing to do on a page. [busy]: it is being done. */
 @Composable
 private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = true, busy: Boolean = false, modifier: Modifier = Modifier) {
+    if (LocalDesk.current != null) {
+        DeskButton(text, modifier, main = true, enabled = enabled || busy, busy = busy, onClick = onClick)
+        return
+    }
     Button(
-        onClick = onClick, enabled = enabled, modifier = modifier.asButton(), shape = corners(ButtonDefaults.shape),
+        onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
         // Not grey while it works: the page would seem to go out.
         colors = if (busy) ButtonDefaults.buttonColors(disabledContainerColor = Palette.AmberDeep, disabledContentColor = Palette.Amber) else ButtonDefaults.buttonColors(),
     ) {
@@ -242,7 +245,8 @@ private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = tru
 
 @Composable
 private fun OtherButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.asButton(), shape = corners(ButtonDefaults.outlinedShape)) {
+    if (LocalDesk.current != null) QuietButton(text, onClick, enabled)
+    else OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
         Text(text, style = MaterialTheme.typography.titleSmall, color = Palette.Text, textAlign = TextAlign.Center)
     }
 }
@@ -250,14 +254,15 @@ private fun OtherButton(text: String, onClick: () -> Unit, enabled: Boolean = tr
 @Composable
 private fun Fault(text: String?) {
     if (text != null) Text(
-        text, style = MaterialTheme.typography.bodyMedium, color = Palette.Rose, textAlign = TextAlign.Center,
+        text, style = MaterialTheme.typography.bodyMedium, color = Palette.Rose, textAlign = if (LocalDesk.current == null) TextAlign.Center else TextAlign.Start,
         modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
 @Composable
 private fun QuietButton(text: String, onClick: () -> Unit, enabled: Boolean = true, color: Color = Color.Unspecified, modifier: Modifier = Modifier) {
-    TextButton(onClick = onClick, enabled = enabled, modifier = modifier, shape = corners(ButtonDefaults.textShape)) { Text(text, color = color, textAlign = TextAlign.Center) }
+    if (LocalDesk.current != null) WordOnly(text, modifier, enabled, if (color == Color.Unspecified) Palette.Text else color, onClick)
+    else TextButton(onClick = onClick, enabled = enabled, modifier = modifier) { Text(text, color = color, textAlign = TextAlign.Center) }
 }
 
 @Composable
@@ -388,12 +393,12 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
             // Tab goes on to the button that signs in; the eye comes after everything below it.
             modifier = if (desk) Modifier.focusRequester(secret).focusProperties { next = send } else Modifier,
         ) {
-            IconButton(onClick = { showPassword = !showPassword }, modifier = if (desk) Modifier.focusRequester(eye).focusProperties { next = arrow } else Modifier) {
-                Icon(
-                    if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    contentDescription = if (showPassword) "Hide the password" else "Show the password",
-                    tint = Palette.TextDim,
-                )
+            val name = if (showPassword) "Hide the password" else "Show the password"
+            if (desk) SquareButton(
+                if (showPassword) Ph.EyeOff else Ph.Eye, name, Modifier.padding(end = 6.dp).focusRequester(eye).focusProperties { next = arrow }, tint = Palette.TextDim,
+            ) { showPassword = !showPassword }
+            else IconButton(onClick = { showPassword = !showPassword }) {
+                Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = name, tint = Palette.TextDim)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -413,15 +418,18 @@ private fun Field(
 ) {
     val touch = remember { MutableInteractionSource() }
     val focused by touch.collectIsFocusedAsState()
-    val shape = corners(RoundedCornerShape(16.dp))
+    val shape = RoundedCornerShape(if (LocalDesk.current == null) 16.dp else 8.dp)
+    // On a computer the one that is typed in is lighter, as the search is, and has no line around it.
+    val desk = LocalDesk.current != null
+    val quiet = if (desk) Raised else Palette.Slate
     TextField(
         value = value, onValueChange = onValue, label = { Text(label) }, singleLine = true, enabled = enabled, visualTransformation = look,
         trailingIcon = trailing, keyboardOptions = keyboard, keyboardActions = actions, interactionSource = touch, shape = shape,
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = Palette.Slate, unfocusedContainerColor = Palette.Slate, disabledContainerColor = Palette.Slate,
+            focusedContainerColor = if (desk) Palette.Text.copy(alpha = 0.2f) else quiet, unfocusedContainerColor = quiet, disabledContainerColor = quiet,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
         ),
-        modifier = modifier.fillMaxWidth().border(1.5.dp, if (focused) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).semantics { contentType = type },
+        modifier = modifier.fillMaxWidth().border(1.5.dp, if (focused && !desk) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).semantics { contentType = type },
     )
 }
 
@@ -443,7 +451,7 @@ private fun InBrowser(page: BrowserPage, error: String?, vm: AccountViewModel) {
         } else {
             // It does not open here: the address can be opened in another way, or on another device.
             Fault(error)
-            SelectionContainer { Text(page.short, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center) }
+            SelectionContainer { Text(page.short, style = if (LocalDesk.current == null) MaterialTheme.typography.titleSmall else DeskText.Strong, textAlign = TextAlign.Center) }
             Spacer(Modifier.height(14.dp))
             MainButton("Copy link", { clipboard.setText(AnnotatedString(page.url)) })
             Spacer(Modifier.height(4.dp))

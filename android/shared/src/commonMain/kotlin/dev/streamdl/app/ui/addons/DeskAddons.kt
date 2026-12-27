@@ -1,7 +1,7 @@
 package dev.streamdl.app.ui.addons
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -53,32 +52,28 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.ui.common.DragOrder
 import dev.streamdl.app.ui.common.DragPlace
-import dev.streamdl.app.ui.common.MessageBox
-import dev.streamdl.app.ui.common.RowAction
-import dev.streamdl.app.ui.common.RowMenuPopup
 import dev.streamdl.app.ui.common.dragHandle
 import dev.streamdl.app.ui.common.rememberDragOrder
-import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.desk.DeskButton
 import dev.streamdl.app.ui.desk.DeskText
+import dev.streamdl.app.ui.desk.MenuLine
+import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.SmallWait
 import dev.streamdl.app.ui.desk.SquareButton
 import dev.streamdl.app.ui.desk.handOverLink
-import dev.streamdl.app.ui.desk.opensMenu
-import dev.streamdl.app.ui.desk.press
-import dev.streamdl.app.ui.desk.rightClick
+import dev.streamdl.app.ui.desk.pressWithMenu
 import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.icons.Add
-import dev.streamdl.app.ui.icons.DeleteOutline
-import dev.streamdl.app.ui.icons.DragHandle
-import dev.streamdl.app.ui.icons.Extension
-import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.icons.Settings
+import dev.streamdl.app.ui.settings.LinesPage
 import dev.streamdl.app.ui.settings.PageHead
+import dev.streamdl.app.ui.settings.hairBelow
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.launch
 
@@ -105,16 +100,17 @@ internal fun DeskAddons(vm: AddonsViewModel, onAdd: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        PageHead("Addons") { DeskButton("Add addon", icon = Icons.Rounded.Add, onClick = onAdd) }
-        if (known && installed.isEmpty()) MessageBox(Icons.Rounded.Extension, "No addons installed", compact = true)
-        LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 24.dp)) {
+        PageHead("Addons", Modifier.widthIn(max = LinesPage)) { DeskButton("Add addon", icon = Ph.Add, main = true, onClick = onAdd) }
+        if (known && installed.isEmpty()) Text("No addons installed", style = DeskText.Body, color = Palette.TextDim, modifier = Modifier.padding(start = PageSide, top = 26.dp))
+        // (In the space beside the page are the dots by which one is dragged.)
+        LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = PageSide - Dots, end = PageSide - RowEnd, top = 16.dp, bottom = 24.dp)) {
             itemsIndexed(rows, key = { _, addon -> addon.transportUrl }) { index, addon ->
                 DragPlace(drag, addon.transportUrl) {
                     // Its look while it is held is around the row: the row itself, with the mouse on it, must stay as it is.
                     val shape = RoundedCornerShape(8.dp)
-                    val held = if (drag.held != addon.transportUrl) Modifier
-                    else Modifier.shadow(12.dp, shape).background(Palette.SlateHigh, shape).border(1.dp, Palette.Amber.copy(alpha = 0.6f), shape)
-                    Box(Modifier.fillMaxWidth().wrapContentWidth(Alignment.Start).widthIn(max = 872.dp).then(held)) {
+                    val look = if (drag.held == addon.transportUrl) Modifier.shadow(12.dp, shape).background(Palette.Slate, shape)
+                    else if (index < rows.lastIndex) Modifier.hairBelow(start = Dots, end = RowEnd) else Modifier
+                    Box(Modifier.fillMaxWidth().wrapContentWidth(Alignment.Start).widthIn(max = LinesPage - PageSide * 2 + Dots + RowEnd).then(look)) {
                         InstalledRow(addon, vm, working = addon.transportUrl in busy, drag = drag.takeIf { rows.size > 1 }, first = index == 0, last = index == rows.lastIndex, move = move)
                     }
                 }
@@ -122,6 +118,10 @@ internal fun DeskAddons(vm: AddonsViewModel, onAdd: () -> Unit) {
         }
     }
 }
+
+/** What a line has before and after what stands in the page's columns. */
+private val Dots = 36.dp
+private val RowEnd = 9.dp
 
 /** Scrolls as little as shows all of the row with [key], which is on its way to the place [index]. */
 private suspend fun LazyListState.bringIn(key: String, index: Int) {
@@ -141,13 +141,12 @@ private fun InstalledRow(addon: Addon, vm: AddonsViewModel, working: Boolean, dr
     val go by rememberUpdatedState(move)
     val actions = remember(addon, first, last) {
         listOfNotNull(
-            if (first) null else RowAction("Move up") { go(url, -1) },
-            if (last) null else RowAction("Move down") { go(url, 1) },
-            if (addon.configureUrl != null) RowAction("Configure") { vm.configure(addon, browser) } else null,
-            if (!addon.`protected`) RowAction("Remove", danger = true) { vm.askRemove(addon) } else null,
+            if (first) null else MenuLine("Move up") { go(url, -1) },
+            if (last) null else MenuLine("Move down") { go(url, 1) },
+            if (addon.configureUrl != null) MenuLine("Configure") { vm.configure(addon, browser) } else null,
+            if (!addon.`protected`) MenuLine("Remove", danger = true) { vm.askRemove(addon) } else null,
         )
     }
-    val menu = rememberRowMenu(actions)
     // The ring is seen on the row that moves, also after a click.
     val input = LocalInputModeManager.current
     val focus = remember { FocusRequester() }
@@ -169,44 +168,39 @@ private fun InstalledRow(addon: Addon, vm: AddonsViewModel, working: Boolean, dr
                     event.type != KeyEventType.KeyDown -> false
                     event.isAltPressed && event.key == Key.DirectionUp -> step(-1)
                     event.isAltPressed && event.key == Key.DirectionDown -> step(1)
-                    event.opensMenu -> { if (!working && menu.hasActions) menu.open(); true }
                     else -> false
                 }
             }
             .focusRequester(focus)
-            .press(8.dp, label = "Show the addon") { vm.show(url, addon.host, addon) }
-            .then(if (menu.hasActions && !working) Modifier.rightClick { menu.open(it) } else Modifier)
+            .pressWithMenu({ if (working) emptyList() else actions }, 8.dp, label = "Show the addon") { vm.show(url, addon.host, addon) }
             .then(
                 if (drag == null) Modifier
                 else Modifier.dragHandle(drag, url).semantics {
                     customActions = listOf(CustomAccessibilityAction("Move up") { go(url, -1) }, CustomAccessibilityAction("Move down") { go(url, 1) })
                 },
             )
-            .heightIn(min = 54.dp).padding(horizontal = 8.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            .heightIn(min = 68.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (drag != null) Box(Modifier.size(28.dp, 40.dp).handOverLink(), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.DragHandle, contentDescription = null, tint = if (held) Palette.Amber else Palette.TextFaint, modifier = Modifier.size(18.dp))
+        Box(Modifier.size(Dots, 44.dp).then(if (drag == null) Modifier else Modifier.handOverLink()), contentAlignment = Alignment.Center) {
+            if (drag != null) Icon(Ph.Drag, contentDescription = null, tint = if (held) Palette.Text else Palette.TextFaint, modifier = Modifier.size(22.dp))
         }
-        Box {
-            AddonPicture(addon, 40)
-            RowMenuPopup(menu)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(addon.name, style = DeskText.Strong, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        AddonPicture(addon, 44)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            Text(addon.name, style = DeskText.Strong.copy(fontSize = 18.sp), color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             AddonFacts(addon)
         }
-        if (working) Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { SmallWait() }
+        if (working) Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) { SmallWait() }
         // Each kind of button has its own column.
-        if (addon.configureUrl != null) SquareButton(Icons.Rounded.Settings, "Configure", tint = Palette.TextDim) { vm.configure(addon, browser) } else Spacer(Modifier.size(32.dp))
-        if (!addon.`protected`) SquareButton(Icons.Rounded.DeleteOutline, "Remove", tint = Palette.TextDim, enabled = !working) { vm.askRemove(addon) } else Spacer(Modifier.size(32.dp))
+        if (addon.configureUrl != null) SquareButton(Ph.Settings, "Configure", tint = Palette.TextDim) { vm.configure(addon, browser) } else Spacer(Modifier.size(42.dp))
+        if (!addon.`protected`) SquareButton(Ph.Delete, "Remove", tint = Palette.TextDim, enabled = !working) { vm.askRemove(addon) } else Spacer(Modifier.size(42.dp))
     }
 }
 
 /** What it provides, and for what kind of titles. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AddonFacts(addon: Addon, color: Color = Palette.TextFaint, style: TextStyle = DeskText.Small) {
+internal fun AddonFacts(addon: Addon, color: Color = Palette.TextDim, style: TextStyle = DeskText.Small) {
     val facts = remember(addon) { listOf(addon.provides().joinToString(", ") { it.label }, addon.kindLabels().joinToString(", ")).filter { it.isNotEmpty() } }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         facts.forEach { Text(it, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis) }

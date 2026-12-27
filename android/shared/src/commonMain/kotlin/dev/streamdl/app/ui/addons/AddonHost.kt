@@ -1,8 +1,5 @@
 package dev.streamdl.app.ui.addons
 
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,7 +13,7 @@ import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.Routes
 import dev.streamdl.app.ui.desk.LocalDesk
-import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.desk.Question
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
@@ -93,17 +90,7 @@ private fun RemoveAddonDialog(app: AppViewModel, addons: AddonsViewModel) {
     val removing by addons.removing.collectAsStateWithLifecycle()
     val user by app.user.collectAsStateWithLifecycle()
     val addon: Addon = removing ?: return
-    AlertDialog(
-        onDismissRequest = { addons.askRemove(null) },
-        title = { Text("Remove ${addon.name}?") },
-        text = if (user != null) ({ Text("It is removed on all your devices.") }) else null,
-        confirmButton = {
-            TextButton(onClick = {
-                addons.askRemove(null)
-                addons.remove(addon)
-            }) { Text("Remove", color = Palette.Rose) }
-        },
-        dismissButton = { TextButton(onClick = { addons.askRemove(null) }) { Text("Keep", color = Palette.TextDim) } },
-        containerColor = Palette.Slate,
-    )
+    Question(
+        "Remove ${addon.name}?", if (user != null) "It is removed on all your devices." else null, yes = "Remove", no = "Keep", danger = true, onClose = { addons.askRemove(null) },
+    ) { addons.remove(addon) }
 }

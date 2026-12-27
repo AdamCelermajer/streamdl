@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,9 +55,9 @@ internal class MenuLine(val text: String, val icon: ImageVector? = null, val cho
 private val LineHeight = 42.dp
 private val MostHeight = 520.dp
 
-/** Opens under what it stands in, at the line that is chosen. The arrow keys go through it. */
+/** Opens under what it stands in, at the line that is chosen. The arrow keys go through it. [title]: above the lines. */
 @Composable
-internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, lines: () -> List<MenuLine>) {
+internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, lines: () -> List<MenuLine>) {
     if (!expanded) return
     val all = remember { lines() }
     val first = all.indexOfFirst { it.chosen }.coerceAtLeast(0)
@@ -71,6 +72,7 @@ internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, lines: () -> Lis
         // A list of icons, or of what can be chosen: the text starts at the same place in all lines.
         val icons = all.any { it.icon != null }
         val choice = all.any { it.chosen }
+        if (title != null) Text(title, style = DeskText.Small, color = Palette.TextDim, maxLines = 1, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 6.dp))
         all.forEachIndexed { index, line ->
             if (line.apart) Box(Modifier.padding(horizontal = 4.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(Palette.Line))
             Row(
@@ -113,7 +115,8 @@ internal val LocalPageMenu = staticCompositionLocalOf { PageMenu() }
 @Composable
 internal fun PageMenuPopup(menu: PageMenu) {
     val at = menu.at ?: return
-    Box(Modifier.atMouse(at)) { DeskMenu(expanded = true, onDismiss = menu::close, lines = menu.lines) }
+    // (A line of it can open another one in its place.)
+    key(menu.lines) { Box(Modifier.atMouse(at)) { DeskMenu(expanded = true, onDismiss = menu::close, lines = menu.lines) } }
 }
 
 /** [press], with a menu for the mouse's right button and the menu key. */
@@ -138,6 +141,6 @@ internal fun Select(text: String, modifier: Modifier = Modifier, name: String? =
             Text(text, style = style, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).then(if (name == null) Modifier else Modifier.clearAndSetSemantics { }))
             Icon(Ph.Down, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
         }
-        DeskMenu(open, onDismiss = { open = false }, lines)
+        DeskMenu(open, onDismiss = { open = false }, lines = lines)
     }
 }

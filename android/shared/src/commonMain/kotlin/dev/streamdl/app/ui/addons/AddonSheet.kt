@@ -1,17 +1,14 @@
 package dev.streamdl.app.ui.addons
 
-import dev.streamdl.app.ui.desk.scrolls
-import dev.streamdl.app.ui.desk.LocalDesk
-import dev.streamdl.app.ui.desk.Sheet
-import dev.streamdl.app.ui.desk.closeRoom
-import dev.streamdl.app.ui.desk.corners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,7 +18,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
@@ -35,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -46,6 +43,12 @@ import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.common.Tag
 import dev.streamdl.app.ui.common.windowDp
+import dev.streamdl.app.ui.desk.DeskButton
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.Sheet
+import dev.streamdl.app.ui.desk.closeRoom
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.settings.WordOnly
 import dev.streamdl.app.ui.theme.Palette
 
 /**
@@ -183,25 +186,14 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
     val addon = state.addon
     val idle = !state.working && addon?.transportUrl !in busy
     val configure: @Composable (Boolean) -> Unit = { main ->
-        if (addon?.configureUrl != null) {
-            val open = { vm.configure(addon, browser) }
-            if (main) Button(onClick = open, enabled = idle, shape = corners(ButtonDefaults.shape)) { Text("Configure") } else TextButton(onClick = open, enabled = idle, shape = corners(ButtonDefaults.textShape)) { Text("Configure") }
-        }
+        if (addon?.configureUrl != null) SheetButton("Configure", if (main) Weight.Main else Weight.Quiet, idle) { vm.configure(addon, browser) }
     }
     val install: @Composable (String, Boolean, Boolean) -> Unit = { label, replace, main ->
-        val content: @Composable () -> Unit = {
-            if (state.working && main) {
-                CircularProgressIndicator(strokeWidth = 2.dp, color = LocalContentColor.current, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(label)
-        }
-        if (main) Button(onClick = { vm.install(replace) }, enabled = idle, shape = corners(ButtonDefaults.shape)) { content() }
-        else OutlinedButton(onClick = { vm.install(replace) }, enabled = idle, shape = corners(ButtonDefaults.outlinedShape)) { content() }
+        SheetButton(label, if (main) Weight.Main else Weight.Other, idle, busy = state.working && main) { vm.install(replace) }
     }
     FlowRow(
         modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (LocalDesk.current == null) 10.dp else 24.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
@@ -209,7 +201,7 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
             null -> if (state.error == null) {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(vertical = 14.dp).size(20.dp))
             } else {
-                if (state.canRetry) Button(onClick = vm::retry, shape = corners(ButtonDefaults.shape)) { Text("Try again") }
+                if (state.canRetry) SheetButton("Try again", Weight.Main, onClick = vm::retry)
                 Close(vm::close)
             }
             SheetChoice.Install -> {
@@ -231,15 +223,33 @@ private fun SheetButtons(state: AddonSheetState, vm: AddonsViewModel, modifier: 
             }
             SheetChoice.Installed -> {
                 configure(true)
-                if (addon?.`protected` == false) {
-                    val remove = { vm.askRemove(addon) }
-                    // Alone, it stands where the text above it begins.
-                    if (LocalDesk.current != null && addon.configureUrl == null) OutlinedButton(onClick = remove, enabled = idle, shape = corners(ButtonDefaults.outlinedShape)) { Text("Remove", color = Palette.Rose) }
-                    else TextButton(onClick = remove, enabled = idle, shape = corners(ButtonDefaults.textShape)) { Text("Remove", color = Palette.Rose) }
-                }
+                if (addon?.`protected` == false) SheetButton("Remove", Weight.Quiet, idle, danger = true) { vm.askRemove(addon) }
                 Close(vm::close)
             }
         }
+    }
+}
+
+private enum class Weight { Main, Other, Quiet }
+
+@Composable
+private fun SheetButton(text: String, weight: Weight, enabled: Boolean = true, busy: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
+    if (LocalDesk.current != null) {
+        if (weight == Weight.Quiet) WordOnly(text, enabled = enabled, color = if (danger) Palette.Rose else Palette.Text, onClick = onClick)
+        else DeskButton(text, Modifier.height(44.dp), main = weight == Weight.Main, enabled = enabled || busy, busy = busy, onClick = onClick)
+        return
+    }
+    val content: @Composable RowScope.() -> Unit = {
+        if (busy) {
+            CircularProgressIndicator(strokeWidth = 2.dp, color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, color = if (danger) Palette.Rose else Color.Unspecified)
+    }
+    when (weight) {
+        Weight.Main -> Button(onClick, enabled = enabled, content = content)
+        Weight.Other -> OutlinedButton(onClick, enabled = enabled, content = content)
+        Weight.Quiet -> TextButton(onClick, enabled = enabled, content = content)
     }
 }
 
@@ -255,5 +265,5 @@ fun AddonPicture(addon: Addon, size: Int) {
 /** Not where the sheet has a cross of its own. */
 @Composable
 private fun Close(onClose: () -> Unit) {
-    if (closeRoom() == 0.dp) TextButton(onClick = onClose, shape = corners(ButtonDefaults.textShape)) { Text("Close") }
+    if (closeRoom() == 0.dp) SheetButton("Close", Weight.Quiet, onClick = onClose)
 }

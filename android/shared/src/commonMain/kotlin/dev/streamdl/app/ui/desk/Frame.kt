@@ -135,6 +135,8 @@ internal fun DeskFrame(
                 // (It can come back with the page that was opened from it.)
                 from = place.route
                 nav.goTab(if (place == Place.Addons) Routes.addons(null) else place.route)
+                // (It comes back with the page of those to add on it.)
+                if (place == Place.Addons) nav.popBackStack(place.route, inclusive = false)
             }
         }
     }

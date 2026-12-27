@@ -769,6 +769,11 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
         }
     }
 
+    private val before = finished.size
+
+    /** Of those from the start the first ones came last; what is downloaded after that is newer. */
+    private fun completedAt(dl: Dl): Long = 1_797_000_000L + finished.keys.indexOf(dl.item.id).let { if (it < before) -it else it }
+
     override fun offlineLibrary(): OfflineLibrary = synchronized(lock) {
         val (episodes, films) = finished.values.partition { it.meta.season != null && it.meta.episode != null }
         val shows = episodes.groupBy { it.meta.metaId }.map { (metaId, list) ->
@@ -786,7 +791,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
                                 title = it.meta.episodeTitle ?: "Episode ${it.meta.episode}", overview = it.meta.episodeOverview,
                                 thumbnailPath = it.meta.episodeThumbnail.takeIf { _ -> sample != null }, filePath = fakePath(it), sizeBytes = it.item.totalBytes ?: 0,
                                 positionMs = pos?.first ?: 0, durationMs = pos?.second ?: 0, watched = it.meta.videoId in watched,
-                                completedAt = 1_797_000_000,
+                                completedAt = completedAt(it),
                             )
                         },
                     )
@@ -799,7 +804,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
                 downloadId = it.item.id, metaId = it.meta.metaId, kind = it.meta.kind, videoId = it.meta.videoId, name = it.meta.name,
                 year = it.meta.year, posterPath = it.meta.poster.takeIf { _ -> sample != null }, description = it.meta.description, filePath = fakePath(it),
                 sizeBytes = it.item.totalBytes ?: 0, positionMs = pos?.first ?: 0, durationMs = pos?.second ?: 0,
-                watched = it.meta.videoId in watched, completedAt = 1_797_000_000,
+                watched = it.meta.videoId in watched, completedAt = completedAt(it),
             )
         }.sortedBy { it.name.lowercase() }
         OfflineLibrary(shows, movies)

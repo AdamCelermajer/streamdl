@@ -1,21 +1,13 @@
 package dev.streamdl.app.ui.downloads
 
-import dev.streamdl.app.ui.desk.LocalDesk
-import dev.streamdl.app.ui.desk.sideRoom
-import dev.streamdl.app.ui.desk.ListWidth
-import dev.streamdl.app.ui.desk.scrolls
-import androidx.compose.ui.platform.LocalDensity
-import dev.streamdl.app.ui.icons.FolderOpen
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,17 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import dev.streamdl.app.ui.icons.Icons
-import dev.streamdl.app.ui.icons.KeyboardArrowRight
-import dev.streamdl.app.ui.icons.CheckCircle
-import dev.streamdl.app.ui.icons.Close
-import dev.streamdl.app.ui.icons.DeleteOutline
-import dev.streamdl.app.ui.icons.Download
-import dev.streamdl.app.ui.icons.Pause
-import dev.streamdl.app.ui.icons.PlayArrow
-import dev.streamdl.app.ui.icons.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,10 +35,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
@@ -63,29 +49,43 @@ import dev.streamdl.app.bridge.OfflineEpisode
 import dev.streamdl.app.bridge.OfflineMovie
 import dev.streamdl.app.bridge.OfflineShow
 import dev.streamdl.app.bridge.StorageStats
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerLauncher
-import androidx.lifecycle.compose.LifecycleStartEffect
-import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.RoundProgress
-import dev.streamdl.app.ui.common.ScreenHeader
-import dev.streamdl.app.ui.common.RowMenu
 import dev.streamdl.app.ui.common.RowAction
+import dev.streamdl.app.ui.common.RowMenu
 import dev.streamdl.app.ui.common.RowMenuButton
+import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.SectionLabel
-import dev.streamdl.app.ui.common.clickableWithMenu
-import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.common.ThinProgress
+import dev.streamdl.app.ui.common.clickableWithMenu
 import dev.streamdl.app.ui.common.episodeCode
 import dev.streamdl.app.ui.common.formatBytes
 import dev.streamdl.app.ui.common.formatEta
 import dev.streamdl.app.ui.common.formatSpeed
+import dev.streamdl.app.ui.common.rememberRowMenu
+import dev.streamdl.app.ui.desk.ListWidth
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.Question
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.sideRoom
+import dev.streamdl.app.ui.icons.CheckCircle
+import dev.streamdl.app.ui.icons.Close
+import dev.streamdl.app.ui.icons.DeleteOutline
+import dev.streamdl.app.ui.icons.Download
+import dev.streamdl.app.ui.icons.FolderOpen
+import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.KeyboardArrowRight
+import dev.streamdl.app.ui.icons.Pause
+import dev.streamdl.app.ui.icons.PlayArrow
+import dev.streamdl.app.ui.icons.Refresh
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
@@ -95,16 +95,7 @@ internal class PendingDelete(val title: String, val text: String, val confirm: S
 @Composable
 internal fun ConfirmDelete(pending: PendingDelete?, onDone: () -> Unit) {
     if (pending == null) return
-    AlertDialog(
-        onDismissRequest = onDone,
-        title = { Text(pending.title) },
-        text = { Text(pending.text) },
-        confirmButton = {
-            TextButton(onClick = { pending.run(); onDone() }) { Text(pending.confirm, color = Palette.Rose) }
-        },
-        dismissButton = { TextButton(onClick = onDone) { Text("Keep", color = Palette.TextDim) } },
-        containerColor = Palette.Slate,
-    )
+    Question(pending.title, pending.text, yes = pending.confirm, no = "Keep", danger = true, onClose = onDone, run = pending.run)
 }
 
 @Composable
@@ -116,7 +107,7 @@ fun DownloadsScreen(
     onOpenTitle: (kind: String, metaId: String) -> Unit,
 ) {
     if (LocalDesk.current != null) {
-        DownloadsTable(app, onBrowse, onOpenTitle)
+        DeskDownloads(app, onOpenTitle)
         return
     }
     val downloads by app.downloads.collectAsStateWithLifecycle()
