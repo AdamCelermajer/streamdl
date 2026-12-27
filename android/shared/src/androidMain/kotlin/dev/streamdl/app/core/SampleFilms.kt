@@ -48,10 +48,13 @@ class SampleFilms private constructor(private val folder: File) {
         )
     }
 
+    fun cast(id: String) = films[id]?.second?.let { list(it[7]) }
+    fun directors(id: String) = films[id]?.second?.let { list(it[8]) }
+
     fun links(id: String): List<MetaLink>? = films[id]?.second?.let {
-        list(it[4]).map { name -> MetaLink("Genres", name, "stremio:///discover") } +
-            list(it[7]).map { name -> MetaLink("Cast", name, "stremio:///search?search=$name") } +
-            list(it[8]).map { name -> MetaLink("Directors", name, "stremio:///search?search=$name") }
+        list(it[4]).map { name -> MetaLink("genres", name, "stremio:///discover") } +
+            list(it[7]).map { name -> MetaLink("cast", name, "stremio:///search?search=$name") } +
+            list(it[8]).map { name -> MetaLink("directors", name, "stremio:///search?search=$name") }
     }
 
     fun episodes(show: String): List<Video> = (1..3).flatMap { season ->
@@ -74,9 +77,12 @@ class SampleFilms private constructor(private val folder: File) {
                     request,
                     StreamGroup(
                         addon, ADDON.format(addon.hashCode()),
-                        rows.mapIndexed { i, (_, quality, file, languages, people, size) ->
+                        rows.mapIndexed { i, row ->
+                            val (_, quality, file, languages, people, size) = row
+                            // "[AB+]": it is ready.
+                            val mark = row.getOrNull(6)?.let { "$it " }.orEmpty()
                             StreamItem(
-                                id = "$request:$addon:$i", name = "$addon\n$quality", description = "$name.$file\n👤 $people 💾 $size GB\n$languages",
+                                id = "$request:$addon:$i", name = "$mark$addon\n$quality", description = "$name.$file\n👤 $people 💾 $size GB\n$languages",
                                 source = StreamSource.Torrent("%040x".format("$addon$i$videoId".hashCode()), i, emptyList()),
                                 filename = "$name.$file", sizeBytes = (size.toDouble() * 1e9).toLong(), headers = emptyMap(), bingeGroup = "$addon-$i",
                                 addonUrl = ADDON.format(addon.hashCode()), addonName = addon, kind = kind, metaId = metaId, videoId = videoId,

@@ -310,6 +310,43 @@ class StreamsViewModel : ViewModel() {
         }
     }
 
+    /**
+     * Starts the best stream there is, by the rules of the smart download ([wish]); of a channel its first one. When none
+     * fits, the list of streams says why.
+     */
+    fun watch(target: StreamsTarget, wish: SmartWish) {
+        if (directJob?.isActive == true) return
+        val m = target.snapshot
+        val listed = _state.value.takeIf { it.target == target }
+        directJob = viewModelScope.launch {
+            _state.update { it.copy(directVideoId = m.videoId, notice = null) }
+            // Opening the list cancels this job: done after it.
+            var problem: String? = null
+            try {
+                val core = ready.await()
+                // (A stream that is only watched need not be one that can be saved.)
+                fun usable(streams: List<StreamItem>) = streams.filter { it.playable }.associateBy { it.copy(downloadable = true) }
+                val streams = listed?.takeIf { !it.loading }?.sections?.flatMap { it.streams }
+                    ?: gatherStreams(core, m, enough = { target.channel && usable(it).isNotEmpty() }) { it.playable && isAcceptable(it.copy(downloadable = true), wish) }
+                val best = withContext(Dispatchers.Default) {
+                    val usable = usable(streams)
+                    val best = if (target.channel) usable.keys.firstOrNull() else pickStream(usable.keys.toList(), wish)
+                    if (best == null) problem = if (usable.isEmpty()) "None of these streams can be played".takeIf { streams.isNotEmpty() } else whyNothingFits(usable.keys.toList(), wish)
+                    usable[best]
+                }
+                if (best != null && Torrents.gate.before(best, watching = true)) start(core, target, best)
+                if (best != null) return@launch
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                problem = t.userMessage()
+            } finally {
+                _state.update { if (it.directVideoId == m.videoId) it.copy(directVideoId = null) else it }
+            }
+            directJob = null
+            if (_state.value.target == target) notice(problem) else open(target, notice = problem, fresh = false)
+        }
+    }
+
     /** A channel or a station: starts its stream when there is just one, else shows the list. */
     fun startChannel(target: StreamsTarget) {
         if (directJob?.isActive == true) return

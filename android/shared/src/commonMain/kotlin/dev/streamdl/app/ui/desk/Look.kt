@@ -35,6 +35,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -220,5 +221,7 @@ internal fun Credits(credits: List<Credit>, modifier: Modifier = Modifier, small
     }
 }
 
-private val CreditName get() = TextStyle(fontFamily = DeskFonts.poster, fontSize = 34.sp, lineHeight = 36.sp, letterSpacing = 0.012.em)
+private val CreditName get() = TextStyle(
+    fontFamily = DeskFonts.poster, fontSize = 34.sp, lineHeight = 36.sp, letterSpacing = 0.012.em, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+)
 private val CreditLink get() = TextStyle(fontFamily = DeskFonts.poster, fontWeight = FontWeight.Medium, fontSize = 17.sp, lineHeight = 20.sp, letterSpacing = 0.02.em)

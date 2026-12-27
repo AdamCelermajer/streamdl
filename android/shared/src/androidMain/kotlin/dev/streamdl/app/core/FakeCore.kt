@@ -98,6 +98,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
     private val libraryIds = LinkedHashSet(sample?.saved ?: listOf("fake:show1", "fake:movie1"))
     private val positions = ConcurrentHashMap<String, Pair<Long, Long>>() // videoId -> (position, duration)
     private val watched = ConcurrentHashMap.newKeySet<String>()
+    private val lastStreams = ConcurrentHashMap<String, StreamItem>() // "metaId|videoId" -> stream
     private val streamJobs = ConcurrentHashMap<Long, Job>()
     private val searchJobs = ConcurrentHashMap<Long, Job>()
 
@@ -112,7 +113,12 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
             positions.putAll(it.positions)
             watched.addAll(it.seen)
             it.loading.forEach { (item, meta) -> queue[item.id] = Dl(item, meta) }
-            it.finished.forEach { (item, meta) -> finished[item.id] = Dl(item, meta) }
+            // (The film that is here is the third of its streams, and the one in progress was played with the first.)
+            it.finished.forEach { (item, meta) ->
+                val streams = it.streams(0, meta.kind, meta.metaId, meta.videoId).filterIsInstance<CoreEvent.StreamsLoaded>().first().group.streams
+                finished[item.id] = Dl(item.copy(streamKey = streamKey(streams[2])), meta)
+                if (meta.videoId in it.positions) lastStreams["${meta.metaId}|${meta.videoId}"] = streams[0]
+            }
         }
     }
 
@@ -419,7 +425,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
             id = baseId, kind = p.kind, name = p.name, poster = p.poster, background = p.background, logo = p.logo,
             description = p.description, releaseInfo = p.releaseInfo, year = p.releaseInfo?.toIntOrNull(),
             runtime = sample?.runtime(baseId) ?: if (p.kind == "movie") "12 min" else "45 min", imdbRating = p.imdbRating, genres = p.genres,
-            cast = listOf("Ada Example", "Sam Placeholder", "Robin Test"), directors = listOf("Dana Sample"),
+            cast = sample?.cast(baseId) ?: listOf("Ada Example", "Sam Placeholder", "Robin Test"), directors = sample?.directors(baseId) ?: listOf("Dana Sample"),
             videos = videos, defaultVideoId = if (p.kind == "movie") baseId else null,
             inLibrary = synchronized(lock) { baseId in libraryIds },
             watched = baseId in watched || videos.any { it.watched },
@@ -524,8 +530,6 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest("${stream.addonUrl}|${stream.videoId}|$file".toByteArray())
         return digest.take(16).joinToString("") { "%02x".format(it) }
     }
-
-    private val lastStreams = ConcurrentHashMap<String, StreamItem>() // "metaId|videoId" -> stream
 
     override fun rememberStream(stream: StreamItem) {
         if (stream.source is StreamSource.Url || stream.source is StreamSource.Torrent) {

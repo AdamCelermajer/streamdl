@@ -222,6 +222,8 @@ internal class StreamFacts(
     val audio: Set<String>,
     /** "Dual audio", "Multi": the original sound is most likely among them. */
     val severalLanguages: Boolean,
+    /** All that is said about the file: lower case words with single spaces, one also before and after. */
+    val words: String,
 ) {
     fun isForeignDub(understood: Set<String>): Boolean =
         audio.isNotEmpty() && !severalLanguages && audio.none { it in understood || it in ORIGINAL_SOUND }
@@ -254,12 +256,13 @@ internal fun factsOf(stream: StreamItem, title: String): StreamFacts {
         hevc = says("hevc", "x265", "h265", "h 265", "x 265"),
         av1 = says("av1"),
         onlyDolbyVision = dolbyVision && !says("hdr", "hdr10", "hdr10plus", "hdr10p"),
-        cached = cachedIn(name) ?: cachedIn(description),
+        cached = cachedIn(name, titleWords) ?: cachedIn(description, titleWords),
         seeders = SEEDERS.firstNotNullOfOrNull { it.find(description)?.groupValues?.get(1)?.toIntOrNull() },
         subtitles = stream.subtitles.isNotEmpty() || SUBTITLES.any { " $it " in all },
         burntInSubtitles = BURNT_IN.any { " $it " in text },
         audio = flagsIn(description) + flagsIn(name) + LANGUAGE_WORDS.filterKeys { " $it " in text }.values,
         severalLanguages = says("multi", "dual", "dual audio", "multi audio", "multi5", "multi6"),
+        words = all,
     )
 }
 
@@ -342,9 +345,10 @@ internal fun sizeIn(text: String): Long? {
 private val HAS_IT = Regex("\\[[A-Za-z]{2,3}\\+\\]|⚡|\\bcached\\b|\\binstant\\b", RegexOption.IGNORE_CASE)
 private val HAS_TO_FETCH = Regex("\\bdownload\\]|⬇|⏳|\\buncached\\b|\\bnot cached\\b", RegexOption.IGNORE_CASE)
 
-private fun cachedIn(text: String): Boolean? = when {
+/** (A film can be called "Instant Family": what is one of its [titleWords] says nothing.) */
+private fun cachedIn(text: String, titleWords: String): Boolean? = when {
     HAS_TO_FETCH.containsMatchIn(text) -> false
-    HAS_IT.containsMatchIn(text) -> true
+    HAS_IT.findAll(text).any { " ${it.value.lowercase()} " !in " $titleWords " } -> true
     else -> null
 }
 
@@ -377,7 +381,29 @@ private val LANGUAGE_NAMES = mapOf(
     "en" to "English", "fr" to "French", "de" to "German", "it" to "Italian", "es" to "Spanish", "pt" to "Portuguese", "pl" to "Polish", "nl" to "Dutch",
     "ru" to "Russian", "uk" to "Ukrainian", "tr" to "Turkish", "he" to "Hebrew", "ar" to "Arabic", "hi" to "Hindi", "ja" to "Japanese", "ko" to "Korean",
     "zh" to "Chinese", "sv" to "Swedish", "no" to "Norwegian", "da" to "Danish", "fi" to "Finnish", "el" to "Greek", "hu" to "Hungarian", "cs" to "Czech", "ro" to "Romanian",
+    "th" to "Thai", "vi" to "Vietnamese", "id" to "Indonesian", "bg" to "Bulgarian", "hr" to "Croatian", "sr" to "Serbian", "sk" to "Slovak", "sl" to "Slovenian",
+    "lt" to "Lithuanian", "lv" to "Latvian", "et" to "Estonian", "fa" to "Persian",
 )
+
+/** The audio languages a stream names, in English, in the order they are written. */
+internal fun languagesOf(stream: StreamItem, facts: StreamFacts): List<String> {
+    val out = LinkedHashSet<String>()
+    for (text in listOfNotNull(stream.description, stream.name)) {
+        var i = 0
+        while (i + 3 < text.length) {
+            val flag = languageOf(text, i)
+            if (flag != null) out += flag
+            i += if (flag != null) 4 else 1
+        }
+    }
+    val said = LANGUAGE_WORDS.keys.mapNotNull { word ->
+        val at = facts.words.indexOf(" $word ")
+        // "eng subs" is not what is spoken.
+        if (at < 0 || facts.words.startsWith(" sub", at + word.length + 1)) null else at to (if (word == "tamil" || word == "telugu") word.replaceFirstChar { it.uppercaseChar() } else LANGUAGE_NAMES[LANGUAGE_WORDS[word]])
+    }
+    said.sortedBy { it.first }.mapNotNullTo(out) { it.second }
+    return out.toList()
+}
 
 private fun indicator(text: String, at: Int): Char? {
     if (text[at] != '\uD83C') return null
@@ -391,7 +417,8 @@ private val COUNTRY_LANGUAGE = mapOf(
     "PT" to "pt", "BR" to "pt", "PL" to "pl", "NL" to "nl", "RU" to "ru", "UA" to "uk", "TR" to "tr",
     "IL" to "he", "SA" to "ar", "AE" to "ar", "EG" to "ar", "IN" to "hi", "JP" to "ja", "KR" to "ko",
     "CN" to "zh", "TW" to "zh", "HK" to "zh", "SE" to "sv", "NO" to "no", "DK" to "da", "FI" to "fi",
-    "GR" to "el", "HU" to "hu", "CZ" to "cs", "RO" to "ro",
+    "GR" to "el", "HU" to "hu", "CZ" to "cs", "RO" to "ro", "TH" to "th", "VN" to "vi", "ID" to "id", "BG" to "bg", "HR" to "hr",
+    "RS" to "sr", "SK" to "sk", "SI" to "sl", "LT" to "lt", "LV" to "lv", "EE" to "et", "IR" to "fa",
 )
 
 private val LANGUAGE_WORDS = mapOf(
