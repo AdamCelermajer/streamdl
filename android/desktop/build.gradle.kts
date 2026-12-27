@@ -57,6 +57,9 @@ kotlin {
     }
 }
 
+// Never "passed before" from the build cache: they also try the system they run on.
+tasks.withType<Test>().configureEach { outputs.cacheIf { false } }
+
 composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("../compose-stability.conf"))
 }
