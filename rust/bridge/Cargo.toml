@@ -20,6 +20,7 @@ async-trait = "0.1"
 # `http2` is for the addons only (many small answers of one server at once); fastdl, which needs
 # one TCP connection per segment, builds its clients with `http1_only`.
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "gzip", "form", "http2", "query"] }
+bytes = "1"
 http = "1.2"
 url = { version = "2.4", features = ["serde"] }
 percent-encoding = "2"

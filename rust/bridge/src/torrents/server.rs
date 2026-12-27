@@ -19,7 +19,7 @@ const MAX_HEAD: usize = 16 * 1024;
 const BUFFER: usize = 128 * 1024;
 const MAX_CONNECTIONS: usize = 200;
 /// After nobody had sent anything for long: how long the next request waits for bytes.
-const SILENT_WAIT: Duration = Duration::from_secs(10);
+pub(super) const SILENT_WAIT: Duration = Duration::from_secs(10);
 
 pub(super) struct Address {
     port: u16,
@@ -118,10 +118,10 @@ async fn closed(input: &mut ReadHalf<'_>) {
     while matches!(input.read(&mut rest).await, Ok(n) if n > 0) {}
 }
 
-struct Counted<'a>(&'a Watch);
+pub(super) struct Counted<'a>(&'a Watch);
 
 impl<'a> Counted<'a> {
-    fn new(w: &'a Watch) -> Counted<'a> {
+    pub fn new(w: &'a Watch) -> Counted<'a> {
         w.open.fetch_add(1, SeqCst);
         w.touch();
         Counted(w)
