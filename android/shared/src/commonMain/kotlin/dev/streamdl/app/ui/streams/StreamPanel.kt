@@ -153,8 +153,9 @@ internal fun StreamPanel(app: AppViewModel, vm: StreamsViewModel, stoppedAt: Lon
         LazyColumn(Modifier.weight(1f).fillMaxWidth().scrolls(list), state = list, contentPadding = PaddingValues(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 16.dp)) {
             if (offline != null) item(key = "device") { SavedRow(offline, stoppedAt) { PlayerLauncher.play(offlineRequest(target, offline)) } }
             if (chosen == null && !state.loading && sections.none { it.streams.isNotEmpty() } && state.notice == null) item(key = "none") { Nothing(sections, notOut, vm) }
-            if (rows.isEmpty() && state.loading) item(key = "wait") { Waiting(if (chosen == null) "Asking your addons" else "Asking ${sections.firstOrNull { it.key == chosen }?.addonName}") }
-            if (chosen != null) sections.firstOrNull { it.key == chosen }?.let { section -> if (section.error != null) item(key = "error") { Failed(section, state.loading, vm) } }
+            val one = chosen?.let { key -> sections.firstOrNull { it.key == key } }
+            if (rows.isEmpty() && (if (one == null) state.loading else one.pending)) item(key = "wait") { Waiting(if (one == null) "Asking your addons" else "Asking ${one.addonName}") }
+            if (one?.error != null) item(key = "error") { Failed(one, state.loading, vm) }
             items(rows, key = { it.key }, contentType = { "stream" }) { row -> StreamLine(app, vm, row, target, stoppedAt, offline, onOpenDownloads) }
             // Only links to other apps and pages, or only what this app cannot open.
             if (chosen == null && !state.loading && rows.isNotEmpty() && rows.none { it.stream.playable }) item(key = "elsewhere") {
