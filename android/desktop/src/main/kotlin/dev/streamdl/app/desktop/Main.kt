@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.window.FrameWindowScope
@@ -17,7 +18,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import java.awt.Color
 import java.awt.Dimension
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
@@ -63,22 +63,22 @@ fun main(args: Array<String>) {
 @Composable
 private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowState, page: String?) {
     LaunchedEffect(Unit) {
-        // No white window before the first picture, and none too small for the screens.
-        window.background = Color(0x0B, 0x0B, 0x0F)
+        // None too small for the screens.
         window.minimumSize = Dimension(WindowPlace.MIN_WIDTH, WindowPlace.MIN_HEIGHT)
         withFrameNanos { }
         Times.mark("window")
         JarDates.repair()
     }
+    val fullScreen = remember(window) { FullScreen(state, window) }
     LaunchedEffect(Unit) {
         platform.playing.filterNotNull().collect { request ->
-            DesktopPlayer.play(request, window, state, until = { platform.playing.first { it !== request } })
+            DesktopPlayer.play(request, window, fullScreen, until = { platform.playing.first { it !== request } })
             platform.playing.compareAndSet(request, null)
         }
     }
     val playing by platform.playing.collectAsState()
     val shown = Check.page(AppWindow::quit) ?: page
-    key(shown) { AtTheDesk(window, keys = playing == null) { StreamDlRoot(shown) } }
+    key(shown) { AtTheDesk(window, keys = playing == null, fullScreen::toggle) { StreamDlRoot(shown) } }
 }
 
 /** The only links the app takes. (They are never logged: an addon's address can hold the user's keys.) */

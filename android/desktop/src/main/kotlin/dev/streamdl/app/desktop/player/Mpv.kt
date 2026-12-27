@@ -398,6 +398,8 @@ internal class Mpv(
             "hwdec" to "auto-safe",
             // HDR goes to a screen that can show it; else its colours are fitted to the screen. (Older versions do not know "auto".)
             "target-colorspace-hint" to "auto",
+            // The film's own brightness values will do: measuring each picture costs more than all the rest of the drawing.
+            "hdr-compute-peak" to "no",
             "gpu-shader-cache-dir" to Folders.cache.resolve("shaders").path,
             "keep-open" to "yes", "idle" to "yes", "force-window" to "yes", "audio-display" to "no",
             // To the picture at hand; the exact moment is asked for where it matters.

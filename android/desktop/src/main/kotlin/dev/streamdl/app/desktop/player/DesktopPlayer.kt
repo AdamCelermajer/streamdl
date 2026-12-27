@@ -2,13 +2,9 @@ package dev.streamdl.app.desktop.player
 
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.awt.ComposeWindow
-import androidx.compose.ui.window.WindowPlacement
-import androidx.compose.ui.window.WindowState
-import dev.streamdl.app.desktop.Os
+import dev.streamdl.app.desktop.FullScreen
 import dev.streamdl.app.desktop.DesktopPlatform
 import dev.streamdl.app.desktop.Times
-import dev.streamdl.app.desktop.Windows
-import dev.streamdl.app.desktop.mac.MacApp
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlaybackReports
@@ -58,7 +54,7 @@ private object DesktopHost : PlayerHost {
  * there is to see, nothing of ours is drawn: the screens behind it stand still, and the window of
  * the controls is gone. Window's thread only.
  */
-internal class DesktopPlayer private constructor(request: PlayRequest, private val window: ComposeWindow, windowState: WindowState) {
+internal class DesktopPlayer private constructor(request: PlayRequest, private val window: ComposeWindow, val fullScreen: FullScreen) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val closed = CompletableDeferred<Unit>()
     private val platform = Platform.current as DesktopPlatform
@@ -66,7 +62,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     private val surface = videoSurface()
     val mpv = Mpv(onWindow = if (surface.asksForMpvWindow) surface::onMpvWindow else null)
     val episodes = PlayerEpisodes(request, { MpvEngine(mpv, DesktopHost.languages(), scope) }, DesktopHost, scope, ::leave)
-    val fullScreen = FullScreen(windowState, window)
+    private val wasFull = fullScreen.on
     private val controls = ControlsWindow(this, surface, window, scope)
     val session: PlaybackSession get() = episodes.session
 
@@ -218,7 +214,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keys)
         platform.paused.value = false
         settings.putString(VOLUME, mpv.state.value.volume.toString())
-        fullScreen.leave()
+        if (!wasFull) fullScreen.leave()
         screens.isVisible = true
         controls.close()
         surface.close()
@@ -247,8 +243,8 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         private var ending: Job? = null
 
         /** Plays [request] in [window]; returns when the player was closed: by the user, or because [until] returned. */
-        suspend fun play(request: PlayRequest, window: ComposeWindow, windowState: WindowState, until: suspend () -> Unit) = coroutineScope {
-            val player = DesktopPlayer(request, window, windowState)
+        suspend fun play(request: PlayRequest, window: ComposeWindow, fullScreen: FullScreen, until: suspend () -> Unit) = coroutineScope {
+            val player = DesktopPlayer(request, window, fullScreen)
             try {
                 val other = launch {
                     until()
@@ -268,25 +264,5 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
             PlaybackReports.sent()
             ending?.join()
         }
-    }
-}
-
-internal class FullScreen(private val state: WindowState, private val window: Window) {
-    private var before = state.placement
-    val on get() = state.placement == WindowPlacement.Fullscreen
-
-    fun toggle() {
-        if (on) return leave()
-        before = state.placement
-        if (Os.current == Os.MAC) return MacApp.toggleFullScreen()
-        if (Os.current == Os.WINDOWS) Windows.setFrame(window, false)
-        state.placement = WindowPlacement.Fullscreen
-    }
-
-    fun leave() {
-        if (!on) return
-        if (Os.current == Os.MAC) return MacApp.toggleFullScreen()
-        if (Os.current == Os.WINDOWS) Windows.setFrame(window, true)
-        state.placement = before
     }
 }

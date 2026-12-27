@@ -160,14 +160,14 @@ internal class VideoQuality(private val property: (String) -> String?, private v
 
         private val CHEAP = mapOf(
             "scale" to "bicubic_fast", "cscale" to "bilinear", "dscale" to "bilinear", "correct-downscaling" to "no",
-            "linear-downscaling" to "no", "sigmoid-upscaling" to "no", "hdr-compute-peak" to "no",
+            "linear-downscaling" to "no", "sigmoid-upscaling" to "no",
         )
         private val LEAST = mapOf("scale" to "bilinear", "dither" to "no", "vd-lavc-fast" to "yes", "vd-lavc-skiploopfilter" to "nonref", "framedrop" to "decoder+vo")
 
         /** The way back: mpv's own values. */
         private val BACK = mapOf(
             "scale" to "lanczos", "cscale" to "", "dscale" to "hermite", "dither" to "fruit", "correct-downscaling" to "yes",
-            "linear-downscaling" to "yes", "sigmoid-upscaling" to "yes", "hdr-compute-peak" to "auto",
+            "linear-downscaling" to "yes", "sigmoid-upscaling" to "yes",
             "vd-lavc-fast" to "no", "vd-lavc-skiploopfilter" to "default", "framedrop" to "vo",
         )
     }

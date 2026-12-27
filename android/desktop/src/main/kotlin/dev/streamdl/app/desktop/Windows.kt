@@ -36,6 +36,11 @@ internal object Windows {
     }
 
     @Suppress("FunctionName")
+    internal interface Dwm : StdCallLibrary {
+        fun DwmSetWindowAttribute(window: WinDef.HWND, what: Int, value: IntByReference, size: Int): Int
+    }
+
+    @Suppress("FunctionName")
     internal interface Shell : StdCallLibrary {
         fun SHCreateItemFromParsingName(path: WString, context: Pointer?, wanted: GUID.ByReference, item: PointerByReference): HRESULT
         fun ILCreateFromPathW(path: WString): Pointer?
@@ -45,6 +50,7 @@ internal object Windows {
 
     private val kernel by lazy { Native.load("kernel32", Kernel::class.java, W32APIOptions.DEFAULT_OPTIONS) }
     private val user by lazy { Native.load("user32", User::class.java, W32APIOptions.DEFAULT_OPTIONS) }
+    private val dwm by lazy { Native.load("dwmapi", Dwm::class.java, W32APIOptions.DEFAULT_OPTIONS) }
     private val shell by lazy { Native.load("shell32", Shell::class.java, W32APIOptions.DEFAULT_OPTIONS) }
 
     /** The user's Downloads folder, which can be on another drive. Null: it cannot be told. */
@@ -55,16 +61,63 @@ internal object Windows {
         runCatching { user.AllowSetForegroundWindow(id.toInt()) }
     }
 
-    /** The title bar and the edges of [window]. (Java leaves them on a window that is full screen.) */
-    fun setFrame(window: java.awt.Window, there: Boolean) {
-        if (!window.isDisplayable) return
-        val handle = WinDef.HWND(Native.getWindowPointer(window))
-        val frame = WinUser.WS_CAPTION or WinUser.WS_THICKFRAME
-        val style = User32.INSTANCE.GetWindowLong(handle, WinUser.GWL_STYLE)
-        User32.INSTANCE.SetWindowLong(handle, WinUser.GWL_STYLE, if (there) style or frame else style and frame.inv())
-        val rest = WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE or WinUser.SWP_NOZORDER or WinUser.SWP_NOACTIVATE
-        User32.INSTANCE.SetWindowPos(handle, null, 0, 0, 0, 0, rest or WinUser.SWP_FRAMECHANGED)
+    private fun handle(window: java.awt.Window) = WinDef.HWND(Native.getWindowPointer(window))
+
+    /** A title bar in the colours of the app. (Windows 10 only knows "dark".) */
+    fun darkenTitle(window: java.awt.Window, color: java.awt.Color) {
+        runCatching {
+            dwm.DwmSetWindowAttribute(handle(window), DARK_MODE, IntByReference(1), 4)
+            dwm.DwmSetWindowAttribute(handle(window), CAPTION_COLOR, IntByReference(color.red or (color.green shl 8) or (color.blue shl 16)), 4)
+        }
     }
+
+    private const val DARK_MODE = 20
+    private const val CAPTION_COLOR = 35
+
+    /**
+     * Makes [window] cover its whole screen, without title bar and edges; returns what puts it back
+     * exactly as it was, also when it was maximised. (Java's own full screen is the one of games: it
+     * takes the screen for itself, minimises when something else is clicked, and comes back in a wrong size.)
+     */
+    fun coverScreen(window: java.awt.Window): () -> Unit {
+        val handle = handle(window)
+        val user = User32.INSTANCE
+        val place = WinUser.WINDOWPLACEMENT()
+        val rect = WinDef.RECT()
+        val screen = WinUser.MONITORINFO()
+        user.GetWindowPlacement(handle, place)
+        user.GetWindowRect(handle, rect)
+        user.GetMonitorInfo(user.MonitorFromWindow(handle, WinUser.MONITOR_DEFAULTTONEAREST), screen)
+        val before = user.GetWindowLong(handle, WinUser.GWL_STYLE)
+        user.SetWindowLong(handle, WinUser.GWL_STYLE, before and FRAME.inv())
+        moveTo(handle, screen.rcMonitor)
+        return {
+            if (window.isDisplayable) {
+                val now = user.GetWindowLong(handle, WinUser.GWL_STYLE)
+                user.SetWindowLong(handle, WinUser.GWL_STYLE, now or (before and FRAME))
+                if ((now xor before) and (WinUser.WS_MINIMIZE or WinUser.WS_MAXIMIZE) == 0) {
+                    moveTo(handle, rect)
+                } else {
+                    // It was minimised meanwhile, and stays so: this is for when it comes back.
+                    if (now and WinUser.WS_MINIMIZE != 0) {
+                        if (place.showCmd == WinUser.SW_SHOWMAXIMIZED) place.flags = RESTORE_TO_MAXIMISED
+                        place.showCmd = WinUser.SW_SHOWMINNOACTIVE
+                    }
+                    user.SetWindowPlacement(handle, place)
+                    user.SetWindowPos(handle, null, 0, 0, 0, 0, STAY or WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE)
+                }
+            }
+        }
+    }
+
+    private fun moveTo(handle: WinDef.HWND, to: WinDef.RECT) {
+        User32.INSTANCE.SetWindowPos(handle, null, to.left, to.top, to.right - to.left, to.bottom - to.top, STAY)
+    }
+
+    private const val STAY = WinUser.SWP_NOZORDER or WinUser.SWP_NOOWNERZORDER or WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED
+
+    private const val FRAME = WinUser.WS_OVERLAPPEDWINDOW
+    private const val RESTORE_TO_MAXIMISED = 2
 
     private const val CONTINUOUS = 0x80000000.toInt()
     private const val SYSTEM_REQUIRED = 1
