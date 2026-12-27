@@ -11,11 +11,12 @@ import kotlinx.coroutines.launch
 
 /**
  * The pixels of a picture are not in Java's own memory. Java does not see how much they take, and frees those of pictures that
- * are no longer used only when it cleans up everything: a long list of posters took a gigabyte. So it is asked to after every
- * [ENOUGH] of new ones, as soon as no more come (it stops the screens for a few hundredths of a second), or at last at twice that.
+ * are no longer used only when it cleans up everything: a long list of posters took a gigabyte. So it is asked to after
+ * [ENOUGH] of new ones, once no more come: it stops the screens for a moment. With [TOO_MUCH] it does not wait for that.
  */
 internal object SpentPictures : Interceptor {
     private const val ENOUGH = 96L shl 20
+    private const val TOO_MUCH = 512L shl 20
     @Volatile
     private var made = 0L
     private var waiting: Job? = null
@@ -32,7 +33,7 @@ internal object SpentPictures : Interceptor {
         if (made < ENOUGH) return
         waiting?.cancel()
         waiting = appScope.launch(Dispatchers.IO) {
-            if (made < 2 * ENOUGH) delay(700)
+            if (made < TOO_MUCH) delay(700)
             made = 0
             System.gc()
         }
