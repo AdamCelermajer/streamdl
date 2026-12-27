@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import dev.streamdl.app.bridge.PlaybackEvent
 import dev.streamdl.app.platform.monotonicMillis
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * What plays in one open player: an episode and those after it ([NextUp] says which and when).
@@ -16,7 +17,7 @@ internal class PlayerEpisodes(
     request: PlayRequest,
     private val engines: () -> PlaybackEngine,
     private val host: PlayerHost,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val onClose: () -> Unit,
 ) : NextUpPlayer {
     val nextUp: NextUp = NextUp(scope, CoreNextUpSource, this, autoplay = { session.prefs.autoplayNext })
@@ -28,7 +29,7 @@ internal class PlayerEpisodes(
     private var reportedAt = 0L
 
     private fun open(request: PlayRequest, choices: PlayerChoices, follows: Boolean) =
-        PlaybackSession(request, engines(), host, choices, follows, ::onChapters, onOver = { nextUp.onEnded() }, onClose = ::closed)
+        PlaybackSession(request, engines(), host, choices, follows, ::onChapters, onOver = { nextUp.onEnded() }, onClose = ::closed, launch = { work -> scope.launch { work() } })
 
     private fun onChapters(chapters: List<Chapter>) {
         nextUp.onChapters(chapters)

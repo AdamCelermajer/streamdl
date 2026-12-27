@@ -148,6 +148,8 @@ internal class PlaybackSession(
     private val source: SessionSource = CoreSessionSource,
     val prefs: PlayerPrefs = PlayerPrefs(Platform.current.settings("player")),
     private val clock: () -> Long = ::monotonicMillis,
+    /** Runs what takes a while, for as long as the player is there. */
+    private val launch: (suspend () -> Unit) -> Unit = {},
 ) {
     val ui = PlayerUi()
     var started = false
@@ -500,12 +502,29 @@ internal class PlaybackSession(
     fun fail(message: String, canRetry: Boolean = !localFile) {
         if (failed) return
         failed = true
+        if (leadsToStreams(canRetry)) return
         if (started) report(PlaybackEvent.STOPPED)
         engine.pause()
         nowPlaying?.show(playing = false)
         ui.waiting = false
         ui.canRetry = canRetry
         ui.error = message
+    }
+
+    /** A fresh link was asked for without a word ([PlayRequest.orStreams]). */
+    private var renewed = false
+
+    /** [PlayRequest.orStreams]: a web link can only be too old, so a fresh one is tried once; then it is the title's page. */
+    private fun leadsToStreams(canRetry: Boolean): Boolean {
+        if (!request.orStreams || started || !source.isOnline()) return false
+        if (canRetry && !renewed && request.stream != null && isWebLink(request.url) && !isTorrentAddress(request.url)) {
+            renewed = true
+            ui.waiting = true
+            launch(::retry)
+        } else {
+            otherStreams()
+        }
+        return true
     }
 
     /** "Try again": a fresh link for the stream (the old one can have expired), from where it stopped. */
@@ -527,6 +546,7 @@ internal class PlaybackSession(
                 request = request.copy(url = playable.url, headers = playable.headers, stream = fresh)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
+                if (closed || leadsToStreams(canRetry = false)) return
                 ui.waiting = false
                 ui.error = when {
                     !source.isOnline() -> OFFLINE

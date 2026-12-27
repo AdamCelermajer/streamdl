@@ -214,7 +214,7 @@ class PlaybackSessionTest {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val session = PlaybackSession(
             request, engine, host, carried, follows, onChapters = { chapters += it }, onOver = { staysOpen }, onClose = { closes++ },
-            source = source, prefs = PlayerPrefs(store), clock = { clock.ms },
+            source = source, prefs = PlayerPrefs(store), clock = { clock.ms }, launch = { work -> scope.launch { work() } },
         )
         val ui get() = session.ui
 
@@ -319,6 +319,68 @@ class PlaybackSessionTest {
         p.engine.plays(100 * MIN)
         p.ticks()
         assertFalse(p.engine.playing)
+    }
+
+    // ---- Started with one click, away from the title's page ----------------------------------
+
+    private fun quick(url: String = LINK, stream: StreamItem? = stream()) = request(url, stream).copy(orStreams = true)
+
+    @Test
+    fun aLinkThatIsTooOldIsRenewedWithoutAWord() {
+        val p = Player(quick(), source = Source().apply { resume = 12 * MIN; link = { PlayableStream("https://a.example/new.mkv", emptyMap()) } }).open()
+        p.engine.says(EngineState.ERROR)
+        p.ticks()
+        assertNull(p.ui.error)
+        assertTrue(p.ui.waiting)
+        assertEquals(listOf(LINK, "https://a.example/new.mkv"), p.engine.opened.map { it.url })
+        assertEquals(12 * MIN, p.engine.opened.last().startMs)
+        p.engine.plays(100 * MIN)
+        p.ticks()
+        assertEquals(0, p.closes)
+        assertEquals("fresh", p.source.remembered.single().id)
+    }
+
+    @Test
+    fun aStreamThatNoLongerWorksLeadsToTheTitlesStreams() {
+        PlayerLauncher.otherStreamsShown()
+        val p = Player(quick()).open()
+        repeat(2) {
+            assertEquals(0, p.closes)
+            p.engine.says(EngineState.ERROR)
+            p.ticks()
+        }
+        assertNull(p.ui.error)
+        assertEquals(1, p.closes)
+        assertEquals("v", PlayerLauncher.otherStreamsRequest.value?.videoId)
+        // Nor does its addon know it any more, or a torrent brings no link.
+        PlayerLauncher.otherStreamsShown()
+        val gone = Player(quick(), source = Source().apply { fresh = { throw CoreException.NotFound("Gone.") } }).open()
+        gone.engine.says(EngineState.ERROR)
+        gone.ticks()
+        assertNull(gone.ui.error)
+        assertEquals(1, gone.closes)
+        assertEquals("v", PlayerLauncher.otherStreamsRequest.value?.videoId)
+        PlayerLauncher.otherStreamsShown()
+        val nobody = Player(quick(url = ""), source = Source().apply { link = { throw CoreException.Network("Nobody has it.") } }).open()
+        assertNull(nobody.ui.error)
+        assertEquals(1, nobody.closes)
+        assertTrue(nobody.engine.opened.isEmpty())
+        PlayerLauncher.otherStreamsShown()
+    }
+
+    @Test
+    fun whatFailsForAnotherReasonIsSaidAsAlways() {
+        PlayerLauncher.otherStreamsShown()
+        val offline = Player(quick(), source = Source().apply { online = false }).open()
+        offline.engine.says(EngineState.ERROR)
+        offline.ticks()
+        assertEquals("You are offline.", offline.ui.error)
+        val later = Player(quick()).playing()
+        later.engine.says(EngineState.ERROR)
+        later.ticks()
+        assertEquals("Playback stopped: the server no longer answers.", later.ui.error)
+        assertEquals(0, offline.closes + later.closes)
+        assertNull(PlayerLauncher.otherStreamsRequest.value)
     }
 
     // ---- The end, and failures ---------------------------------------------------------------
