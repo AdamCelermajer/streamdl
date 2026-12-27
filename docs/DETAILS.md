@@ -191,6 +191,8 @@ The app for Windows and macOS comes with more, each part under its own licence:
 | [FFmpeg](https://ffmpeg.org) and the other libraries inside libmpv | FFmpeg LGPL-3.0 or later as it is built here; the others in the lists |
 | Java ([OpenJDK](https://openjdk.org), built by [Eclipse Temurin](https://adoptium.net)) | GPL-2.0 with the Classpath Exception |
 | Kotlin, Compose Multiplatform, AndroidX, [Skiko](https://github.com/JetBrains/skiko), Coil, OkHttp, Okio, the Material icons | Apache-2.0 |
+| The letters: [Sofia Sans](https://github.com/lettersoup/Sofia-Sans) | OFL-1.1 |
+| The icons: [Phosphor](https://github.com/phosphor-icons/core) | MIT |
 | [Skia](https://skia.org), and the libraries inside it | BSD-3-Clause; the others in the lists |
 | [JNA](https://github.com/java-native-access/jna) | Apache-2.0 (it can also be had under the LGPL-2.1) |
 | The Rust libraries | MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0; UniFFI and option-ext MPL-2.0 |
