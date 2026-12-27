@@ -63,7 +63,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         AppStartup.resumedActivity?.startActivity(Intent.createChooser(send, null))
     }
 
-    override fun shareVideo(request: PlayRequest): String? {
+    override suspend fun shareVideo(request: PlayRequest): String? {
         val activity = AppStartup.resumedActivity ?: return null
         val video = try {
             addressForOthers(activity, request.url)
