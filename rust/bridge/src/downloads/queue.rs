@@ -608,8 +608,9 @@ impl Downloads {
     fn folder_of(&self, row: &Row) -> PathBuf {
         let own = &self.ctx.downloads_dir;
         let begun = row.folder.as_deref().filter(|f| self.ctx.config.library_roots.iter().any(|root| root == f));
-        match begun {
-            Some(folder) if !paths::staging_dir(own, &row.id).exists() => PathBuf::from(folder),
+        // (Both can have something: of a stream that another one took the place of while the drive was unplugged.)
+        match begun.map(PathBuf::from) {
+            Some(f) if paths::staging_dir(&f, &row.id).exists() || !paths::staging_dir(own, &row.id).exists() => f,
             _ => own.clone(),
         }
     }

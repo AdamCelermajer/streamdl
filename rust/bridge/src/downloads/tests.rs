@@ -451,6 +451,45 @@ fn a_download_waits_for_its_drive() {
     d.shutdown();
 }
 
+/// Another stream is picked while the drive is unplugged: that one goes on when the drive is back.
+#[test]
+fn another_stream_picked_while_the_drive_is_away_goes_on() {
+    let content = test_content(24 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (drive, unplugged) = (tmp.path().join("drive"), tmp.path().join("unplugged"));
+    std::fs::create_dir_all(&drive).unwrap();
+    let open = |folder: Option<&Path>| {
+        let (ctx, _) = test_ctx_config(tmp.path(), |c| {
+            c.library_roots = vec![drive.to_string_lossy().into_owned(), c.downloads_dir.clone()];
+            c.downloads_dir = folder.map_or(c.downloads_dir.clone(), |f| f.to_string_lossy().into_owned());
+        });
+        let offline = Offline::open(ctx.clone()).unwrap();
+        (Downloads::with_refetch(ctx, offline.clone(), fresh(None)).unwrap(), offline)
+    };
+    let pick = |d: &Downloads, name: &str| start(d, url_stream(&server.url(&format!("/live/{name}.mkv"))), snapshot("tt9", "movie", "Picked again", None, None, None)).unwrap();
+    let (d, _) = open(Some(&drive));
+    let id = pick(&d, "first");
+    wait_for("a part", 30, || item_of(&d, &id).downloaded_bytes > 2 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    std::fs::rename(&drive, &unplugged).unwrap();
+    let (d, _) = open(None);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Failed));
+    assert_eq!(pick(&d, "second"), id);
+    wait_for("much of the second", 30, || item_of(&d, &id).downloaded_bytes > 14 * 1024 * 1024);
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    std::fs::rename(&unplugged, &drive).unwrap();
+    let served = server.live_bytes.load(SeqCst);
+    let (d, offline) = open(Some(&drive));
+    wait_for("the end", 60, || d.list().is_empty());
+    let again = server.live_bytes.load(SeqCst) - served;
+    assert!(again < 14 * 1024 * 1024, "{again} bytes were asked for");
+    assert_eq!(std::fs::read(&offline.library().movies[0].file_path).unwrap(), *content);
+    d.shutdown();
+}
+
 /// The server says what the file is called: no program gets into the library under a film's name.
 /// A part that an earlier version began under such a name is continued.
 #[test]
