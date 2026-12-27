@@ -412,26 +412,23 @@ internal class Mpv(
         val NO_REDIRECTS = mapOf("curl-max-redirects" to "0", "stream-lavf-o" to "max_redirects=0", "demuxer-lavf-o" to "$WHITELIST,max_redirects=0")
 
         val BASE = mapOf(
-            // Nothing of the user's own mpv, no scripts, no keys, nothing written on the video.
-            "config" to "no", "load-scripts" to "no", "ytdl" to "no", "osc" to "no", "osd-level" to "0", "osd-bar" to "no",
-            "input-default-bindings" to "no", "input-vo-keyboard" to "no", "input-cursor" to "no", "cursor-autohide" to "no",
-            // (Its messages have addresses in them.)
-            "terminal" to "no", "msg-level" to "all=no",
-            "demuxer-lavf-o" to WHITELIST,
-            "load-unsafe-playlists" to "no", "autoload-files" to "no", "ordered-chapters" to "no", "resume-playback" to "no",
+            // Nothing of mpv's own on the screen: no scripts (each would be a thread), no text, no mouse.
+            "ytdl" to "no", "load-stats-overlay" to "no", "load-console" to "no", "load-select" to "no", "load-positioning" to "no",
+            "load-commands" to "no", "load-auto-profiles" to "no", "load-context-menu" to "no",
+            "osd-level" to "0", "input-cursor" to "no", "cursor-autohide" to "no",
+            "load-unsafe-playlists" to "no", "autoload-files" to "no", "ordered-chapters" to "no",
             // A server has to be the one its address says. (Not every build of mpv looks at that by itself.)
             "tls-verify" to "yes",
             "vo" to "gpu-next,gpu",
             // (The app alone says when the screen stays on: Awake.)
             "stop-screensaver" to "no",
-            // Pictures stay in the memory of the graphics card, from the decoder to the screen.
-            "hwdec" to "auto-safe",
-            // HDR goes to a screen that can show it; else its colours are fitted to the screen. (Older versions do not know "auto".)
-            "target-colorspace-hint" to "auto",
+            // Pictures stay in the memory of the graphics card, from the decoder to the screen. More than one
+            // thread would not make the card's decoder faster, but keep more pictures.
+            "hwdec" to "auto-safe", "hwdec-threads" to "1",
             // The film's own brightness values will do: measuring each picture costs more than all the rest of the drawing.
             "hdr-compute-peak" to "no",
             "gpu-shader-cache-dir" to Folders.cache.resolve("shaders").path,
-            "keep-open" to "yes", "idle" to "yes", "force-window" to "yes", "audio-display" to "no",
+            "keep-open" to "yes", "force-window" to "yes", "audio-display" to "no",
             // To the picture at hand; the exact moment is asked for where it matters.
             "hr-seek" to "no",
             // Without a loudspeaker the picture is still there.
