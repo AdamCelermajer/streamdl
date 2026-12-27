@@ -1,0 +1,152 @@
+# The Android app as people get it, but without a signature: the key stays on one computer, which signs what this has built
+# (tools/release.sh). An APK for each kind of processor. Rust and Kotlin are compiled side by side, in one run of Gradle.
+# - The tests run beside it. What does not change is not made or tested again: both go by the Rust code.
+# - master fills the caches: only what is cached there is there for tags and new branches.
+name: Android
+
+on:
+  push:
+    branches: [master, "android-**"]
+    tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "tools/**"
+      - "ios/**"
+      - "android/desktop/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  apk:
+    name: The unsigned APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Android's SDK and NDK, Rust and Java come with the runner: nothing to download.
+      - name: Rust targets and Java 25
+        id: rust
+        run: |
+          echo "version=$(rustc -V | tr -c 'a-zA-Z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+          # (How they are built, without the app's version, which changes more often.)
+          echo "how=$(grep -v ' version\(Code\|Name\) = ' android/app/build.gradle.kts | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          "$JAVA_HOME_25_X64/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+      # The finished libraries: the same as long as the Rust code, its compiler and the way they are built are.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: bridge
+        with:
+          path: |
+            rust/target/*/*/android-release/libstremio_bridge.so
+            android/app/build/generated/uniffi
+          key: bridge-android-${{ steps.rust.outputs.version }}-${{ steps.rust.outputs.how }}-${{ hashFiles('rust/**') }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
+        with:
+          workspaces: |
+            rust -> target
+            rust -> target/arm64-v8a
+            rust -> target/armeabi-v7a
+          key: apk
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          cache-read-only: false
+      - name: The app
+        working-directory: android
+        run: |
+          bash ./gradlew --console=plain --profile :app:assembleRelease -Punsigned -PrustAbis=arm64-v8a,armeabi-v7a \
+            ${{ steps.bridge.outputs.cache-hit == 'true' && '-PrustIsBuilt' || '' }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            rust/target/*/*/android-release/libstremio_bridge.so
+            android/app/build/generated/uniffi
+          key: ${{ steps.bridge.outputs.cache-primary-key }}
+      - name: The files
+        run: |
+          VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)
+          mkdir apk
+          for abi in arm64-v8a armeabi-v7a; do
+            cp "android/app/build/outputs/apk/release/app-$abi-release-unsigned.apk" "apk/StreamDL-$VERSION-$abi-unsigned.apk"
+          done
+          ls -l apk
+          sha256sum apk/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: StreamDL-android-unsigned
+          path: apk
+          # They are packed already.
+          compression-level: 0
+          retention-days: 14
+      # Where the time goes.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: gradle-profile
+          path: android/build/reports/profile
+          retention-days: 3
+
+  kotlin:
+    name: Tests of the Kotlin code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Java 25
+        run: echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          # (What the job above keeps is enough: the room for caches is small.)
+          cache-read-only: true
+      - name: The rules of the screens and of the player
+        working-directory: android
+        run: bash ./gradlew --console=plain --continue -PskipRust :shared:testAndroidHostTest :app:testDebugUnitTest
+
+  rust:
+    name: Tests of the Rust code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # (Kept after the tests passed: the same Rust code is not tested again.)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: tested
+        with:
+          path: rust/tested
+          key: rust-tested-linux-${{ hashFiles('rust/**') }}
+          lookup-only: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ steps.tested.outputs.cache-hit != 'true' }}
+        with:
+          workspaces: rust -> target
+          key: tests
+      # (Two runs: the torrent library and the bridge disturb each other in one.)
+      - name: cargo test
+        if: ${{ steps.tested.outputs.cache-hit != 'true' }}
+        working-directory: rust
+        run: |
+          ulimit -n 8192
+          cargo test --locked --no-fail-fast -p bridge -p fastdl
+          cargo test --locked --no-fail-fast -p librqbit --lib
+          date > tested
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.tested.outputs.cache-hit != 'true' }}
+        with:
+          path: rust/tested
+          key: ${{ steps.tested.outputs.cache-primary-key }}

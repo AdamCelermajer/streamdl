@@ -14,15 +14,20 @@ composeCompiler {
 //                     uses the in-memory FakeCore (BuildConfig.FAKE_CORE = true). For UI work.
 // -PrustAbis=x86_64 : build the app only for these ABIs (default: arm64-v8a,x86_64; a release
 //                     only arm64-v8a: every phone of the last years, and half the size. The
-//                     emulator needs x86_64).
+//                     emulator needs x86_64). A release for more than one makes an APK for each.
 val skipRust = providers.gradleProperty("skipRust").isPresent
 val releaseBuild = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
+val rustIsBuilt = providers.gradleProperty("rustIsBuilt").isPresent
 val rustAbis = (providers.gradleProperty("rustAbis").orNull ?: if (releaseBuild) "arm64-v8a" else "arm64-v8a,x86_64")
     .split(",").map { it.trim() }.filter { it.isNotEmpty() }
 // -PrustProfile=... : cargo profile of the Rust library (rust/Cargo.toml). Default: `android-release`
 //                     (LTO, slow to build) when a requested task name contains "release",
 //                     otherwise `android`. Debug and release share src/main/jniLibs: build
 //                     them in separate Gradle runs (one run packages one profile into both).
+// -PrustIsBuilt     : the libraries and their Kotlin bindings of an earlier build of the same Rust
+//                     code are there (CI's cache): cargo does not run. The bindings are compared all the same.
+// -Punsigned        : a release APK without a signature, to be signed elsewhere (docs/BUILD.md).
+val apkPerAbi = releaseBuild && rustAbis.size > 1
 val rustProfile = providers.gradleProperty("rustProfile").orNull
     ?: if (releaseBuild) "android-release" else "android"
 
@@ -49,9 +54,17 @@ android {
         ndk {
             // What the Rust library is built for: an app without it for the phone's ABI cannot
             // start. Also the FFmpeg decoders' and JNA's libraries.
-            abiFilters += rustAbis
+            if (!apkPerAbi) abiFilters += rustAbis
         }
         buildConfigField("boolean", "FAKE_CORE", skipRust.toString())
+    }
+
+    splits {
+        abi {
+            isEnable = apkPerAbi
+            reset()
+            include(*rustAbis.toTypedArray())
+        }
     }
 
     signingConfigs {
@@ -76,10 +89,11 @@ android {
             // The key of signing.properties (docs/BUILD.md). The debug key only when it is asked for:
             // phones never take an update with another key than the first one.
             val debugKey = providers.gradleProperty("debugSigned").isPresent
-            if (releaseBuild && signing == null && !debugKey) {
+            val unsigned = providers.gradleProperty("unsigned").isPresent
+            if (releaseBuild && signing == null && !debugKey && !unsigned) {
                 throw GradleException("No android/signing.properties (docs/BUILD.md). To try a release build: -PdebugSigned")
             }
-            signingConfig = signingConfigs.getByName(if (signing != null && !debugKey) "release" else "debug")
+            signingConfig = if (unsigned) null else signingConfigs.getByName(if (signing != null && !debugKey) "release" else "debug")
         }
     }
     compileOptions {
@@ -152,71 +166,97 @@ dependencies {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Rust: cargo-ndk builds rust/bridge into src/main/jniLibs/<abi>/libstremio_bridge.so, then
-// uniffi-bindgen (library mode) regenerates the Kotlin bindings into build/generated/uniffi, and
-// :bridgeapi:splitUniffiBindings splits them into the committed files of :bridgeapi (types, JNA)
-// and :corebridge (Kotlin/Native), so -PskipRust builds need no Rust toolchain.
+// Rust: cargo builds rust/bridge for all ABIs side by side; `copyRust` puts the
+// libraries into src/main/jniLibs/<abi>/libstremio_bridge.so.
+//
+// The Kotlin bindings (committed files of :bridgeapi and :corebridge) come from that library:
+// uniffi-bindgen writes them to build/generated/uniffi, :bridgeapi:splitUniffiBindings splits them.
+// A debug build renews the committed files, so it waits for Rust. A release build compiles the
+// committed files while Rust is built, and fails if they are not those of the finished library.
 // ---------------------------------------------------------------------------------------------
 val rustDir = rootProject.projectDir.resolve("../rust")
-val jniLibsDir = layout.projectDirectory.dir("src/main/jniLibs").asFile
 val bindingsOutDir = layout.buildDirectory.dir("generated/uniffi").get().asFile
+val onWindows = System.getProperty("os.name").lowercase().contains("windows")
 val cargoExe: String = run {
-    val exe = if (System.getProperty("os.name").lowercase().contains("windows")) "cargo.exe" else "cargo"
+    val exe = if (onWindows) "cargo.exe" else "cargo"
     val inHome = File(System.getProperty("user.home"), ".cargo/bin/$exe")
     if (inHome.exists()) inHome.absolutePath else "cargo"
 }
+/** What Rust and what the NDK's clang call an ABI. */
 val abiToTriple = mapOf(
-    "arm64-v8a" to "aarch64-linux-android",
+    "arm64-v8a" to ("aarch64-linux-android" to "aarch64-linux-android"),
     // Many TVs and TV boxes run 32-bit apps only, also on a 64-bit processor.
-    "armeabi-v7a" to "armv7-linux-androideabi",
-    "x86_64" to "x86_64-linux-android",
+    "armeabi-v7a" to ("armv7-linux-androideabi" to "armv7a-linux-androideabi"),
+    "x86_64" to ("x86_64-linux-android" to "x86_64-linux-android"),
 )
+fun rustLibrary(abi: String) = rustDir.resolve("target/$abi/${abiToTriple.getValue(abi).first}/$rustProfile/libstremio_bridge.so")
 
-val cargoNdkBuild = tasks.register<Exec>("cargoNdkBuild") {
-    group = "rust"
-    description = "Builds rust/bridge for Android with cargo-ndk into src/main/jniLibs"
-    workingDir = rustDir
-    val ndkDir = androidComponents.sdkComponents.ndkDirectory
-    doFirst { environment("ANDROID_NDK_HOME", ndkDir.get().asFile.absolutePath) }
-    // Panic messages name source files: without the folders (and user name) of who built it.
-    val home = File(System.getenv("CARGO_HOME") ?: "${System.getProperty("user.home")}/.cargo").absolutePath
-    environment("CARGO_ENCODED_RUSTFLAGS", "--remap-path-prefix=$home=cargo\u001f--remap-path-prefix=${rustDir.canonicalPath}=rust")
-    // cargo-ndk copies a library only when it is newer than the one in jniLibs, so after a
-    // change of profile the old profile's .so would stay. Remove it then.
-    val profileMarker = layout.buildDirectory.file("rust-profile.txt").get().asFile
-    val libsDir = jniLibsDir
-    val profile = rustProfile
-    doFirst {
-        if (!profileMarker.exists() || profileMarker.readText() != profile) {
-            libsDir.listFiles()?.forEach { File(it, "libstremio_bridge.so").delete() }
-            profileMarker.parentFile.mkdirs()
-            profileMarker.writeText(profile)
-        }
+val buildRust = rustAbis.map { abi ->
+    tasks.register<Exec>("buildRust-$abi") {
+        group = "rust"
+        description = "Builds rust/bridge for $abi"
+        workingDir = rustDir
+        val ndk = androidComponents.sdkComponents.ndkDirectory.get().asFile
+        val tools = ndk.resolve("toolchains/llvm/prebuilt").listFiles().orEmpty().single { it.isDirectory }.resolve("bin")
+        fun tool(name: String) = tools.resolve(if (onWindows) "$name.exe" else name).path
+        val (rust, clang) = abiToTriple.getValue(abi)
+        val target = "--target=$clang${android.defaultConfig.minSdk}"
+        environment("CC_$rust", tool("clang"))
+        environment("CFLAGS_$rust", target)
+        environment("AR_$rust", tool("llvm-ar"))
+        environment("RANLIB_$rust", tool("llvm-ranlib"))
+        environment("CARGO_TARGET_${rust.uppercase().replace('-', '_')}_LINKER", tool("clang"))
+        // Panic messages name source files: without the folders (and user name) of who built it.
+        val home = File(System.getenv("CARGO_HOME") ?: "${System.getProperty("user.home")}/.cargo").absolutePath
+        val flags = listOf("--remap-path-prefix=$home=cargo", "--remap-path-prefix=${rustDir.canonicalPath}=rust", "-Clink-arg=$target")
+        environment("CARGO_ENCODED_RUSTFLAGS", flags.joinToString("\u001f"))
+        // A folder for each ABI: cargo runs wait for each other in the same one.
+        // Only the library Android loads: with a second crate type cargo leaves the link-time optimization out.
+        commandLine(
+            cargoExe, "rustc", "-p", "bridge", "--lib", "--crate-type", "cdylib", "--profile", rustProfile,
+            "--target", rust, "--target-dir", "target/$abi",
+        )
+        // cargo decides what is up to date.
+        outputs.upToDateWhen { false }
+        enabled = !rustIsBuilt
     }
-    commandLine(
-        listOf(cargoExe, "ndk") +
-            rustAbis.flatMap { listOf("-t", it) } +
-            listOf("--platform", "26", "-o", jniLibsDir.absolutePath, "build", "-p", "bridge", "--profile", rustProfile),
-    )
-    // cargo decides what is up to date.
+}
+
+val copyRust = tasks.register<Sync>("copyRust") {
+    group = "rust"
+    description = "Puts the built libraries into src/main/jniLibs"
+    dependsOn(buildRust)
+    val libraries = rustAbis.map(::rustLibrary)
+    doFirst { libraries.forEach { check(it.isFile) { "$it is not built" } } }
+    for (abi in rustAbis) from(rustLibrary(abi)) { into(abi) }
+    into(layout.projectDirectory.dir("src/main/jniLibs"))
+}
+
+// (Built while the library is: it is needed right after it.)
+val buildBindgen = tasks.register<Exec>("buildBindgen") {
+    workingDir = rustDir
+    commandLine(cargoExe, "build", "-q", "-p", "uniffi-bindgen")
     outputs.upToDateWhen { false }
+    enabled = !rustIsBuilt
 }
 
 val generateUniffiBindings = tasks.register<Exec>("generateUniffiBindings") {
     group = "rust"
     description = "Generates the Kotlin bindings from the built bridge library (uniffi-bindgen, library mode)"
-    dependsOn(cargoNdkBuild)
+    dependsOn(buildRust.first(), buildBindgen)
     workingDir = rustDir
-    val triple = abiToTriple.getValue(rustAbis.first())
     commandLine(
         cargoExe, "run", "-q", "-p", "uniffi-bindgen", "--",
-        "generate", "target/$triple/$rustProfile/libstremio_bridge.so",
+        "generate", rustLibrary(rustAbis.first()).path,
         "--language", "kotlin", "--no-format", "--out-dir", bindingsOutDir.absolutePath,
     )
     outputs.upToDateWhen { false }
+    enabled = !rustIsBuilt
     finalizedBy(":bridgeapi:splitUniffiBindings")
 }
 
 if (!skipRust) {
-    tasks.named("preBuild") { dependsOn(generateUniffiBindings, ":bridgeapi:splitUniffiBindings") }
+    tasks.named("preBuild") { if (!releaseBuild) dependsOn(generateUniffiBindings, ":bridgeapi:splitUniffiBindings") }
+    tasks.named { it.matches(Regex("merge.*JniLibFolders")) }.configureEach { dependsOn(copyRust) }
+    tasks.named { it == "packageRelease" }.configureEach { dependsOn(generateUniffiBindings, ":bridgeapi:splitUniffiBindings") }
 }

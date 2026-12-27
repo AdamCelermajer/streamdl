@@ -14,8 +14,7 @@ Everything below was run on Windows 11 with Git Bash. The API between Rust and K
 | Compose BOM | 2026.12.00 | Needs compileSdk >= 37.1. |
 | compileSdk | 37.2 (`platforms;android-37.2`) | Installed with sdkmanager; 37.0 is too old for the current Compose. targetSdk 37, minSdk 26. |
 | NDK | 29.0.14206865 | |
-| Rust | 1.100.1, targets `aarch64-linux-android`, `x86_64-linux-android` | |
-| cargo-ndk | 4.1.2 | |
+| Rust | 1.100.1, targets `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` | |
 | UniFFI | 0.33.0 (proc-macros, library-mode bindgen) | `rust/uniffi-bindgen` is the in-workspace bindgen binary (same version as the bridge). |
 | librqbit | 9.1.0, in the repo (`rust/librqbit`), changed | The torrent engine, Android only (`target_os = "ios"` leaves it out). Pure Rust: no OpenSSL, no aws-lc. What was changed: `rust/librqbit/CHANGES.md`. |
 | stremio-core | git `e0b1862fd4b5a1f5714dba4d824ead0f580e9372` (tag `stremio-core-web-v0.72.0`) | Not on crates.io. Features `env-future-send`, `derive`. |
@@ -50,7 +49,7 @@ Git Bash, from the repo root:
 export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
 cd android
 
-# Full build: Rust (cargo-ndk, both ABIs) + Kotlin bindings + APK
+# Full build: Rust (both ABIs) + Kotlin bindings + APK
 ./gradlew assembleDebug
 
 # UI work, no Rust toolchain needed: no cargo, no .so; the app runs on FakeCore
@@ -72,16 +71,14 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk` (release: see "Release 
 
 What the full build does (`android/app/build.gradle.kts`):
 
-1. `cargoNdkBuild`: in `rust/`, with `ANDROID_NDK_HOME` set to the SDK's NDK 29:
-   `cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o android/app/src/main/jniLibs build -p bridge --profile android`
-   (`--profile android-release` for release builds, see "Release build")
-   -> `android/app/src/main/jniLibs/<abi>/libstremio_bridge.so` (gitignored).
-2. `generateUniffiBindings`:
-   `cargo run -q -p uniffi-bindgen -- generate target/<triple>/android/libstremio_bridge.so --language kotlin --no-format --out-dir android/app/src/main/java`
-   -> `android/app/src/main/java/dev/streamdl/app/bridge/stremio_bridge.kt` (**committed**, so
-   `-PskipRust` builds compile with no Rust toolchain). Package and library name come from
-   `rust/bridge/uniffi.toml`.
-3. The normal Android build. Both tasks run before `preBuild` unless `-PskipRust` is given.
+1. `buildRust-<abi>`: `cargo rustc -p bridge --lib --crate-type cdylib` in `rust/`, for all ABIs side by side (each has its
+   own folder in `rust/target`), with the clang of the SDK's NDK 29. (Only the `cdylib`: with a second crate type cargo leaves the link-time optimization out.)
+   `copyRust` puts the libraries into `android/app/src/main/jniLibs/<abi>/libstremio_bridge.so` (gitignored).
+2. `generateUniffiBindings`: uniffi-bindgen writes the Kotlin bindings from the library to `build/generated/uniffi`, and
+   `:bridgeapi:splitUniffiBindings` splits them into the **committed** files of `:bridgeapi` and `:corebridge`, so
+   `-PskipRust` builds compile with no Rust toolchain. Package and library name come from `rust/bridge/uniffi.toml`.
+3. The normal Android build. A debug build waits for the two steps above. A release build compiles the committed bindings
+   while Rust is built, changes no source file, and fails if they are not those of the finished library.
 
 `-PskipRust` also sets `BuildConfig.FAKE_CORE = true`: `CoreProvider` then returns `FakeCore`
 (in-memory sample data) instead of loading the Rust library. An APK built with `-PskipRust`
@@ -103,15 +100,15 @@ Differences from the debug build:
 
 - **ABI**: only arm64-v8a (every phone of the last years), which makes the APK half as large. It
   does not start on the x86_64 emulator: build it there with
-  `./gradlew assembleRelease -PrustAbis=x86_64`. `-PrustAbis=arm64-v8a,x86_64` gives one for both.
-- **Televisions**: many run 32-bit apps only, also on a 64-bit processor. For those:
-  `rustup target add armv7-linux-androideabi`, then `./gradlew assembleRelease -PrustAbis=armeabi-v7a`.
-  `-PtvBuild` gives the app its own id (`.tv`), so that a build with another key installs beside the
-  official one. `-PdebugSigned` signs with the debug key, `-PndkVersion=<version>` takes another NDK.
+  `./gradlew assembleRelease -PrustAbis=x86_64`. With more than one, `-PrustAbis=arm64-v8a,armeabi-v7a`, one run makes
+  an APK for each (`app-<abi>-release.apk`); many televisions run 32-bit apps only.
+- **Televisions**: the same app, which looks at the device and shows its pages for a remote. `-PtvBuild` gives it its own
+  id (`.tv`), so that a build with another key installs beside the official one. `-PdebugSigned` signs with the debug key,
+  `-PndkVersion=<version>` takes another NDK.
 - **Rust**: the Cargo profile `android-release` instead of `android` (`opt-level = "s"`, fat LTO,
   1 codegen unit, `strip = "debuginfo"`, `panic = "unwind"`). The Gradle script picks it when a
   requested task name contains "release"; `-PrustProfile=<name>` overrides the choice. A clean
-  build of it takes about 1.5 minutes per ABI. `panic` must stay `unwind`:
+  build of it takes some minutes. `panic` must stay `unwind`:
   UniFFI turns a Rust panic into a Kotlin exception, `abort` would kill the app.
 - **R8** minification and resource shrinking, with `android/app/proguard-rules.pro`. The rules
   keep everything in `com.sun.jna`, `dev.streamdl.app.bridge` (the UniFFI bindings) and
@@ -125,9 +122,7 @@ Differences from the debug build:
 Run `assembleDebug` and `assembleRelease` as **separate** Gradle commands. Both read the Rust
 library from `src/main/jniLibs`, and one Gradle run builds one profile, so
 `./gradlew assembleDebug assembleRelease` puts the release library into both APKs. When the
-profile changes between runs, `cargoNdkBuild` deletes the old library first (cargo-ndk copies
-only a library that is newer than the one already there); the last profile is remembered in
-`android/app/build/rust-profile.txt`.
+profile or the ABIs change between runs, `copyRust` replaces what is there.
 
 Sizes measured on 2026-12-15 (both ABIs in one APK):
 
@@ -143,7 +138,14 @@ Sizes measured on 2026-12-15 (both ABIs in one APK):
 chosen by size: with the same LTO settings the x86_64 library is 11.60 MB at `opt-level = 3`
 and 9.87 MB at `"s"`. Speed was not compared; the library's work is network and disk bound.
 
-The table above is from the time of the libmpv player (about 86 MB of libmpv and ffmpeg for the
+Until 0.7.6 cargo left the LTO out, because it built the bridge as a second crate type, too. With it, measured on 2026-12-27:
+
+| arm64-v8a | Without LTO | Fat LTO | Thin LTO |
+|---|---|---|---|
+| Release APK | 31.8 MB (31,783,776 bytes) | 28.5 MB (28,527,456 bytes) | |
+| `libstremio_bridge.so`, stripped | about 14 MB | 10.8 MB | 12.8 MB, and no quicker to build |
+
+The first table is from the time of the libmpv player (about 86 MB of libmpv and ffmpeg for the
 two ABIs). With the Media3 player, measured on 2026-12-15 (both ABIs in one APK):
 
 | | libmpv player | Media3 player |
@@ -176,17 +178,22 @@ cargo test -p bridge --lib a_real_film -- --ignored --nocapture
 # How fast a video starts and jumps, with made-up seeders, the same every time (run it after changes to librqbit)
 cargo run --release -p librqbit --example swarm -- phone
 
-# Android
-export ANDROID_NDK_HOME="$LOCALAPPDATA/Android/Sdk/ndk/29.0.14206865"
-cargo ndk -t arm64-v8a check -p bridge
-cargo ndk -t arm64-v8a check -p fastdl
-cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o ../android/app/src/main/jniLibs build -p bridge --profile android
+# Android: the library alone, with the NDK's compiler
+(cd ../android && ./gradlew :app:copyRust -PrustAbis=arm64-v8a)
 ```
 
 TLS on Android: reqwest 0.13 with `rustls-no-provider`; `fastdl::net::client_builder()` passes a
 preconfigured rustls `ClientConfig` (`ring` provider + bundled Mozilla roots from
 `webpki-roots`). No aws-lc (hard to cross-build from Windows), no platform verifier (would need
 a Kotlin component and JNI init). Every client must start from that builder.
+
+### Without a signature, on GitHub (`.github/workflows/android.yml`)
+
+`./gradlew assembleRelease -Punsigned -PrustAbis=arm64-v8a,armeabi-v7a` on a free Linux runner, for pushes to `master` and
+branches `android-**`, for a version's tag, and by hand. Its artifact `StreamDL-android-unsigned` has both APKs. The key is
+not there and never goes there: `tools/release.sh sign` signs them (see "A release"). The Kotlin tests
+(`:shared:testAndroidHostTest`, `:app:testDebugUnitTest`) and the Rust tests run beside it. The finished Rust libraries are
+cached by the Rust code: when it has not changed, cargo does not run (`-PrustIsBuilt`).
 
 ## iOS
 
@@ -370,20 +377,22 @@ without the key nobody can update an installed app.
 
 ## A release
 
-One release has the files of all systems: the APK, the IPA, the Windows installer and zip, both disk images, and
+One release has the files of all systems: an APK for each kind of processor, the IPA, the Windows installer and zip, both disk images, and
 `desktop.json` with its signature, by which the desktop app finds its updates. It is a draft, which nobody else sees, until
 all of them are there: `releases/latest` stays the version before until that moment. `tools/release.sh` leads through it; run
 it in a clean checkout of the commit, with `JAVA_HOME`, `ANDROID_HOME` and `RELEASE_WORDS` set (see the script).
 
 1. The version: `versionName` and `versionCode` in `android/app/build.gradle.kts`, `MARKETING_VERSION` in `ios/project.yml`.
-   Push the commit to `master`, build and sign the APK of it, write the notes.
-2. `tools/release.sh check <apk> <notes.md>` changes nothing: versions, the APK's signature, the notes, the commit.
-3. `tools/release.sh start <apk> <notes.md>` checks the same, makes the draft with the APK, then pushes the tag. `ios.yml` and
-   `desktop.yml` build side by side, and each adds its files to the draft when all its tests passed. If a run of the same
-   commit has passed already (iOS: one by hand), its files are taken and nothing is built again.
-4. `tools/release.sh finish <key.pem>` fetches all files from the draft, checks them, makes and signs `desktop.json` from
+   Push the commit to `master`, write the notes.
+2. `tools/release.sh check <notes.md>` changes nothing: versions, the notes, the commit.
+3. `tools/release.sh start <notes.md>` checks the same, makes the draft, then pushes the tag. `android.yml`, `ios.yml` and
+   `desktop.yml` build side by side. The last two add their files to the draft when all their tests passed. If a run of the
+   same commit has passed already (iOS: one by hand), its files are taken and nothing is built again.
+4. `tools/release.sh sign <signing.properties>`, minutes later: fetches the unsigned APKs from GitHub's run of the tag, signs
+   them on this computer, checks them, and adds them to the draft. Try them on a device now. The key never leaves the computer.
+5. `tools/release.sh finish <key.pem>` fetches all files from the draft, checks them, makes and signs `desktop.json` from
    exactly these, and adds it. A list never comes before its files, and the key never leaves the computer.
-5. `tools/release.sh publish` compares everything with GitHub once more, shows the notes, and asks. Only then it is public.
+6. `tools/release.sh publish` compares everything with GitHub once more, shows the notes, and asks. Only then it is public.
 
 When a build fails: `gh release delete v<version> --cleanup-tag`, repair it, and begin with step 1. As long as it is a draft,
 the same version can be used again. A file that is public is never replaced: a mistake there needs a new version.
