@@ -14,12 +14,12 @@ class VideoQualityTest {
         var now = 1_000_000L
         var dropped = 0L
 
-        /** [perSecond]: pictures dropped. */
-        fun plays(seconds: Int, perSecond: Int = 0, steady: Boolean = true) = apply {
+        /** [perSecond]: pictures dropped; [behind]: seconds behind the sound. */
+        fun plays(seconds: Int, perSecond: Int = 0, steady: Boolean = true, behind: Double = 0.0) = apply {
             repeat(seconds * 4) { i ->
                 now += 250
                 if (i % 4 == 3) dropped += perSecond
-                rule.look(now, steady) { dropped }
+                rule.look(now, steady, { behind }) { dropped }
             }
         }
     }
@@ -34,6 +34,14 @@ class VideoQualityTest {
         assertEquals(Step.CHEAP, video.plays(5, perSecond = 10).rule.step)
         assertEquals(Step.LEAST, video.plays(13, perSecond = 10).rule.step)
         assertEquals(Step.LEAST, video.plays(60, perSecond = 10).rule.step)
+    }
+
+    @Test
+    fun aPictureThatStaysBehindTheSoundMakesItGoDownToo() {
+        val video = Video().plays(10, behind = 0.05).plays(4, behind = 3.0).plays(10)
+        assertEquals(Step.GOOD, video.rule.step)
+        assertEquals(Step.CHEAP, video.plays(8, behind = 3.0).rule.step)
+        assertEquals(Step.LEAST, video.plays(8, behind = 6.0).rule.step)
     }
 
     @Test
@@ -75,8 +83,45 @@ class VideoQualityTest {
         val options = HashMap<String, String>()
         val quality = VideoQuality(this, of::get) { options += it }
 
-        fun opens(width: Int = 3840, height: Int = 2160) =
-            apply { quality.opened(listOf(MpvTrack(1, "video", null, null, true, null, "hevc", null, width, height, 24.0, still = false))) }
+        fun opens(width: Int = 3840, height: Int = 2160, codec: String = "hevc") =
+            apply { quality.opened(listOf(MpvTrack(1, "video", null, null, true, null, codec, null, width, height, 24.0, still = false))) }
+    }
+
+    @Test
+    fun an8kFilmOnA4kScreenIsMadeSmallerTheCheapWay() {
+        val hdr = mapOf("video-params/gamma" to "pq", "video-target-params/gamma" to "gamma2.2")
+        val told = Told(hdr).apply { quality.size = 3840 to 2160 }.opens(7680, 4320)
+        assertEquals("no", told.options["correct-downscaling"])
+        // The colours stay mpv's own: the card is not a weak one.
+        told.quality.look(playing = true)
+        assertEquals("", told.options["lut"].orEmpty())
+        // In a small window it would flicker.
+        told.quality.size = 1280 to 720
+        told.quality.look(playing = true)
+        assertEquals("yes", told.options["correct-downscaling"])
+        told.quality.size = 3840 to 2160
+        told.quality.look(playing = true)
+        assertEquals("no", told.options["correct-downscaling"])
+        // The next one is an ordinary film.
+        assertEquals("yes", told.opens().options["correct-downscaling"])
+    }
+
+    @Test
+    fun a4kFilmIsLeftAlone() {
+        for (size in listOf(3840 to 2160, 1920 to 1080, 1280 to 720)) {
+            for ((width, height) in listOf(3840 to 2160, 4096 to 2160, 1920 to 1080)) {
+                assertEquals(emptyMap(), Told(emptyMap()).apply { quality.size = size }.opens(width, height).apply { quality.look(playing = true) }.options - "lut" - "lut-type")
+            }
+        }
+    }
+
+    @Test
+    fun an8kFilmSetsFewerPicturesAsideOnTheCard() {
+        val told = Told(emptyMap())
+        assertEquals("0", told.opens(7680, 4320).options["hwdec-extra-frames"])
+        assertEquals("auto", told.opens(7680, 4320, "av1").options["hwdec-extra-frames"])
+        assertEquals("0", told.opens(7680, 4320, "h264").options["hwdec-extra-frames"])
+        assertEquals("auto", told.opens(3840, 2160, "h264").options["hwdec-extra-frames"])
     }
 
     @Test

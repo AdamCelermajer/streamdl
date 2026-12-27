@@ -16,10 +16,13 @@ internal interface LibMpv : Library {
     fun mpv_initialize(mpv: Pointer): Int
     fun mpv_set_option_string(mpv: Pointer, name: String, value: String): Int
     fun mpv_stream_cb_add_ro(mpv: Pointer, protocol: String, data: Pointer?, open: Pointer): Int
+    fun mpv_command(mpv: Pointer, args: Array<String?>): Int
     fun mpv_command_async(mpv: Pointer, id: Long, args: Array<String?>): Int
     fun mpv_observe_property(mpv: Pointer, id: Long, name: String, format: Int): Int
     fun mpv_get_property(mpv: Pointer, name: String, format: Int, value: Pointer): Int
     fun mpv_get_property_string(mpv: Pointer, name: String): Pointer?
+    fun mpv_hook_add(mpv: Pointer, id: Long, name: String, priority: Int): Int
+    fun mpv_hook_continue(mpv: Pointer, id: Long): Int
     fun mpv_free(data: Pointer)
     fun mpv_free_node_contents(node: Pointer)
     fun mpv_wait_event(mpv: Pointer, seconds: Double): Pointer
@@ -35,6 +38,7 @@ internal interface LibMpv : Library {
         const val EVENT_VIDEO_RECONFIG = 17
         const val EVENT_PLAYBACK_RESTART = 21
         const val EVENT_PROPERTY_CHANGE = 22
+        const val EVENT_HOOK = 25
         const val END_ERROR = 4
         const val FORMAT_NONE = 0
         const val FORMAT_STRING = 1

@@ -133,6 +133,8 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     private fun fill() {
         val pane = window.layeredPane
         surface.component.setBounds(0, 0, pane.width, pane.height)
+        val scale = window.graphicsConfiguration.defaultTransform.scaleX
+        mpv.setSize((pane.width * scale).toInt(), (pane.height * scale).toInt())
     }
 
     // ---- What keys and mouse do -----------------------------------------------------------------

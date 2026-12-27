@@ -200,6 +200,11 @@ internal class Mpv(
         set("vid", if (hidden) "no" else "auto")
     }
 
+    /** What it draws into has [width] x [height] points of the screen. */
+    fun setSize(width: Int, height: Int) {
+        quality.size = width to height
+    }
+
     /** Its place on the screen changes: some pictures will be dropped for that. */
     fun disturbed() {
         quality.disturbed = true
@@ -281,6 +286,7 @@ internal class Mpv(
         if (lib.mpv_initialize(made) < 0) error("mpv cannot start")
         FilmBytes.opener?.let { lib.mpv_stream_cb_add_ro(made, "streamdl", null, it) }
         Watched.entries.forEach { lib.mpv_observe_property(made, it.ordinal.toLong(), it.property, it.format) }
+        lib.mpv_hook_add(made, 0, "on_preloaded", 0)
         Times.mark("mpv ready")
         synchronized(lock) { if (!closed) mpv = made }
         return mpv != null
@@ -309,12 +315,19 @@ internal class Mpv(
     private fun on(event: Pointer) {
         when (event.getInt(0)) {
             LibMpv.EVENT_START_FILE -> file.begun = true
+            // It knows the tracks, and waits here before it makes what decodes and draws them.
+            LibMpv.EVENT_HOOK -> try {
+                atOnce = true
+                quality.opened(tracks())
+            } finally {
+                atOnce = false
+                mpv?.let { LibMpv.instance.mpv_hook_continue(it, event.getPointer(16).getLong(8)) }
+            }
             LibMpv.EVENT_FILE_LOADED -> {
                 file.error = false
                 // (mpv tells of the tracks a little later.)
                 changed { it.copy(loaded = true, fileSize = property("file-size")?.toLongOrNull(), tracks = tracks()) }
                 lasts(double("duration") ?: 0.0)
-                quality.opened(now.value.tracks)
             }
             LibMpv.EVENT_PLAYBACK_RESTART -> {
                 if (property("seeking") != "yes") file.jumping = false
@@ -412,9 +425,13 @@ internal class Mpv(
         }
     }
 
-    /** A command for mpv. (An answer is not waited for; none is needed.) */
+    /** While mpv waits for this thread: what is only queued could come after it has gone on. */
+    private var atOnce = false
+
+    /** A command for mpv. (Else an answer is not waited for; none is needed.) */
     private fun run(vararg args: String) {
-        mpv?.let { LibMpv.instance.mpv_command_async(it, 0, arrayOf(*args, null)) }
+        val mpv = mpv ?: return
+        if (atOnce) LibMpv.instance.mpv_command(mpv, arrayOf(*args, null)) else LibMpv.instance.mpv_command_async(mpv, 0, arrayOf(*args, null))
     }
 
     private fun double(name: String): Double? {
