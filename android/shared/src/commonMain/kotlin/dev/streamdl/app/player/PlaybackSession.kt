@@ -466,6 +466,9 @@ internal class PlaybackSession(
         }
     }
 
+    /** The app leaves the screen, where the film does not play on: the downloads need not wait for it. */
+    fun letDownloadsGoOn() = film.end()
+
     private fun over() {
         ended = true
         film.end()
