@@ -1,11 +1,11 @@
 use std::ffi::CString;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::http::Film;
+use super::http::{Answer, Film, Problem, Read, Room, Share, MKV};
 use super::{streamdl_film, streamdl_is_playlist, streamdl_open, streamdl_stop, Bytes, Info};
 
 const LEN: usize = 40_000_000;
@@ -25,6 +25,8 @@ struct Request {
 struct Server {
     url: String,
     seen: Arc<Mutex<Vec<Request>>>,
+    /// It breaks off what it sends, and answers nothing.
+    away: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -32,18 +34,35 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen: Arc<Mutex<Vec<Request>>> = Arc::default();
-        let (known, busy) = (seen.clone(), Arc::new(AtomicUsize::new(0)));
+        let (known, busy, away) = (seen.clone(), Arc::new(AtomicUsize::new(0)), Arc::<AtomicBool>::default());
+        let gone = away.clone();
         std::thread::spawn(move || {
             for (n, socket) in listener.incoming().flatten().enumerate() {
-                let (known, busy) = (known.clone(), busy.clone());
-                std::thread::spawn(move || while answer(&socket, n, &known, &busy).is_some() {});
+                let (known, busy, gone) = (known.clone(), busy.clone(), gone.clone());
+                std::thread::spawn(move || {
+                    while answer(&socket, n, &known, &busy, &gone).is_some() {}
+                    socket.shutdown(std::net::Shutdown::Both).ok();
+                });
             }
         });
-        Server { url, seen }
+        Server { url, seen, away }
     }
 
     fn film(&self, path: &str, headers: &str) -> Arc<Film> {
-        Film::new(&format!("{}{path}", self.url), headers).unwrap()
+        Film::new(&format!("{}{path}", self.url), headers, Room::SMALL).unwrap()
+    }
+
+    /// With a reserve of `ahead` MB, and `behind`.
+    fn large(&self, path: &str, ahead: u64, behind: u64) -> Arc<Film> {
+        let film = Film::new(&format!("{}{path}", self.url), "", large(ahead, behind)).unwrap();
+        assert_eq!(film.answer(Instant::now() + Duration::from_secs(10)).0, Answer::Film);
+        film
+    }
+
+    /// How many requests there were, and how many connections.
+    fn count(&self) -> (usize, usize) {
+        let seen = self.seen.lock().unwrap();
+        (seen.len(), seen.iter().map(|r| r.connection).collect::<std::collections::HashSet<_>>().len())
     }
 
     fn asked(&self, path: &str) -> usize {
@@ -51,13 +70,20 @@ impl Server {
     }
 }
 
-fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, busy: &AtomicUsize) -> Option<()> {
+fn large(ahead: u64, behind: u64) -> Room {
+    Room { ahead: ahead << 20, behind: behind << 20, trial: Duration::from_millis(800) }
+}
+
+fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, busy: &AtomicUsize, away: &AtomicBool) -> Option<()> {
     let mut head = String::new();
     let mut lines = BufReader::new(socket);
     while !head.ends_with("\r\n\r\n") {
         if lines.read_line(&mut head).ok()? == 0 {
             return None;
         }
+    }
+    if away.load(SeqCst) {
+        return None;
     }
     let path = head.split(' ').nth(1)?.to_string();
     let head = head.to_ascii_lowercase();
@@ -83,6 +109,7 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
             return write(&[0xff; 5000]).and(None);
         }
         "packed" => return say("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\n\x1f\x08\0".into()),
+        "gone" => return say("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".into()),
         "around" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {path}\r\nContent-Length: 0\r\n\r\n")),
         // To another server, or to an address here that is good for two requests.
         "away" => return say(format!("HTTP/1.1 302 Found\r\nLocation: http://{}\r\nContent-Length: 0\r\n\r\n", path.strip_prefix("/away/")?)),
@@ -92,6 +119,8 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
     }
     let (from, end) = if what == "whole" || what == "allindex" && is_index { (0, LEN) } else { (from, end) };
     let total = if what == "endless" { "*".to_string() } else { LEN.to_string() };
+    static LINE: OnceLock<Mutex<Instant>> = OnceLock::new();
+    let (line, own) = (LINE.get_or_init(|| Mutex::new(Instant::now())), Mutex::new(Instant::now()));
     let others = busy.fetch_add(1, SeqCst);
     let sent = (|| {
         if what == "single" && others > 0 {
@@ -105,7 +134,19 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
                 socket.shutdown(std::net::Shutdown::Both).ok();
                 return None;
             }
-            let part: Vec<u8> = (at..end.min(at + 50_000)).map(byte).collect();
+            if away.load(SeqCst) {
+                return None;
+            }
+            // 5 MB/s for each connection, or for all of them together.
+            if what == "slow" || what == "line" {
+                let mut next = if what == "line" { line.lock().unwrap() } else { own.lock().unwrap() };
+                // (What a busy computer made late is made up for.)
+                *next = (*next).max(Instant::now() - Duration::from_millis(50)) + Duration::from_millis(10);
+                let at = *next;
+                drop(next);
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            }
+            let part: Vec<u8> = (at..end.min(at + 50_000)).map(|at| if what == "mkv" && at < 4 { MKV[at] } else { byte(at) }).collect();
             write(&part)?;
         }
         Some(())
@@ -227,9 +268,9 @@ fn a_server_that_sends_all_for_the_index() {
 
 #[test]
 fn nobody_there() {
-    let film = Film::new("http://127.0.0.1:1/film", "").unwrap();
+    let film = Film::new("http://127.0.0.1:1/film", "", Room::SMALL).unwrap();
     assert!(!film.is_film() && !film.is_playlist());
-    assert!(Film::new("file:///etc/hosts", "").is_none());
+    assert!(Film::new("file:///etc/hosts", "", Room::SMALL).is_none());
 }
 
 #[test]
@@ -313,4 +354,207 @@ fn it_is_closed_and_then_cancelled() {
     assert_eq!((info.read)(info.cookie, buffer.as_mut_ptr(), 100), -1);
     assert!(!streamdl_is_playlist(id));
     streamdl_stop(id);
+}
+
+/// Waits until this is so, at most ten seconds.
+fn until(mut what: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !what() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    what()
+}
+
+/// As Android's player reads: from a place it names, and it does not wait long.
+fn next(film: &Film, at: usize, into: &mut [u8]) -> Read {
+    film.read_at(Some(at as u64), into.len(), Some(Instant::now() + Duration::from_millis(25)), &mut |n, part| into[n..n + part.len()].copy_from_slice(part))
+}
+
+fn check_at(film: &Film, at: usize, n: usize) {
+    let mut buffer = vec![0; 130_000];
+    let mut read = 0;
+    while read < n {
+        match next(film, at + read, &mut buffer) {
+            Read::Bytes(k) => {
+                assert!(buffer[..k].iter().enumerate().all(|(i, b)| *b == byte(at + read + i)), "wrong bytes near {}", at + read);
+                read += k;
+            }
+            other => assert_eq!(other, Read::Waits, "at {}", at + read),
+        }
+    }
+}
+
+#[test]
+fn a_large_reserve_is_filled_and_no_more() {
+    let server = Server::new();
+    let film = server.large("/film", 36, 8);
+    check_at(&film, 0, 300_000);
+    assert!(until(|| film.ahead() > 20 << 20));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(film.kept() <= 37 << 20, "{}", film.kept());
+    // Jumps in it, ahead and back, are not loaded again.
+    let (asked, _) = server.count();
+    for at in [9_000_000, 15_000_000, 8_500_000, 300_000] {
+        check_at(&film, at, 200_000);
+    }
+    let last = |s: &Server| s.seen.lock().unwrap()[asked..].iter().all(|r| !r.head.contains("bytes=9000000-") && !r.head.contains("bytes=300000-"));
+    assert!(last(&server));
+}
+
+#[test]
+fn memory_is_given_back() {
+    let server = Server::new();
+    let film = server.large("/film", 36, 8);
+    check_at(&film, 0, 1_000_000);
+    assert!(until(|| film.ahead() > 20 << 20));
+    film.set_room(large(6, 2));
+    assert!(until(|| film.kept() <= 24 << 20), "{}", film.kept());
+    check_at(&film, 1_000_000, 30_000_000);
+    assert!(film.kept() <= 14 << 20, "{}", film.kept());
+    film.set_room(large(36, 8));
+    check_at(&film, 31_000_000, LEN - 31_000_000);
+    assert_eq!(next(&film, LEN, &mut [0; 10]), Read::End);
+    film.cancel();
+    assert_eq!(film.kept(), 0);
+    assert_eq!(next(&film, 0, &mut [0; 10]), Read::Over);
+}
+
+/// The one that is let go may still read for a moment.
+#[test]
+fn two_read_at_once() {
+    let film = Server::new().large("/film", 36, 8);
+    let other = film.clone();
+    let reads = std::thread::spawn(move || check_at(&other, 1_000_000, 5_000_000));
+    check_at(&film, 3_000_000, 20_000_000);
+    reads.join().unwrap();
+}
+
+#[test]
+fn an_index_is_fetched_beside_the_start_whatever_the_address() {
+    let server = Server::new();
+    let film = server.large("/mkv", 36, 8);
+    let mut first = [0; 4];
+    assert!(until(|| matches!(next(&film, 0, &mut first), Read::Bytes(4))));
+    assert_eq!(first, MKV);
+    check_at(&film, LEN - 400_000, 400_000);
+    let seen = server.seen.lock().unwrap();
+    assert!(seen.iter().any(|r| r.head.contains("range: bytes=-524288")));
+    assert!(!seen.iter().any(|r| r.head.contains(&format!("range: bytes={}", LEN - 400_000))));
+}
+
+/// What so many connections bring, looked at every three seconds: how many there are after that, each time.
+fn lines(brings: impl Fn(usize) -> f64, needed: f64, times: u64) -> Vec<usize> {
+    let (mut share, now) = (Share::new(), Instant::now());
+    let look = |i| {
+        let speed = brings(share.lines);
+        share.judge(speed, speed < needed, now + Duration::from_secs(3 * i));
+        share.lines
+    };
+    (0..times).map(look).collect()
+}
+
+#[test]
+fn more_connections_only_where_they_help() {
+    // Each brings 5: as many as are needed, and no more than four.
+    assert_eq!(lines(|n| 5. * n as f64, 12., 6), [1, 2, 3, 3, 3, 3]);
+    assert_eq!(lines(|n| 5. * n as f64, 100., 6), [1, 2, 3, 4, 4, 4]);
+    // The line brings no more: back to one, and that is tried again only after two minutes.
+    assert_eq!(lines(|_| 5., 12., 42), [&[1, 2][..], &[1; 40]].concat());
+    assert_eq!(lines(|_| 5., 12., 46)[42..], [1, 1, 2, 1]);
+    // It is fast enough: always one.
+    assert_eq!(lines(|_| 15., 12., 5), [1; 5]);
+}
+
+#[test]
+fn a_server_that_gives_each_connection_little_gets_more_of_them() {
+    let server = Server::new();
+    let film = server.large("/slow", 36, 8);
+    // 20 MB/s are needed.
+    film.lasts(LEN as f64 / 20e6);
+    assert!(!film.holds(1.));
+    check_at(&film, 0, LEN - 100_000);
+    let (_, connections) = server.count();
+    assert!((2..=4).contains(&connections), "{connections}");
+    assert!(until(|| film.holds(1.)));
+}
+
+#[test]
+fn a_slow_line_stays_with_one() {
+    let server = Server::new();
+    let film = server.large("/line", 36, 8);
+    film.lasts(LEN as f64 / 10e6);
+    check_at(&film, 0, 25_000_000);
+    // The second one did not help: from then on one loads, and the other only takes over. (On a busy computer it can look as if it did.)
+    let seen = server.seen.lock().unwrap();
+    let lines = seen.iter().map(|r| r.connection).collect::<std::collections::HashSet<_>>().len();
+    assert!(lines <= 3, "{lines}");
+}
+
+#[test]
+fn a_server_that_refuses_a_second_connection_keeps_one() {
+    let server = Server::new();
+    let film = server.large("/single", 36, 8);
+    film.lasts(LEN as f64 / 1e12);
+    check_at(&film, 0, LEN);
+    let refused = server.count().0;
+    assert!(refused < 25, "{refused}");
+}
+
+/// The reserve goes on, then the player is told, and it goes on where it was when the network is back.
+#[test]
+fn the_network_goes_and_comes_back() {
+    let server = Server::new();
+    let film = server.large("/film", 36, 8);
+    check_at(&film, 0, 300_000);
+    assert!(until(|| film.ahead() > 20 << 20));
+    server.away.store(true, SeqCst);
+    let there = film.ahead() as usize;
+    check_at(&film, 300_000, there);
+    let mut at = 300_000 + there;
+    let mut buffer = [0; 100_000];
+    let begun = Instant::now();
+    let told = loop {
+        match next(&film, at, &mut buffer) {
+            Read::Bytes(n) => at += n,
+            Read::Waits => assert!(begun.elapsed() < Duration::from_secs(10)),
+            other => break other,
+        }
+    };
+    assert!(matches!(told, Read::Failed(Problem::Lost | Problem::Strange)), "{told:?}");
+    server.away.store(false, SeqCst);
+    let begun = Instant::now();
+    check_at(&film, at, 2_000_000);
+    assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
+}
+
+#[test]
+fn a_link_that_is_refused_says_so() {
+    let film = Film::new(&format!("{}/away/{}", Server::new().url, "127.0.0.1:1/film"), "", large(36, 8)).unwrap();
+    assert_eq!(film.answer(Instant::now() + Duration::from_secs(5)), (Answer::Failed, Problem::Lost));
+    let film = Film::new(&format!("{}/gone", Server::new().url), "", large(36, 8)).unwrap();
+    assert_eq!(film.answer(Instant::now() + Duration::from_secs(5)), (Answer::Failed, Problem::Refused(404)));
+}
+
+/// The server has to wait halfway through an answer, and then the player jumps over most of what is there.
+#[test]
+fn a_short_jump_ahead_after_a_rest() {
+    let film = Server::new().film("/film", "");
+    assert!(film.is_film());
+    let mut at = 0;
+    while film.ahead() < 4 << 20 {
+        assert!(at < LEN / 2, "it never had to wait");
+        check(&film, at, 300_000);
+        at = film.at() as usize;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let (done, waits) = std::sync::mpsc::channel();
+    let other = film.clone();
+    std::thread::spawn(move || {
+        check(&other, at + 3_500_000, 8_000_000);
+        done.send(()).ok();
+    });
+    let goes_on = waits.recv_timeout(Duration::from_secs(10)).is_ok();
+    film.cancel();
+    assert!(goes_on, "it waits for ever");
 }
