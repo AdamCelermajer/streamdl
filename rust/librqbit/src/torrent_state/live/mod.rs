@@ -39,6 +39,7 @@
 // > so don't lock them both at the same time at all, or at the worst lock them in the
 // > same order (peers one first, then the global one).
 
+mod disk;
 mod pace;
 pub mod peer;
 pub mod peers;
@@ -82,7 +83,7 @@ use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
 };
 use tokio_util::sync::CancellationToken;
-use tracing::{Instrument, debug, debug_span, error, info, trace, warn};
+use tracing::{Instrument, debug, debug_span, info, trace, warn};
 
 use crate::{
     Error,
@@ -92,7 +93,7 @@ use crate::{
     peer_connection::{
         PeerConnection, PeerConnectionHandler, PeerConnectionOptions, WriterRequest,
     },
-    piece_tracker::{Claim, Line, NoWork, PieceTracker, Work, WorkRequest},
+    piece_tracker::{Line, NoWork, PieceTracker, Work, WorkRequest},
     session::CheckedIncomingConnection,
     session_stats::SessionStats,
     stream_connect::ConnectionKind,
@@ -183,6 +184,7 @@ pub struct TorrentStateLive {
     _locked: RwLock<TorrentStateLocked>,
 
     pub(crate) files: FileStorage,
+    disk: disk::Disk,
 
     stats: AtomicStats,
     lengths: Lengths,
@@ -280,6 +282,7 @@ impl TorrentStateLive {
                 unflushed_bitv_bytes: 0,
             }),
             files: paused.files,
+            disk: Default::default(),
             stats: AtomicStats {
                 have_bytes: AtomicU64::new(have_bytes),
                 ..Default::default()
@@ -794,6 +797,8 @@ impl TorrentStateLive {
             .context("bug: pausing already paused torrent")?;
         // into_chunks() will requeue any in-flight pieces
         let chunk_tracker = piece_tracker.into_chunks();
+        drop(g);
+        self.disk.settle();
 
         Ok(TorrentStatePaused {
             shared: self.shared.clone(),
@@ -840,6 +845,7 @@ impl TorrentStateLive {
         let finished = pieces.chunks().is_finished();
         pieces.flush_have_pieces(false)?;
         drop(g);
+        self.disk.settle();
         // (With the lock released: see update_only_files.)
         if !finished {
             self.reconnect_all_not_needed_peers();
@@ -1839,136 +1845,8 @@ impl PeerHandler {
             .fetched_bytes
             .fetch_add(piece.len() as u64, Ordering::Relaxed);
 
-        fn write_to_disk(
-            state: &TorrentStateLive,
-            addr: PeerHandle,
-            counters: &AtomicPeerCounters,
-            piece: &Piece<ByteBuf<'_>>,
-            chunk_info: &ChunkInfo,
-        ) -> anyhow::Result<()> {
-            let index = piece.index;
-
-            // From here on nobody else writes this chunk, and it is not written twice: the piece
-            // can be checked as soon as the last one is there.
-            let claim = state
-                .lock_write("claim_chunk")
-                .get_pieces_mut()?
-                .claim_chunk(chunk_info.piece_index, chunk_info.chunk_index, addr);
-            match claim {
-                Claim::Write { also_asked: None } => {}
-                Claim::Write { also_asked: Some(other) } => {
-                    state.peers.with_live_mut(other, "cancel_late", |live| {
-                        live.cancel_requests(|c| c == chunk_info);
-                    });
-                }
-                Claim::NotNeeded => {
-                    trace!("chunk {:?} is there already", chunk_info);
-                    return Ok(());
-                }
-            }
-
-            if !cfg!(feature = "_disable_disk_write_net_benchmark") {
-                match state.file_ops().write_chunk(addr, piece, chunk_info) {
-                    Ok(()) => {}
-                    Err(e) => {
-                        error!(
-                            id = state.shared.id,
-                            info_hash = ?state.shared.info_hash,
-                            "FATAL: error writing chunk to disk: {e:#}"
-                        );
-                        return state.on_fatal_error(e);
-                    }
-                };
-            }
-
-            let complete = state
-                .lock_write("chunk_written")
-                .get_pieces_mut()?
-                .chunk_written(chunk_info.piece_index, chunk_info.chunk_index);
-            if !complete {
-                return Ok(());
-            }
-
-            match state
-                .file_ops()
-                .check_piece(chunk_info.piece_index)
-                .with_context(|| format!("error checking piece={index}"))?
-            {
-                true => {
-                    let full_piece_download_time = state
-                        .lock_write("piece_verified")
-                        .get_pieces_mut()?
-                        .piece_verified(chunk_info.piece_index);
-
-                    // Global piece counters.
-                    let piece_len = state.lengths.piece_length(chunk_info.piece_index) as u64;
-                    state
-                        .stats
-                        .downloaded_and_checked_bytes
-                        // This counter is used to compute "is_finished", so using
-                        // stronger ordering.
-                        .fetch_add(piece_len, Ordering::Release);
-                    state
-                        .stats
-                        .downloaded_and_checked_pieces
-                        // This counter is used to compute "is_finished", so using
-                        // stronger ordering.
-                        .fetch_add(1, Ordering::Release);
-                    state
-                        .stats
-                        .have_bytes
-                        .fetch_add(piece_len, Ordering::Relaxed);
-                    #[allow(clippy::cast_possible_truncation)]
-                    state.stats.total_piece_download_ms.fetch_add(
-                        full_piece_download_time.as_millis() as u64,
-                        Ordering::Relaxed,
-                    );
-
-                    // Per-peer piece counters.
-                    counters.on_piece_completed(piece_len, full_piece_download_time);
-                    state.peers.reset_peer_backoff(addr);
-
-                    trace!(piece = index, "successfully downloaded and verified");
-
-                    state.on_piece_completed(chunk_info.piece_index)?;
-
-                    state.transmit_haves(chunk_info.piece_index);
-                }
-                false => {
-                    let blame = state
-                        .lock_write("piece_failed")
-                        .get_pieces_mut()?
-                        .piece_failed(chunk_info.piece_index)
-                        .0;
-                    warn!(
-                        id = state.shared.id,
-                        info_hash = ?state.shared.info_hash,
-                        "checksum for piece={} did not validate. disconnecting peers: {:?}", index, blame
-                    );
-                    state.streams.changed.notify_waiters();
-                    for other in blame.iter().filter(|b| **b != addr) {
-                        state.peers.with_live(*other, |live| {
-                            let _ = live.tx.send(WriterRequest::Disconnect(Err(anyhow::anyhow!("it sent wrong data"))));
-                        });
-                    }
-                    if blame.contains(&addr) {
-                        anyhow::bail!("i am probably a bogus peer. dying.")
-                    }
-                }
-            };
-            Ok(())
-        }
-
-        self.state
-            .shared
-            .spawner
-            .block_in_place_with_semaphore(|| {
-                write_to_disk(&self.state, self.addr, &self.counters, &piece, &chunk_info)
-            })
-            .await
-            .with_context(|| format!("error processing received chunk {chunk_info:?}"))?;
-
-        Ok(())
+        let (first, second) = piece.data();
+        self.state.block_arrived(chunk_info, self.addr, [first, second]).await
     }
 
     fn send_metadata_piece(&self, piece_id: u32) -> anyhow::Result<()> {

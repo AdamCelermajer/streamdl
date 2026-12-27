@@ -80,9 +80,6 @@ url = { version = "2", default-features = false, features = ["serde"] }
 urlencoding = "2"
 walkdir = "2"
 
-[target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["uio"] }
-
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32", "Win32_System", "Win32_System_IO", "Win32_System_Ioctl"] }
 

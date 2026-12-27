@@ -27,6 +27,10 @@ the video took 9 to over 90 seconds.
 - `ManagedTorrent::arrived_ahead(file, position, len)`: how much of what playing needs first has arrived, counted in
   blocks, for the bar while a video starts. The download speed is measured over 2 s, not half a second.
 - `ManagedTorrent::forget_files`: the data of a file was moved away; the torrent goes on without it.
+- **Writing** (`live/disk.rs`, new). Blocks wait in memory until their piece is complete (or there are 2 MB of them),
+  and one thread writes them together and compares the checksum. Upstream writes each block of 16 KB from the thread
+  that has received it. Requests go out several in a packet (`peer_connection.rs`). For 1 GB from 60 people: 3.5 s of
+  processor time instead of 5.9, and 7 threads instead of up to 90.
 - **People are not lost while a torrent opens** (`live/mod.rs`, `streaming.rs`). A torrent with nothing selected counts
   as finished, and peers with everything are sent away. When a stream was opened in that moment, they were never
   called back: with a single seeder the video did not start (5 of 1,400 starts on a busy machine). Now nobody is

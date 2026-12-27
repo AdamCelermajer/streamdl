@@ -35,7 +35,6 @@ pub(crate) mod test_util;
 
 use std::{
     any::{Any, TypeId},
-    io::IoSlice,
     path::Path,
 };
 
@@ -145,24 +144,6 @@ pub trait TorrentStorage: Send + Sync {
     /// write buf.len() bytes into the file at offset.
     fn pwrite_all(&self, file_id: usize, offset: u64, buf: &[u8]) -> anyhow::Result<()>;
 
-    fn pwrite_all_vectored(
-        &self,
-        file_id: usize,
-        offset: u64,
-        bufs: [IoSlice<'_>; 2],
-    ) -> anyhow::Result<usize> {
-        let mut offset = offset;
-        let mut size = 0;
-
-        for ioslice in bufs {
-            self.pwrite_all(file_id, offset, &ioslice)?;
-            offset += ioslice.len() as u64;
-            size += ioslice.len();
-        }
-
-        Ok(size)
-    }
-
     /// Remove a file from the storage. If not supported, or it doesn't matter, just return Ok(())
     fn remove_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()>;
 
@@ -189,15 +170,6 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
 
     fn pwrite_all(&self, file_id: usize, offset: u64, buf: &[u8]) -> anyhow::Result<()> {
         (**self).pwrite_all(file_id, offset, buf)
-    }
-
-    fn pwrite_all_vectored(
-        &self,
-        file_id: usize,
-        offset: u64,
-        bufs: [IoSlice<'_>; 2],
-    ) -> anyhow::Result<usize> {
-        (**self).pwrite_all_vectored(file_id, offset, bufs)
     }
 
     fn remove_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {

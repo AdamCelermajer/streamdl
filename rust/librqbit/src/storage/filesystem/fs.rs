@@ -1,6 +1,5 @@
 use std::{
     fs::OpenOptions,
-    io::IoSlice,
     path::{Path, PathBuf},
 };
 
@@ -72,19 +71,6 @@ impl TorrentStorage for FilesystemStorage {
         return of.try_mark_sparse()?.pwrite_all(offset, buf);
         #[cfg(not(windows))]
         return of.lock_read()?.pwrite_all(offset, buf);
-    }
-
-    fn pwrite_all_vectored(
-        &self,
-        file_id: usize,
-        offset: u64,
-        bufs: [IoSlice<'_>; 2],
-    ) -> anyhow::Result<usize> {
-        let of = self.opened_files.get(file_id).context("no such file")?;
-        #[cfg(windows)]
-        return of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
-        #[cfg(not(windows))]
-        return of.lock_read()?.pwrite_all_vectored(offset, bufs);
     }
 
     fn remove_file(&self, _file_id: usize, filename: &Path) -> anyhow::Result<()> {

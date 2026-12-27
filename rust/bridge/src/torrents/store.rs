@@ -213,10 +213,6 @@ impl TorrentStorage for Handle {
         self.0.file(file, true)?.pwrite_all(offset, buf)
     }
 
-    fn pwrite_all_vectored(&self, file: usize, offset: u64, bufs: [std::io::IoSlice<'_>; 2]) -> anyhow::Result<usize> {
-        self.0.file(file, true)?.pwrite_all_vectored(offset, bufs)
-    }
-
     // (The app deletes the folder, not the library.)
     fn remove_file(&self, _: usize, _: &Path) -> anyhow::Result<()> {
         Ok(())
