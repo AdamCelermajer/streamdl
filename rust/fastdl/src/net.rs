@@ -46,7 +46,12 @@ fn tls() -> rustls::ClientConfig {
 fn new_tls() -> rustls::ClientConfig {
     use std::sync::Arc;
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let mut provider = rustls::crypto::ring::default_provider();
+    if cfg!(target_arch = "arm") {
+        // ring uses no instructions for AES there, and ChaCha20 takes about half the work.
+        provider.cipher_suites.sort_by_key(|s| !format!("{:?}", s.suite()).contains("CHACHA20"));
+    }
+    rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .expect("ring supports the default TLS versions")
         .with_root_certificates(roots)

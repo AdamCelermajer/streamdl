@@ -1,6 +1,7 @@
 # Takes the place of librqbit-sha1-wrapper 9.1.0 (Cargo.toml of the workspace, [patch.crates-io]).
 # The original hashes with OpenSSL or aws-lc, C libraries that are hard to build for Android. This
-# one uses RustCrypto's sha1, which uses the processor's own SHA instructions where there are any.
+# one uses RustCrypto's sha1, which uses the processor's own SHA instructions where there are any
+# (in 32-bit Android programs: src/armv8.c).
 [package]
 name = "librqbit-sha1-wrapper"
 version = "9.1.0"
@@ -21,3 +22,6 @@ sha1-ring = []
 [dependencies]
 sha1 = "0.11"
 sha2 = "0.11"
+
+[build-dependencies]
+cc = "1"

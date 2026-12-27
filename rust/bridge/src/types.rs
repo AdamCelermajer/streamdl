@@ -248,6 +248,16 @@ pub struct Transfer {
     pub expected_size: Option<i64>,
 }
 
+/// What plays in the app now (`Bridge.set_playing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Playing {
+    Nothing,
+    /// A film: no finished file is copied meanwhile.
+    Film,
+    /// A film that needs the whole line: the downloads wait too.
+    NeedsAll,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum TransferAction {
     Pause,

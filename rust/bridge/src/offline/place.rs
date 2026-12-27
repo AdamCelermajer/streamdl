@@ -15,6 +15,8 @@ use super::info::{Files, Item, PlainFiles};
 
 /// Kept free on a volume a video is copied to.
 const SPARE_BYTES: u64 = 100 * 1024 * 1024;
+/// `Place::put` would have to copy, and may not now.
+pub const COPY_LATER: &str = "The video is copied later";
 
 /// What Android's `Uri.encode` leaves as it is.
 const DOCUMENT: &AsciiSet =
@@ -309,8 +311,9 @@ impl Place {
 
     /// Brings the file at `from` (an address or a plain path, `size` bytes) here as `rel`, or with
     /// a free name next to it. Whatever fails, nothing is left here and `from` is untouched.
-    /// `note`: called with what is about to be made or renamed, before it is.
-    pub fn put(&self, from: &str, size: u64, rel: &str, folders: Option<&Arc<dyn PickedFolders>>, note: &dyn Fn(Note)) -> Result<Put, String> {
+    /// `note`: called with what is about to be made or renamed, before it is. Not `copies`: it is
+    /// `COPY_LATER` where a rename does not do.
+    pub fn put(&self, from: &str, size: u64, rel: &str, folders: Option<&Arc<dyn PickedFolders>>, copies: bool, note: &dyn Fn(Note)) -> Result<Put, String> {
         const UNUSABLE: &str = "The download folder cannot be used";
         let (dir, _) = split(rel);
         if !self.ensure(dir) {
@@ -332,6 +335,9 @@ impl Place {
         let (free, _) = self.space();
         if free > 0 && free < size.saturating_add(SPARE_BYTES) {
             return Err("There is not enough space in the download folder".into());
+        }
+        if !copies {
+            return Err(COPY_LATER.into());
         }
         let copied = match self {
             Place::Plain(_) => {
@@ -561,12 +567,12 @@ mod tests {
         for (i, (place, folders, dir)) in both(tmp.path()).into_iter().enumerate() {
             let from = tmp.path().join(format!("from{i}.mkv"));
             std::fs::write(&from, b"first").unwrap();
-            let one = place.put(&from.to_string_lossy(), 5, "Movies/A (2000)/A.mkv", Some(&folders), &|_| ()).unwrap();
+            let one = place.put(&from.to_string_lossy(), 5, "Movies/A (2000)/A.mkv", Some(&folders), true, &|_| ()).unwrap();
             assert_eq!(one.rel, "Movies/A (2000)/A.mkv");
             assert_eq!(one.moved, i == 0);
             assert_eq!(from.exists(), i == 1);
             std::fs::write(&from, b"second").unwrap();
-            let two = place.put(&from.to_string_lossy(), 6, "Movies/A (2000)/a.mkv", Some(&folders), &|_| ()).unwrap();
+            let two = place.put(&from.to_string_lossy(), 6, "Movies/A (2000)/a.mkv", Some(&folders), true, &|_| ()).unwrap();
             assert_eq!(two.rel, "Movies/A (2000)/a (2).mkv");
             assert_eq!(std::fs::read(dir.join("Movies/A (2000)/A.mkv")).unwrap(), b"first");
             assert_eq!(std::fs::read(dir.join("Movies/A (2000)/a (2).mkv")).unwrap(), b"second");
@@ -608,7 +614,7 @@ mod tests {
             }
             assert!(!n.made.contains(&plain.address("Movies/A/A.mkv")));
         };
-        let put = plain.put(&card.address("v.mkv"), 5, "Movies/A/A.mkv", Some(&folders), &appears).unwrap();
+        let put = plain.put(&card.address("v.mkv"), 5, "Movies/A/A.mkv", Some(&folders), true, &appears).unwrap();
         assert_eq!((put.rel.as_str(), put.moved), ("Movies/A/A (2).mkv", false));
         assert_eq!(std::fs::read(dir.join("A.mkv")).unwrap(), b"theirs too");
         assert_eq!(std::fs::read(dir.join(".A.mkv.part")).unwrap(), b"theirs");
@@ -625,14 +631,14 @@ mod tests {
         let from = tmp.path().join("v.mkv");
         std::fs::write(&from, b"video").unwrap();
         fake.free.store(1000, std::sync::atomic::Ordering::SeqCst);
-        let err = place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), &|_| ()).err().unwrap();
+        let err = place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), true, &|_| ()).err().unwrap();
         assert!(err.contains("not enough space"), "{err}");
         fake.gone.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), &|_| ()).is_err());
+        assert!(place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), true, &|_| ()).is_err());
         // Says it has another size than was copied: not whole.
         fake.gone.store(false, std::sync::atomic::Ordering::SeqCst);
         fake.free.store(0, std::sync::atomic::Ordering::SeqCst);
-        assert!(place.put(&from.to_string_lossy(), 6, "Movies/A/A.mkv", Some(&folders), &|_| ()).is_err());
+        assert!(place.put(&from.to_string_lossy(), 6, "Movies/A/A.mkv", Some(&folders), true, &|_| ()).is_err());
         assert!(from.exists() && place.has_file("Movies/A/A.mkv") == Some(false));
     }
 }

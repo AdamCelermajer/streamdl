@@ -658,6 +658,7 @@ progress as usual with the entry's `meta_id`/`video_id`.
 ```
 set_online(online: bool)                      // from ConnectivityManager; the start value is BridgeConfig.online
 set_metered(metered: bool)                    // the same for "mobile data"; call it before set_online when both change
+set_playing(playing: Playing)                 // from the player: Nothing | Film (no finished file is copied) | NeedsAll (downloads wait too: "Goes on after the film")
 set_torrent_options(options: TorrentOptions)  // from now on; unfinished downloads follow (5.4)
 
 record TorrentOptions {

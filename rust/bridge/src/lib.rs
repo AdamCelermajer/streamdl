@@ -783,4 +783,11 @@ impl Bridge {
         self.ctx.set_metered(metered);
         self.downloads.online_changed();
     }
+
+    /// The player says what plays: downloads and copies make room for a film (`Playing`), and go on
+    /// with `Nothing`.
+    pub fn set_playing(&self, playing: Playing) {
+        self.ctx.set_playing(playing);
+        self.downloads.online_changed();
+    }
 }

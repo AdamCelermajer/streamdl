@@ -52,6 +52,8 @@ debug = false
 panic = "unwind"
 
 # Pieces of torrents are checked with it. Built for size it takes 1.7 times as long on processors
-# without instructions for SHA (Macs with Intel, older laptops).
+# without instructions for SHA (Macs with Intel, older laptops, many TV boxes).
 [profile.desktop.package.sha1]
+opt-level = 3
+[profile.android-release.package.sha1]
 opt-level = 3
