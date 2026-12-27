@@ -4,12 +4,11 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use buffers::{ByteBuf, ByteBufOwned};
+use buffers::ByteBufOwned;
 use librqbit_core::{
     lengths::{ChunkInfo, ValidPieceIndex},
     torrent_metainfo::ValidatedTorrentMetaV1Info,
 };
-use peer_binary_protocol::{DoubleBufHelper, Piece};
 use sha1w::{ISha1, Sha1};
 use tracing::{debug, trace, warn};
 
@@ -307,57 +306,26 @@ impl<'a> FileOps<'a> {
         Ok(())
     }
 
-    pub fn write_chunk(
-        &self,
-        who_sent: PeerHandle,
-        data: &Piece<ByteBuf<'a>>,
-        chunk_info: &ChunkInfo,
-    ) -> anyhow::Result<()> {
-        let mut absolute_offset = self.torrent.lengths().chunk_absolute_offset(chunk_info);
-        let mut data = DoubleBufHelper::new(data.data().0, data.data().1);
-
+    /// Writes what stands at this place of the torrent, which can be in several files.
+    pub fn write(&self, mut offset: u64, mut data: &[u8]) -> anyhow::Result<()> {
         for (file_idx, file_info) in self.file_infos.iter().enumerate() {
-            let file_len = file_info.len;
-            if absolute_offset >= file_len {
-                absolute_offset -= file_len;
+            if offset >= file_info.len {
+                offset -= file_info.len;
                 continue;
             }
-
-            let remaining_len = file_len - absolute_offset;
-            let to_write = std::cmp::min(data.len() as u64, remaining_len).try_into()?;
-
-            trace!(
-                "piece={}, chunk={:?}, handle={}, begin={}, file={}, writing {} bytes at {}",
-                chunk_info.piece_index,
-                chunk_info,
-                who_sent,
-                chunk_info.offset,
-                file_idx,
-                to_write,
-                absolute_offset
-            );
-            let slices = data.as_ioslices(to_write);
-            debug_assert_eq!(slices[0].len() + slices[1].len(), to_write);
-            if !file_info.attrs.padding {
-                let written = self
-                    .files
-                    .pwrite_all_vectored(file_idx, absolute_offset, slices)
-                    .with_context(|| {
-                        format!(
-                            "error writing to file {file_idx} (\"{:?}\")",
-                            file_info.relative_filename
-                        )
-                    })?;
-                debug_assert_eq!(written, to_write);
+            let here;
+            (here, data) = data.split_at(std::cmp::min(data.len() as u64, file_info.len - offset).try_into()?);
+            trace!(file = file_idx, offset, len = here.len(), "writing");
+            if !file_info.attrs.padding && !here.is_empty() {
+                self.files.pwrite_all(file_idx, offset, here).with_context(|| {
+                    format!("error writing to file {file_idx} (\"{:?}\")", file_info.relative_filename)
+                })?;
             }
-            data.advance(to_write);
             if data.is_empty() {
                 break;
             }
-
-            absolute_offset = 0;
+            offset = 0;
         }
-
         Ok(())
     }
 }
@@ -383,18 +351,9 @@ mod tests {
             self.0.lock().push((file_id, offset, buf.len()));
             Ok(())
         }
-        fn pwrite_all(&self, _: usize, _: u64, _: &[u8]) -> anyhow::Result<()> {
-            unreachable!()
-        }
-        fn pwrite_all_vectored(
-            &self,
-            file_id: usize,
-            offset: u64,
-            bufs: [std::io::IoSlice<'_>; 2],
-        ) -> anyhow::Result<usize> {
-            let len = bufs[0].len() + bufs[1].len();
-            self.0.lock().push((file_id, offset, len));
-            Ok(len)
+        fn pwrite_all(&self, file_id: usize, offset: u64, buf: &[u8]) -> anyhow::Result<()> {
+            self.0.lock().push((file_id, offset, buf.len()));
+            Ok(())
         }
         fn remove_file(&self, _: usize, _: &Path) -> anyhow::Result<()> {
             Ok(())
@@ -437,9 +396,10 @@ mod tests {
         let mut block = vec![0u8; 16384];
         ops.read_chunk(peer, &chunk, &mut block).unwrap();
         assert_eq!(accesses(), [(2, 0, 16384)], "reading");
-        ops.write_chunk(peer, &Piece::from_data(1, 0, &block), &chunk)
-            .unwrap();
+        ops.write(lengths.chunk_absolute_offset(&chunk), &block).unwrap();
         assert_eq!(accesses(), [(2, 0, 16384)], "writing");
+        ops.write(0, &[0; 32768]).unwrap();
+        assert_eq!(accesses(), [(0, 0, 16384), (2, 0, 16384)], "writing over the border");
         ops.check_piece(second).unwrap();
         assert_eq!(accesses(), [(2, 0, 16384)], "checking");
     }

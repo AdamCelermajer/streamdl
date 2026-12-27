@@ -145,12 +145,6 @@ impl PeerStates {
         Ok(rx)
     }
 
-    pub fn reset_peer_backoff(&self, handle: PeerHandle) {
-        self.with_peer_mut(handle, "reset_peer_backoff", |p| {
-            p.stats.reset_backoff();
-        });
-    }
-
     pub fn mark_peer_not_needed(&self, handle: PeerHandle) -> Option<PeerState> {
         let prev = self.with_peer_mut(handle, "mark_peer_not_needed", |peer| {
             peer.set_not_needed(self)

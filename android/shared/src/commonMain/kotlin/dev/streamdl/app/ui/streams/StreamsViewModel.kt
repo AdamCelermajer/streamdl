@@ -154,7 +154,8 @@ class StreamsViewModel : ViewModel() {
         _state.update { if (it.target == target) it.copy(lastKey = key?.takeIf(String::isNotEmpty)) else it }
     }
 
-    fun open(target: StreamsTarget, notice: String? = null) {
+    /** [notice]: a stream did not play, so the addons are asked for new links. */
+    fun open(target: StreamsTarget, notice: String? = null, fresh: Boolean = notice != null) {
         stopRequest()
         val id = newRequestId()
         currentId = id
@@ -168,7 +169,10 @@ class StreamsViewModel : ViewModel() {
                 val core = ready.await()
                 if (currentId != id) return@launch
                 val m = target.snapshot
-                withContext(ioDispatcher) { core.requestStreams(id, m.kind, m.metaId, m.videoId) }
+                withContext(ioDispatcher) {
+                    if (fresh) core.forgetStreams()
+                    core.requestStreams(id, m.kind, m.metaId, m.videoId)
+                }
                 loadDoneKeys(core, target)
                 loadLastKey(core, target)
             } catch (t: Throwable) {
@@ -180,7 +184,7 @@ class StreamsViewModel : ViewModel() {
 
     /** Reloads the streams of the open target (e.g. after an addon was installed). */
     fun reload() {
-        _state.value.target?.let(::open)
+        _state.value.target?.let { open(it, fresh = true) }
     }
 
     /** Shows the streams of one addon alone; null: of all. */

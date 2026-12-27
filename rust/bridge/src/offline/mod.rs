@@ -84,6 +84,8 @@ impl Offline {
         // What the app did not finish before it ended. (Listed now: later there are new ones. A
         // renamed file is put back before anybody looks for it.)
         let mut notes: Vec<PathBuf> = std::fs::read_dir(me.copies_dir()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        // (What a ".tmp" tells of was not begun.)
+        notes.retain(|n| n.extension().is_none_or(|e| e != "tmp") || std::fs::remove_file(n).is_err());
         notes.retain(|n| !me.undo_rename(n));
         me.reroot_moved_files();
         // A card can be slow: until it was looked at, its videos count as being there.
@@ -812,7 +814,9 @@ impl Offline {
 
     fn write_note(&self, at: &Path, note: Note) {
         let _ = std::fs::create_dir_all(self.copies_dir());
-        let written = serde_json::to_vec(&note).map_err(std::io::Error::from).and_then(|b| std::fs::write(at, b));
+        // (In one step: cut off in the middle, the copy it tells of would stay for good.)
+        let (at_text, tmp) = (at.to_string_lossy(), at.with_extension("tmp"));
+        let written = serde_json::to_vec(&note).map_err(std::io::Error::from).and_then(|b| place::write_whole(&tmp.to_string_lossy(), &at_text, &b));
         if let Err(e) = written {
             log::warn!("offline library: {}", e.kind());
             let _ = std::fs::remove_file(at);

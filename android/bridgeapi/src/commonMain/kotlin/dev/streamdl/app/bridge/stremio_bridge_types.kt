@@ -307,6 +307,11 @@ public interface BridgeInterface {
     fun `forgetSearch`(`query`: kotlin.String?)
     
     /**
+     * The next `request_streams` asks every addon again.
+     */
+    fun `forgetStreams`()
+    
+    /**
      * For "Try again": `stream` as its addon gives it now. Links of addons expire, and
      * `resolve_stream` passes one on as it is. Asks the addon, for a few seconds at most; when
      * that brings nothing (also for a torrent, which has no link) the answer is `stream` itself.
@@ -465,6 +470,7 @@ public interface BridgeInterface {
      * `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
      * counter) and starts listening for it BEFORE this call, so no event can be missed.
      * For a movie, `video_id` is `MetaDetail.default_video_id`.
+     * What an addon answered a moment ago is used again if the addon allows it (`forget_streams`).
      */
     fun `requestStreams`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String)
     

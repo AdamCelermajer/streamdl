@@ -43,7 +43,6 @@ async fn session(dir: &std::path::Path) -> Arc<Session> {
     let options = SessionOptions {
         dht: None,
         listen: None,
-        disable_local_service_discovery: true,
         ..Default::default()
     };
     Session::new_with_opts(dir.to_owned(), options)
@@ -372,7 +371,6 @@ async fn nobody_in_the_own_network_is_called() {
     let dir = tempfile::tempdir().unwrap();
     let options = SessionOptions {
         dht: None,
-        disable_local_service_discovery: true,
         no_local_peers: true,
         ..Default::default()
     };

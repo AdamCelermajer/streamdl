@@ -361,8 +361,14 @@ impl Bridge {
     /// `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
     /// counter) and starts listening for it BEFORE this call, so no event can be missed.
     /// For a movie, `video_id` is `MetaDetail.default_video_id`.
+    /// What an addon answered a moment ago is used again if the addon allows it (`forget_streams`).
     pub fn request_streams(&self, request_id: i64, kind: String, meta_id: String, video_id: String) {
         self.stremio.request_streams(request_id, kind, meta_id, video_id)
+    }
+
+    /// The next `request_streams` asks every addon again.
+    pub fn forget_streams(&self) {
+        self.stremio.forget_streams()
     }
 
     /// Stops a stream request (the sheet was closed). `StreamsFinished` still arrives.

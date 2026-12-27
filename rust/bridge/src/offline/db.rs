@@ -364,9 +364,10 @@ impl Db {
         Ok(())
     }
 
+    /// The state of an unfinished download. (One that was recorded meanwhile stays a video of the library.)
     pub fn set_state(&self, id: &str, state: RowState, error: Option<&str>) -> CoreResult<()> {
         self.conn
-            .execute("UPDATE downloads SET state = ?2, error = ?3 WHERE id = ?1", params![id, state.as_str(), error])
+            .execute("UPDATE downloads SET state = ?2, error = ?3 WHERE id = ?1 AND state != 'completed'", params![id, state.as_str(), error])
             .map_err(db_err)?;
         Ok(())
     }

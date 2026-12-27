@@ -427,6 +427,8 @@ class FakeCore : StreamCore {
 
     private val sampleVideo = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
 
+    override fun forgetStreams() = Unit
+
     override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) {
         val hasKey = torrentsUsable
         fun item(i: Int, addonName: String, addonUrl: String, name: String, desc: String, source: StreamSource, size: Long, ok: Boolean) = StreamItem(

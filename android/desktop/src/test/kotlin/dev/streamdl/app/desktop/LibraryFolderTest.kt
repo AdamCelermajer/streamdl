@@ -70,6 +70,30 @@ class LibraryFolderTest {
     }
 
     @Test
+    fun the_folder_of_unfinished_ones_is_known_while_its_drive_is_unplugged() {
+        val drive = other ?: return
+        val chosen = File(drive, "StreamDL")
+        val settings = Settings().also { it.putString("folder", chosen.path) }
+        val there = folder(settings).unfinished()
+        assertTrue(there.path in folder(settings).roots())
+        val part = File(there, ".staging/abc/film.mkv.part").also { it.parentFile.mkdirs(); it.writeText("a part") }
+        // Unplugged (a file where its folder would be made), and back under another name.
+        val renamed = File(drive, "F/StreamDL").also { it.parentFile.mkdirs() }
+        assertTrue(chosen.renameTo(renamed))
+        chosen.writeText("")
+        folder(settings).let {
+            assertEquals(own, it.unfinished())
+            assertTrue(there.path in it.roots())
+        }
+        settings.putString("folder", renamed.path)
+        folder(settings).let {
+            val now = it.unfinished()
+            assertTrue(File(now, part.relativeTo(there).path).isFile, now.path)
+            assertTrue(there.path in it.roots() && now.path in it.roots())
+        }
+    }
+
+    @Test
     fun two_installations_with_one_library_leave_each_others_unfinished_ones() {
         val drive = other ?: return
         val chosen = File(drive, "StreamDL")

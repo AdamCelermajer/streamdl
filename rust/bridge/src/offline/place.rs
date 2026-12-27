@@ -90,7 +90,7 @@ fn below<'a>(root: &Path, path: &'a Path, any_case: bool) -> Option<Vec<&'a str>
 
 /// Makes or replaces a small file in one step. The app's own notes (".streamdl.json") are hidden,
 /// also where a dot in front does not do that.
-fn write_whole(tmp: &str, to: &str, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_whole(tmp: &str, to: &str, bytes: &[u8]) -> std::io::Result<()> {
     let mut new = std::fs::OpenOptions::new();
     new.write(true).create(true).truncate(true);
     #[cfg(windows)]
@@ -336,14 +336,20 @@ impl Place {
         let copied = match self {
             Place::Plain(_) => {
                 // Under a name of its own until it is whole.
-                let part = (1..100).map(|i| self.address(&join(dir, &format!(".{name}{}.part", if i > 1 { format!(" ({i})") } else { String::new() }))));
-                let part = part.into_iter().find(|p| std::fs::File::create_new(p).is_ok()).ok_or(UNUSABLE)?;
+                let mut parts = (1..100).map(|i| self.address(&join(dir, &format!(".{name}{}.part", if i > 1 { format!(" ({i})") } else { String::new() }))));
+                let part = parts.find(|p| std::fs::symlink_metadata(p).is_err()).ok_or(UNUSABLE)?;
                 note(Note { made: vec![part.clone()], ..Note::default() });
-                let done = if is_picked(from) {
+                if std::fs::File::create_new(&part).is_err() {
+                    note(Note::default());
+                    return Err(UNUSABLE.into());
+                }
+                let copied = if is_picked(from) {
                     folders.is_some_and(|f| f.copy_out(from.to_owned(), part.clone()))
                 } else {
                     std::fs::copy(from, &part).is_ok()
                 };
+                // On the disk, and not only on its way there: the original goes after this.
+                let done = copied && std::fs::OpenOptions::new().write(true).open(&part).and_then(|f| f.sync_all()).is_ok();
                 let whole = done && std::fs::metadata(&part).is_ok_and(|m| m.len() == size);
                 let put = whole.then(|| self.publish(&part, &rel, note)).flatten();
                 if put.is_none() {
@@ -590,7 +596,12 @@ mod tests {
         }
         std::fs::write(card_dir.join("v.mkv"), b"video").unwrap();
         std::fs::write(dir.join(".A.mkv.part"), b"theirs").unwrap();
+        let noted = std::cell::Cell::new(false);
         let appears = |n: Note| {
+            // Known before it is there: the app can end at any moment.
+            if let ([part], false) = (n.made.as_slice(), noted.replace(true)) {
+                assert!(!Path::new(part).exists());
+            }
             // (While it is copied. What is there from then on is never noted down as a copy.)
             if n.made.len() == 1 && !dir.join("A.mkv").exists() {
                 std::fs::write(dir.join("A.mkv"), b"theirs too").unwrap();

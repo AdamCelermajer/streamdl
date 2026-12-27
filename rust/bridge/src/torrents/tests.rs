@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use async_trait::async_trait;
 use librqbit::spawn_utils::BlockingSpawner;
-use librqbit::{CreateTorrentOptions, ListenerMode, ListenerOptions};
+use librqbit::{CreateTorrentOptions, ListenerOptions};
 
 use super::*;
 use crate::downloads::{Downloads, Refetch};
@@ -85,8 +85,7 @@ impl Seeder {
                 SessionOptions {
                     dht: None,
                     disable_trackers: true,
-                    disable_local_service_discovery: true,
-                    listen: Some(ListenerOptions { mode: ListenerMode::TcpOnly, listen_addr: ([127, 0, 0, 1], 0).into(), ipv4_only: true, ..Default::default() }),
+                    listen: Some(ListenerOptions { listen_addr: ([127, 0, 0, 1], 0).into(), ipv4_only: true, ..Default::default() }),
                     ratelimits: LimitsConfig { upload_bps: bps.and_then(NonZeroU32::new), download_bps: None },
                     http_client: Some(fastdl::net::client_builder().build().unwrap()),
                     ..Default::default()
@@ -501,7 +500,7 @@ fn the_last_port_is_taken() {
         dht.bootstrap_addrs = Some(vec![]);
         dht.persistence.as_mut().unwrap().dump_interval = Some(Duration::from_millis(50));
         let http_client = Some(fastdl::net::client_builder().build().unwrap());
-        let options = SessionOptions { dht: Some(dht), disable_local_service_discovery: true, http_client, ..Default::default() };
+        let options = SessionOptions { dht: Some(dht), http_client, ..Default::default() };
         Session::new_with_opts(tmp.path().to_path_buf(), options).await.map_err(|e| format!("{e:#}"))
     };
     block_on(async {
@@ -693,6 +692,72 @@ fn a_video_that_nobody_has_is_not_waited_for_without_end() {
     assert!(started.elapsed() >= Duration::from_secs(3), "{:?}", started.elapsed());
     assert_eq!(app.item(&id).unwrap().state, DownloadState::Downloading, "the other one goes on");
     app.close();
+}
+
+/// Two episodes of one torrent, begun on two drives: both get into the library.
+#[cfg(target_os = "linux")]
+#[test]
+fn one_torrent_on_two_drives() {
+    use std::os::unix::fs::MetadataExt;
+    let (near, far) = (tempfile::tempdir().unwrap(), tempfile::tempdir_in("/dev/shm").unwrap());
+    let drive_of = |p: &Path| std::fs::metadata(p).unwrap().dev();
+    if drive_of(near.path()) == drive_of(far.path()) {
+        return;
+    }
+    let seeder = Seeder::new(&[("Show.S01E01.mkv", 12_000_000), ("Show.S01E02.mkv", 12_000_001)], Some(6_000_000));
+    let (drive, away) = (far.path().join("drive"), far.path().join("away"));
+    std::fs::create_dir_all(&drive).unwrap();
+    let open = |plugged: bool| {
+        let (ctx, events) = crate::offline::tests::test_ctx_config(near.path(), |c| {
+            c.library_dir = Some(near.path().join("library").to_string_lossy().into_owned());
+            c.library_roots = vec![drive.to_string_lossy().into_owned(), c.downloads_dir.clone()];
+            if plugged {
+                c.downloads_dir = drive.to_string_lossy().into_owned();
+            }
+        });
+        ctx.set_torrent_options(options());
+        let offline = Offline::open(ctx.clone()).unwrap();
+        let downloads = Downloads::with_rules(ctx.clone(), offline.clone(), Arc::new(NoAddon), rules()).unwrap();
+        App { ctx, downloads, offline, events }
+    };
+    let begin = |app: &App, n: i32| {
+        let id = app.start(&seeder.stream(&format!("Show.S01E0{n}.mkv"), &format!("tt1:1:{n}")), n);
+        wait_for("some of it", || app.item(&id).is_some_and(|i| i.downloaded_bytes > 2_000_000));
+    };
+    let stop = |app: App| block_on(app.downloads.stop());
+    let app = open(true);
+    begin(&app, 1);
+    stop(app);
+    std::fs::rename(&drive, &away).unwrap();
+    let app = open(false);
+    begin(&app, 2);
+    stop(app);
+    std::fs::rename(&away, &drive).unwrap();
+
+    let app = open(true);
+    wait_for("both", || app.downloads.list().is_empty());
+    for (n, len) in [(1, 12_000_000), (2, 12_000_001)] {
+        assert!(std::fs::read(app.finished(&format!("tt1:1:{n}")).unwrap()).unwrap() == content(n - 1, len));
+    }
+    let empty = |root: &Path| std::fs::read_dir(root.join(".torrents")).is_ok_and(|mut d| d.next().is_none());
+    wait_for("nothing is left of the torrent", || empty(&drive) && empty(&near.path().join("Downloads")));
+    app.close();
+}
+
+/// Paused while it is copied to the other drive: nothing is left of the copy.
+#[test]
+fn a_copy_to_another_drive_can_be_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = super::store::Store::new(tmp.path().to_path_buf());
+    std::fs::write(tmp.path().join("3"), content(0, 5_000_000)).unwrap();
+    let to = tmp.path().join("staging/film.mkv");
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    assert!(store.copy_out(3, &to, &stop).is_err());
+    assert!(!to.parent().unwrap().exists());
+    stop.store(false, SeqCst);
+    store.copy_out(3, &to, &stop).unwrap();
+    assert!(std::fs::read(&to).unwrap() == content(0, 5_000_000) && tmp.path().join("3").exists());
+    assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
 }
 
 #[test]

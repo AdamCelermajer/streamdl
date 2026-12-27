@@ -928,6 +928,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_forget_search(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_forget_streams(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_fresh_stream(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads(
@@ -1138,6 +1140,8 @@ internal object UniffiLib {
     external fun uniffi_stremio_bridge_fn_method_bridge_finish_browser_login(`ptr`: Long,`code`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_forget_search(`ptr`: Long,`query`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_stremio_bridge_fn_method_bridge_forget_streams(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_fresh_stream(`ptr`: Long,`stream`: RustBuffer.ByValue,
     ): Long
@@ -1472,6 +1476,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_forget_search() and 0xFFFF) != 44006) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_forget_streams() and 0xFFFF) != 48178) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_fresh_stream() and 0xFFFF) != 39537) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1553,7 +1560,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_search() and 0xFFFF) != 28207) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams() and 0xFFFF) != 9113) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams() and 0xFFFF) != 26584) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_resolve_stream() and 0xFFFF) != 44410) {
@@ -2563,6 +2570,21 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * The next `request_streams` asks every addon again.
+     */override fun `forgetStreams`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_forget_streams(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
      * For "Try again": `stream` as its addon gives it now. Links of addons expire, and
      * `resolve_stream` passes one on as it is. Asks the addon, for a few seconds at most; when
      * that brings nothing (also for a torrent, which has no link) the answer is `stream` itself.
@@ -3158,6 +3180,7 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
      * `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
      * counter) and starts listening for it BEFORE this call, so no event can be missed.
      * For a movie, `video_id` is `MetaDetail.default_video_id`.
+     * What an addon answered a moment ago is used again if the addon allows it (`forget_streams`).
      */override fun `requestStreams`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String)
         = 
     callWithHandle {

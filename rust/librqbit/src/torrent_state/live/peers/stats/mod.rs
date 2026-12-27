@@ -14,8 +14,6 @@ gen_stats!(AggregatePeerStatsAtomic AggregatePeerStats, [
     connecting u32,
     live u32,
     live_tcp u32,
-    live_utp u32,
-    live_socks u32,
     live_seeders u32,
     seen u32,
     dead u32,
@@ -37,8 +35,6 @@ impl AggregatePeerStatsAtomic {
     fn live_kind_counter(&self, l: &LivePeerState) -> &AtomicU32 {
         match l.connection_kind {
             ConnectionKind::Tcp => &self.live_tcp,
-            ConnectionKind::Utp => &self.live_utp,
-            ConnectionKind::Socks => &self.live_socks,
         }
     }
 

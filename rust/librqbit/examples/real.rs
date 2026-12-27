@@ -37,7 +37,7 @@ async fn main() -> anyhow::Result<()> {
     let add = if link.starts_with("magnet:") { AddTorrent::from_url(link) } else { AddTorrent::from_bytes(std::fs::read(link)?) };
     let dir = tempfile::tempdir()?;
     let peer_limit = std::env::var("PEERS").ok().and_then(|p| p.parse().ok()).or(Some(60));
-    let session = Session::new_with_opts(dir.path().into(), SessionOptions { peer_limit, disable_local_service_discovery: true, ..Default::default() }).await?;
+    let session = Session::new_with_opts(dir.path().into(), SessionOptions { peer_limit, ..Default::default() }).await?;
     let started = Instant::now();
     let peer_opts = Some(PeerConnectionOptions { connect_timeout: Some(Duration::from_secs(4)), ..Default::default() });
     let options = AddTorrentOptions { overwrite: true, only_files: Some(vec![]), peer_opts, ..Default::default() };
