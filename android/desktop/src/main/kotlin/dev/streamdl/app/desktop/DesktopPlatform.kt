@@ -87,6 +87,7 @@ internal class DesktopPlatform : AppPlatform {
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(OnlyPictures)
         parts.add(pictureFetcher())
+        parts.add(SmoothPictures.Factory)
     }
 
     override fun settings(name: String): KeyValueStore = FileSettings.of(name)
