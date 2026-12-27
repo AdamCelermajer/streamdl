@@ -62,8 +62,8 @@ else:
     another_time_zone()
     installer = next(dist.glob("*-setup.exe"))
 
-    def install(name, *options):
-        subprocess.run([installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={out / name}.txt", *options], check=True, timeout=300)
+    def install(name, **more):
+        subprocess.run([installer, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={out / name}.txt"], env=dict(os.environ, **more), check=True, timeout=300)
 
     install("install")
     installed = Path(os.environ["LOCALAPPDATA"]) / "Programs/StreamDL"
@@ -103,7 +103,8 @@ if windows:
     listed.write_text("app\\old\\old.jar\n" + listed.read_text(encoding="utf-8"), encoding="utf-8")
     start(launcher, out / "ended.txt", options_of("ended", "-Dstreamdl.fake=true"), "home")
     time.sleep(8)
-    install("install-again")
+    # (It asks the app with the same folder to end.)
+    install("install-again", JAVA_TOOL_OPTIONS=options_of("ended", ""))
     if processes() or "TIME ended" not in written("ended"):
         failed.append("the installer does not end the app as it should")
     if old.parent.exists() or not all(file.exists() for file in own) or not (installed / "StreamDL.exe").exists():
