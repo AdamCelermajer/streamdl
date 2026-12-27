@@ -422,6 +422,8 @@ internal class Mpv(
             // A server has to be the one its address says. (Not every build of mpv looks at that by itself.)
             "tls-verify" to "yes",
             "vo" to "gpu-next,gpu",
+            // (The app alone says when the screen stays on: Awake.)
+            "stop-screensaver" to "no",
             // Pictures stay in the memory of the graphics card, from the decoder to the screen.
             "hwdec" to "auto-safe",
             // HDR goes to a screen that can show it; else its colours are fitted to the screen. (Older versions do not know "auto".)
