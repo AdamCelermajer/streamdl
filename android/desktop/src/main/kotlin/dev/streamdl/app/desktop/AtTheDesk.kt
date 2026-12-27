@@ -34,12 +34,12 @@ import javax.swing.SwingUtilities
 
 /** Around the app's screens: they are used with a mouse and keys here ([LocalDesk]). [window]: whose [keys] these are, unless something covers the screens. */
 @Composable
-fun AtTheDesk(window: Window?, keys: Boolean = true, content: @Composable () -> Unit) {
+fun AtTheDesk(window: Window?, keys: Boolean = true, onFullScreen: () -> Unit = {}, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDesk provides Computer) { Computer.Around(content) }
     val scope = rememberCoroutineScope()
     DisposableEffect(window, keys) {
         if (window == null || !keys) return@DisposableEffect onDispose { }
-        val listener = WindowKeys(window) { move -> scope.launch { DeskKeys.scroll(move) } }
+        val listener = WindowKeys(window, onFullScreen) { move -> scope.launch { DeskKeys.scroll(move) } }
         listener.listen()
         onDispose { listener.stop() }
     }
@@ -67,7 +67,7 @@ private val TextMenu = DarkDefaultContextMenuRepresentation
  * The keys of the whole window that nothing on the page has taken, and the mouse's button that goes
  * back. Going back is always done as Escape: menus and sheets, which know that key, are closed first.
  */
-private class WindowKeys(private val window: Window, private val scroll: (PageMove) -> Unit) : KeyEventPostProcessor, AWTEventListener {
+private class WindowKeys(private val window: Window, private val fullScreen: () -> Unit, private val scroll: (PageMove) -> Unit) : KeyEventPostProcessor, AWTEventListener {
     fun listen() {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventPostProcessor(this)
         Toolkit.getDefaultToolkit().addAWTEventListener(this, AWTEvent.MOUSE_EVENT_MASK)
@@ -97,6 +97,7 @@ private class WindowKeys(private val window: Window, private val scroll: (PageMo
         when {
             command && e.keyCode == KeyEvent.VK_F -> DeskKeys.askSearch()
             e.keyCode == KeyEvent.VK_F5 || (command && e.keyCode == KeyEvent.VK_R) -> DeskKeys.askRefresh()
+            e.keyCode == KeyEvent.VK_F11 -> fullScreen()
             e.isAltDown && e.keyCode == KeyEvent.VK_LEFT -> back(e.component)
             e.modifiersEx and (InputEvent.ALT_DOWN_MASK or InputEvent.CTRL_DOWN_MASK or InputEvent.META_DOWN_MASK) != 0 -> return false
             else -> scroll(moveOf(e) ?: return false)

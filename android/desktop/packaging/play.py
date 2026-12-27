@@ -154,6 +154,26 @@ def full():
     return width >= SCREEN[2] and height >= SCREEN[3]
 
 
+def framed():
+    """Where the window is, and whether it has a title bar, is maximised, or lies over all others."""
+    window = main_window()
+    style, extra = user.GetWindowLongW(window[1], -16), user.GetWindowLongW(window[1], -20)
+    return window[2], style & 0x00C00000 == 0x00C00000, bool(style & 0x01000000), bool(extra & 8)
+
+
+def there_and_back(how):
+    """The window is after full screen what it was before."""
+    before = framed()
+    key("f")
+    until(f"F makes it full screen, {how}", 5, full)
+    time.sleep(1)
+    print("  full:", framed())
+    key("f")
+    until(f"it comes back as it was, {how}", 5, lambda: framed() == before)
+    print("  before:", before, "after:", framed())
+    shot(f"play-back-{how}")
+
+
 # ---- What a person does --------------------------------------------------------------------------
 
 def hidden():
@@ -233,6 +253,13 @@ def player():
         click(2)
         until("two clicks bring it back", 5, lambda: not full())
         until("the video still plays", 5, moves)
+        there_and_back("normal")
+        user.ShowWindow(main_window()[1], 3)
+        time.sleep(1)
+        there_and_back("maximised")
+        user.ShowWindow(main_window()[1], 9)
+        time.sleep(1)
+        until("the video plays after all that", 5, moves)
     hidden()
     key("c")
     time.sleep(1)

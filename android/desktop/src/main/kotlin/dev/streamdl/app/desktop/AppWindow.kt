@@ -38,7 +38,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import java.awt.Color
 import java.awt.Rectangle
+import java.awt.event.HierarchyEvent
+import java.awt.event.HierarchyListener
 import org.jetbrains.skia.Image as SkiaImage
 
 /**
@@ -106,6 +109,8 @@ internal object AppWindow {
             key(made) {
                 Window(
                     onCloseRequest = {
+                        // (At once: not first the pages behind a video that is still open.)
+                        if (Os.current != Os.MAC) platform.window?.isVisible = false
                         platform.playing.value = null
                         if (withTray && platform.downloads.active.value) open = false else exitApplication()
                     },
@@ -115,7 +120,13 @@ internal object AppWindow {
                 ) {
                     DisposableEffect(window) {
                         platform.window = window
-                        onDispose { platform.window = null }
+                        // No white window before the first picture.
+                        window.background = BACKGROUND
+                        if (Os.current == Os.WINDOWS) whenThere(window) { Windows.darkenTitle(window, BACKGROUND) }
+                        onDispose {
+                            platform.window = null
+                            isCovering = false
+                        }
                     }
                     LaunchedEffect(Unit) {
                         val before = wished
@@ -161,12 +172,24 @@ internal object AppWindow {
         )
     }
 
+    /** Runs [work] when the system knows [window], which is just before it is shown. */
+    private fun whenThere(window: java.awt.Window, work: () -> Unit) {
+        if (window.isDisplayable) return work()
+        window.addHierarchyListener(object : HierarchyListener {
+            override fun hierarchyChanged(e: HierarchyEvent) {
+                if (!window.isDisplayable) return
+                window.removeHierarchyListener(this)
+                work()
+            }
+        })
+    }
+
     /** Keeps where the window is. (Not the full screen of a video, and not the size of a maximised window.) */
     private suspend fun keepPlace(state: WindowState, settings: KeyValueStore) {
         var bounds = WindowPlace.read(settings).bounds
         // What the system made of the place it was given (some take a few pixels off each time): not the user's doing.
         var given: Triple<WindowPlacement, WindowPosition, DpSize>? = null
-        snapshotFlow { Triple(state.placement, state.position, state.size).takeUnless { state.isMinimized || state.placement == WindowPlacement.Fullscreen } }.collectLatest { now ->
+        snapshotFlow { Triple(state.placement, state.position, state.size).takeUnless { state.isMinimized || isCovering || state.placement == WindowPlacement.Fullscreen } }.collectLatest { now ->
             val (placement, position, size) = now ?: return@collectLatest
             delay(SETTLED_MS)
             if (given == null) given = now
@@ -192,6 +215,10 @@ internal object AppWindow {
         }
     }
 
+    /** The window covers the whole screen for now ([Windows.coverScreen]): that is not its place. */
+    var isCovering by mutableStateOf(false)
+
+    private val BACKGROUND = Color(0x08, 0x07, 0x06)
     private const val SETTLED_MS = 500L
     private const val SOON_MS = 20_000L
     private const val TOO_MANY = 4
