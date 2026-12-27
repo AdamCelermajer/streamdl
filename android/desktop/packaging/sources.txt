@@ -1,0 +1,142 @@
+# Everything of others that is inside libmpv, and Java: system | part | licence | source | exact version (tag or commit)
+# (sources.py writes licenses/NOTICES.txt from it, and collects the sources that a release has to offer.)
+#
+# Windows: mpv's own release build, made by ci/build-mingw64-full.sh of mpv in the image win64-lgpl of BtbN's FFmpeg-Builds.
+# The versions of the image are those of its scripts at c63bb30 (4 November 2026, the day of the build): the image itself
+# does not say from which it is.
+all     | mpv                 | LGPL-2.1-or-later | https://github.com/mpv-player/mpv.git | v0.42.0
+windows | FFmpeg              | LGPL-3.0-or-later | https://github.com/FFmpeg/FFmpeg.git | baa68e68b34e2de912eb7e94342cebd2545f05ed
+windows | FFmpeg-Builds       | MIT | https://github.com/BtbN/FFmpeg-Builds.git | c63bb308a1de656b425c132a8102f8fd5389afc5
+windows | mingw-w64           | ZPL-2.1 and others | https://github.com/mingw-w64/mingw-w64.git | 7213d719fe344553aa24fef7cc7dedee4940d594
+windows | mingw-std-threads   | BSD-2-Clause | https://github.com/meganz/mingw-std-threads.git | c931bac289dd431f1dd30fc4a5d1a7be36668073
+windows | GNU libiconv        | LGPL-2.1-or-later | https://git.savannah.gnu.org/git/libiconv.git | b5a1735e02bf43ee6e490fcf9395e8abc8d32432
+windows | zlib                | Zlib | https://github.com/madler/zlib.git | 9d314c341b2ce16e01ae44e27ec3dd2f32aa58fd
+windows | FriBidi             | LGPL-2.1-or-later | https://github.com/fribidi/fribidi.git | d2f3e1f4946e7cef9789e1c3ebdb4a60d4314c7f
+windows | GMP                 | LGPL-3.0-or-later | https://github.com/BtbN/gmplib.git | 5c3e9a9d52b697cab7b7d26a53972a3bf922d59a
+windows | libogg              | BSD-3-Clause | https://github.com/xiph/ogg.git | 06a5e0262cdc28aa4ae6797627a783b5010440f0
+windows | libpng              | libpng-2.0 | https://github.com/glennrp/libpng.git | 0b0876829d77db0827a8cc2c4326f63be22b2aa1
+windows | libxml2             | MIT | https://github.com/GNOME/libxml2.git | c79c9612fcc77b06b0d16f35fd363d938bdbbf5e
+windows | OpenSSL             | Apache-2.0 | https://github.com/openssl/openssl.git | openssl-3.6.5
+windows | XZ Utils (liblzma)  | 0BSD | https://github.com/tukaani-project/xz.git | 299eb5c3f597f107fd6019bf156885ac8bfaa5ea
+windows | Brotli              | MIT | https://github.com/google/brotli.git | 2e2bcf17ae7115d84ef6588d9a3651cc987d73e7
+windows | FreeType            | FTL | https://gitlab.freedesktop.org/freetype/freetype.git | 4ba7c3d82ab8b3cc80b869337d2c2b1913c5e415
+windows | Fontconfig          | MIT | https://gitlab.freedesktop.org/fontconfig/fontconfig.git | b25ffeabd15b76f86c0c6736f6df2f1b89858010
+windows | HarfBuzz            | MIT | https://github.com/harfbuzz/harfbuzz.git | 75d8ac5d2313842550174eaab0cbaf653c8f2f77
+windows | Little CMS          | MIT | https://github.com/mm2/Little-CMS.git | 1112313b3784ced9297d8c0ee076aba17499827a
+windows | libsamplerate       | BSD-2-Clause | https://github.com/libsndfile/libsamplerate.git | 0844c208f683527c08ea8a80acc13b398aa9c8bf
+windows | libudfread          | LGPL-2.1-or-later | https://code.videolan.org/videolan/libudfread.git | b0bc6957e7e07d5f35391f210596d9eb71cffdd9
+windows | libunibreak         | Zlib | https://github.com/adah1972/libunibreak.git | f8172fe771ef620112247cadfb876aecaa4f769e
+windows | libvorbis           | BSD-3-Clause | https://github.com/xiph/vorbis.git | 1b75110b5a2754ba1931d82dd83cb822b266a21d
+windows | OpenCL ICD Loader   | Apache-2.0 | https://github.com/KhronosGroup/OpenCL-ICD-Loader.git | 5192c84f8059e5f703e5452929b613f9487f6e4c
+windows | VMAF                | BSD-2-Clause-Patent | https://github.com/Netflix/vmaf.git | f712fa7564fe49b12991d83920b83573af2ae063
+windows | xxHash              | BSD-2-Clause | https://github.com/Cyan4973/xxHash.git | 61fd0fece2ebafc5bd9b573050e0c046c4e48d28
+windows | Zstandard           | BSD-3-Clause | https://github.com/facebook/zstd.git | 49cf51799ea051457f57243527aa2058f999f005
+windows | Vulkan-Shim-Loader  | Apache-2.0 | https://github.com/BtbN/Vulkan-Shim-Loader.git | 65b3936528cd92eb4ea3de485d03f858a3850484
+windows | Vulkan-Headers      | Apache-2.0 | https://github.com/KhronosGroup/Vulkan-Headers.git | v1.4.366
+windows | shaderc             | Apache-2.0 | https://github.com/google/shaderc.git | 2737994b552137a85545f956e303d620e6ff232c
+windows | SPIRV-Cross         | Apache-2.0 | https://github.com/KhronosGroup/SPIRV-Cross.git | 300681bbcb8365a8d1eacdacdbdd0249bbf1d6b1
+windows | AMF                 | MIT | https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git | 57ee0cfb0e1a08d9041f77435653794c1b012be0
+windows | libaom              | BSD-2-Clause | https://aomedia.googlesource.com/aom | 9ace39e02a34992b83fc7f7f2bfbbd2e79348c74
+windows | Chromaprint         | LGPL-2.1-or-later | https://github.com/acoustid/chromaprint.git | 3b38c100022bdfb49be7797c4828a476f1621d55
+windows | dav1d               | BSD-2-Clause | https://code.videolan.org/videolan/dav1d.git | b8b2d726b4b78a2fb174cb45baff441b5969672c
+windows | nv-codec-headers    | MIT | https://github.com/FFmpeg/nv-codec-headers.git | f2053071ea93137255b6dcf42e9b4c9e0965a44e
+windows | Game Music Emu      | LGPL-2.1-or-later | https://github.com/libgme/game-music-emu.git | f68963b1de0633149b05732113d3c3113c6f63a1
+windows | Kvazaar             | BSD-3-Clause | https://github.com/ultravideo/kvazaar.git | 1f11f9ae33ef0cbe48a7d335b7144af1ecfe8092
+windows | LCEVCdec            | BSD-3-Clause-Clear | https://github.com/v-novaltd/LCEVCdec.git | 741fb7c869cf61012f7dcebfcd9e56981198c78b
+windows | aribb24             | LGPL-3.0-only | https://github.com/nkoriyama/aribb24.git | 5e9be272f96e00f15a2f3c5f8ba7e124862aec38
+windows | libaribcaption      | MIT | https://github.com/xqq/libaribcaption.git | 37dde0f32652c32aa98bf92278944d1cfb2e7354
+windows | libass              | ISC | https://github.com/libass/libass.git | f61db567e6593df3470e91594bcd4ad2d0473aff
+windows | libbluray           | LGPL-2.1-or-later | https://code.videolan.org/videolan/libbluray.git | f33a738fd7bb8b5e1148b0a5424778db7342450b
+windows | libpsl              | MIT | https://github.com/rockdaboot/libpsl.git | 620d51d13351e8f3cb724471032246592c9bbd69
+windows | Public Suffix List  | MPL-2.0 | https://github.com/publicsuffix/list.git | 8437e5262f13305f94087abe699b4fe2be1d1de8
+windows | nghttp2             | MIT | https://github.com/nghttp2/nghttp2.git | 3baf9561e09f7ac8b0dce6e84132ce3909309ef0
+windows | nghttp3             | MIT | https://github.com/ngtcp2/nghttp3.git | ac11a456eb9d76e55fd6c1626727111cd29d5459
+windows | ngtcp2              | MIT | https://github.com/ngtcp2/ngtcp2.git | 20da63db12a3e7fd2a3ae1a9f15be3cadd3f2695
+windows | curl                | curl | https://github.com/curl/curl.git | bc677a8f16a51e728136eff130509cfac57aad19
+windows | libjxl              | BSD-3-Clause | https://github.com/libjxl/libjxl.git | e47d2a2b5bb418f2947ce07f36cb048861db3820
+windows | LAME                | LGPL-2.0-or-later | https://svn.code.sf.net/p/lame/svn/trunk/lame | 7113
+windows | Opus                | BSD-3-Clause | https://github.com/xiph/opus.git | a8b2545eec71e0f53ecead2d583e7b6baa42684d
+windows | libplacebo          | LGPL-2.1-or-later | https://code.videolan.org/videolan/libplacebo.git | 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+windows | Mbed TLS            | Apache-2.0 | https://github.com/ARMmbed/mbedtls.git | v4.2.0
+windows | librist             | BSD-2-Clause | https://code.videolan.org/rist/librist.git | 47ad5513d1aa0adb692d78f635512e7fa123f06e
+windows | libssh              | LGPL-2.1-only | https://gitlab.com/libssh/libssh-mirror.git | 9de02f3d01ba16d06f46c0c4d27aa08d8deeecee
+windows | libtheora           | BSD-3-Clause | https://github.com/xiph/theora.git | 28fd5ec77f0ad0e07a371cef1047828116f6bd8a
+windows | libvpx              | BSD-3-Clause | https://chromium.googlesource.com/webm/libvpx | 900b2a52b69e9d4ab72eb855c365da1100c50eb1
+windows | libwebp             | BSD-3-Clause | https://chromium.googlesource.com/webm/libwebp | 1844042d1ca751e62e61df7617dba19c98588339
+windows | ZeroMQ              | MPL-2.0 | https://github.com/zeromq/libzmq.git | 46493370217ac135246617fa2f6ac819d8b61bfc
+windows | LV2                 | ISC | https://github.com/lv2/lv2.git | 3c57dae600a5ad8d05acd53ee3490f7d91cb7be6
+windows | Serd                | ISC | https://github.com/drobilla/serd.git | b621b0bc790d1e8102d3138ead16b974ddda8432
+windows | Zix                 | ISC | https://github.com/drobilla/zix.git | 17d632393f5addb6fa24dda2927b96515407cca7
+windows | Sord                | ISC | https://github.com/drobilla/sord.git | 4b5232bb91e7f2f1b84df384494d073fabbcd312
+windows | Sratom              | ISC | https://github.com/lv2/sratom.git | 9e8ee84eed502e6030ce8bb49694fd28542b08fc
+windows | Lilv                | ISC | https://github.com/lv2/lilv.git | 4b8f30055fa5cb4134a2eb45fc1555bc04289314
+windows | Intel VPL           | MIT | https://github.com/intel/libvpl.git | 674d015bcb294bc39fa276e99a652ea045423e82
+windows | OpenAPV             | BSD-3-Clause | https://github.com/AcademySoftwareFoundation/openapv.git | b4ff69856b4c3e8849df431ee3db54fd535f9bf3
+windows | OpenCORE AMR        | Apache-2.0 | https://git.code.sf.net/p/opencore-amr/code | 7dba8c32238418ce0b316a852b2224df586ca896
+windows | OpenH264            | BSD-2-Clause | https://github.com/cisco/openh264.git | 1bca62311e447fd9c39fc93de2c4b96cd5ce971c
+windows | OpenJPEG            | BSD-2-Clause | https://github.com/uclouvain/openjpeg.git | 8314119b067c0fc77834731168daaebd379fdb12
+windows | libopenmpt          | BSD-3-Clause | https://github.com/OpenMPT/openmpt.git | 3ee3c8000b45886703816fd027369ab6ad6fc6cb
+windows | SDL                 | Zlib | https://github.com/libsdl-org/SDL.git | 8acf7cfc0f88717e5c036f60f0314bfcafe39189
+windows | Snappy              | BSD-3-Clause | https://github.com/google/snappy.git | 946606459314e55d029c85f9a8c46f8809467f0f
+windows | SoX Resampler       | LGPL-2.1-or-later | https://git.code.sf.net/p/soxr/code | 945b592b70470e29f917f4de89b4281fbbd540c0
+windows | SRT                 | MPL-2.0 | https://github.com/Haivision/srt.git | 9f2390232a8256ed4c72a5418c2b2777c49ad737
+windows | SVT-AV1             | BSD-3-Clause-Clear | https://github.com/AOMediaCodec/SVT-AV1.git | ad11d76a6c9cb05ec49d166cf20ec5d286715dc1
+windows | TwoLAME             | LGPL-2.1-or-later | https://github.com/njh/twolame.git | 6fced852d4d5cfad58cf9dbe3ea619b08e87d398
+windows | uavs3d              | BSD-3-Clause | https://github.com/uavs3/uavs3d.git | 0e20d2c291853f196c68922a264bcd8471d75b68
+windows | libva               | MIT | https://github.com/intel/libva.git | f052e984e0c8bf10784198cc311b23c567b1367f
+windows | VapourSynth         | LGPL-2.1-or-later | https://github.com/vapoursynth/vapoursynth.git | R81
+windows | VVenC               | BSD-3-Clause-Clear | https://github.com/fraunhoferhhi/vvenc.git | 0e7508b811bbea3cd510956ddb3193f3a4c93684
+windows | zimg                | WTFPL | https://github.com/sekrit-twc/zimg.git | 67e0603271c080e22c8429856dd4a8a56587e61e
+windows | ZVBI                | GPL-2.0-or-later, parts LGPL-2.0-or-later and GPL-2.0-only | https://github.com/zapping-vbi/zvbi.git | 34bb6f660c5c1bacd4a66cc7b22311e4ca3c1ab5
+windows | LuaJIT              | MIT | https://github.com/LuaJIT/LuaJIT.git | ea9eb7edb5eac4a9d175d74523db34fac0fa5180
+windows | libsixel            | MIT | https://github.com/saitoha/libsixel.git | ca31d6a2d2d69eaed4b2be40f69c305380948e8f
+windows | libarchive          | BSD-2-Clause | https://github.com/libarchive/libarchive.git | 4dde0f509c25dacb8e3edcac84d80eedb3013ca9
+windows | uchardet            | MPL-1.1 or LGPL-2.1-or-later | https://gitlab.freedesktop.org/uchardet/uchardet.git | v0.0.8
+windows | subrandr            | MPL-2.0 | https://github.com/afishhh/subrandr.git | a41311bb5e382abcc47ef141e2ea1098d22a8d58
+windows | MuJS                | ISC | https://codeberg.org/ccxvii/mujs.git | 1.3.8
+windows | GCC (its runtime)   | GPL-3.0-or-later with the GCC Runtime Library Exception | https://github.com/gcc-mirror/gcc.git | releases/gcc-16.2.0
+#
+# macOS: MPVKit's static libraries, put together by natives.sh. Each *-build repository has the script and the patches.
+macos   | MPVKit              | LGPL-3.0-or-later | https://github.com/mpvkit/MPVKit.git | 1.1.1
+macos   | FFmpeg              | LGPL-3.0-or-later | https://github.com/FFmpeg/FFmpeg.git | n9.1
+macos   | openssl-build       | MIT | https://github.com/mpvkit/openssl-build.git | 3.3.5
+macos   | OpenSSL             | Apache-2.0 | https://github.com/openssl/openssl.git | openssl-3.3.5
+macos   | gnutls-build        | MIT | https://github.com/mpvkit/gnutls-build.git | 3.8.11
+macos   | GnuTLS              | LGPL-2.1-or-later | https://github.com/gnutls/gnutls.git | 3.8.11
+macos   | Nettle              | LGPL-3.0-or-later | https://git.lysator.liu.se/nettle/nettle.git | nettle_3.10_release_20240616
+macos   | GMP                 | LGPL-3.0-or-later | https://github.com/alisw/GMP.git | v6.2.1
+macos   | libass-build        | MIT | https://github.com/mpvkit/libass-build.git | 0.17.5
+macos   | libass              | ISC | https://github.com/libass/libass.git | 0.17.5
+macos   | libunibreak         | Zlib | https://github.com/adah1972/libunibreak.git | libunibreak_6_1
+macos   | FreeType            | FTL | https://github.com/freetype/freetype.git | VER-2-14-3
+macos   | FriBidi             | LGPL-2.1-or-later | https://github.com/fribidi/fribidi.git | v1.0.16
+macos   | HarfBuzz            | MIT | https://github.com/harfbuzz/harfbuzz.git | 14.2.0
+macos   | libbluray-build     | MIT | https://github.com/mpvkit/libbluray-build.git | 1.4.0
+macos   | libbluray           | LGPL-2.1-or-later | https://code.videolan.org/videolan/libbluray.git | 1.4.0
+macos   | libuavs3d-build     | MIT | https://github.com/mpvkit/libuavs3d-build.git | 1.2.1-fix
+macos   | uavs3d              | BSD-3-Clause | https://github.com/uavs3/uavs3d.git | 1.0
+macos   | libdovi-build       | MIT | https://github.com/mpvkit/libdovi-build.git | 3.3.2
+macos   | libdovi             | MIT | https://github.com/quietvoid/dovi_tool.git | libdovi-3.3.2
+macos   | moltenvk-build      | MIT | https://github.com/mpvkit/moltenvk-build.git | 1.4.2
+macos   | MoltenVK            | Apache-2.0 | https://github.com/KhronosGroup/MoltenVK.git | v1.4.2
+macos   | libshaderc-build    | MIT | https://github.com/mpvkit/libshaderc-build.git | 2025.5.0
+macos   | shaderc             | Apache-2.0 | https://github.com/google/shaderc.git | v2025.5
+macos   | lcms2-build         | MIT | https://github.com/mpvkit/lcms2-build.git | 2.17.0
+macos   | Little CMS          | MIT | https://github.com/mm2/Little-CMS.git | lcms2.17
+macos   | libplacebo-build    | MIT | https://github.com/mpvkit/libplacebo-build.git | 7.387.0
+macos   | libplacebo          | LGPL-2.1-or-later | https://github.com/haasn/libplacebo.git | v7.387.0
+macos   | SPIRV-Cross         | Apache-2.0 | https://github.com/KhronosGroup/SPIRV-Cross.git | vulkan-sdk-1.4.309.0
+macos   | libdav1d-build      | MIT | https://github.com/mpvkit/libdav1d-build.git | 1.5.3
+macos   | dav1d               | BSD-2-Clause | https://github.com/videolan/dav1d.git | 1.5.3
+macos   | libuchardet-build   | MIT | https://github.com/mpvkit/libuchardet-build.git | 0.0.8
+macos   | uchardet            | MPL-1.1 or LGPL-2.1-or-later | https://gitlab.freedesktop.org/uchardet/uchardet.git | v0.0.8
+macos   | libluajit-build     | MIT | https://github.com/mpvkit/libluajit-build.git | 2.1.0-fix
+macos   | LuaJIT              | MIT | https://github.com/LuaJIT/LuaJIT.git | 2460b3ff93a1c955de3d62cfc825de7d68dc272e
+#
+all     | stremio-core        | MIT | https://github.com/Stremio/stremio-core.git | 2a96b5560ed846f237bc884a906508a8fce1dbea
+all     | UniFFI              | MPL-2.0 | https://github.com/mozilla/uniffi-rs.git | v0.33.0
+all     | stremio-official-addons | MIT | https://github.com/Stremio/stremio-official-addons.git | v2.1.2
+all     | governor            | MIT | https://github.com/boinkor-net/governor.git | v0.10.4
+all     | JNA                 | Apache-2.0 or LGPL-2.1-or-later | https://github.com/java-native-access/jna.git | 5.19.1
+all     | Skia                | BSD-3-Clause | https://github.com/JetBrains/skia.git | m156-6416302ae5
+all     | Java                | GPL-2.0-only with the Classpath Exception | https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk-sources_25.0.5.1_2.tar.gz | sha256:3fb4af3a690f6c0f47462f3f813a8f09dc4a237f0c6ab462a764f15bc15313a7

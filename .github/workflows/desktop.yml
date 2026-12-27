@@ -51,11 +51,16 @@ jobs:
       - name: cargo test
         working-directory: rust
         run: cargo test --locked --no-fail-fast -p bridge -p fastdl
+      - name: Java
+        id: java
+        if: ${{ !cancelled() }}
+        run: android/desktop/packaging/java.sh ${{ matrix.system }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         if: ${{ !cancelled() }}
         with:
-          distribution: temurin
-          java-version: 25
+          distribution: jdkfile
+          jdkFile: ${{ steps.java.outputs.file }}
+          java-version: 25.0.5
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         if: ${{ !cancelled() }}
         with:
@@ -85,12 +90,15 @@ jobs:
       SYSTEM: ${{ matrix.system }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      # (It takes the longest, and is the same as long as the Rust code is.)
+      # (It takes the longest, and is the same as long as the Rust code, its compiler and the flags are.)
+      - name: The Rust compiler
+        id: rust
+        run: echo "version=$(rustc -V | tr -c 'a-zA-Z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: bridge
         with:
           path: android/desktop/natives/${{ matrix.system }}/${{ matrix.library }}
-          key: bridge-${{ matrix.system }}-${{ hashFiles('rust/**') }}
+          key: bridge-${{ matrix.system }}-${{ matrix.runner }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust/**') }}${{ matrix.rustflags }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
         with:
@@ -125,10 +133,14 @@ jobs:
         with:
           path: android/desktop/build/libmpv
           key: ${{ steps.libmpv.outputs.cache-primary-key }}
+      - name: Java
+        id: java
+        run: android/desktop/packaging/java.sh "$SYSTEM"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
-          distribution: temurin
-          java-version: 25
+          distribution: jdkfile
+          jdkFile: ${{ steps.java.outputs.file }}
+          java-version: 25.0.5
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
           cache-read-only: false

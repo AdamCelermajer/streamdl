@@ -285,6 +285,11 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                
 - The installer is made with Inno Setup 6: for one user, without administrator rights. Its `AppId` never changes. It always
   takes a folder named `StreamDL`, ends a running app with `StreamDL.exe --quit`, and deletes only what is in the version
   before's list (`app/files.txt`).
+- Everything that is fetched has a fixed version and a checksum: Java in `java.sh`, libmpv in `natives.sh` and `mpvkit.txt`.
+  When one changes, change `sources.txt` too and run `sources.py notices`; both go with the app (`licenses`).
+- With each release go the sources of the parts under the GPL, LGPL and MPL: `python3 desktop/packaging/sources.py collect <folder>`
+  (needs git and svn). Attach the files to the release, or keep them at a release of their own that its notes link to; they
+  stay the same until `sources.txt` changes.
 - Nothing is signed with a certificate: Windows (SmartScreen) and macOS (Privacy & Security, "Open Anyway") ask at the first start.
 - The version is Android's (`versionName`), the icons come from `docs/icon`.
 - `.github/workflows/desktop.yml` does all of this for branches `desktop-**` and by hand.
