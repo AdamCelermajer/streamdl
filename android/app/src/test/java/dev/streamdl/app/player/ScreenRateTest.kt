@@ -247,12 +247,30 @@ class ScreenRateTest {
         rate.found(29.97f)
         screen.passes(0)
         assertEquals(listOf(5), screen.asked)
-        assertTrue(said.isEmpty())
+        assertFalse(true in said)
         // No screen has this.
         rate.found(12f)
         screen.passes(0)
         assertEquals(listOf(5), screen.asked)
         assertFalse(rate.holds)
+    }
+
+    @Test
+    fun `who has waited for nothing hears that, too`() {
+        start().begins(null, isFilm = true)
+        // The screen has this already, but the player looks before the main thread does, and stops.
+        for (fps in listOf(30f, 29.97f)) {
+            said.clear()
+            rate.found(fps)
+            assertTrue(rate.holds)
+            screen.passes(0)
+            assertFalse(rate.holds)
+            assertEquals(listOf(false), said)
+        }
+        // Once is enough.
+        rate.found(29.97f)
+        screen.passes(5_000)
+        assertEquals(listOf(false), said)
     }
 
     @Test
