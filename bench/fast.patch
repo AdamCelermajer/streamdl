@@ -12,10 +12,10 @@ index 6ecd17ae9a..4529384450 100644
                                             aarch64/h26x/sao_neon.o
 diff --git a/libavcodec/aarch64/hevc/inter.S b/libavcodec/aarch64/hevc/inter.S
 new file mode 100644
-index 0000000000..cdfab85378
+index 0000000000..72422d8e0a
 --- /dev/null
 +++ b/libavcodec/aarch64/hevc/inter.S
-@@ -0,0 +1,379 @@
+@@ -0,0 +1,393 @@
 +/*
 + * HEVC inter prediction for 10-bit video, NEON optimized
 + *
@@ -60,16 +60,26 @@ index 0000000000..cdfab85378
 +4:
 +.endm
 +
-+// Load and store \w pixels of two rows, as the height is always even.
++// Load two vectors: 16 pixels of one row or, as the height is always even, \w
++// pixels of two rows.
 +.macro load w, a, b, src, stride
++.if \w == 16
++        ld1             {\a\().8h, \b\().8h}, [\src], \stride
++.else
 +        ld1             {\a\().\w\()h}, [\src], \stride
 +        ld1             {\b\().\w\()h}, [\src], \stride
++.endif
 +.endm
 +
 +.macro store w
++.if \w == 16
++        subs            w11, w11, #1
++        st1             {v24.8h, v25.8h}, [x9], x1
++.else
 +        st1             {v24.\w\()h}, [x9], x1
 +        subs            w11, w11, #2
 +        st1             {v25.\w\()h}, [x9], x1
++.endif
 +.endm
 +
 +.macro load_filter dst, taps, index
@@ -105,28 +115,28 @@ index 0000000000..cdfab85378
 +// Load \w + \taps - 1 pixels of the next row and filter them.
 +.macro filter_h a, b, w, taps
 +        add             x12, x10, #(2 * \taps - 2)
-+        ld1             {v3.\w\()h}, [x12]
++        ld1             {v27.\w\()h}, [x12]
 +.if \w + \taps == 8
 +        ld1             {v2.4h}, [x10], x3
 +.else
 +        ld1             {v2.8h}, [x10], x3
 +.endif
-+        sub             v3.8h, v3.8h, v30.8h
-+        ext             v6.16b, v3.16b, v3.16b, #(18 - 2 * \taps)
++        sub             v27.8h, v27.8h, v30.8h
++        ext             v26.16b, v27.16b, v27.16b, #(18 - 2 * \taps)
 +        sub             v2.8h, v2.8h, v30.8h
 +.if \w + \taps == 8
-+        mov             v2.d[1], v6.d[1]
++        mov             v2.d[1], v26.d[1]
 +.endif
-+        ext             v4.16b, v2.16b, v6.16b, #2
-+        ext             v5.16b, v2.16b, v6.16b, #4
++        ext             v3.16b, v2.16b, v26.16b, #2
++        ext             v4.16b, v2.16b, v26.16b, #4
 +.if \taps == 8
-+        ext             v7.16b, v2.16b, v6.16b, #6
-+        ext             v26.16b, v2.16b, v6.16b, #8
-+        ext             v27.16b, v2.16b, v6.16b, #10
-+        ext             v6.16b, v2.16b, v6.16b, #12
-+        filter_8        \a, \b, v0, v2, v4, v5, v7, v26, v27, v6, v3
++        ext             v5.16b, v2.16b, v26.16b, #6
++        ext             v6.16b, v2.16b, v26.16b, #8
++        ext             v7.16b, v2.16b, v26.16b, #10
++        ext             v26.16b, v2.16b, v26.16b, #12
++        filter_8        \a, \b, v0, v2, v3, v4, v5, v6, v7, v26, v27
 +.else
-+        filter_4        \a, \b, v0, v2, v4, v5, v3
++        filter_4        \a, \b, v0, v2, v3, v4, v27
 +.endif
 +.endm
 +
@@ -182,50 +192,51 @@ index 0000000000..cdfab85378
 +        srhadd          \dst\().8h, v24.8h, v31.8h
 +.endm
 +
-+// The second pass of hv, in 32 bits, for all rows but the newest.
-+.macro second_4 sum, t, s0, s1, s2, p
++// The second pass of hv, in 32 bits.
++.macro second_4 sum, t, s0, s1, s2, s3, p
 +        smull\p         \sum\().4s, \s0\().\t, v1.h[0]
 +        smlal\p         \sum\().4s, \s1\().\t, v1.h[1]
 +        smlal\p         \sum\().4s, \s2\().\t, v1.h[2]
++        smlal\p         \sum\().4s, \s3\().\t, v1.h[3]
 +.endm
 +
-+.macro second_8 sum, t, s0, s1, s2, s3, s4, s5, s6, p
-+        second_4        \sum, \t, \s0, \s1, \s2, \p
-+        smlal\p         \sum\().4s, \s3\().\t, v1.h[3]
++.macro second_8 sum, t, s0, s1, s2, s3, s4, s5, s6, s7, p
++        second_4        \sum, \t, \s0, \s1, \s2, \s3, \p
 +        smlal\p         \sum\().4s, \s4\().\t, v1.h[4]
 +        smlal\p         \sum\().4s, \s5\().\t, v1.h[5]
 +        smlal\p         \sum\().4s, \s6\().\t, v1.h[6]
-+.endm
-+
-+.macro row_hv w, taps, type, new, s:vararg
-+        filter_h        v24, v25, \w, \taps
-+        second_\taps    v26, 4h, \s
-+        shadd           v24.8h, v24.8h, v25.8h
-+        srhadd          \new\().8h, v24.8h, v31.8h
-+        smlal           v26.4s, \new\().4h, v1.h[\taps - 1]
-+.if \w == 8
-+        second_\taps    v27, 8h, \s, 2
-+        smlal2          v27.4s, \new\().8h, v1.h[\taps - 1]
-+.endif
-+.ifc \type, put
-+        shrn            v24.4h, v26.4s, #6
-+.if \w == 8
-+        shrn2           v24.8h, v27.4s, #6
-+.endif
-+.else
-+        sqrshrun        v24.4h, v26.4s, #10
-+.if \w == 8
-+        sqrshrun2       v24.8h, v27.4s, #10
-+.endif
-+        umin            v24.8h, v24.8h, v29.8h
-+.endif
-+        subs            w11, w11, #1
-+        st1             {v24.\w\()h}, [x9], x1
++        smlal\p         \sum\().4s, \s7\().\t, v1.h[7]
 +.endm
 +
 +.macro rows_hv w, taps, type, new, s0, s:vararg
-+        row_hv          \w, \taps, \type, \new, \s0, \s
-+        row_hv          \w, \taps, \type, \s0, \s, \new
++        filter_h        v24, v25, \w, \taps
++        filter_h        v2, v5, \w, \taps
++        shadd           v24.8h, v24.8h, v25.8h
++        srhadd          \new\().8h, v24.8h, v31.8h
++        second_\taps    v3, 4h, \s0, \s, \new
++        shadd           v25.8h, v2.8h, v5.8h
++.if \w == 8
++        second_\taps    v4, 8h, \s0, \s, \new, 2
++.endif
++        srhadd          \s0\().8h, v25.8h, v31.8h
++        second_\taps    v6, 4h, \s, \new, \s0
++.if \w == 8
++        second_\taps    v7, 8h, \s, \new, \s0, 2
++.endif
++.ifc \type, put
++        shrn            v24.4h, v3.4s, #6
++        shrn            v25.4h, v6.4s, #6
++        shrn2           v24.8h, v4.4s, #6
++        shrn2           v25.8h, v7.4s, #6
++.else
++        sqrshrun        v24.4h, v3.4s, #10
++        sqrshrun        v25.4h, v6.4s, #10
++        sqrshrun2       v24.8h, v4.4s, #10
++        sqrshrun2       v25.8h, v7.4s, #10
++        umin            v24.8h, v24.8h, v29.8h
++        umin            v25.8h, v25.8h, v29.8h
++.endif
++        store           \w
 +.endm
 +
 +.macro rows_4 w, dir, type
@@ -317,6 +328,7 @@ index 0000000000..cdfab85378
 +.endm
 +
 +function ff_hevc_put_pel_10_neon, export=1
++        columns         16, rows_pel 16
 +        columns         8, rows_pel 8
 +        columns         4, rows_pel 4
 +endfunc
@@ -364,6 +376,7 @@ index 0000000000..cdfab85378
 +        mvni            v29.8h, #0xfc, lsl #8           // 1023
 +        movi            v30.8h, #0x20, lsl #8           // 8192
 +        dup             v31.4s, w8
++        columns         16, rows_uni_w 16
 +        columns         8, rows_uni_w 8
 +        columns         4, rows_uni_w 4
 +endfunc
@@ -392,14 +405,23 @@ index 0000000000..cdfab85378
 +        movi            v30.8h, #0x20, lsl #8           // 8192
 +        dup             v31.8h, w9
 +        mov             x8, #(MAX_PB_SIZE * 2)
++        columns         16, rows_bi 16
 +        columns         8, rows_bi 8
 +        columns         4, rows_bi 4
 +endfunc
 diff --git a/libavcodec/aarch64/hevcdsp_init_aarch64.c b/libavcodec/aarch64/hevcdsp_init_aarch64.c
-index 12f8d93803..fbe9b24afe 100644
+index 12f8d93803..d01a8765b8 100644
 --- a/libavcodec/aarch64/hevcdsp_init_aarch64.c
 +++ b/libavcodec/aarch64/hevcdsp_init_aarch64.c
-@@ -212,6 +212,66 @@ static void hevc_dequant_12_neon(int16_t *coeffs, int16_t log2_size)
+@@ -24,6 +24,7 @@
+ #include "libavutil/attributes.h"
+ #include "libavutil/avassert.h"
+ #include "libavutil/cpu.h"
++#include "libavutil/mem_internal.h"
+ #include "libavutil/aarch64/cpu.h"
+ #include "libavcodec/aarch64/h26x/dsp.h"
+ #include "libavcodec/hevc/dsp.h"
+@@ -212,6 +213,66 @@ static void hevc_dequant_12_neon(int16_t *coeffs, int16_t log2_size)
          member[8][0][1] =                                        \
          member[9][0][1] = ff_hevc_put_hevc_##fn##_h32_8_neon;
  
@@ -426,7 +448,7 @@ index 12f8d93803..fbe9b24afe 100644
 +                                                const int16_t *src2, int height,                   \
 +                                                intptr_t mx, intptr_t my, int width)               \
 +{                                                                                                  \
-+    int16_t tmp[MAX_PB_SIZE * MAX_PB_SIZE];                                                        \
++    LOCAL_ALIGNED_16(int16_t, tmp, [MAX_PB_SIZE * MAX_PB_SIZE]);                                   \
 +    hevc_put_##type##dir##_10_neon(tmp, src, src_stride, height, mx, my, width);                   \
 +    ff_hevc_put_bi_10_neon(dst, dst_stride, tmp, src2, height, width);                             \
 +}
@@ -441,7 +463,7 @@ index 12f8d93803..fbe9b24afe 100644
 +                                                    int height, int denom, int wx, int ox,      \
 +                                                    intptr_t mx, intptr_t my, int width)        \
 +{                                                                                               \
-+    int16_t tmp[MAX_PB_SIZE * MAX_PB_SIZE];                                                     \
++    LOCAL_ALIGNED_16(int16_t, tmp, [MAX_PB_SIZE * MAX_PB_SIZE]);                                \
 +    hevc_put_##type##_##dir##_10_neon(tmp, src, src_stride, height, mx, my, width);             \
 +    /* tmp holds pixels with 4 more fractional bits */                                          \
 +    ff_hevc_put_pel_uni_w_10_neon(dst, dst_stride, (const uint8_t *)tmp,                        \
@@ -466,7 +488,7 @@ index 12f8d93803..fbe9b24afe 100644
  av_cold void ff_hevc_dsp_init_aarch64(HEVCDSPContext *c, const int bit_depth)
  {
      int cpu_flags = av_get_cpu_flags();
-@@ -343,6 +403,21 @@ av_cold void ff_hevc_dsp_init_aarch64(HEVCDSPContext *c, const int bit_depth)
+@@ -343,6 +404,21 @@ av_cold void ff_hevc_dsp_init_aarch64(HEVCDSPContext *c, const int bit_depth)
          c->sao_edge_filter[2]          =
          c->sao_edge_filter[3]          =
          c->sao_edge_filter[4]          = ff_hevc_sao_edge_filter_16x16_10_neon;
