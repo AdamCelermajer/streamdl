@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -14,16 +15,22 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.LocalPlatformContext
+import coil3.decode.BlackholeDecoder
+import coil3.request.CachePolicy
 import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.Sample
 import dev.streamdl.app.ui.common.formatEta
+import dev.streamdl.app.ui.common.isInMemory
 import dev.streamdl.app.ui.episodes.newEpisodesText
 import dev.streamdl.app.ui.theme.Letters
 import dev.streamdl.app.ui.theme.brightnessOf
@@ -35,8 +42,11 @@ import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -254,7 +264,23 @@ internal suspend fun cardOf(front: Front): Card = coroutineScope {
 
 /** The title that has the screen. One for each page, and still the same when the page is come back to. */
 class Spotlight : ViewModel() {
-    var wanted by mutableStateOf<Front?>(null)
+    private var on by mutableStateOf<Front?>(null)
+    var wanted: Front?
+        get() = on
+        set(title) = light(title) { emptyList() }
+
+    /** What is around it in its row, and the title the remote came from. */
+    internal var near: () -> List<Front> = { emptyList() }
+        private set
+    internal var from: Front? = null
+        private set
+
+    internal fun light(title: Front?, near: () -> List<Front>) {
+        if (title != on) from = on
+        this.near = near
+        on = title
+    }
+
     var shown by mutableStateOf<Card?>(null)
         internal set
 }
@@ -262,6 +288,15 @@ class Spotlight : ViewModel() {
 /** While a row runs past under the remote the title stays: it changes when the remote stops. */
 private const val SETTLED_MS = 160L
 private const val WEAK_SETTLED_MS = 300L
+
+/** After so long on a title those around it are fetched, and after so long it may be the one that is opened. */
+private const val NEAR_MS = 400L
+private const val RESTS_MS = 500L
+
+private val rests = MutableStateFlow<Front?>(null)
+
+/** The title in a row the remote has been on for a while: it may be opened next. Never a channel, and nothing on a title's own page. */
+internal val resting: StateFlow<Front?> = rests
 
 /** Lettering that takes longer than this is not waited for: the name stands there in our own. */
 private const val PATIENCE_MS = 400L
@@ -293,15 +328,52 @@ private fun Follows(spotlight: Spotlight, first: Front?, plan: Plan) {
             }
         }
     }
+    val on = spotlight.wanted?.takeIf { LocalInFront.current && plan != Plan.Film && plan != Plan.Series }
+    LaunchedEffect(on) {
+        if (on == null) return@LaunchedEffect
+        launch {
+            delay(NEAR_MS)
+            // (Its own still goes before.)
+            snapshotFlow { spotlight.shown }.first { it?.front == on && it.shot !== Shot.None }?.shot?.coming?.join()
+            fetchStills(context, density, inTravel(spotlight.near(), on, spotlight.from))
+        }
+        if (on.onAir) return@LaunchedEffect
+        delay(RESTS_MS)
+        rests.value = on
+        try {
+            awaitCancellation()
+        } finally {
+            rests.compareAndSet(on, null)
+        }
+    }
     Show(spotlight.shown, if (spotlight.shown == null && front == null) Plan.Dark else plan)
+}
+
+/** Onto the device only, one after the other: most of them are never looked at, and pictures in memory would go for them. */
+@OptIn(ExperimentalCoilApi::class)
+private suspend fun fetchStills(context: PlatformContext, density: Density, fronts: List<Front>) {
+    for (front in fronts) {
+        val still = front.still?.takeIf { !front.onAir && !isInMemory(context, it) } ?: continue
+        SingletonImageLoader.get(context).execute(stillRequest(context, still, density).newBuilder().memoryCachePolicy(CachePolicy.DISABLED).decoderFactory(BlackholeDecoder.Factory()).build())
+    }
+}
+
+/** The titles [near] this one, a part of its row from left to right, as the remote will come to them if it goes on as it came [from]. */
+internal fun inTravel(near: List<Front>, on: Front, from: Front?): List<Front> {
+    val came = near.indexOfFirst { it.id == from?.id }
+    val at = if (came >= 0) came else near.indexOfFirst { it.id == on.id }
+    val left = near.take(at.coerceAtLeast(0)).asReversed()
+    val right = near.drop(at + 1)
+    // (Seen from the one it came from, there is more of the row on the side it went to.)
+    return (if (came >= 0 && left.size > right.size) left + right else right + left).filter { it.id != on.id }
 }
 
 val LocalSpotlight = staticCompositionLocalOf<Spotlight?> { null }
 
-/** What the remote is on takes the title card. */
-fun Modifier.spotlit(front: Front?): Modifier = if (front == null) this else composed {
+/** What the remote is on takes the title card. [near]: two or so on each side of it in its row, from left to right; asked for when the remote rests there. */
+fun Modifier.spotlit(front: Front?, near: () -> List<Front> = { emptyList() }): Modifier = if (front == null) this else composed {
     val spotlight = LocalSpotlight.current ?: return@composed this
-    onFocusChanged { if (it.hasFocus) spotlight.wanted = front }
+    onFocusChanged { if (it.hasFocus) spotlight.light(front, near) }
 }
 
 /** (Some descriptions begin with a score: "Rotten Tomatoes: 81% / When a disease ...". The score has its own place.) */
