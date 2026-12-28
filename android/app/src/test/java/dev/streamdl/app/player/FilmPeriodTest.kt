@@ -21,12 +21,16 @@ private const val SEC = 1_000_000L
 
 /**
  * One file as Media3's ProgressiveMediaPeriod loads it: a piece at a time, and each needs a yes. [pieceUs]: how much is played
- * in one. While [silent] its server sends nothing. It has a key frame each [keysUs].
+ * in one. While [silent] its server sends nothing. It has a key frame each [keysUs]. [opensLate]: a subtitle file, which Media3
+ * asks for only when it is chosen, from the place it was prepared for.
  */
-private class Part(mimeType: String, private val lengthUs: Long, private val pieceUs: Long, private val keysUs: Long = 10 * SEC) : MediaPeriod {
+private class Part(
+    mimeType: String, private val lengthUs: Long, private val pieceUs: Long, private val keysUs: Long = 10 * SEC, private val opensLate: Boolean = false,
+) : MediaPeriod {
     private val group = TrackGroup(Format.Builder().setSampleMimeType(mimeType).build())
     private var callback: MediaPeriod.Callback? = null
     private var gate = false
+    private var seen = false
     var enabled = false
     var loadedUs = 0L
     var pieces = 0
@@ -35,7 +39,7 @@ private class Part(mimeType: String, private val lengthUs: Long, private val pie
 
     override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
         this.callback = callback
-        gate = true
+        if (opensLate) loadedUs = positionUs else gate = true
         callback.onPrepared(this)
     }
 
@@ -66,7 +70,9 @@ private class Part(mimeType: String, private val lengthUs: Long, private val pie
         }
         val was = enabled
         enabled = streams.any { it != null }
-        if (newly && (!was || positionUs > loadedUs)) seekToUs(positionUs)
+        // (The first time it is told of its place only if that is not the beginning.)
+        if (newly && (if (seen) !was || positionUs > loadedUs else positionUs != 0L)) seekToUs(positionUs)
+        seen = true
         return positionUs
     }
 
@@ -156,7 +162,7 @@ class FilmPeriodTest {
         }
     } as ExoTrackSelection
 
-    private fun subtitle(silent: Boolean = false, pieceUs: Long = 10_000 * SEC) = Part(MimeTypes.APPLICATION_SUBRIP, 6_000 * SEC, pieceUs).also { it.silent = silent }
+    private fun subtitle(silent: Boolean = false, pieceUs: Long = 10_000 * SEC) = Part(MimeTypes.APPLICATION_SUBRIP, 6_000 * SEC, pieceUs, opensLate = true).also { it.silent = silent }
 
     @Test
     fun `without this a subtitle that does not come stops the film`() {
@@ -254,6 +260,25 @@ class FilmPeriodTest {
         assertEquals(1_230, opened(1_231, backSec = 2, keysSec = 10))
         assertEquals(1_237, opened(1_237, backSec = 10, keysSec = 100))
         assertEquals(0, opened(0, backSec = 10, keysSec = 10))
+    }
+
+    @Test
+    fun `the subtitles begin where the film does`() {
+        fun begins(fromSec: Long, backSec: Long = 10): Pair<Long, Long> {
+            val lines = subtitle()
+            val at = Player(film, lines, fromUs = fromSec * SEC, backUs = backSec * SEC).choose(true, true)
+            return at / SEC to lines.loadedUs / SEC
+        }
+        assertEquals(0L to 0L, begins(7))
+        assertEquals(10L to 10L, begins(17))
+        assertEquals(7L to 7L, begins(7, backSec = 0))
+        // One that is chosen later begins there.
+        val other = subtitle()
+        val player = Player(film, other, fromUs = 7 * SEC, backUs = 10 * SEC)
+        player.choose(true, false)
+        player.atUs = 5 * SEC
+        player.choose(true, true)
+        assertEquals(5 * SEC, other.loadedUs)
     }
 
     @Test

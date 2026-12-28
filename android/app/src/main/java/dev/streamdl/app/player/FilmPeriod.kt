@@ -78,7 +78,9 @@ internal class FilmPeriod(val period: MediaPeriod, private val backUs: Long = 0,
 
     override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
         this.callback = callback
-        period.prepare(this, positionUs)
+        // Only subtitle files keep this place, and leave out all lines before it. Where they are to begin [selectTracks] tells them,
+        // but Media3 does not pass that on if it is 0.
+        period.prepare(this, 0)
     }
 
     override fun onPrepared(mediaPeriod: MediaPeriod) {
