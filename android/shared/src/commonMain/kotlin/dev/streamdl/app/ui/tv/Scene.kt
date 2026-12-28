@@ -60,12 +60,15 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Scale
-import coil3.size.Size
+import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.MenuBackHandler
+import dev.streamdl.app.ui.common.fitted
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.icons.Home
 import dev.streamdl.app.ui.icons.Search
@@ -228,6 +231,9 @@ private const val PICTURE_MS = 350
 /** No picture is wanted for so long before the one that is there goes. */
 private const val NOTHING_MS = 100L
 
+/** For so long a title has been looked at before its still is fetched in full size, where that is a file of its own. */
+private const val FINER_MS = 400L
+
 /** The picture: 16 to 9, up in the right corner, as wide as the page but for its margin. */
 private val PictureWidth = 896.dp
 private val PictureHeight = 504.dp
@@ -325,10 +331,29 @@ private fun Pictures(wanted: Shot, plan: Plan) {
     }
 }
 
-/** A still as large as it is shown; on a weak device half of that, which the shade over it hides. */
-internal fun stillRequest(context: PlatformContext, source: String, density: Density): ImageRequest = with(density) {
-    val size = if (Platform.current.weak) Size(1280, 720) else Size(PictureWidth.roundToPx(), PictureHeight.roundToPx())
-    ImageRequest.Builder(context).data(imageModel(source)).size(size).scale(Scale.FILL).precision(Precision.INEXACT).build()
+/** One at a time, and beside the posters: a row of them would stand before the still, or it before them. */
+private val StillLane = ioDispatcher.limitedParallelism(1)
+
+/**
+ * A still as large as it is shown. Where that is a file of several megabytes, the next smaller one comes first, unless the
+ * other is in memory already: a title is not to wait for it. [finerStill] takes its place.
+ */
+internal fun stillRequest(context: PlatformContext, source: String, density: Density): ImageRequest {
+    val quick = quickStill(source)
+    return still(context, if (quick == null || SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(source)) != null) source else quick, density)
+}
+
+/** What is to take the place of [first], the [stillRequest] of this [source]. Null: that is the best there is. */
+private fun finerStill(context: PlatformContext, first: ImageRequest, source: String, density: Density): ImageRequest? =
+    if (quickStill(source) == first.data) still(context, source, density) else null
+
+/** The address of a still that is there sooner, a little too small for its place. Null: there is none that is known. */
+internal fun quickStill(source: String): String? = fitted(source, 1280)
+
+private fun still(context: PlatformContext, source: String, density: Density): ImageRequest = with(density) {
+    // (It comes up with its shade, not by itself.)
+    ImageRequest.Builder(context).data(imageModel(source)).size(PictureWidth.roundToPx(), PictureHeight.roundToPx()).scale(Scale.FILL).precision(Precision.INEXACT)
+        .crossfade(false).decoderCoroutineContext(StillLane).build()
 }
 
 /**
@@ -340,11 +365,13 @@ internal fun stillRequest(context: PlatformContext, source: String, density: Den
 @Composable
 private fun OneShot(shot: Shot, shade: Shade?, place: Place, onThere: () -> Unit) {
     val up = remember { Animatable(0f) }
+    var stands by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val show = { atOnce: Boolean ->
         if (shot !== Shot.None) Start.ready = true
         scope.launch {
             up.animateTo(1f, tween(if (atOnce) 200 else PICTURE_MS, easing = Arrive))
+            stands = true
             onThere()
         }
         Unit
@@ -377,16 +404,14 @@ private fun OneShot(shot: Shot, shade: Shade?, place: Place, onThere: () -> Unit
             LaunchedEffect(Unit) { show(false) }
             ChannelWindow(shot.channel, shot.poster)
         } else if (shot.source != null && !failed) {
-            val context = LocalPlatformContext.current
-            val density = LocalDensity.current
             // (Asked for a second time before it is there, it would be decoded twice.)
             var asks by remember { mutableStateOf(shot.coming?.isActive != true) }
             if (!asks) LaunchedEffect(Unit) {
                 shot.coming?.join()
                 asks = true
-            } else AsyncImage(
-                remember { stillRequest(context, shot.source, density) }, null, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * place.beside).dp.toPx() },
-                contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = { show(false) }, onError = { failed = true },
+            } else Still(
+                shot.source, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * place.beside).dp.toPx() },
+                stands, onThere = { show(false) }, onFailed = { failed = true },
             )
         } else {
             // No still: the sharp poster stands in the room, in the light of its own colour.
@@ -405,6 +430,28 @@ private fun OneShot(shot: Shot, shade: Shade?, place: Place, onThere: () -> Unit
             )
         }
     }
+}
+
+/** The still itself. [stands]: it has come up, and if it is the small one the large one is fetched now. */
+@Composable
+private fun Still(source: String, modifier: Modifier, stands: Boolean, onThere: () -> Unit, onFailed: () -> Unit) {
+    val context = LocalPlatformContext.current
+    val density = LocalDensity.current
+    val first = remember { stillRequest(context, source, density) }
+    val finer = remember { finerStill(context, first, source, density) }
+    var looked by remember { mutableStateOf(false) }
+    var fine by remember { mutableStateOf(false) }
+    // There is no small one after all: it is up to the large one.
+    var alone by remember { mutableStateOf(false) }
+    if (!fine && !alone) AsyncImage(first, null, modifier, contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = { onThere() }, onError = { if (finer == null) onFailed() else alone = true })
+    if (finer == null) return
+    if (stands) LaunchedEffect(Unit) {
+        // (Not for one that is only passed.)
+        delay(FINER_MS)
+        looked = true
+    }
+    // Over the small one, which goes once this one is there.
+    if (looked || alone) AsyncImage(finer, null, modifier, contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = { if (alone) onThere() else fine = true }, onError = { if (alone) onFailed() })
 }
 
 /** The shade over a picture. On another page the one turns into the other. */

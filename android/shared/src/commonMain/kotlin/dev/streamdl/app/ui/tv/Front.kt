@@ -235,7 +235,7 @@ private suspend fun shotOf(front: Front): Shot {
     val key = "${front.still}|${front.poster}"
     shots[key]?.let { return it }
     kept.get(key)?.let { shotFrom(front, it) }?.let { return it.also { shots[key] = it } }
-    val still = sample(front.still, 32, 18)
+    val still = front.still?.let(::quickStill)?.let { sample(it, 32, 18) } ?: sample(front.still, 32, 18)
     // (No still, or an address where there is none.)
     val shot = if (still != null) withContext(Dispatchers.Default) { shotOf(front, still) } else Shot(null, front.poster, glow = if (front.poster == null) inkOf(front.name).window else sample(front.poster, 32, 32)?.let { withContext(Dispatchers.Default) { glowOf(it.pixels) } })
     // (Not when there was a still and it did not come: next time it may.)

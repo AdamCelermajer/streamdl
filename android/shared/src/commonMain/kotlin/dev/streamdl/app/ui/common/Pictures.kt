@@ -54,6 +54,8 @@ private object Fitted : Interceptor {
     }
 }
 
+private fun cacheOf(megabytes: Int): MemoryCache = MemoryCache.Builder().maxSizeBytes(megabytes.toLong() shl 20).build()
+
 /**
  * The app's one loader of pictures, with its cache on disk. It must be named before the first
  * picture is asked for, or Coil makes one of its own and later refuses this one: on Android the
@@ -66,8 +68,13 @@ fun pictureLoader(context: PlatformContext): ImageLoader =
         .apply { if (Platform.current.weak) crossfade(false) else crossfade(80) }
         // (Coil's own four at a time would be all of a slow processor.)
         .apply { if (Platform.current.weak) decoderCoroutineContext(ioDispatcher.limitedParallelism(2)) }
-        // A quarter of what the app may use: Home's posters are still there after a few titles were looked at.
-        .memoryCache { MemoryCache.Builder().apply { Platform.current.pictureMemory?.let(::maxSizeBytes) ?: maxSizePercent(context, if (Platform.current.weak) 0.12 else 0.25) }.build() }
+        .memoryCache {
+            val most = Platform.current.pictureMemory
+            // Some 60 posters, and three stills: the one that is there, the one before and the next.
+            if (most == null && Platform.current.weak) SplitMemoryCache(small = cacheOf(20), large = cacheOf(22))
+            // A quarter of what the app may use: Home's posters are still there after a few titles were looked at.
+            else MemoryCache.Builder().apply { if (most != null) maxSizeBytes(most) else maxSizePercent(context, 0.25) }.build()
+        }
         .diskCache {
             DiskCache.Builder()
                 .directory(Platform.current.imageCacheDir.toPath().resolve("posters"))
