@@ -125,6 +125,18 @@ pub(super) enum Answer {
     Failed,
 }
 
+/// How the index of an mkv, which comes beside its start, was asked for.
+#[derive(PartialEq, Clone, Copy)]
+enum Index {
+    Not,
+    /// As the last part of the film, however long that is.
+    Last,
+    /// The server did not know what that is: by its place, as soon as the length is known.
+    Due,
+    /// By its place. If that is no use either, the player asks for it when it needs it.
+    Placed,
+}
+
 /// How many connections load at once.
 pub(super) struct Share {
     pub lines: usize,
@@ -196,8 +208,7 @@ struct State {
     closed: bool,
     /// Answers with the index that are on their way.
     index: usize,
-    /// It was asked for.
-    indexed: bool,
+    indexed: Index,
     pos: u64,
     /// When the player read last.
     used: Instant,
@@ -468,7 +479,7 @@ impl Film {
                 closes: false,
                 closed: false,
                 index: 0,
-                indexed: false,
+                indexed: Index::Not,
                 pos: 0,
                 used: Instant::now(),
                 calm: false,
@@ -690,7 +701,9 @@ impl Film {
                     tell = pause > 2 * shortly || !matches!(problem, Problem::Refused(429 | 503));
                     let mut s = self.lock();
                     s.problem = problem;
-                    if matches!(problem, Problem::Refused(_)) && (s.others(id) || s.answer == Answer::Waiting && s.places.len() > 1) {
+                    // (Refused beside the index, also if that was no use and is gone already.)
+                    let index = s.places.len() > 1 || s.indexed == Index::Due && !s.alone;
+                    if matches!(problem, Problem::Refused(_)) && (s.others(id) || s.answer == Answer::Waiting && index) {
                         (s.alone, s.alone_until) = (true, None);
                         (s.share.lines, s.share.before) = (1, None);
                         tell = pause > 2 * shortly && s.in_vain(id);
@@ -758,10 +771,11 @@ impl Film {
         }
         let film = s.answer == Answer::Film;
         // (Its address did not say that it is an mkv.)
-        let late = film && s.room.is_large() && s.ranges && !s.indexed && !s.alone && part.starts_with(&MKV);
+        let late = film && s.room.is_large() && s.ranges && s.indexed == Index::Not && !s.alone && part.starts_with(&MKV);
         if let Some(at) = s.at.clone().filter(|_| late && len.is_some_and(|len| len > FIRST + INDEX)) {
-            self.ask_index(&mut s, at);
+            self.ask_index(&mut s, at, None);
         }
+        self.ask_index_again(&mut s);
         drop(s);
         self.moved.notify_all();
         film.then_some(part)
@@ -792,7 +806,7 @@ impl Film {
         for _ in 0..=MAX_REDIRECTS {
             let begins = |s: &State| s.answer == Answer::Waiting && !s.alone;
             if from == 0 && to.path().ends_with(".mkv") && begins(&self.lock()) {
-                self.ask_index(&mut self.lock(), to.clone());
+                self.ask_index(&mut self.lock(), to.clone(), None);
             }
             let answer = self.send(line, &to, format!("bytes={from}-{}", end - 1), limit).await?;
             let status = answer.status();
@@ -825,31 +839,51 @@ impl Film {
         })
     }
 
-    fn ask_index(&self, s: &mut State, at: Url) {
+    /// `len`: how long the film is, if that is to be said to the server.
+    fn ask_index(&self, s: &mut State, at: Url, len: Option<u64>) {
         let Some(me) = self.me.upgrade() else { return };
         s.index += 1;
-        s.indexed = true;
+        s.indexed = if len.is_some() { Index::Placed } else { Index::Last };
         let (tell, handle) = tokio::sync::oneshot::channel();
-        let _ = tell.send(self.runtime.spawn(me.load_index(at, handle)).abort_handle());
+        let _ = tell.send(self.runtime.spawn(me.load_index(at, len, handle)).abort_handle());
+    }
+
+    /// By its place, where that is due: what every server understands that sends parts at all. Once only, and not beside the start where that is refused.
+    fn ask_index_again(&self, s: &mut State) {
+        let (Some(at), Some(len)) = (s.at.clone(), s.len.filter(|len| *len > FIRST + INDEX)) else { return };
+        // (With two places it is there, or the player has asked for it itself.)
+        let helps = s.answer == Answer::Film && s.ranges && !s.whole && !s.alone && !s.closed && s.places.len() < PLACES;
+        if helps && s.indexed == Index::Due && s.index == 0 {
+            self.ask_index(s, at, Some(len));
+        }
     }
 
     /// The last part of the film. (If this does not work, the player asks for it when it needs it.)
-    async fn load_index(self: Arc<Self>, at: Url, handle: tokio::sync::oneshot::Receiver<AbortHandle>) {
+    async fn load_index(self: Arc<Self>, at: Url, len: Option<u64>, handle: tokio::sync::oneshot::Receiver<AbortHandle>) {
         let _one = self.lines[1].1.lock().await;
-        let answer = self.send(1, &at, format!("bytes=-{INDEX}"), 2 * SILENCE).await.ok().filter(|a| a.status() == StatusCode::PARTIAL_CONTENT);
-        let place = answer.as_ref().and_then(|a| content_range(a.headers()));
+        let range = len.map_or(format!("bytes=-{INDEX}"), |len| format!("bytes={}-{}", len - INDEX, len - 1));
+        let answer = self.send(1, &at, range, 2 * SILENCE).await.ok();
+        let status = answer.as_ref().map(Response::status);
+        let answer = answer.filter(|a| a.status() == StatusCode::PARTIAL_CONTENT);
+        // (Some send all of the film instead.)
+        let place = answer.as_ref().and_then(|a| content_range(a.headers())).and_then(|(from, len)| Some((from, len?))).filter(|(from, end)| end.checked_sub(*from).is_some_and(|n| n <= INDEX));
+        // (Whoever refuses it for another reason may do so because of the start beside it: that one is not asked again.)
+        let strange = place.is_none() && status.is_some_and(|s| s.is_success() || s.is_redirection() || matches!(s.as_u16(), 400 | 416 | 501));
         let handle = handle.await;
         let id = {
             let mut s = self.lock();
             s.index -= 1;
             let id = s.next_id;
             s.next_id += 1;
-            // (Some send all of the film instead.)
-            let place = place.and_then(|(from, len)| Some((from, len?))).filter(|(from, end)| end.checked_sub(*from).is_some_and(|n| n <= INDEX));
             if let (Some((from, end)), Ok(task), false) = (place, handle, s.closed || s.places.len() >= PLACES) {
                 let piece = Piece::new(id, 1, from, end, task, Arc::new(Notify::new()));
                 s.places.insert(0, Place { start: from, pieces: [piece].into(), asked: end });
             }
+            // (Where the link leads on, it may be on its way from there.)
+            if strange && s.indexed == Index::Last && s.index == 0 {
+                s.indexed = Index::Due;
+            }
+            self.ask_index_again(&mut s);
             id
         };
         self.moved.notify_all();
