@@ -1,5 +1,11 @@
 package dev.streamdl.app.player
 
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Timeline
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -44,8 +50,21 @@ internal open class FakeFilmCore(var answers: List<Int> = listOf(FilmCore.FILM),
 
     override fun lasts(film: Long, secs: Double) { lengths += secs }
     override fun holds(film: Long, secs: Double) = false
+    var pace = 0.0
+    override fun pace(film: Long) = pace
     override fun room(film: Long, ahead: Long, behind: Long) { rooms += ahead + behind }
     override fun close(film: Long) { closed += film }
+}
+
+/** A video of an hour, in one piece. */
+private object Hour : Timeline() {
+    override fun getWindowCount() = 1
+    override fun getPeriodCount() = 1
+    override fun getIndexOfPeriod(uid: Any) = 0
+    override fun getUidOfPeriod(periodIndex: Int): Any = this
+    @Suppress("DEPRECATION")
+    override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period = period.set(this, this, 0, 3_600_000_000, 0)
+    override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window = window.apply { mediaItem = MediaItem.EMPTY }
 }
 
 class FilmReaderTest {
@@ -151,6 +170,38 @@ class FilmReaderTest {
         reader.close(forGood = true)
         assertThrows(InterruptedIOException::class.java) { reader.open() }
         assertEquals(listOf(1L, 2L), core.closed)
+    }
+
+    @Test
+    fun `a film that comes fast starts with less, but only one that was seen to`() {
+        val core = FakeFilmCore()
+        val reader = reader(core)
+        val loads = FilmLoadControl(64 * MIB.toInt(), 0, reader, memory = null)
+        val id = PlayerId("")
+        loads.onPrepared(id)
+        fun starts(aheadMs: Long, rebuffering: Boolean = false, speed: Float = 1f) = loads.shouldStartPlayback(
+            LoadControl.Parameters(id, Hour, MediaSource.MediaPeriodId(Hour), 0, aheadMs * 1000, speed, true, rebuffering, C.TIME_UNSET, C.TIME_UNSET),
+        )
+        core.pace = 5.0
+        // The usual way reads it: nobody measures there.
+        assertFalse(starts(400))
+        reader.open()
+        assertTrue(starts(300))
+        assertFalse(starts(299))
+        assertFalse(starts(300, speed = 1.5f))
+        assertTrue(starts(600, speed = 2f))
+        core.pace = 2.5
+        assertTrue(starts(300))
+        assertFalse(starts(600, speed = 2f))
+        for (pace in listOf(0.0, 1.9)) {
+            core.pace = pace
+            assertFalse(starts(999))
+            assertTrue(starts(1000))
+        }
+        // It ran out all the same.
+        core.pace = 5.0
+        assertFalse(starts(3_900, rebuffering = true))
+        assertTrue(starts(4_000, rebuffering = true))
     }
 
     @Test

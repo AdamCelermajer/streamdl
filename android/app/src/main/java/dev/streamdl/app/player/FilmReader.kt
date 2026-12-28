@@ -26,6 +26,9 @@ internal interface FilmCore {
 
     /** There is as much as is played in [secs], or as much as can be. */
     fun holds(film: Long, secs: Double): Boolean
+
+    /** How many times faster than it plays it comes in, as it was measured last. 0: not known (yet). */
+    fun pace(film: Long): Double
     fun room(film: Long, ahead: Long, behind: Long)
 
     /** A read that waits ends at once, and all memory is given back. */
@@ -63,6 +66,7 @@ internal object FilmBytes : FilmCore {
     external override fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int, ms: Int): Int
     external override fun lasts(film: Long, secs: Double)
     external override fun holds(film: Long, secs: Double): Boolean
+    external override fun pace(film: Long): Double
     external override fun room(film: Long, ahead: Long, behind: Long)
     external override fun close(film: Long)
 }
@@ -169,6 +173,8 @@ internal class FilmReader(
     }
 
     @Synchronized fun holds(secs: Double): Boolean = film == 0L || core.holds(film, secs)
+
+    @Synchronized fun pace(): Double = if (film == 0L) 0.0 else core.pace(film)
 
     /** Memory is short: from now on half as much. */
     @Synchronized fun shrink() {

@@ -160,10 +160,17 @@ internal class FilmLoadControl(
     }
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
-        if (!super.shouldStartPlayback(parameters)) return false
+        if (!super.shouldStartPlayback(parameters)) return startsSooner(parameters)
         // After it ran out: Media3's own part may be full before there is enough of a large film.
         val missing = START_AGAIN_MS / 1e3 - parameters.bufferedDurationUs / 1e6
         return !parameters.rebuffering || missing <= 0 || film?.isRead != true || film.holds(missing)
+    }
+
+    /** A film that comes much faster than it plays needs hardly any reserve to start with. After it ran out it is not trusted any more. */
+    private fun startsSooner(parameters: LoadControl.Parameters): Boolean {
+        val speed = parameters.playbackSpeed.toDouble()
+        return film?.isRead == true && !parameters.rebuffering && parameters.bufferedDurationUs >= START_FAST_MS * 1000L * speed &&
+            film.pace() >= FAST * maxOf(speed, 1.0)
     }
 
     override fun onStopped(playerId: PlayerId) {
@@ -184,5 +191,9 @@ internal class FilmLoadControl(
         /** How much there must be to start, and to go on after it ran out: more, or a line that is just too slow stops it every few seconds. */
         const val START_MS = 1_000
         const val START_AGAIN_MS = 4_000
+
+        /** To start with if it was seen to come so many times faster than it plays. */
+        const val START_FAST_MS = 300
+        const val FAST = 2.0
     }
 }
