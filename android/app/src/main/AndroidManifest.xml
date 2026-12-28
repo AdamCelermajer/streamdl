@@ -60,7 +60,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|colorMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -85,11 +85,12 @@
             </intent-filter>
         </activity>
 
-        <!-- [platform] Full-screen player (AndroidX Media3 ExoPlayer with its PlayerView). -->
+        <!-- [platform] Full-screen player (AndroidX Media3 ExoPlayer with its PlayerView). colorMode, here and above: a television
+             can show other kinds of HDR once the screen has gone to the rate of a film (ScreenRate). -->
         <activity
             android:name=".player.PlayerActivity"
             android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|colorMode"
             android:screenOrientation="sensorLandscape"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true" />
