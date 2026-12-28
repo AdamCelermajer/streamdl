@@ -78,8 +78,8 @@ internal class FilmLostException(val silent: Boolean) : IOException("no answer")
 internal class FilmRefusedException(val status: Int) : IOException("status $status")
 
 /**
- * The film of one player, read by the core. The server is asked for it with [ask], before the player opens it; [close] gives
- * everything back, and it is asked again if the player opens it once more.
+ * The film of one player, read by the core. The server is asked for it with [ask], before the player opens it, or long before
+ * that with [warm]; [close] gives everything back, and it is asked again if the player opens it once more.
  *
  * [room]: how much memory it may have now, in bytes. [isMemoryLow]: asked now and then.
  */
@@ -92,6 +92,7 @@ internal class FilmReader(
     private val room: () -> Long,
 ) {
     private var film = 0L
+    private var isWarm = false
     private var leaves = false
     private var over = false
     private var limit = Long.MAX_VALUE
@@ -106,11 +107,36 @@ internal class FilmReader(
 
     /** Any thread. */
     @Synchronized fun ask() {
+        if (isWarm) {
+            isWarm = false
+            val answer = core.answer(film, 0)
+            if (answer == FilmCore.WAITS || answer == FilmCore.FILM) {
+                limit = minOf(limit, room())
+                return setRoom()
+            }
+            // It went wrong when nobody was waiting for it: that is as if it had not been asked for.
+            core.close(film)
+            film = 0
+        }
         if (film != 0L || leaves || over) return
         limit = minOf(limit, room())
+        send(limit)
+    }
+
+    /**
+     * It may be played soon: the server is asked now, and the core gets its first part and its index. That is all it loads, and
+     * all the memory it takes, until somebody reads it.
+     */
+    @Synchronized fun warm() {
+        if (film != 0L || leaves || over) return
+        send(minOf(room(), LITTLE))
+        isWarm = film != 0L
+    }
+
+    private fun send(room: Long) {
         val lines = headers.joinToString("") { (name, value) -> "$name: $value\n" }
         secs = 0.0
-        val (ahead, behind) = parts(limit)
+        val (ahead, behind) = parts(room)
         film = core.open(url.toByteArray(), lines.toByteArray(), ahead, behind)
         leaves = film == 0L
     }
@@ -200,6 +226,7 @@ internal class FilmReader(
     @Synchronized fun close(forGood: Boolean = false) {
         over = over || forGood
         isRead = false
+        isWarm = false
         if (film != 0L) core.close(film)
         film = 0
     }

@@ -8,18 +8,21 @@ import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.MediaSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.InterruptedIOException
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 private const val MIB = 1024L * 1024
 
 /** A core whose server says what a test wants. */
 internal open class FakeFilmCore(var answers: List<Int> = listOf(FilmCore.FILM), val bytes: ByteArray = ByteArray(1000) { it.toByte() }) : FilmCore {
-    val opened = ArrayList<String>()
-    val closed = ArrayList<Long>()
+    val opened = CopyOnWriteArrayList<String>()
+    val closed = CopyOnWriteArrayList<Long>()
     val rooms = ArrayList<Long>()
     val lengths = ArrayList<Double>()
     var size: Long? = null
@@ -218,6 +221,81 @@ class FilmReaderTest {
         assertTrue("$ended", ended is InterruptedIOException)
         core.answers = listOf(FilmCore.FILM)
         assertFalse(reader.isRead)
+    }
+
+    @Test
+    fun `a film that is asked for ahead takes little until it is played`() {
+        val core = FakeFilmCore()
+        val reader = reader(core)
+        reader.warm()
+        reader.warm()
+        assertEquals(listOf(32 * MIB), core.rooms)
+        reader.ask()
+        assertEquals(1L, reader.open())
+        assertEquals(listOf(32 * MIB, 200 * MIB), core.rooms)
+        assertEquals(1, core.opened.size)
+        assertTrue(core.closed.isEmpty())
+        // The player was faster.
+        val late = reader(FakeFilmCore().also { core.rooms.clear() })
+        late.ask()
+        late.warm()
+        assertEquals(1L, late.open())
+    }
+
+    @Test
+    fun `what went wrong ahead of time is tried anew`() {
+        for (answer in listOf(FilmCore.LOST, FilmCore.SILENT, FilmCore.REFUSED - 503, FilmCore.NOT_FOR_THIS)) {
+            val core = FakeFilmCore(listOf(answer))
+            val reader = reader(core)
+            reader.warm()
+            reader.ask()
+            assertEquals(listOf(1L), core.closed)
+            assertEquals(listOf(32 * MIB, 200 * MIB), core.rooms)
+            core.answers = listOf(FilmCore.FILM)
+            assertEquals(2L, reader.open())
+        }
+    }
+
+    @Test
+    fun `one film waits, for the player that plays it, and not for long`() {
+        val core = FakeFilmCore()
+        val place = WarmPlace()
+        val link = FilmLink("http://here/film", listOf("Referer" to "http://a/"))
+        val other = FilmLink("http://here/film", listOf("Referer" to "http://b/"))
+        var left = 0
+        fun put(link: FilmLink, keepMs: Long = 60_000) = reader(core).also { place.put(link, keepMs, { synchronized(core) { left++ } }) { it } }
+        fun soon(what: () -> Boolean) {
+            repeat(200) { if (synchronized(core) { what() }) return else Thread.sleep(10) }
+            throw AssertionError("it did not come to that")
+        }
+
+        val film = put(link)
+        // (It is there already.)
+        put(link)
+        soon { core.opened.size == 1 && left == 1 }
+        assertEquals("FilmLink", "$link")
+        assertSame(film, place.take(link))
+        assertNull(place.take(link))
+        soon { left == 2 }
+        assertTrue(core.closed.isEmpty())
+
+        // Another headers, another film; and it goes, too.
+        put(link)
+        soon { core.opened.size == 2 }
+        assertNull(place.take(other))
+        soon { core.closed == listOf(2L) }
+
+        put(link)
+        soon { core.opened.size == 3 }
+        put(other)
+        soon { core.opened.size == 4 && core.closed == listOf(2L, 3L) }
+        place.empty()
+        soon { core.closed == listOf(2L, 3L, 4L) }
+
+        put(link, keepMs = 30)
+        soon { core.closed.size == 4 }
+        assertNull(place.take(link))
+        soon { left == 6 }
     }
 
     @Test

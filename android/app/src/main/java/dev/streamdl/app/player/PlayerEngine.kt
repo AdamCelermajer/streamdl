@@ -385,19 +385,35 @@ private fun streamHttp(headers: List<Pair<String, String>>, stream: OpenedStream
  * [stream] read by the core, which is asked for it now: the answer is there sooner than the player. null: not a film on a web
  * server, or the system has a proxy, which the core does not know.
  */
-@OptIn(UnstableApi::class)
 private fun filmReader(context: Context, headers: List<Pair<String, String>>, stream: OpenedStream): FilmReader? {
-    val scheme = stream.uri.scheme?.lowercase(Locale.US)
-    val ours = stream.isFilm && (scheme == "http" || scheme == "https") && !isTorrentAddress(stream.uri.toString()) &&
-        !isManifest(stream.uri.path.orEmpty(), null) && System.getProperty("$scheme.proxyHost").isNullOrEmpty()
-    if (!ours || !FilmBytes.isAvailable) return null
-    val named = if (headers.any { it.first.equals("User-Agent", ignoreCase = true) }) headers else headers + ("User-Agent" to System.getProperty("http.agent").orEmpty())
-    val app = context.applicationContext
-    val reader = FilmReader(stream.uri.toString(), named, isMemoryLow = { FilmMemory.of(app).lowMemory }) {
-        FilmMemory.of(app).let { filmRoomBytes(it.totalMem, it.availMem - it.threshold, Process.is64Bit()) }
-    }
+    val link = (if (stream.isFilm) filmLink(stream.uri.toString(), headers) else null) ?: return null
+    val reader = WarmFilms.take(link) ?: newReader(context, link)
     thread(name = "StreamDL:film") { reader.ask() }
     return reader
+}
+
+/** What the core asks a server for: the address, and all the headers. */
+internal data class FilmLink(val url: String, val headers: List<Pair<String, String>>) {
+    /** Both can hold a signature or credentials: never print them. */
+    override fun toString() = "FilmLink"
+}
+
+/** [url], if the core can read a film from there; [headers]: already made safe. */
+internal fun filmLink(url: String, headers: List<Pair<String, String>>): FilmLink? {
+    val uri = Uri.parse(url)
+    val scheme = uri.scheme?.lowercase(Locale.US)
+    val ours = (scheme == "http" || scheme == "https") && !isTorrentAddress(url) &&
+        !isManifest(uri.path.orEmpty(), null) && System.getProperty("$scheme.proxyHost").isNullOrEmpty()
+    if (!ours || !FilmBytes.isAvailable) return null
+    val named = headers.any { it.first.equals("User-Agent", ignoreCase = true) }
+    return FilmLink(url, if (named) headers else headers + ("User-Agent" to System.getProperty("http.agent").orEmpty()))
+}
+
+internal fun newReader(context: Context, link: FilmLink): FilmReader {
+    val app = context.applicationContext
+    return FilmReader(link.url, link.headers, isMemoryLow = { FilmMemory.of(app).lowMemory }) {
+        FilmMemory.of(app).let { filmRoomBytes(it.totalMem, it.availMem - it.threshold, Process.is64Bit()) }
+    }
 }
 
 /** What to open in the place of an address that turned out to be a playlist ([lookInside]). */
