@@ -16,6 +16,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -118,7 +119,7 @@ fun StartScene() {
     // (It has 16 texts to keep, or each is laid out anew in every frame.)
     val measurer = rememberTextMeasurer(2 * WORD.length)
     val opening = remember { Opening() }
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(Modifier.fillMaxSize().graphicsLayer {}) {
         val unit = 5.dp.toPx()
         val middle = Offset(261.dp.toPx(), 232.dp.toPx())
         val open = show.open.value
