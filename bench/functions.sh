@@ -11,7 +11,8 @@ for v in $V; do (build $v cc) & done; wait
 cc --version | head -1
 for v in $V; do
   for s in 1 2 3; do $v/tests/checkasm/checkasm --test=hevc_pel $s 2>&1 | tail -1; done
-  (cd $v && cc -O2 -w -I. -DHAVE_AV_CONFIG_H ../bench/strict.c -o strict libavcodec/libavcodec.a libavutil/libavutil.a -lm -lpthread && for p in 0 1 2 3; do ./strict 7 10 $p 4 $([ $v = app ] && echo 8) | tail -1 & done; wait) || true
+  (cd $v && cc -O2 -w -I. -DHAVE_AV_CONFIG_H ../bench/strict.c -o strict libavcodec/libavcodec.a libavutil/libavutil.a -lm -lpthread && for p in 0 1 2 3; do ./strict 7 10 $p 4 $([ $v = app ] && echo 8) | tail -1 & done; wait
+   cc -O2 -w -I. -DHAVE_AV_CONFIG_H ../bench/time.c -o time libavcodec/libavcodec.a libavutil/libavutil.a -lm -lpthread && ./time $v) || true
 done
 for r in 1 2 3; do for v in $V; do
   [ $r = 1 ] && $S $v/tests/checkasm/checkasm --bench --duration=100 --test=hevc_pel '--function=put_hevc_pel*h4_10' 1 2>&1 | grep -E 'Timing|CPU|nsecs|cycles' | sed 's/^/# /'
