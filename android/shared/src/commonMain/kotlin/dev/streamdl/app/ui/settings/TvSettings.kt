@@ -98,6 +98,7 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
     val folderNow = folder?.now?.collectAsStateWithLifecycle()?.value
     val prefs = remember { PlayerPrefs(Platform.current.settings("player")) }
     var autoplay by remember { mutableStateOf(prefs.autoplayNext) }
+    var matchRate by remember { mutableStateOf(prefs.matchRate) }
 
     fun <T> pick(name: String, options: List<T>, chosen: T, label: (T) -> String, onChoose: (T) -> Unit) =
         Setting(Part.Downloads, name, label(chosen), House.updown) { choice = Choice(name, options.map { option -> MenuItem(label(option), option == chosen) { onChoose(option) } }) }
@@ -124,6 +125,10 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
         Setting(Part.Player, "Play next episode automatically", if (autoplay) "On" else "Off", null) {
             autoplay = !autoplay
             prefs.autoplayNext = autoplay
+        },
+        Setting(Part.Player, "Match the film's frame rate", if (matchRate) "On" else "Off", null) {
+            matchRate = !matchRate
+            prefs.matchRate = matchRate
         },
         Setting(Part.About, "Version", Platform.current.appVersion, null) { },
         Platform.current.licenceNotice?.let { Setting(Part.About, "Licences", null, House.right) { licences = true } },

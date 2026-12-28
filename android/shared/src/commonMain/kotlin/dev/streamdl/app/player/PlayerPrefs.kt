@@ -57,8 +57,32 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putBoolean(KEY_AUTOPLAY, value)
         }
 
+    /** Settings, on televisions only: the screen goes to the rate of the film. Off until it has been measured on one. */
+    var matchRate: Boolean
+        get() = prefs.getBoolean(KEY_MATCH_RATE, false)
+        set(value) {
+            prefs.putBoolean(KEY_MATCH_RATE, value)
+        }
+
+    /** How many pictures a second [title] (a film, a series, a channel) had the last time; null: not known. */
+    fun rateOf(title: String): Float? = rates().firstOrNull { it.first == title }?.second
+
+    fun keepRate(title: String, fps: Float) {
+        if (title.isBlank() || '\n' in title) return
+        val newest = rates().filter { it.first != title }.takeLast(RATES_KEPT - 1) + (title to fps)
+        prefs.putString(KEY_RATES, newest.joinToString("\n") { "${it.second} ${it.first}" })
+    }
+
+    /** The newest last. */
+    private fun rates(): List<Pair<String, Float>> = prefs.getString(KEY_RATES)?.lines().orEmpty().mapNotNull { line ->
+        line.substringBefore(' ').toFloatOrNull()?.let { line.substringAfter(' ') to it }
+    }
+
     private companion object {
         const val KEY_AUTOPLAY = "autoplay_next"
+        const val KEY_MATCH_RATE = "match_rate"
+        const val KEY_RATES = "rates"
+        const val RATES_KEPT = 200
         const val KEY_HEIGHT = "subtitle_height"
         const val KEY_FILL = "fill_screen"
         const val KEY_SIZE = "subtitle_size"
