@@ -43,9 +43,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.LocalPlatformContext
 import dev.streamdl.app.bridge.CatalogRow
 import dev.streamdl.app.bridge.DiscoverQuery
 import dev.streamdl.app.bridge.LibraryItem
@@ -57,6 +59,7 @@ import dev.streamdl.app.ui.common.FromTop
 import dev.streamdl.app.ui.common.RemotePlace
 import dev.streamdl.app.ui.common.RemoteStays
 import dev.streamdl.app.ui.common.RowAction
+import dev.streamdl.app.ui.common.RowAhead
 import dev.streamdl.app.ui.common.Titled
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.pulse
@@ -192,6 +195,9 @@ internal fun TitleRow(row: CatalogRow, list: LazyListState, remote: RemotePlace,
     Titled(Modifier.dimmedIn(list, row.id)) {
         RowHeading(row.title, if (channels) 21.dp else 17.dp)
         val across = rememberRowPlace()
+        val context = LocalPlatformContext.current
+        val density = LocalDensity.current
+        if (!channels) RowAhead(across, row.items.size) { at -> row.items.getOrNull(at)?.let { posterOf(it, context, density) } }
         LazyRow(
             (if (top != null) Modifier.focusRequester(top) else Modifier).focusRestorer(), across, contentPadding = PaddingValues(start = TvSide, end = TvSide, bottom = if (channels) 30.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(if (channels) TileGap else 14.dp),

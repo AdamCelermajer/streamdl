@@ -37,9 +37,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.PlatformContext
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.ui.common.Button
@@ -50,8 +54,11 @@ import dev.streamdl.app.ui.common.RowMenuPopup
 import dev.streamdl.app.ui.common.TitlePicture
 import dev.streamdl.app.ui.common.hasRemote
 import dev.streamdl.app.ui.common.imageModel
+import dev.streamdl.app.ui.common.isInMemory
+import dev.streamdl.app.ui.common.pictureFor
 import dev.streamdl.app.ui.common.ratio
 import dev.streamdl.app.ui.common.rememberCover
+import dev.streamdl.app.ui.common.showsAsText
 import dev.streamdl.app.ui.episodes.NewMark
 import dev.streamdl.app.ui.icons.House
 import dev.streamdl.app.ui.theme.Stage
@@ -60,6 +67,7 @@ import dev.streamdl.app.ui.theme.lampOf
 import dev.streamdl.app.ui.theme.poster
 import dev.streamdl.app.ui.theme.posterFor
 import dev.streamdl.app.ui.theme.pressOf
+import kotlin.math.roundToInt
 
 val PosterWidth = 112.dp
 val WideWidth = 224.dp
@@ -114,6 +122,20 @@ private val FootShade = Brush.verticalGradient(0f to Stage.Room.copy(alpha = 0f)
 @Composable
 internal fun BoxScope.Foot(height: Dp) = Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height).background(FootShade))
 
+private fun tileWidth(drawn: PosterShape, poster: Dp): Dp = when (drawn) {
+    PosterShape.LANDSCAPE -> WideWidth
+    PosterShape.SQUARE -> ChannelWidth
+    PosterShape.POSTER -> poster
+}
+
+/** The poster that the tile of [item] in a row will ask for. Null: it has none, or the poster is there. */
+internal fun posterOf(item: MetaPreview, context: PlatformContext, density: Density): ImageRequest? {
+    if (Kinds.hasLogo(item.kind) || item.showsAsText()) return null
+    val source = item.poster ?: return null
+    val width = with(density) { tileWidth(item.posterShape, PosterWidth).roundToPx() }
+    return if (isInMemory(context, source, width)) null else pictureFor(context, source, width, (width / item.posterShape.ratio()).roundToInt())
+}
+
 /** A title in a row or a grid: its poster alone. What it is called, and more, stands behind the page. */
 @Composable
 fun TvTile(
@@ -130,12 +152,7 @@ fun TvTile(
     var failed by remember(front.poster, LocalConnections.current) { mutableStateOf(false) }
     val printed = asText || failed || front.poster.isNullOrBlank()
     val cover = rememberCover(front.poster, dimmed)
-    val across = when {
-        width == null -> Modifier.fillMaxWidth()
-        drawn == PosterShape.LANDSCAPE -> Modifier.width(WideWidth)
-        drawn == PosterShape.SQUARE -> Modifier.width(ChannelWidth)
-        else -> Modifier.width(width)
-    }
+    val across = if (width == null) Modifier.fillMaxWidth() else Modifier.width(tileWidth(drawn, width))
     LitPicture(touches, menu, onClick, modifier.spotlit(front, near).then(across).aspectRatio(drawn.ratio()), grows = if (drawn == PosterShape.LANDSCAPE) 0.06f else 0.08f, cover = cover.takeUnless { printed }) {
         if (printed) PrintedPoster(front.name)
         else TitlePicture(front.kind, front.poster, front.name, shape, Modifier.fillMaxSize(), showTitle = false, cover = cover, onFailed = { failed = true })
