@@ -1,5 +1,5 @@
 // strict.c: HEVC inter prediction against the C code, stricter than checkasm: every filter position, every width,
-// patterns that drive each filter to its limits, and memory that ends exactly where the decoder's promise ends.
+// patterns that drive each filter to its limits, and memory that ends exactly where the C code stops reading.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,7 +42,7 @@ static int pixel(int kind, int x, int y, const int8_t *fx, const int8_t *fy, int
 int main(int argc, char **argv)
 {
     int depth = argc > 2 ? atoi(argv[2]) : 10, max = (1 << depth) - 1, part = argc > 3 ? atoi(argv[3]) : 0, parts = argc > 4 ? atoi(argv[4]) : 1;
-    int slack = argc > 5 ? atoi(argv[5]) : 0;   // pixels that may be read to the right of the promise
+    int slack = argc > 5 ? atoi(argv[5]) : 0;   // pixels that may be read to the right of that
     if (argc > 1) st = atoi(argv[1]) * 2654435761u + 1;
     signal(SIGSEGV, segv); signal(SIGBUS, segv);
     av_force_cpu_flags(0);  ff_hevc_dsp_init(&c, depth);
@@ -65,8 +65,8 @@ int main(int argc, char **argv)
             newfn++;
             const int8_t *fx = mx ? luma ? ff_hevc_qpel_filters[mx] : ff_hevc_epel_filters[mx] : NULL;
             const int8_t *fy = my ? luma ? ff_hevc_qpel_filters[my] : ff_hevc_epel_filters[my] : NULL;
-            // what the decoder promises: w + taps pixels in h + taps - 1 rows (only the block where a direction has no filter)
-            int l = mx ? before : 0, r = mx ? taps - before : 0, t = my ? before : 0, b = my ? taps - 1 - before : 0;
+            // exactly what the C code reads: w + taps - 1 pixels in h + taps - 1 rows (only the block where a direction has no filter)
+            int l = mx ? before : 0, r = mx ? taps - 1 - before : 0, t = my ? before : 0, b = my ? taps - 1 - before : 0;
             int cols = l + w + r + slack, rows = t + h + b;
             for (int side = 0; side < 2; side++) {                    // memory ends right after, or begins right before
                 int stride = cols + (side ? 0 : rnd() % 8);
