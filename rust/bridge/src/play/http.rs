@@ -7,7 +7,7 @@
 //! choice ([Room]): mpv has a reserve itself, on Android this is the reserve. Where it runs low because
 //! the server gives each connection little, more of them load at once ([Share]).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -131,7 +131,7 @@ enum Index {
     Not,
     /// As the last part of the film, however long that is.
     Last,
-    /// The server did not know what that is: by its place, as soon as the length is known.
+    /// The server does not know what that is, or only leads to the film: there, or by its place, as soon as the length is known.
     Due,
     /// By its place. If that is no use either, the player asks for it when it needs it.
     Placed,
@@ -409,6 +409,16 @@ fn may_know(home: &Url, to: &Url) -> bool {
         } else {
             home.scheme() == "http" && to.scheme() == "https" && home.port_or_known_default() == Some(80) && to.port_or_known_default() == Some(443)
         }
+}
+
+/// The servers whose links to an mkv only lead to another server: asked for the index as well, they would say the same once more.
+fn leading() -> MutexGuard<'static, BTreeSet<String>> {
+    static LEADING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    LEADING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn server(of: &Url) -> String {
+    of.origin().ascii_serialization()
 }
 
 /// "bytes 5-9/100": where it starts, and of how much.
@@ -804,15 +814,23 @@ impl Film {
 
     async fn follow(&self, line: usize, mut to: Url, from: u64, end: u64, limit: Duration) -> Result<Response, Problem> {
         for _ in 0..=MAX_REDIRECTS {
-            let begins = |s: &State| s.answer == Answer::Waiting && !s.alone;
-            if from == 0 && to.path().ends_with(".mkv") && begins(&self.lock()) {
-                self.ask_index(&mut self.lock(), to.clone(), None);
+            // (Where a link leads to, the address may say nothing.)
+            let is_mkv = to.path().ends_with(".mkv") || self.lock().indexed == Index::Due;
+            if from == 0 && is_mkv {
+                let mut s = self.lock();
+                if s.answer == Answer::Waiting && !s.alone {
+                    if leading().contains(&server(&to)) { s.indexed = Index::Due } else { self.ask_index(&mut s, to.clone(), None) }
+                }
             }
             let answer = self.send(line, &to, format!("bytes={from}-{}", end - 1), limit).await?;
             let status = answer.status();
             if status.is_redirection() {
                 let next = answer.headers().get(LOCATION).and_then(|v| to.join(std::str::from_utf8(v.as_bytes()).ok()?).ok());
-                to = next.filter(|u| matches!(u.scheme(), "http" | "https")).ok_or(Problem::Refused(status.as_u16()))?;
+                let next = next.filter(|u| matches!(u.scheme(), "http" | "https")).ok_or(Problem::Refused(status.as_u16()))?;
+                if is_mkv && next.origin() != to.origin() {
+                    leading().insert(server(&to));
+                }
+                to = next;
                 continue;
             }
             let right = match status {
@@ -821,6 +839,10 @@ impl Film {
             };
             if !right {
                 return Err(Problem::Refused(status.as_u16()));
+            }
+            if is_mkv {
+                // (Some have only a part of their films elsewhere.)
+                leading().remove(&server(&to));
             }
             self.lock().at = Some(to);
             return Ok(answer);

@@ -136,6 +136,8 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         "around" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {path}\r\nContent-Length: 0\r\n\r\n")),
         // To another server, or to an address here that is good for two requests.
         "away" => return say(format!("HTTP/1.1 302 Found\r\nLocation: http://{}\r\nContent-Length: 0\r\n\r\n", path.strip_prefix("/away/")?)),
+        // The same, but there the address does not say that it is an mkv.
+        "nameless" => return say(format!("HTTP/1.1 302 Found\r\nLocation: http://{}\r\nContent-Length: 0\r\n\r\n", path.strip_prefix("/nameless/")?.strip_suffix("/film.mkv")?)),
         // To the server that is named there now.
         "moves" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {}/film/big\r\nContent-Length: 0\r\n\r\n", MOVES.lock().unwrap())),
         "link" => return say(format!("HTTP/1.1 302 Found\r\nLocation: /short/{nth}\r\nContent-Length: 0\r\n\r\n")),
@@ -322,6 +324,72 @@ fn one_connection_and_all_for_the_index() {
         check(&film, 0, 3_000_000);
         assert_eq!(server.asked_index(), (1, 0));
         check(&film, LEN - 400_000, 400_000);
+    }
+}
+
+/// From the second film on, a server that only leads to another one is not asked for the index, but the other one at once.
+#[test]
+fn the_index_is_asked_for_where_the_link_leads_to() {
+    let other = Server::new();
+    let address = other.url.strip_prefix("http://").unwrap();
+    let mut there = 0;
+    for path in [format!("/away/{address}/film.mkv"), format!("/nameless/{address}/mkv/film.mkv")] {
+        let home = Server::new();
+        for n in 1..=3 {
+            let film = home.film(&path, "");
+            assert!(film.is_film());
+            check(&film, LEN - 400_000, 400_000);
+            check(&film, 1000, 2_000_000);
+            there += 1;
+            assert!(until(|| home.asked(&path) == n + 1), "{path}: {} for {n}", home.asked(&path));
+            let (last, placed) = other.asked_index();
+            assert_eq!(last + placed, there, "{path}");
+            // (Only the first may have to wait for the length.)
+            assert!(n == 1 || placed <= 1, "{path}");
+            film.cancel();
+        }
+    }
+    // Where the film is, it is asked for at once each time: before anything has come of the start.
+    for n in 1..=2 {
+        let film = other.film("/silent/film.mkv", "");
+        assert!(until(|| other.asked("/silent/film.mkv") == 2 * n));
+        film.cancel();
+    }
+}
+
+/// The third film goes straight to where it is, and the one between is not asked for the index either.
+#[test]
+fn a_link_that_leads_on_twice() {
+    let (home, between, other) = (Server::new(), Server::new(), Server::new());
+    let address = |s: &Server| s.url.strip_prefix("http://").unwrap().to_owned();
+    let path = format!("/nameless/{}/away/{}/mkv/film.mkv", address(&between), address(&other));
+    let open = || {
+        let film = home.film(&path, "");
+        assert!(film.is_film());
+        check(&film, LEN - 400_000, 400_000);
+        std::thread::sleep(Duration::from_millis(200));
+        let (last, placed) = other.asked_index();
+        ((home.count().0, between.count().0), last, last + placed)
+    };
+    let (_, second, third) = (open(), open(), open());
+    assert_eq!((third.2, third.1), (3, second.1 + 1));
+    assert_eq!(third.0, (second.0 .0 + 1, second.0 .1 + 1));
+}
+
+/// One that has led to another server and has this film itself: the index comes with its start all the same.
+#[test]
+fn a_server_that_has_only_some_films_elsewhere() {
+    let (home, other) = (Server::new(), Server::new());
+    let path = format!("/away/{}/film.mkv", other.url.strip_prefix("http://").unwrap());
+    let away = home.film(&path, "");
+    assert!(away.is_film() && until(|| home.asked(&path) == 2));
+    let mut asked = home.asked_index();
+    for by_place in [1, 0] {
+        let film = home.film("/film.mkv", "");
+        assert!(film.is_film());
+        check(&film, LEN - 400_000, 400_000);
+        asked = (asked.0 + 1 - by_place, asked.1 + by_place);
+        assert_eq!(home.asked_index(), asked);
     }
 }
 
