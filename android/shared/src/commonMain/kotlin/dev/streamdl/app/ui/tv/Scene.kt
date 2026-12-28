@@ -225,6 +225,9 @@ internal val Arrive = CubicBezierEasing(0f, 0f, 0f, 1f)
 internal val Leave = CubicBezierEasing(0.4f, 0f, 1f, 1f)
 private const val PICTURE_MS = 350
 
+/** No picture is wanted for so long before the one that is there goes. */
+private const val NOTHING_MS = 100L
+
 /** The picture: 16 to 9, up in the right corner, as wide as the page but for its margin. */
 private val PictureWidth = 896.dp
 private val PictureHeight = 504.dp
@@ -296,9 +299,10 @@ private fun Pictures(wanted: Shot, plan: Plan) {
     val there = remember { mutableStateListOf<Shot>() }
     LaunchedEffect(wanted) {
         if (shots.lastOrNull()?.looksLike(wanted) == true) return@LaunchedEffect
-        // (One that never came up is not waited for.)
+        // (A page that opens has no card for a frame or two: the picture would go dark for a moment, and come back.)
+        if (wanted === Shot.None && plan != Plan.Dark && shots.isNotEmpty()) delay(NOTHING_MS)
+        // (One that never came up is not waited for. One that is up stays so when it is wanted again.)
         shots.removeAll { it !in there || it === wanted }
-        there.remove(wanted)
         shots += wanted
     }
     // Beside a panel the picture has all of the screen, with what is in it at the left.
