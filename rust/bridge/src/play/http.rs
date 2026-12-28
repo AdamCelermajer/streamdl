@@ -228,6 +228,8 @@ struct State {
     /// Bytes per second, and seconds until an answer begins.
     speed: f64,
     delay: f64,
+    /// As [speed], without the guess that one begins with; 0: nothing was measured yet.
+    measured: f64,
 }
 
 /// A stretch of the film, loaded piece by piece.
@@ -501,6 +503,7 @@ impl Film {
                 patience: Instant::now(),
                 speed: 5e6,
                 delay: 0.2,
+                measured: 0.,
             }),
             moved: Condvar::new(),
         });
@@ -703,7 +706,9 @@ impl Film {
                         self.is_warm(line);
                     }
                     if !waited && from - first >= 512 * KB && took > 0. {
-                        self.learn(|s| &mut s.speed, (from - first) as f64 / took, begun);
+                        let speed = (from - first) as f64 / took;
+                        self.learn(|s| &mut s.speed, speed, begun);
+                        self.learn(|s| &mut s.measured, speed, begun);
                     }
                 }
                 Err(problem) => {
@@ -957,7 +962,7 @@ impl Film {
         let mut s = self.lock();
         if s.rested.is_none_or(|at| at < since) {
             let value = what(&mut s);
-            *value = (*value + new) / 2.;
+            *value = if *value == 0. { new } else { (*value + new) / 2. };
         }
     }
 
@@ -1220,6 +1225,13 @@ impl Film {
     pub fn lasts(&self, secs: f64) {
         let mut s = self.lock();
         s.rate = s.len.filter(|_| secs > 0.).map_or(0., |len| len as f64 / secs);
+    }
+
+    /// How many times faster than the film plays its bytes came in, over one connection. 0: nothing was measured yet, or nobody knows how fast it plays.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn pace(&self) -> f64 {
+        let s = self.lock();
+        if s.rate > 0. { s.measured / s.rate } else { 0. }
     }
 
     /// There is as much for the player as it plays in `secs`, or as much as can be. (Also where nobody knows how much that is.)

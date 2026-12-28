@@ -144,6 +144,12 @@ pub extern "system" fn Java_dev_streamdl_app_player_FilmBytes_holds(_: *mut JNIE
     film(number).is_none_or(|film| film.holds(secs))
 }
 
+/// How many times faster than the film plays its bytes came in; 0: not known (yet).
+#[no_mangle]
+pub extern "system" fn Java_dev_streamdl_app_player_FilmBytes_pace(_: *mut JNIEnv, _: jobject, number: jlong) -> jdouble {
+    film(number).map_or(0., |film| film.pace())
+}
+
 #[no_mangle]
 pub extern "system" fn Java_dev_streamdl_app_player_FilmBytes_room(_: *mut JNIEnv, _: jobject, number: jlong, ahead: jlong, behind: jlong) {
     if let Some(film) = film(number) {

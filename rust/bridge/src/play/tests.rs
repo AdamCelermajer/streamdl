@@ -168,11 +168,11 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
             if what == "drip" && from == 0 && i == 2 {
                 std::thread::sleep(Duration::from_secs(30));
             }
-            // 5 MB/s for each connection, or for all of them together.
-            if what == "slow" || what == "line" || what == "narrow" || what == "narrowindex" || what == "later" && at > 90_000_000 {
+            // 5 MB/s for each connection, or for all of them together. (Or one.)
+            if what == "slow" || what == "line" || what == "narrow" || what == "narrowindex" || what == "lazy" || what == "later" && at > 90_000_000 {
                 let mut next = if what == "line" { line.lock().unwrap() } else { own.lock().unwrap() };
                 // (What a busy computer made late is made up for.)
-                *next = (*next).max(Instant::now() - Duration::from_millis(50)) + Duration::from_millis(10);
+                *next = (*next).max(Instant::now() - Duration::from_millis(50)) + Duration::from_millis(if what == "lazy" { 50 } else { 10 });
                 let at = *next;
                 drop(next);
                 std::thread::sleep(at.saturating_duration_since(Instant::now()));
@@ -617,6 +617,24 @@ fn a_server_that_gives_each_connection_little_gets_more_of_them() {
     let (_, connections) = server.count();
     assert!((2..=4).contains(&connections), "{connections}");
     assert!(until(|| film.holds(1.)));
+}
+
+/// Before that it is not known: what the core guesses is its own business.
+#[test]
+fn how_fast_the_film_comes_is_told_when_it_was_measured() {
+    // (No piece is ever complete.)
+    let film = Server::new().large("/drip", 36, 8);
+    film.lasts(LEN as f64 / 1e6);
+    check_at(&film, 0, 50_000);
+    assert_eq!(film.pace(), 0.);
+    // 1 MB/s, for a film that needs half of it.
+    let film = Server::new().large("/lazy", 36, 8);
+    check_at(&film, 0, 1_300_000);
+    assert_eq!(film.pace(), 0.);
+    film.lasts(LEN as f64 / 0.5e6);
+    assert!((1.0..2.6).contains(&film.pace()), "{}", film.pace());
+    film.lasts(0.);
+    assert_eq!(film.pace(), 0.);
 }
 
 #[test]
