@@ -156,6 +156,12 @@ internal class PlayerUiState {
      */
     var waiting by mutableStateOf(true)
 
+    /**
+     * A channel shows its first picture already, while it is still [waiting]: it gathers as much as it needs to play on, and
+     * that comes no faster than it is broadcast. On a television the curtain goes up then.
+     */
+    var pictured by mutableStateOf(false)
+
     /** The video has stopped to load more, for long enough that the view shows its own spinner. */
     var buffering by mutableStateOf(false)
 
@@ -1217,6 +1223,7 @@ class PlayerActivity : ComponentActivity() {
         closePanels()
         ui.error = null
         ui.waiting = true
+        ui.pictured = false
         view.hideController()
         view.useController = false
         view.setKeepContentOnPlayerReset(false)
@@ -1731,6 +1738,7 @@ class PlayerActivity : ComponentActivity() {
         val message = ui.error
         ui.error = null
         ui.waiting = true
+        ui.pictured = false
         // Where it stopped, if it had played; else the saved position, as at the first start.
         val startMs = lastPositionMs.takeIf { started && it > 0 && !ui.live }
         val app = applicationContext
@@ -2225,6 +2233,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+            if (ui.waiting && screen?.holds != true && request?.let { Kinds.hasLogo(it.kind) } == true) ui.pictured = true
             if (openedAtMs <= 0) return
             Log.i(TAG, "player: first picture ${SystemClock.elapsedRealtime() - openedAtMs} ms after the video was opened")
             openedAtMs = 0
