@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,10 +84,12 @@ internal fun RowHeading(text: String, below: Dp) =
 /** How a row stands there, [y] dp from where the one with the remote is: what has passed is gone, what is to come is dim. */
 internal fun rowAlpha(y: Float): Float = if (y < 0) (1 + y / 34f).coerceAtLeast(0f) else 1f - 0.5f * (y / 150f).coerceAtMost(1f)
 
+private fun LazyListState.offsetOf(key: Any): Int? = layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.offset
+
 /** A row of [list], as bright as its place says. */
 internal fun Modifier.dimmedIn(list: LazyListState, key: Any): Modifier = graphicsLayer {
     compositingStrategy = CompositingStrategy.ModulateAlpha
-    alpha = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.let { rowAlpha(it.offset / density) } ?: 1f
+    alpha = list.offsetOf(key)?.let { rowAlpha(it / density) } ?: 1f
 }
 
 /** The title the remote is on has the screen; the rows pass below it, one at a time. */
@@ -138,8 +141,9 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
                                 }
                                 val menu = rememberRowMenu(remember(item) { listOf(RowAction("Open details", icon = House.info, run = open), RowAction("Remove from Continue watching", icon = House.close) { onRemove(item) }) }, item.name, front.facts)
                                 val place = Modifier.passedIn(across, item.id).remotePlace(remote, "continue:${item.id}", first = item === going.first().first)
+                                val dimmed = rememberDimmed(list, "continue", across, item.id)
                                 if (front.onAir) TvTile(front, item.posterShape, open, place, width = PosterWidth, menu = menu)
-                                else GoingTile(front, remember(item) { item.episodeStill() }, item.progress, item.newEpisodes, menu, open, place, near = { going.around(at).map { it.second } })
+                                else GoingTile(front, remember(item) { item.episodeStill() }, item.progress, item.newEpisodes, menu, open, place, near = { going.around(at).map { it.second } }, dimmed = { dimmed.value })
                             }
                         }
                     }
@@ -164,8 +168,18 @@ private fun rememberRowPlace(): LazyListState = rememberLazyListState(prefetchSt
 @Composable
 internal fun Modifier.passedIn(row: LazyListState, key: Any): Modifier = graphicsLayer {
     compositingStrategy = CompositingStrategy.ModulateAlpha
-    val at = row.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.offset ?: 0
+    val at = row.offsetOf(key) ?: 0
     alpha = (1f + 0.6f * at / 60.dp.toPx()).coerceIn(0.4f, 1f)
+}
+
+/**
+ * The tile [key] in a [row] of [list] is not as bright as it can be ([dimmedIn], [passedIn]). Each painting in it is seen through by
+ * itself then, not the tile as a whole: that costs next to nothing, but the ground under a picture belongs to how it looks.
+ */
+@Composable
+private fun rememberDimmed(list: LazyListState, row: Any, across: LazyListState, key: Any): State<Boolean> = remember(list, row, across, key) {
+    // (One pixel off is less than a hundredth of the light: that is not seen.)
+    derivedStateOf { (list.offsetOf(row) ?: 0) !in 0..1 || (across.offsetOf(key) ?: 0) < -1 }
 }
 
 /** The one [at] a place with the two on each side of it: where the remote goes next. */
@@ -183,6 +197,7 @@ internal fun TitleRow(row: CatalogRow, list: LazyListState, remote: RemotePlace,
             horizontalArrangement = Arrangement.spacedBy(if (channels) TileGap else 14.dp),
         ) {
             itemsIndexed(row.items, key = { _, it -> it.id }, contentType = { _, _ -> "poster" }) { at, item ->
+                val dimmed = rememberDimmed(list, row.id, across, item.id)
                 TvTile(
                     remember(item) { item.front() }, item.posterShape, width = PosterWidth, asText = remember(item) { item.showsAsText() },
                     onClick = {
@@ -190,7 +205,7 @@ internal fun TitleRow(row: CatalogRow, list: LazyListState, remote: RemotePlace,
                         onOpen(item.kind, item.id)
                     },
                     modifier = Modifier.passedIn(across, item.id).remotePlace(remote, "${row.id}:${item.id}", first = takesRemote && top != null && item === row.items.first()),
-                    near = { row.items.around(at).map { it.front() } },
+                    near = { row.items.around(at).map { it.front() } }, dimmed = { dimmed.value },
                 )
             }
             val query = row.discover

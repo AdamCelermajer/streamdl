@@ -43,6 +43,7 @@ import coil3.compose.AsyncImage
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.ui.common.Button
+import dev.streamdl.app.ui.common.Cover
 import dev.streamdl.app.ui.common.LocalConnections
 import dev.streamdl.app.ui.common.RowMenu
 import dev.streamdl.app.ui.common.RowMenuPopup
@@ -50,6 +51,7 @@ import dev.streamdl.app.ui.common.TitlePicture
 import dev.streamdl.app.ui.common.hasRemote
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.common.ratio
+import dev.streamdl.app.ui.common.rememberCover
 import dev.streamdl.app.ui.episodes.NewMark
 import dev.streamdl.app.ui.icons.House
 import dev.streamdl.app.ui.theme.Stage
@@ -74,11 +76,12 @@ fun Modifier.pressed(touches: MutableInteractionSource, menu: RowMenu?, label: S
 
 /**
  * A picture the remote can be on: then it is a little larger, with a lit edge and light under it. Only the picture grows:
- * words beside it would shimmer. [named]: its name stands right below.
+ * words beside it would shimmer. [named]: its name stands right below. [cover]: of a picture that hides the card.
  */
 @Composable
 internal fun LitPicture(
-    touches: MutableInteractionSource, menu: RowMenu?, onClick: () -> Unit, modifier: Modifier, grows: Float = 0.06f, named: Boolean = false, whole: () -> Boolean = { false }, content: @Composable BoxScope.(State<Float>) -> Unit,
+    touches: MutableInteractionSource, menu: RowMenu?, onClick: () -> Unit, modifier: Modifier, grows: Float = 0.06f, named: Boolean = false, whole: () -> Boolean = { false },
+    cover: Cover? = null, content: @Composable BoxScope.(State<Float>) -> Unit,
 ) {
     val on = touches.hasRemote()
     val lamp = lampOf(on, atOnce = false)
@@ -90,7 +93,7 @@ internal fun LitPicture(
                 scaleX = 1f + grows * lamp.value - 0.03f * press.value
                 scaleY = scaleX
             }.lampEdge(lamp, CardCorner, named, whole),
-        ) { Box(Modifier.matchParentSize().clip(RoundedCornerShape(CardCorner)).drawBehind { drawRect(Stage.Card, alpha = if (whole()) (1f - lamp.value).coerceIn(0f, 1f) else 1f) }) { content(lamp) } }
+        ) { Box(Modifier.matchParentSize().clip(RoundedCornerShape(CardCorner)).drawBehind { if (cover?.showsGround() != false) drawRect(Stage.Card, alpha = if (whole()) (1f - lamp.value).coerceIn(0f, 1f) else 1f) }) { content(lamp) } }
         menu?.let { RowMenuPopup(it) }
     }
 }
@@ -118,20 +121,24 @@ fun TvTile(
     progress: Float = 0f, fresh: Int = 0, asText: Boolean = false, menu: RowMenu? = null, watched: Boolean = false,
     /** Those beside it in its row ([spotlit]). */
     near: () -> List<Front> = { emptyList() },
+    /** It is half seen through where it stands ([Cover]). */
+    dimmed: () -> Boolean = { false },
 ) {
     if (front.onAir && !Kinds.isForListening(front.kind)) return ChannelTile(front, onClick, modifier, width != null, menu)
     val touches = remember { MutableInteractionSource() }
     val drawn = Kinds.shape(front.kind, shape)
     var failed by remember(front.poster, LocalConnections.current) { mutableStateOf(false) }
+    val printed = asText || failed || front.poster.isNullOrBlank()
+    val cover = rememberCover(front.poster, dimmed)
     val across = when {
         width == null -> Modifier.fillMaxWidth()
         drawn == PosterShape.LANDSCAPE -> Modifier.width(WideWidth)
         drawn == PosterShape.SQUARE -> Modifier.width(ChannelWidth)
         else -> Modifier.width(width)
     }
-    LitPicture(touches, menu, onClick, modifier.spotlit(front, near).then(across).aspectRatio(drawn.ratio()), grows = if (drawn == PosterShape.LANDSCAPE) 0.06f else 0.08f) {
-        if (asText || failed || front.poster.isNullOrBlank()) PrintedPoster(front.name)
-        else TitlePicture(front.kind, front.poster, front.name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
+    LitPicture(touches, menu, onClick, modifier.spotlit(front, near).then(across).aspectRatio(drawn.ratio()), grows = if (drawn == PosterShape.LANDSCAPE) 0.06f else 0.08f, cover = cover.takeUnless { printed }) {
+        if (printed) PrintedPoster(front.name)
+        else TitlePicture(front.kind, front.poster, front.name, shape, Modifier.fillMaxSize(), showTitle = false, cover = cover, onFailed = { failed = true })
         // (One mark at the foot, never two.)
         if (progress > 0f) {
             Foot(46.dp)
@@ -146,13 +153,24 @@ fun TvTile(
 
 /** What was begun: the picture of where it was left, with the title's lettering on it. */
 @Composable
-internal fun GoingTile(front: Front, picture: String?, progress: Float, fresh: Int, menu: RowMenu?, onClick: () -> Unit, modifier: Modifier = Modifier, near: () -> List<Front> = { emptyList() }) {
+internal fun GoingTile(
+    front: Front, picture: String?, progress: Float, fresh: Int, menu: RowMenu?, onClick: () -> Unit, modifier: Modifier = Modifier, near: () -> List<Front> = { emptyList() }, dimmed: () -> Boolean = { false },
+) {
     val touches = remember { MutableInteractionSource() }
     val sources = remember(front, picture) { listOfNotNull(picture, front.still, front.poster).distinct() }
     var at by remember(sources, LocalConnections.current) { mutableStateOf(0) }
     val lettering = rememberLettering(front.logo)
-    LitPicture(touches, menu, onClick, modifier.spotlit(front, near).size(WideWidth, 126.dp)) {
-        if (at < sources.size) AsyncImage(imageModel(sources[at]), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { at++ })
+    val source = sources.getOrNull(at)
+    val cover = rememberCover(source, dimmed)
+    LitPicture(touches, menu, onClick, modifier.spotlit(front, near).size(WideWidth, 126.dp), cover = cover) {
+        if (source != null) AsyncImage(
+            imageModel(source), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            onLoading = { cover.follow(it) }, onSuccess = { cover.follow(it) },
+            onError = {
+                cover.follow(it)
+                at++
+            },
+        )
         Foot(98.dp)
         if (lettering.lettering != null) LetteringPicture(lettering.lettering, front.name, 3_400f, 124.dp, 46.dp, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 23.dp))
         else if (lettering.done) Text(
