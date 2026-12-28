@@ -1,5 +1,14 @@
 package dev.streamdl.app.ui.discover
 
+import androidx.compose.foundation.lazy.grid.GridCells
+import dev.streamdl.app.ui.common.expectPictures
+import dev.streamdl.app.ui.common.picturesAhead
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.posterCells
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.OnDeskKey
+import dev.streamdl.app.ui.desk.DeskKeys
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,8 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -26,10 +33,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +74,7 @@ import dev.streamdl.app.ui.common.PosterTile
 import dev.streamdl.app.ui.common.RemotePlace
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.asksAhead
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.pulse
@@ -97,6 +110,7 @@ import dev.streamdl.app.ui.tv.rememberSpotlight
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -112,7 +126,7 @@ internal fun DiscoverCatalog.key() = "$addonUrl|$catalogId|$kind"
  * ("publicdomainmovies"). Then the addon's name stands in, as on Home ("Public Domain Movies"),
  * unless that would give two chips the same text.
  */
-private fun chipLabels(catalogs: List<DiscoverCatalog>): Map<String, String> {
+internal fun chipLabels(catalogs: List<DiscoverCatalog>): Map<String, String> {
     val labels = catalogs.associate { c ->
         c.key() to if (c.name.isBlank() || c.name == c.catalogId) c.addonName.ifBlank { c.name } else c.name
     }
@@ -131,6 +145,8 @@ data class DiscoverState(
     val catalog: DiscoverCatalog? = null,
     val genre: String? = null,
     val items: List<MetaPreview> = emptyList(),
+    /** Counts the lists that took the place of another: each is seen from its top. */
+    val lists: Int = 0,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val hasMore: Boolean = false,
@@ -139,6 +155,9 @@ data class DiscoverState(
 ) {
     val catalogsOfKind: List<DiscoverCatalog> get() = catalogs.filter { it.kind == kind }
 }
+
+/** So long the titles of before stay while others are asked for: most lists are there by then. */
+private const val OLD_MS = 150L
 
 /** [takes]: the kinds it is about. [waits]: it asks for no titles until it is [open]ed. */
 class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true }, private var waits: Boolean = false) : ViewModel() {
@@ -222,11 +241,20 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
 
     fun selectGenre(genre: String) {
         val s = _state.value
-        val catalog = s.catalog ?: return
-        val next = if (s.genre == genre && !catalog.genreRequired) null else genre
-        if (next == s.genre) return
-        _state.update { it.copy(genre = next) }
+        showGenre(if (s.genre == genre && s.catalog?.genreRequired != true) null else genre)
+    }
+
+    /** Null: all of them. */
+    fun showGenre(genre: String?) {
+        val s = _state.value
+        if (s.catalog == null || genre == s.genre) return
+        _state.update { it.copy(genre = genre) }
         loadPage(reset = true)
+    }
+
+    /** Asks for all of it again. */
+    fun reload() {
+        if (_state.value.catalog == null) loadCatalogs() else loadPage(reset = true, fresh = true)
     }
 
     fun retry() {
@@ -239,29 +267,37 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
         loadPage(reset = false)
     }
 
-    private fun loadPage(reset: Boolean) {
+    /** [fresh]: not what the addon answered a while ago. */
+    private fun loadPage(reset: Boolean, fresh: Boolean = false) {
         val s = _state.value
         val catalog = s.catalog ?: return
         if (waits) return
         pageJob?.cancel()
         pageJob = viewModelScope.launch {
             _state.update {
-                if (reset) it.copy(loading = true, loadingMore = false, items = emptyList(), hasMore = false, nextSkip = 0, error = null)
+                if (reset) it.copy(loading = true, loadingMore = false, hasMore = false, nextSkip = 0, error = null)
                 else it.copy(loadingMore = true, error = null)
+            }
+            val old = if (!reset) null else launch {
+                delay(OLD_MS)
+                _state.update { it.copy(items = emptyList(), lists = it.lists + 1) }
             }
             try {
                 val core = CoreProvider.await()
+                if (fresh) core.forgetAnswers()
                 val skip = if (reset) 0 else s.nextSkip
                 val page = core.discover(DiscoverQuery(catalog.addonUrl, catalog.catalogId, catalog.kind, s.genre, skip))
+                old?.cancel()
                 _state.update {
                     val merged = withIds(if (reset) emptyList() else it.items, page.items)
                     // A page that adds nothing new would make the grid ask for it forever.
                     val grew = merged.size > (if (reset) 0 else it.items.size)
-                    it.copy(loading = false, loadingMore = false, items = merged, hasMore = page.hasMore && grew, nextSkip = page.nextSkip)
+                    it.copy(loading = false, loadingMore = false, items = merged, lists = if (reset) it.lists + 1 else it.lists, hasMore = page.hasMore && grew, nextSkip = page.nextSkip)
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                _state.update { it.copy(loading = false, loadingMore = false, hasMore = false, error = t.userMessage()) }
+                old?.cancel()
+                _state.update { it.copy(loading = false, loadingMore = false, items = if (reset) emptyList() else it.items, hasMore = false, error = t.userMessage()) }
             }
         }
     }
@@ -269,11 +305,22 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
     private fun withIds(old: List<MetaPreview>, new: List<MetaPreview>): List<MetaPreview> = (old + new).distinctBy { it.id }
 }
 
+/** [then] comes when another list took the place of the last one, before it is drawn; not on the way back to the page. */
+@Composable
+internal fun OnNewList(lists: Int, then: () -> Unit) {
+    var seen by rememberSaveable { mutableIntStateOf(lists) }
+    if (seen != lists) SideEffect {
+        seen = lists
+        then()
+    }
+}
+
 @Composable
 fun DiscoverScreen(
     app: AppViewModel,
     onOpen: (kind: String, id: String) -> Unit,
     onSearch: () -> Unit,
+    onOpenDownloads: () -> Unit = {},
     vm: DiscoverViewModel = viewModel { DiscoverViewModel(takes = { !onTv || !isTelevision(it) }) },
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -306,10 +353,18 @@ fun DiscoverScreen(
         retry = vm::retry,
     )
 
-    val asking = state.loading || (state.items.isEmpty() && state.error != null && reconnecting)
+    OnDeskKey(DeskKeys.refresh) { vm.reload() }
+    val asking = state.items.isEmpty() && (state.loading || (state.error != null && reconnecting))
     val light = rememberPulse(moving = asking || !state.ready)
     // Another catalog: from its top, also when the last one was scrolled far down.
-    LaunchedEffect(gridState, state.loading) { if (state.loading) gridState.scrollToItem(0) }
+    OnNewList(state.lists) { gridState.requestScrollToItem(0) }
+    // The next page is asked for two rows before the end of what is here.
+    LaunchedEffect(state.nextSkip, state.items.size, state.hasMore, state.lists) {
+        if (!state.hasMore) return@LaunchedEffect
+        snapshotFlow { gridState.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) + 2 * it.maxSpan >= state.items.size } }.first { it }
+        vm.loadMore()
+    }
+    if (LocalDesk.current != null) return DeskDiscover(app, state, vm, gridState, asking, reconnecting, light, onOpen, onOpenDownloads)
 
     if (onTv) return TvDiscover(state, vm, gridState, remote, asking, reconnecting, onOpen)
     Column(Modifier.fillMaxSize()) {
@@ -324,12 +379,13 @@ fun DiscoverScreen(
             state.catalog == null && state.error != null -> MessageBox(Icons.Rounded.CloudOff, "Could not load the catalogs", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
             state.catalog == null -> MessageBox(Icons.Rounded.Extension, "No catalogs", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
             else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(108.dp),
-                modifier = Modifier.fillMaxSize(),
+                columns = posterCells(),
+                modifier = Modifier.fillMaxSize().scrolls(gridState),
                 state = gridState,
                 contentPadding = PaddingValues(start = PageSide, end = PageSide, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
+                cacheWindow = picturesAhead(gridState),
             ) {
                 if (!pinned) {
                     item(key = "filters", span = { GridItemSpan(maxLineSpan) }, contentType = "filters") {
@@ -353,12 +409,10 @@ fun DiscoverScreen(
                             PosterTile(item.poster, item.name, item.posterShape, onClick = {
                                 TitleCache.tapped(item)
                                 onOpen(item.kind, item.id)
-                            }, year = item.year, asFile = asFile, kind = item.kind)
+                            }, modifier = Modifier.asksAhead(item.kind, item.id).expectPictures(item.poster, item.background), year = item.year, asFile = asFile, kind = item.kind)
                         }
                         if (state.hasMore || state.loadingMore) {
                             item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
-                                // Composed when the user reaches the end: ask for the next page.
-                                LaunchedEffect(state.nextSkip, state.items.size) { vm.loadMore() }
                                 Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                                 }
@@ -422,7 +476,7 @@ private fun TvDiscover(state: DiscoverState, vm: DiscoverViewModel, grid: LazyGr
                         )
                     }
                     if (state.hasMore || state.loadingMore) item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
-                        LaunchedEffect(state.nextSkip, state.items.size) { vm.loadMore() }
+                        LaunchedEffect(state.nextSkip, state.items.size, state.lists) { vm.loadMore() }
                         Spacer(Modifier.height(60.dp))
                     } else if (state.error != null) item(key = "moreError", span = { GridItemSpan(maxLineSpan) }, contentType = "moreError") {
                         Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -448,7 +502,7 @@ private fun BlankCatalog(light: State<Float>) {
             }
         }
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(108.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = PageSide, end = PageSide, top = 8.dp),
+            columns = posterCells(), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = PageSide, end = PageSide, top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp), userScrollEnabled = false,
         ) {
             items(BLANKS) { Column { BlankPoster() } }
@@ -462,7 +516,7 @@ private fun Filters(state: DiscoverState, vm: DiscoverViewModel, rowPadding: Pad
     val colors = amberChip()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (state.kinds.size > 1) {
-            LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SideRow(contentPadding = rowPadding, spacing = 8.dp) {
                 items(state.kinds, key = { it }) { kind ->
                     FilterChip(selected = kind == state.kind, onClick = { vm.selectKind(kind) }, label = { Text(Kinds.label(kind)) }, colors = colors)
                 }
@@ -474,7 +528,7 @@ private fun Filters(state: DiscoverState, vm: DiscoverViewModel, rowPadding: Pad
         val catalogs = state.catalogsOfKind
         if (catalogs.size > 1) key("catalogs:${state.kind}") {
             val labels = remember(catalogs) { chipLabels(catalogs) }
-            LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SideRow(contentPadding = rowPadding, spacing = 8.dp) {
                 items(catalogs, key = { it.key() }) { catalog ->
                     FilterChip(
                         selected = catalog.key() == state.catalog?.key(),
@@ -487,7 +541,7 @@ private fun Filters(state: DiscoverState, vm: DiscoverViewModel, rowPadding: Pad
         }
         val genres = state.catalog?.genres.orEmpty().distinct()
         if (genres.isNotEmpty()) key("genres:${state.catalog?.key()}") {
-            LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SideRow(contentPadding = rowPadding, spacing = 8.dp) {
                 items(genres, key = { it }) { genre ->
                     FilterChip(selected = genre == state.genre, onClick = { vm.selectGenre(genre) }, label = { Text(genre) }, colors = colors)
                 }

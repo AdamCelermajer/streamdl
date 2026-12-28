@@ -50,6 +50,9 @@ val cHeader = rootProject.layout.projectDirectory.file("corebridge/src/nativeInt
 val uniffiKotlin = providers.gradleProperty("uniffiKotlin").map { File(it) }
     .orElse(rootProject.layout.projectDirectory.file("app/build/generated/uniffi/$bindingsPackageDir/stremio_bridge.kt").asFile)
 
+// (An object: Gradle can keep a task that calls it in its configuration cache.)
+object Splitter {
+
 /** One top-level declaration of the generated file, with the comments and annotations above it. */
 data class Decl(val text: String) {
     /** The first line that is not a comment, an annotation or blank. */
@@ -274,6 +277,11 @@ fun splitBindings(source: String, headerText: String): Triple<String, String, St
     return Triple(common, android, native)
 }
 
+}
+
+// A release build changes no source file: it fails when the committed ones are not up to date.
+val compare = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
+
 val splitUniffiBindings = tasks.register("splitUniffiBindings") {
     group = "rust"
     description = "Splits UniFFI's Kotlin bindings into commonMain types, Android JNA code and Kotlin/Native code"
@@ -282,15 +290,19 @@ val splitUniffiBindings = tasks.register("splitUniffiBindings") {
     val outs = listOf(commonOut, androidOut, nativeOut)
     inputs.file(input)
     inputs.file(headerFile)
-    outputs.files(outs)
+    // (A release build only reads them.)
+    val onlyCompare = compare
+    if (!onlyCompare) outputs.files(outs)
     doLast {
-        val (common, android, native) = splitBindings(input.get().readText(), headerFile.readText())
+        val (common, android, native) = Splitter.splitBindings(input.get().readText(), headerFile.readText())
         for ((file, text) in outs.zip(listOf(common, android, native))) {
+            if (file.exists() && file.readText() == text) continue
+            if (onlyCompare) throw GradleException("${file.name} is not that of this Rust library: run assembleDebug, and commit what it changes")
             file.parentFile.mkdirs()
-            if (!file.exists() || file.readText() != text) file.writeText(text)
+            file.writeText(text)
         }
     }
 }
 
-// When both run, the split comes first (the sources are files in src/).
-tasks.matching { it.name.startsWith("compile") }.configureEach { mustRunAfter(splitUniffiBindings) }
+// When both run, the split comes first (the sources are files in src/). A release build compiles them meanwhile.
+if (!compare) tasks.matching { it.name.startsWith("compile") }.configureEach { mustRunAfter(splitUniffiBindings) }

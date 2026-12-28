@@ -22,6 +22,7 @@ mod links;
 mod map;
 mod marks;
 mod metas;
+mod profiles;
 mod saved_titles;
 mod searches;
 
@@ -42,7 +43,7 @@ use stremio_core::constants::{
     SUBTITLES_RESOURCE_NAME,
 };
 use stremio_core::models::ctx::{Ctx as CoreCtx, CtxError, OtherError};
-use stremio_core::runtime::msg::{ActionCtx, Event, Internal, Msg};
+use stremio_core::runtime::msg::{Action, ActionCtx, Event, Internal, Msg};
 use stremio_core::runtime::{Env, EnvError, TryEnvFuture};
 use stremio_core::types::addon::{
     AggrRequest, Descriptor, ExtraValue, Manifest, ManifestCatalog, ResourcePath, ResourceResponse,
@@ -58,13 +59,16 @@ use stremio_core::types::search_history::SearchHistoryBucket;
 use stremio_core::types::server_urls::ServerUrlsBucket;
 use stremio_core::types::stream_presets::StreamPresetsBucket;
 use stremio_core::types::streams::StreamsBucket;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Semaphore};
+use tokio::task::JoinSet;
 use url::Url;
 
 pub use self::addons::parse_link;
+pub use self::profiles::AccountChange;
 use self::core::{wait_for, Core};
 use self::env::AppEnv;
 use self::metas::Metas;
+use self::profiles::{other_profile, tell, tell_profiles, Hook};
 use crate::ctx::{runtime, Ctx};
 use crate::types::*;
 
@@ -83,8 +87,8 @@ const SYNC_TIMEOUT: Duration = Duration::from_secs(25);
 const UNLOCK_TIMEOUT: Duration = Duration::from_secs(12);
 /// The account taking a new addon list: a little longer than one request may take (`env.rs`).
 const PUSH_TIMEOUT: Duration = Duration::from_secs(35);
-/// Once an addon gave a title's details, the ones before it in addon order get this much longer
-/// to give theirs (the first addon's details are the ones to show, if they come).
+/// Once an addon gave a title's details (they are shown), the ones before it in addon order get this much
+/// longer to give theirs, which take their place.
 const META_GRACE: Duration = Duration::from_secs(1);
 /// The home rows as they were loaded last (`saved_home`).
 const HOME_STORAGE_KEY: &str = "home_rows";
@@ -92,8 +96,9 @@ const HOME_STORAGE_KEY: &str = "home_rows";
 const HOME_ROW_KEPT_SECS: i64 = 3 * 24 * 3600;
 /// Items of one home/search row (the row's "See all" opens Discover for the rest).
 const ROW_ITEMS: usize = 30;
-/// Addon requests in flight at once for the home board / search.
-const ROW_CONCURRENCY: usize = 10;
+/// Addon requests in flight at once for the home board / search: at one server, and in all.
+const ROWS_AT_ONE: usize = 6;
+const ROWS_AT_ONCE: usize = 32;
 /// A video counts as watched from here (stremio-core's WATCHED_THRESHOLD_COEF).
 const WATCHED_AT: f64 = 0.7;
 /// Periodic progress reports are saved (and pushed to the account) at most this often.
@@ -117,11 +122,12 @@ pub struct Stremio {
     /// its own change (`pushed_or_put_back`), and that answer does not say whose it is.
     addon_change: tokio::sync::Mutex<()>,
     addon_state: addons::AddonState,
-    /// Called when the account is logged out, by the user or by the server (`on_logged_out`).
-    logged_out: LoggedOutHook,
+    /// `on_change`.
+    hook: Hook,
+    pin_needed: Mutex<Option<crate::types::Profile>>,
+    /// `Ctx::who` when each video that plays (or played last) was started.
+    playing: Mutex<HashMap<String, String>>,
 }
-
-type LoggedOutHook = Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
 
 // ---- helpers --------------------------------------------------------------------------------
 
@@ -435,7 +441,7 @@ impl RowsOutcome {
 }
 
 /// Which catalog of its addon each one is: asked in this order, every addon has its first ones
-/// asked before one with many catalogs that does not answer takes all the places.
+/// asked before the others of one with many catalogs.
 fn turns<'a>(addons: impl Iterator<Item = &'a str>) -> Vec<usize> {
     let mut asked: HashMap<&str, usize> = HashMap::new();
     addons
@@ -447,8 +453,8 @@ fn turns<'a>(addons: impl Iterator<Item = &'a str>) -> Vec<usize> {
         .collect()
 }
 
-/// Asks every job (at most `ROW_CONCURRENCY` at once, each with `CATALOG_TIMEOUT`) and hands
-/// each row with items to `on_row` as soon as its addon answers, with the job's index (its
+/// Asks every job (at most `ROWS_AT_ONE` at one server and `ROWS_AT_ONCE` in all, each with
+/// `CATALOG_TIMEOUT`) and hands each row with items to `on_row` as soon as its addon answers, with the job's index (its
 /// place in `jobs`: the order to show the rows in, whatever order they arrive in). A slow addon
 /// holds back no other. Stops, with no further `on_row`, when `cancel` completes.
 async fn rows_as_they_come(
@@ -460,11 +466,20 @@ async fn rows_as_they_come(
     let mut order: Vec<(usize, RowJob)> = jobs.into_iter().enumerate().collect();
     let turns = turns(order.iter().map(|(_, job)| job.addon_url.as_str()));
     order.sort_by_key(|(index, _)| turns[*index]);
-    let mut pending = futures::stream::iter(order.into_iter().map(|(index, job)| async move {
-        let result = resource(&job.addon_url, &job.path, CATALOG_TIMEOUT).await;
-        (index, job, result)
-    }))
-    .buffer_unordered(ROW_CONCURRENCY);
+    let all = Arc::new(Semaphore::new(ROWS_AT_ONCE));
+    let mut servers: HashMap<String, Arc<Semaphore>> = HashMap::new();
+    // (Each a task of its own: large answers are read side by side. They end with the set.)
+    let mut pending = JoinSet::new();
+    for (index, job) in order {
+        let server = servers.entry(job.addon_url.authority().to_owned()).or_insert_with(|| Arc::new(Semaphore::new(ROWS_AT_ONE))).clone();
+        let all = all.clone();
+        pending.spawn(async move {
+            // First the server's: who waits for one that does not answer takes no place from the others.
+            let _places = (server.acquire().await, all.acquire().await);
+            let result = resource(&job.addon_url, &job.path, CATALOG_TIMEOUT).await;
+            (index, catalog_row(job, result))
+        });
+    }
     let mut seen = std::collections::HashSet::new();
     loop {
         tokio::select! {
@@ -473,9 +488,10 @@ async fn rows_as_they_come(
                 outcome.cancelled = true;
                 break;
             }
-            next = pending.next() => {
-                let Some((index, job, result)) = next else { break };
-                match catalog_row(job, result) {
+            next = pending.join_next() => {
+                let Some(next) = next else { break };
+                let Ok((index, row)) = next else { continue };
+                match row {
                     Ok(Some(row)) => {
                         if seen.insert(row.id.clone()) {
                             outcome.rows += 1;
@@ -492,20 +508,27 @@ async fn rows_as_they_come(
 }
 
 /// Runs all `asks` at once and gives the first success in their order, not in time: when one
-/// succeeds, the ones before it that still run get `grace` to do so too. `Err`: none succeeded;
-/// the last failure in order that has a reason, if any (`Err(None)`: "I have nothing").
-async fn first_in_order<T, F>(asks: Vec<F>, grace: Duration) -> Result<T, Option<String>>
+/// succeeds, the ones before it that still run get `grace` to do so too; `early` has it meanwhile.
+/// `Err`: none succeeded; the last failure in order that has a reason, if any (`Err(None)`: "I have nothing").
+async fn first_in_order<T, F>(asks: Vec<F>, grace: Duration, early: impl FnOnce(&T)) -> Result<T, Option<String>>
 where
     F: std::future::Future<Output = Result<T, Option<String>>>,
 {
     let mut answers: Vec<Option<Result<T, Option<String>>>> = asks.iter().map(|_| None).collect();
     let mut pending: FuturesUnordered<_> = asks.into_iter().enumerate().map(|(i, ask)| async move { (i, ask.await) }).collect();
     let mut deadline: Option<tokio::time::Instant> = None;
+    let mut early = Some(early);
     loop {
         // The first success with nothing still running before it.
         let settled = answers.iter().position(|a| !matches!(a, Some(Err(_))));
         if let Some(i) = settled.filter(|i| answers[*i].is_some()) {
             return answers[i].take().expect("just checked");
+        }
+        if let Some(Ok(first)) = answers.iter().flatten().find(|a| a.is_ok()) {
+            if let Some(early) = early.take() {
+                early(first);
+                deadline = Some(tokio::time::Instant::now() + grace);
+            }
         }
         let next = match deadline {
             Some(at) => tokio::time::timeout_at(at, pending.next()).await.unwrap_or(None),
@@ -513,9 +536,6 @@ where
         };
         // All answered, or the grace is over: the best there is.
         let Some((i, answer)) = next else { break };
-        if answer.is_ok() && deadline.is_none() {
-            deadline = Some(tokio::time::Instant::now() + grace);
-        }
         answers[i] = Some(answer);
     }
     let mut reason = None;
@@ -529,9 +549,9 @@ where
 }
 
 /// Details of a title. Every addon that may have them is asked at once; the first one in addon
-/// order that has them wins, without waiting long for one that does not answer.
+/// order that has them wins, without waiting long for one that does not answer (`early`: another one's meanwhile).
 /// With the address of the addon that answered.
-async fn fetch_meta(addons: &[Descriptor], kind: &str, id: &str) -> CoreResult<(MetaItem, Url)> {
+async fn fetch_meta(addons: &[Descriptor], kind: &str, id: &str, early: impl FnOnce(&(MetaItem, Url))) -> CoreResult<(MetaItem, Url)> {
     let path = ResourcePath::without_extra(META_RESOURCE_NAME, kind, id);
     let asks = AggrRequest::AllOfResource(path)
         .plan(addons)
@@ -544,7 +564,7 @@ async fn fetch_meta(addons: &[Descriptor], kind: &str, id: &str) -> CoreResult<(
             }
         })
         .collect();
-    first_in_order(asks, META_GRACE).await.map_err(|reason| match reason {
+    first_in_order(asks, META_GRACE, early).await.map_err(|reason| match reason {
         Some(reason) => CoreError::network(format!("Cannot load the details: {reason}")),
         None => CoreError::not_found(format!("No details for {id}")),
     })
@@ -650,7 +670,8 @@ impl Stremio {
         env::init(&ctx)
             .map_err(|e| CoreError::storage(format!("Cannot open the app's data folder: {e}")))?;
         let model = runtime().block_on(load_model());
-        let core = Core::new(model);
+        let pin_needed = Mutex::new(profiles::open_with_pin(&model));
+        let core = Core::new(ctx.clone(), model);
         let stremio = Arc::new(Stremio {
             ctx,
             core,
@@ -662,7 +683,9 @@ impl Stremio {
             progress: Mutex::new(()),
             addon_change: tokio::sync::Mutex::new(()),
             addon_state: Default::default(),
-            logged_out: Arc::new(Mutex::new(None)),
+            hook: Hook::default(),
+            pin_needed,
+            playing: Mutex::default(),
         });
         stremio.forward_core_events();
         Ok(stremio)
@@ -674,7 +697,8 @@ impl Stremio {
         let mut rx = self.core.subscribe();
         let ctx = self.ctx.clone();
         let core = self.core.clone();
-        let logged_out = self.logged_out.clone();
+        let hook = self.hook.clone();
+        let mut who = ctx.who();
         runtime().spawn(async move {
             loop {
                 let event = match rx.recv().await {
@@ -682,14 +706,16 @@ impl Stremio {
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 };
+                // Before the app hears of it.
+                if ctx.who() != who {
+                    let before = std::mem::replace(&mut who, ctx.who());
+                    tell(&hook, AccountChange::Person { before });
+                }
                 match event {
                     Event::UserAuthenticated { .. } | Event::UserLoggedOut { .. } => {
                         if matches!(event, Event::UserLoggedOut { .. }) {
-                            // Before the app hears of it: what belongs to the account is gone
-                            // by the time the screens ask again.
-                            if let Some(hook) = logged_out.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-                                hook();
-                            }
+                            // What belongs to the account is gone by the time the screens ask again.
+                            tell(&hook, AccountChange::LoggedOut);
                             if let Err(e) = AppEnv::set_storage::<SavedHome>(HOME_STORAGE_KEY, None).await {
                                 log::warn!("stremio storage: the saved home rows were not removed: {}", e.message());
                             }
@@ -697,8 +723,12 @@ impl Stremio {
                             let ctx = ctx.clone();
                             let _ = tokio::task::spawn_blocking(move || saved_titles::forget(&ctx)).await;
                         }
-                        let user = core.model().profile.auth.as_ref().map(map::user);
-                        ctx.emit(CoreEvent::AccountChanged { user });
+                        let auth = core.model().profile.auth.clone();
+                        if let Some(auth) = &auth {
+                            tell_profiles(&hook, &auth.user);
+                        }
+                        ctx.emit(CoreEvent::AccountChanged { user: auth.as_ref().map(map::user) });
+                        ctx.emit(CoreEvent::ProfilesChanged);
                         ctx.emit(CoreEvent::AddonsChanged);
                         ctx.emit(CoreEvent::LibraryChanged);
                     }
@@ -717,29 +747,23 @@ impl Stremio {
         });
     }
 
-    /// `hook` runs on every logout: the user's (`logout`) and one the server causes (the session
-    /// ended, seen at a sync). It runs on a runtime thread, before `AccountChanged` is sent; it
-    /// must be short and must not call back into this module. One hook (the last one set).
-    pub fn on_logged_out(&self, hook: impl Fn() + Send + Sync + 'static) {
-        *self.logged_out.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(hook));
-    }
-
     /// Connectivity changed (already stored in `ctx`). Back online while the account's addons
     /// are "locked" (the last pull failed, e.g. the app started with no network, and
     /// stremio-core refuses to install or remove until a pull succeeds): they are pulled again,
     /// so the user does not have to find "Sync now" first.
     pub fn online_changed(&self) {
-        if !self.ctx.is_online() || !self.addons_locked() {
+        if !self.ctx.is_online() || !self.addons_locked() || self.pin_needed().is_some() {
             return;
         }
         let core = self.core.clone();
         runtime().spawn(async move { core.action(ActionCtx::PullAddonsFromAPI) });
     }
 
-    /// Logged in, and the last pull of the account's addons failed.
+    /// Logged in, and the last pull of the account's addons failed (or brought none at all, not even
+    /// those that every account has).
     fn addons_locked(&self) -> bool {
         let model = self.core.model();
-        model.profile.auth.is_some() && model.profile.addons_locked
+        model.profile.auth.is_some() && (model.profile.addons_locked || model.profile.addons.is_empty())
     }
 
     /// Before the addons are changed: if they are locked and there is a network, pulls them
@@ -775,14 +799,18 @@ impl Stremio {
         if let Some(meta) = self.metas.asked(id) {
             return Ok(meta);
         }
-        match fetch_meta(&self.askable(), kind, id).await {
+        let uid = self.uid();
+        match fetch_meta(&self.askable(), kind, id, |_| {}).await {
+            _ if self.uid() != uid => Err(other_profile()),
             Ok((meta, addon)) => Ok(self.metas.keep(id, meta, addon)),
             Err(e) => self.metas.any(id).map(|kept| kept.meta).ok_or(e),
         }
     }
 
-    fn save_library_item(&self, item: CoreLibraryItem) {
-        self.core.dispatch(Msg::Internal(Internal::UpdateLibraryItem(item)));
+    /// `uid`: whose library it is (`uid()` when the change began).
+    fn save_library_item(&self, uid: &Option<String>, item: CoreLibraryItem) -> CoreResult<()> {
+        let saved = self.core.dispatch_as(uid, Msg::Internal(Internal::UpdateLibraryItem(item)));
+        saved.then_some(()).ok_or_else(other_profile)
     }
 
     // ---- account ----
@@ -807,7 +835,10 @@ impl Stremio {
         })
         .await;
         match outcome {
-            Some(Ok(())) => self.user().ok_or_else(|| CoreError::internal("Login did not complete")),
+            Some(Ok(())) => {
+                self.lock().take();
+                self.user().ok_or_else(|| CoreError::internal("Login did not complete"))
+            }
             Some(Err(e)) => Err(e),
             None => Err(CoreError::network("Stremio did not answer in time")),
         }
@@ -820,8 +851,14 @@ impl Stremio {
         }
         // Resets profile, addons (back to the defaults) and library at once; the session is
         // deleted on the server in the background. The events come from `forward_core_events`.
+        let main_key = self.core.model().profile.master_key.clone();
         self.core.action(ActionCtx::Logout);
+        if let Some(key) = main_key {
+            self.end_session(key);
+        }
+        self.lock().take();
         self.metas.clear();
+        env::forget_answers();
         Ok(())
     }
 
@@ -830,9 +867,15 @@ impl Stremio {
         self.core.model().profile.auth.as_ref().map(map::user)
     }
 
-    /// Pulls addons and library from the account (no-op when logged out). Emits the change events.
-    pub async fn sync(&self) -> CoreResult<()> {
+    /// Pulls addons and library from the account (no-op when logged out, or while the PIN is
+    /// needed). Emits the change events. The list of profiles is asked for next to it.
+    pub async fn sync(self: &Arc<Self>) -> CoreResult<()> {
         if self.user().is_none() {
+            return Ok(());
+        }
+        let this = self.clone();
+        runtime().spawn(async move { this.pull_profiles().await });
+        if self.pin_needed().is_some() {
             return Ok(());
         }
         let mut rx = self.core.subscribe();
@@ -848,6 +891,8 @@ impl Stremio {
                     library_done = !pulling;
                 }
                 Event::LibraryItemsPulledFromAPI { .. } => library_done = true,
+                // Another profile was opened, which came with everything.
+                Event::UserAuthenticated { .. } => (addons_done, library_done) = (true, true),
                 Event::UserLoggedOut { .. } => {
                     error = Some(CoreError::auth("Your session has ended. Log in again."));
                     addons_done = true;
@@ -880,14 +925,25 @@ impl Stremio {
 
     /// Installed addons, in order (no network).
     pub fn addons(&self) -> Vec<Addon> {
-        self.core.model().profile.addons.iter().map(map::addon).collect()
+        let model = self.core.model();
+        let addons = model.profile.addons.iter().map(map::addon);
+        if profiles::manages_addons(&model) {
+            return addons.collect();
+        }
+        addons.map(|a| Addon { protected: true, configure_url: None, ..a }).collect()
     }
 
-    /// Logged in, and the app knows there is no network: the addons are not changed. A change
-    /// made now would stay in the app: the account would keep its list and the next sync would
-    /// put that list back.
-    fn refuse_offline_change(&self) -> CoreResult<()> {
-        if self.user().is_some() && !self.ctx.is_online() {
+    /// Why the addons of `uid` (`uid()` when the change began) are not changed now. Not without a
+    /// network: a change made now would stay in the app: the account would keep its list and the
+    /// next sync would put that list back.
+    fn refuse_change(&self, uid: &Option<String>) -> CoreResult<()> {
+        if self.uid() != *uid {
+            return Err(other_profile());
+        }
+        if !profiles::manages_addons(&self.core.model()) {
+            return Err(CoreError::unsupported("This profile may not change its addons"));
+        }
+        if uid.is_some() && !self.ctx.is_online() {
             return Err(CoreError::network(
                 "You are offline: addons can only be changed online",
             ));
@@ -930,8 +986,8 @@ impl Stremio {
     /// refused at once; if the account cannot be updated, the list is put back and the reason
     /// is the error.
     pub async fn install_addon(&self, url: String) -> CoreResult<Addon> {
-        let url = addon_url(&url)?;
-        self.refuse_offline_change()?;
+        let (url, uid) = (addon_url(&url)?, self.uid());
+        self.refuse_change(&uid)?;
         let descriptor = self.descriptor_to_install(&url).await?;
         // From here to the account's answer: nothing else changes the addon list.
         let _one_at_a_time = self.addon_change.lock().await;
@@ -940,7 +996,7 @@ impl Stremio {
         if let Some(existing) = self.installed().iter().find(|a| **a == descriptor) {
             return Ok(map::addon(existing));
         }
-        self.refuse_offline_change()?;
+        self.refuse_change(&uid)?;
         let logged_in = self.user().is_some();
         let before = self.installed();
         let mut rx = self.core.subscribe();
@@ -957,6 +1013,8 @@ impl Stremio {
                 if logged_in {
                     self.pushed_or_put_back(&mut rx, before).await?;
                 }
+                // (Set up again under the same address, it has other answers.)
+                env::forget_answers();
                 Ok(map::addon(&descriptor))
             }
             Some(Err(e)) => Err(e),
@@ -967,7 +1025,8 @@ impl Stremio {
     /// Emits AddonsChanged. Logged in: as for `install_addon`, the addon is removed only if
     /// the account takes the change.
     pub async fn remove_addon(&self, transport_url: String) -> CoreResult<()> {
-        self.refuse_offline_change()?;
+        let uid = self.uid();
+        self.refuse_change(&uid)?;
         // From here to the account's answer: nothing else changes the addon list.
         let _one_at_a_time = self.addon_change.lock().await;
         // First: a pull that unlocks the addons can also change the list looked at below.
@@ -983,7 +1042,7 @@ impl Stremio {
         if descriptor.flags.protected {
             return Err(CoreError::invalid(format!("{} cannot be removed", addons::addon_name(&descriptor))));
         }
-        self.refuse_offline_change()?;
+        self.refuse_change(&uid)?;
         let logged_in = self.user().is_some();
         let mut rx = self.core.subscribe();
         self.core.action(ActionCtx::UninstallAddon(descriptor.clone()));
@@ -1009,9 +1068,13 @@ impl Stremio {
         // stremio-core picks the catalogs that can be asked with no extra (the board).
         let no_extra = Vec::new();
         let plan = AggrRequest::AllCatalogs { extra: &no_extra, r#type: &None }.plan(&addons);
+        let model = self.core.model();
         plan.into_iter()
             .filter_map(|(addon, request)| {
                 let catalog = addon.manifest.find_catalog(&request.path.id, &request.path.r#type)?;
+                if profiles::hidden_on_home(&model, addon, catalog) {
+                    return None;
+                }
                 Some(RowJob {
                     addon_url: request.base,
                     addon_name: addons::addon_name(addon),
@@ -1026,7 +1089,7 @@ impl Stremio {
     }
 
     fn uid(&self) -> Option<String> {
-        self.core.model().profile.uid().map(|uid| uid.to_string())
+        self.core.uid()
     }
 
     /// Loads the home board. Returns at once; results come as events carrying the caller's
@@ -1048,11 +1111,13 @@ impl Stremio {
             let mut loaded = HashMap::new();
             let outcome = rows_as_they_come(jobs, cancel_rx, |index, row| {
                 loaded.insert(index, row.clone());
-                this.ctx.emit(CoreEvent::HomeRowLoaded { request_id, index: index as i32, row });
+                if this.uid() == uid {
+                    this.ctx.emit(CoreEvent::HomeRowLoaded { request_id, index: index as i32, row });
+                }
             })
             .await;
             let error = outcome.all_failed().then(|| "Cannot load the catalogs. Check your connection.".to_owned());
-            // Not for another account (a login meanwhile sends its own request).
+            // Not for another account or profile (that sends its own request).
             if !outcome.cancelled && error.is_none() && this.uid() == uid {
                 let before = saved_home_file().await.filter(|s| s.uid == uid).map(|s| s.rows).unwrap_or_default();
                 let rows = rows_to_save(&places, loaded, &outcome.failed, before, crate::offline::db::now_secs());
@@ -1193,10 +1258,12 @@ impl Stremio {
         let this = self.clone();
         // One task emits every event of the request, so their order is fixed.
         runtime().spawn(async move {
+            let uid = this.uid();
             let jobs = this.search_jobs(&query);
-            let ctx = this.ctx.clone();
             let outcome = rows_as_they_come(jobs, cancel_rx, |index, row| {
-                ctx.emit(CoreEvent::SearchRowLoaded { request_id, index: index as i32, row });
+                if this.uid() == uid {
+                    this.ctx.emit(CoreEvent::SearchRowLoaded { request_id, index: index as i32, row });
+                }
             })
             .await;
             {
@@ -1222,12 +1289,23 @@ impl Stremio {
     // ---- meta ----
 
     /// Details from the first addon that has them, merged with library state
-    /// (`in_library`, watched flags, resume position).
+    /// (`in_library`, watched flags, resume position). While that one is waited for, another's
+    /// come as MetaEarly.
     pub async fn meta(&self, kind: String, id: String) -> CoreResult<MetaDetail> {
         // Always ask again (new episodes); the cache is the fallback when the addon is down.
-        let meta = match fetch_meta(&self.askable(), &kind, &id).await {
+        let uid = self.uid();
+        let early = |(meta, addon): &(MetaItem, Url)| {
+            if self.uid() == uid {
+                // (For the streams that came with them.)
+                self.metas.keep_saved(&id, meta.clone(), addon.clone());
+                let meta = map::meta_detail(meta, self.library_item(&meta.preview.id).as_ref());
+                self.ctx.emit(CoreEvent::MetaEarly { kind: kind.clone(), id: id.clone(), meta });
+            }
+        };
+        let meta = match fetch_meta(&self.askable(), &kind, &id, early).await {
+            _ if self.uid() != uid => return Err(other_profile()),
             Ok((meta, addon)) => {
-                let (ctx, uid, asked, saved, from) = (self.ctx.clone(), self.uid(), id.clone(), meta.clone(), addon.clone());
+                let (ctx, asked, saved, from) = (self.ctx.clone(), id.clone(), meta.clone(), addon.clone());
                 runtime().spawn_blocking(move || saved_titles::save(&ctx, uid, kind, asked, from, saved));
                 self.metas.keep(&id, meta, addon)
             }
@@ -1262,6 +1340,7 @@ impl Stremio {
         let this = self.clone();
         // One task emits every event of the request, so their order is fixed.
         runtime().spawn(async move {
+            let uid = this.uid();
             let addons = this.askable();
             let torrents = this.ctx.torrents_usable();
             let path = ResourcePath::without_extra(STREAM_RESOURCE_NAME, &kind, &video_id);
@@ -1293,6 +1372,9 @@ impl Stremio {
                     _ = &mut cancel_rx => break,
                     next = pending.next() => {
                         let Some((index, addon_name, base, result)) = next else { break };
+                        if this.uid() != uid {
+                            break;
+                        }
                         let addon_url = base.to_string();
                         let (streams, error) = match result {
                             Ok(ResourceResponse::Streams { streams }) => {
@@ -1344,6 +1426,10 @@ impl Stremio {
         (!streams.is_empty()).then_some(StreamGroup { addon_name, addon_url, streams, error: None, refused: false, keys })
     }
 
+    pub fn forget_answers(&self) {
+        env::forget_answers()
+    }
+
     /// Stops a request: no more StreamsLoaded for it. Unknown or finished ids are ignored.
     pub fn cancel_streams(&self, request_id: i64) {
         let cancel = self.stream_requests.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id);
@@ -1356,14 +1442,27 @@ impl Stremio {
     /// for (`old.kind`, `old.video_id`) and returns the stream that matches `old` (same
     /// `binge_group` and `filename` if set, else same info hash, else same name+description).
     /// `NotFound` if the addon no longer offers it. An addon that was configured again since is
-    /// asked at its new address (`addon_of_stream`).
+    /// asked at its new address (`addon_of_stream`). In an account with several profiles the stream
+    /// can be from another one, whose addons are not here: `old.addon_url` itself is asked first.
     pub async fn refetch_stream(&self, old: &StreamItem) -> CoreResult<StreamItem> {
+        let saved = (self.profiles().len() > 1).then(|| Url::parse(&old.addon_url).ok()).flatten();
+        let mut bases: Vec<Url> = saved.into_iter().chain(self.addon_of_stream(old)).collect();
+        bases.dedup();
+        let mut answer = Err(CoreError::not_found(format!("{} is not installed any more", old.addon_name)));
+        for base in bases {
+            answer = self.stream_again(&base, old).await;
+            if answer.is_ok() {
+                break;
+            }
+        }
+        answer
+    }
+
+    async fn stream_again(&self, base: &Url, old: &StreamItem) -> CoreResult<StreamItem> {
         let gone = || CoreError::not_found(format!("{} no longer offers this stream", old.addon_name));
-        let base = self
-            .addon_of_stream(old)
-            .ok_or_else(|| CoreError::not_found(format!("{} is not installed any more", old.addon_name)))?;
         let path = ResourcePath::without_extra(STREAM_RESOURCE_NAME, &old.kind, &old.video_id);
-        let streams = match resource(&base, &path, STREAM_TIMEOUT).await {
+        env::forget_answers();
+        let streams = match resource(base, &path, STREAM_TIMEOUT).await {
             Ok(ResourceResponse::Streams { streams }) => streams,
             Ok(_) => return Err(gone()),
             Err(reason) => return Err(CoreError::network(format!("Cannot ask {} again: {reason}", old.addon_name))),
@@ -1453,8 +1552,11 @@ impl Stremio {
 
     /// Emits LibraryChanged.
     pub async fn add_to_library(&self, kind: String, meta_id: String) -> CoreResult<()> {
+        let uid = self.uid();
         let meta = self.meta_item(&kind, &meta_id).await?;
-        self.core.action(ActionCtx::AddToLibrary(meta.preview.clone()));
+        if !self.core.dispatch_as(&uid, Msg::Action(Action::Ctx(ActionCtx::AddToLibrary(meta.preview.clone())))) {
+            return Err(other_profile());
+        }
         self.ctx.emit(CoreEvent::LibraryChanged);
         Ok(())
     }
@@ -1487,6 +1589,7 @@ impl Stremio {
         if report.meta_id.is_empty() || report.video_id.is_empty() {
             return Err(CoreError::invalid("A progress report needs the title and the video"));
         }
+        let uid = self.uid();
         // Two reports of one video (PAUSED, then STOPPED) must not both start from the same item.
         let _one_at_a_time = self.progress.lock().unwrap_or_else(|e| e.into_inner());
         if report.event == PlaybackEvent::Progress {
@@ -1503,11 +1606,12 @@ impl Stremio {
         if self.metas.asked(&report.meta_id).is_none() && report.event == PlaybackEvent::Started && self.ctx.is_online() {
             // Started from "continue watching" or a download: get the video list in the
             // background so that "watched" and "next episode" work for the later reports.
-            let (metas, addons) = (self.metas.clone(), self.askable());
-            let (kind, id) = (report.kind.clone(), report.meta_id.clone());
+            let (metas, addons, core) = (self.metas.clone(), self.askable(), self.core.clone());
+            let (kind, id, uid) = (report.kind.clone(), report.meta_id.clone(), uid.clone());
             runtime().spawn(async move {
-                if let Ok((meta, addon)) = fetch_meta(&addons, &kind, &id).await {
-                    metas.keep(&id, meta, addon);
+                match fetch_meta(&addons, &kind, &id, |_| {}).await {
+                    Ok((meta, addon)) if core.uid() == uid => drop(metas.keep(&id, meta, addon)),
+                    _ => {}
                 }
             });
         }
@@ -1572,7 +1676,7 @@ impl Stremio {
                 None => item.state.time_offset = 0,
             }
         }
-        self.save_library_item(item);
+        self.save_library_item(&uid, item)?;
         if report.event == PlaybackEvent::Started {
             // As stremio-core's player does.
             self.core.action(ActionCtx::DismissNotificationItem(report.meta_id.clone()));
@@ -1602,6 +1706,7 @@ impl Stremio {
 
     /// Emits LibraryChanged.
     pub async fn mark_watched(&self, meta_id: String, video_id: String, watched: bool) -> CoreResult<()> {
+        let uid = self.uid();
         let existing = self.library_item(&meta_id);
         let meta = match &existing {
             Some(item) => self.meta_item(&item.r#type, &meta_id).await.ok(),
@@ -1637,7 +1742,7 @@ impl Stremio {
             }
             _ => return Err(CoreError::not_found("This episode is not in the title's list")),
         }
-        self.save_library_item(item);
+        self.save_library_item(&uid, item)?;
         self.ctx.emit(CoreEvent::LibraryChanged);
         Ok(())
     }

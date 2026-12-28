@@ -12,11 +12,9 @@ import dev.streamdl.app.bridge.EventListener
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.RustCore
 import dev.streamdl.app.core.StreamCore
-import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.player.IosPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.VideoEngineFactory
-import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.ui.common.uriEncode
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
@@ -79,7 +77,10 @@ class IosPlatform private constructor(
     @OptIn(ExperimentalCoilApi::class)
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(KtorNetworkFetcherFactory(concurrentRequestStrategy = { DeDupeConcurrentRequestStrategy() }))
+        parts.add(PictureDecoder.Factory)
     }
+
+    override val picturesAhead: Boolean get() = true
 
     override val appVersion: String =
         NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String ?: "0.0.0"
@@ -125,7 +126,7 @@ class IosPlatform private constructor(
 
     override fun share(text: String) = openShareSheet(text)
 
-    override fun shareVideo(request: PlayRequest): String? {
+    override suspend fun shareVideo(request: PlayRequest): String? {
         if (!NSFileManager.defaultManager.fileExistsAtPath(request.url)) return "This file is no longer there"
         openShareSheet(NSURL.fileURLWithPath(request.url))
         return null

@@ -45,9 +45,9 @@ enum Chunk {
     Missing,
     /// Asked of a peer, and of a second one when the first took too long: the first answer counts.
     Asked(Ask, Option<Ask>),
-    /// It has come and is being written to the file. No other copy of it is taken now, so nothing
-    /// is written to a piece after its hash was checked.
-    Writing,
+    /// It has come from this peer and is being written to the file. No other copy of it is taken
+    /// now, so nothing is written to a piece after its hash was checked.
+    Writing(PeerHandle),
     Written,
 }
 
@@ -116,11 +116,8 @@ impl Started {
     }
 
     fn reset(&mut self) {
-        // (Chunks being written stay: their writer still counts them.)
-        for c in self.chunks.iter_mut().filter(|c| **c != Chunk::Writing) {
-            *c = Chunk::Missing;
-        }
-        self.missing = self.chunks.iter().filter(|c| **c == Chunk::Missing).count();
+        self.chunks.fill(Chunk::Missing);
+        self.missing = self.chunks.len();
         self.written = 0;
         self.from.clear();
     }
@@ -185,7 +182,8 @@ where
 #[derive(Debug, PartialEq, Eq)]
 pub enum Claim {
     /// Write it, then call `chunk_written`. The peer it was also asked of, if any.
-    Write { also_asked: Option<PeerHandle> },
+    /// `last`: nothing of the piece is still to come.
+    Write { also_asked: Option<PeerHandle>, last: bool },
     /// It is there already, or nobody wants it any more.
     NotNeeded,
 }
@@ -213,7 +211,8 @@ impl PieceTracker {
 
     /// Blocks of an unfinished piece that have arrived. They are not checked yet.
     pub fn arrived(&self, piece: ValidPieceIndex) -> usize {
-        self.started.get(&piece).map_or(0, |s| s.written)
+        let arrived = |c: &&Chunk| matches!(c, Chunk::Writing(_) | Chunk::Written);
+        self.started.get(&piece).map_or(0, |s| s.chunks.iter().filter(arrived).count())
     }
 
     /// The torrent is paused: what was started goes back into the queue.
@@ -393,7 +392,7 @@ impl PieceTracker {
         }
         let Some(c) = s.chunks.get_mut(chunk as usize) else { return Claim::NotNeeded };
         let also_asked = match *c {
-            Chunk::Writing | Chunk::Written => return Claim::NotNeeded,
+            Chunk::Writing(_) | Chunk::Written => return Claim::NotNeeded,
             Chunk::Missing => {
                 s.missing -= 1;
                 None
@@ -402,33 +401,47 @@ impl PieceTracker {
             // (A second peer that was replaced can still come first.)
             Chunk::Asked(first, _) => Some(first.peer),
         };
-        *c = Chunk::Writing;
+        *c = Chunk::Writing(peer);
         if !s.from.contains(&peer) {
             s.from.push(peer);
         }
-        Claim::Write { also_asked }
+        let last = s.missing == 0 && !s.chunks.iter().any(|c| matches!(c, Chunk::Asked(..)));
+        Claim::Write { also_asked, last }
+    }
+
+    /// The chunk that was claimed for `peer` is still to be written.
+    pub fn is_writing(&self, piece: ValidPieceIndex, chunk: u32, peer: PeerHandle) -> bool {
+        self.started.get(&piece).and_then(|s| s.chunks.get(chunk as usize)) == Some(&Chunk::Writing(peer))
     }
 
     /// The claimed chunk is in the file. True: the piece is complete, check its hash and call
     /// `piece_verified` or `piece_failed`.
-    pub fn chunk_written(&mut self, piece: ValidPieceIndex, chunk: u32) -> bool {
+    pub fn chunk_written(&mut self, piece: ValidPieceIndex, chunk: u32, peer: PeerHandle) -> bool {
         let Some(s) = self.started.get_mut(&piece) else { return false };
         match s.chunks.get_mut(chunk as usize) {
-            Some(c) if *c == Chunk::Writing => *c = Chunk::Written,
+            Some(c) if *c == Chunk::Writing(peer) => *c = Chunk::Written,
             _ => return false,
         }
         s.written += 1;
         s.written == s.chunks.len()
     }
 
-    /// How long the piece took.
-    pub fn piece_verified(&mut self, piece: ValidPieceIndex) -> Duration {
+    /// All of the piece is in the file, and nobody has given it up since.
+    pub fn is_written(&self, piece: ValidPieceIndex) -> bool {
+        self.started.get(&piece).is_some_and(|s| s.written == s.chunks.len())
+    }
+
+    /// How long the piece took. None: it was given up while its hash was checked, its file may be gone.
+    pub fn piece_verified(&mut self, piece: ValidPieceIndex) -> Option<Duration> {
+        if !self.is_written(piece) {
+            return None;
+        }
         self.chunks.mark_piece_downloaded(piece);
-        let Some(s) = self.started.remove(&piece) else { return Duration::ZERO };
+        let s = self.started.remove(&piece)?;
         for peer in &s.from {
             self.suspicion.remove(peer);
         }
-        s.since.elapsed()
+        Some(s.since.elapsed())
     }
 
     /// The hash is wrong: the piece is downloaded again. The peers to be disconnected: the one
@@ -591,13 +604,16 @@ mod tests {
 
         fn come(&mut self, who: u8, piece: u32, chunk: u32) -> (Claim, bool) {
             let p = self.piece(piece);
-            let claim = self.t.claim_chunk(p, chunk, peer(who));
-            let complete = matches!(claim, Claim::Write { .. }) && self.t.chunk_written(p, chunk);
+            let mut claim = self.t.claim_chunk(p, chunk, peer(who));
+            let complete = matches!(claim, Claim::Write { .. }) && self.t.chunk_written(p, chunk, peer(who));
+            if let Claim::Write { last, .. } = &mut claim {
+                assert_eq!(std::mem::take(last), complete);
+            }
             (claim, complete)
         }
     }
 
-    const ALONE: Claim = Claim::Write { also_asked: None };
+    const ALONE: Claim = Claim::Write { also_asked: None, last: false };
 
     #[test]
     fn nothing_more_is_taken_for_a_forgotten_file() {
@@ -615,6 +631,26 @@ mod tests {
         t.t.update_only_files(&files, &HashSet::from_iter([0])).unwrap();
         t.files = files;
         assert_eq!(t.ask(1, 8, &[], 50), Some((0, vec![0, 1, 2, 3])));
+    }
+
+    #[test]
+    fn a_piece_forgotten_while_it_is_checked_is_not_there() {
+        let mut t = tracker(2, true);
+        t.ask(1, 8, &[], 50);
+        for chunk in 0..4 {
+            t.come(1, 0, chunk);
+        }
+        let (p, files) = (t.piece(0), std::mem::take(&mut t.files));
+        assert!(t.t.is_written(p));
+        t.t.forget_files(&files, &HashSet::from_iter([0]));
+        // Its hash was right, but its file is gone now.
+        assert!(!t.t.is_written(p));
+        t.t.piece_verified(p);
+        assert!(!t.t.chunks().is_piece_have(p));
+        t.files = files;
+        assert_eq!(t.ask(1, 8, &[], 50), Some((0, vec![0, 1, 2, 3])));
+        t.t.piece_verified(p);
+        assert!(!t.t.chunks().is_piece_have(p));
     }
 
     #[test]
@@ -657,8 +693,8 @@ mod tests {
         // A third copy is not asked for.
         assert_eq!(t.ask(4, 2, &[0], 40), Some((0, vec![2, 3])));
         assert_eq!(t.ask(5, 2, &[0], 40), None);
-        assert_eq!(t.come(3, 0, 0).0, Claim::Write { also_asked: Some(peer(1)) });
-        assert_eq!(t.come(1, 0, 1).0, Claim::Write { also_asked: Some(peer(3)) });
+        assert_eq!(t.come(3, 0, 0).0, Claim::Write { also_asked: Some(peer(1)), last: false });
+        assert_eq!(t.come(1, 0, 1).0, Claim::Write { also_asked: Some(peer(3)), last: false });
         assert_eq!(t.come(1, 0, 0).0, Claim::NotNeeded);
     }
 
@@ -727,6 +763,28 @@ mod tests {
         // It goes: the other one sends all of it.
         t.t.release_peer(peer(2));
         assert_eq!(t.ask(1, 9, &[0], 50), Some((0, vec![0, 1, 2, 3])));
+    }
+
+    #[test]
+    fn what_a_peer_left_unwritten_is_not_taken_for_the_next_ones() {
+        let mut t = tracker(1, false);
+        let p = t.piece(0);
+        t.ask(1, 4, &[0], 50);
+        for chunk in 0..4 {
+            t.come(1, 0, chunk);
+        }
+        t.t.piece_failed(p);
+        // Now one peer alone sends it, and goes before its block is in the file.
+        t.ask(2, 4, &[0], 50);
+        assert_eq!(t.t.claim_chunk(p, 0, peer(2)), ALONE);
+        assert!(t.t.is_writing(p, 0, peer(2)));
+        assert_eq!(t.t.arrived(p), 1);
+        t.t.release_peer(peer(2));
+        assert_eq!(t.ask(3, 4, &[0], 50), Some((0, vec![0, 1, 2, 3])));
+        assert_eq!(t.t.claim_chunk(p, 0, peer(3)), ALONE);
+        assert!(!t.t.is_writing(p, 0, peer(2)));
+        assert!(!t.t.chunk_written(p, 0, peer(2)));
+        assert!(t.t.is_writing(p, 0, peer(3)));
     }
 
     #[test]

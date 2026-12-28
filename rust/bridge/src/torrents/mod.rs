@@ -18,6 +18,8 @@
 
 mod engine;
 mod pick;
+#[cfg(not(target_os = "android"))]
+mod read;
 mod server;
 mod store;
 mod watch;
@@ -51,6 +53,8 @@ use crate::types::*;
 
 pub(crate) use engine::{TorrentEngine, FIRST_ID};
 use pick::TorrentFile;
+#[cfg(not(target_os = "android"))]
+pub(crate) use read::{is_ours, read};
 use store::{Folders, HaveFiles, Store};
 
 /// Said when no one was found, or no one sends anything.
@@ -305,7 +309,9 @@ fn internal(what: &str) -> CoreError {
 
 impl Torrents {
     pub fn new(ctx: Arc<Ctx>, rules: Rules) -> Arc<Torrents> {
-        let folders = Folders::new(paths::torrents_root(&ctx.downloads_dir));
+        // (Not in a folder that other installations of the app may use as well.)
+        let before = ctx.config.library_roots.iter().map(Path::new).filter(|r| *r != ctx.downloads_dir && !paths::is_shared(r));
+        let folders = Folders::new(paths::torrents_root(&ctx.downloads_dir), before.map(paths::torrents_root).collect());
         Arc::new_cyclic(|me| Torrents {
             me: me.clone(),
             ctx,
@@ -387,7 +393,7 @@ impl Torrents {
                 // (No details of the torrent in the log.)
                 log::warn!("opening a torrent failed");
                 log::debug!("the reason: {}", e.root_cause());
-                Stage::Failed("This torrent cannot be opened. Try another stream".into())
+                Stage::Failed("This torrent cannot be opened".into())
             }
         };
         slot.stage.send_replace(stage);
@@ -419,7 +425,7 @@ impl Torrents {
             let added = session.add_torrent(AddTorrent::from_bytes(info), Some(options())).await;
             handle = added.ok().and_then(|a| a.into_handle()).filter(|h| h.info_hash().as_string() == hash);
             if handle.is_none() {
-                self.folders.remove(hash);
+                self.folders.forget_info(hash);
             }
         }
         let handle = match handle {
@@ -457,7 +463,6 @@ impl Torrents {
             // No door is opened: the app connects to others, nobody connects to it. (The directory
             // has a UDP port of its own, for questions and answers about who has what.)
             listen: None,
-            disable_local_service_discovery: true,
             connect: Some(librqbit::ConnectionOptions {
                 peer_opts: Some(PeerConnectionOptions { connect_timeout: Some(Duration::from_secs(4)), ..Default::default() }),
                 ..Default::default()
@@ -723,8 +728,7 @@ impl Torrents {
         })
     }
 
-    /// Ends everything now ("the app restarts").
-    #[cfg(test)]
+    /// Ends everything now; what has arrived is noted down.
     pub async fn stop(self: &Arc<Self>) {
         loop {
             {

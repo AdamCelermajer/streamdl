@@ -1,5 +1,14 @@
 package dev.streamdl.app.ui
 
+import dev.streamdl.app.ui.account.WhoPage
+import androidx.compose.ui.Alignment
+import dev.streamdl.app.ui.desk.DeskFrame
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.arrowKeysMoveFocus
+import dev.streamdl.app.ui.desk.besideBars
+import dev.streamdl.app.ui.desk.onGround
+import dev.streamdl.app.ui.search.RecentSearchesViewModel
+import dev.streamdl.app.ui.search.SearchViewModel
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -50,6 +59,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -94,8 +104,11 @@ import dev.streamdl.app.ui.account.SignInScreen
 import dev.streamdl.app.ui.addons.AddonHost
 import dev.streamdl.app.ui.addons.AddonsViewModel
 import dev.streamdl.app.ui.addons.BrowseAddonsScreen
+import dev.streamdl.app.ui.addons.DeskAddAddon
+import dev.streamdl.app.ui.addons.DeskAddons
 import dev.streamdl.app.ui.addons.Provides
 import dev.streamdl.app.ui.common.BAR_TEXT_MOST
+import dev.streamdl.app.ui.common.LocalConnections
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.TextScale
 import dev.streamdl.app.ui.common.fittingTextScale
@@ -121,6 +134,7 @@ import dev.streamdl.app.ui.icons.VideoLibrary
 import dev.streamdl.app.ui.library.LibraryScreen
 import dev.streamdl.app.ui.listen.belowListenBar
 import dev.streamdl.app.ui.search.SearchScreen
+import dev.streamdl.app.ui.settings.DeskSettings
 import dev.streamdl.app.ui.settings.SettingsScreen
 import dev.streamdl.app.ui.streams.TorrentQuestions
 import dev.streamdl.app.ui.theme.Palette
@@ -136,6 +150,7 @@ import dev.streamdl.app.ui.tv.StartScene
 import dev.streamdl.app.ui.tv.TvBar
 import dev.streamdl.app.ui.tv.TvLive
 import dev.streamdl.app.ui.tv.TvNote
+import dev.streamdl.app.ui.tv.Watching
 import dev.streamdl.app.ui.tv.givesWay
 import dev.streamdl.app.ui.tv.isTelevision
 import dev.streamdl.app.ui.tv.watched
@@ -143,6 +158,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -152,7 +168,7 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
     Home(Routes.HOME, "Home", Icons.Rounded.Home),
     Discover(Routes.DISCOVER, "Discover", Icons.Rounded.Explore),
     Library(Routes.LIBRARY, "Library", Icons.Rounded.VideoLibrary),
-    Downloads("downloads", "Downloads", Icons.Rounded.Download),
+    Downloads(Routes.DOWNLOADS, "Downloads", Icons.Rounded.Download),
     Settings(Routes.SETTINGS, "Settings", Icons.Rounded.Settings),
 }
 
@@ -160,18 +176,24 @@ object Routes {
     const val HOME = "home"
     const val DISCOVER = "discover"
     const val LIBRARY = "library"
+    const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val SEARCH = "search"
     /** The channels, on a television. */
     const val LIVE = "live"
     const val ADDONS = "addons?provides={provides}"
+    const val ADD_ADDON = "addons/add?provides={provides}"
     const val DETAIL = "detail/{kind}/{id}"
     const val OFFLINE_SHOW = "offline/{metaId}"
     const val NEW_EPISODES = "episodes"
     const val SIGN_IN = "signin"
+    const val WHO = "who/{id}"
     fun detail(kind: String, id: String) = "detail/${uriEncode(kind)}/${uriEncode(id)}"
+    /** The PIN of the profile [id]. */
+    fun who(id: String) = "who/${uriEncode(id)}"
     /** [provides]: the name of a [Provides], the filter the list opens with. */
     fun addons(provides: String?) = if (provides == null) "addons" else "addons?provides=$provides"
+    fun addAddon(provides: String?) = if (provides == null) "addons/add" else "addons/add?provides=$provides"
     fun offlineShow(metaId: String) = "offline/${uriEncode(metaId)}"
 }
 
@@ -200,7 +222,6 @@ fun StreamDlRoot(startRoute: String? = null) {
             }
         }
         val route = entry?.destination?.route
-        val coreError by app.coreError.collectAsStateWithLifecycle()
         // (Not the list itself: it changes twice a second, and with it all of the app.)
         val activeCount by remember(app) { app.downloads.map(::activeDownloads).distinctUntilChanged() }
             .collectAsStateWithLifecycle(activeDownloads(app.downloads.value))
@@ -217,11 +238,37 @@ fun StreamDlRoot(startRoute: String? = null) {
             LaunchedEffect(firstStart) { if (firstStart == true) Start.ready = true }
             return@StreamDlTheme
         }
+        // Started in a profile with a PIN: nothing of it is there before that was entered.
+        val locked by app.profiles.locked.collectAsStateWithLifecycle()
+        if (locked) {
+            val known by app.userKnown.collectAsStateWithLifecycle()
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                if (known) Box(Modifier.arrowKeysMoveFocus()) { WhoPage(app, first = null, onBack = null) }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { SnackbarHost(snackbar) }
+            }
+            return@StreamDlTheme
+        }
         TorrentQuestions()
+        var connections by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            app.online.drop(1).filter { it }.collect {
+                delay(500) // a new network needs a moment
+                connections++
+            }
+        }
+        if (LocalDesk.current != null) {
+            val search: SearchViewModel = viewModel { SearchViewModel() }
+            val recent: RecentSearchesViewModel = viewModel { RecentSearchesViewModel() }
+            CompositionLocalProvider(LocalConnections provides connections) { DeskFrame(app, nav, start, snackbar, search, recent) { Pages(app, addons, nav, start, search, recent) } }
+            return@StreamDlTheme
+        }
 
         BoxWithConstraints(Modifier.fillMaxSize().then(if (onTv) Modifier.watched() else Modifier.background(MaterialTheme.colorScheme.background))) {
             // Everything on a television stands before one picture.
-            if (onTv) SceneLayer()
+            if (onTv) {
+                Watching()
+                SceneLayer()
+            }
             val sizeClass = WindowSizeClass.calculateFromSize(DpSize(maxWidth, maxHeight))
             val wide = sizeClass.widthSizeClass != WindowWidthSizeClass.Compact
             val topLevel = Tab.entries.any { it.route == route }
@@ -301,6 +348,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                     },
                 ) { padding ->
                     // Consumed: a page's imePadding() then adds only what the keyboard covers more than the bar.
+                    val coreError by app.coreError.collectAsStateWithLifecycle()
                     // On a television a page that opens has the remote, not the tabs beside it.
                     val page = remember { FocusRequester() }
                     var inPage by remember { mutableStateOf(false) }
@@ -309,163 +357,197 @@ fun StreamDlRoot(startRoute: String? = null) {
                         if (!inPage) page.requestFocus()
                     }
                     Box(Modifier.fillMaxSize().then(if (onTv) Modifier.givesWay() else Modifier).padding(padding).consumeWindowInsets(padding).focusRequester(page).onFocusChanged { inPage = it.hasFocus }.focusRestorer().takesClearedFocus()) {
-                        val error = coreError
-                        if (error != null) {
-                            MessageBox(Icons.Rounded.CloudOff, "The app could not start", detail = error)
-                        } else {
-                            // Double taps during a transition must not navigate or pop twice.
-                            val open: (NavBackStackEntry) -> (String, String) -> Unit = { from ->
-                                { kind, id -> if (from.isFront()) nav.navigate(Routes.detail(kind, id)) }
+                        CompositionLocalProvider(LocalFrontPage provides entry?.id, LocalConnections provides connections) { Pages(app, addons, nav, start, channels = channels) }
+                        // An addon that brings channels: they are what it was installed for, and they have their own page.
+                        if (channels != null) LaunchedEffect(channels) {
+                            addons.added.collectLatest { url ->
+                                val brought = withTimeoutOrNull(3_000) { channels.state.mapNotNull { s -> s.catalogs.firstOrNull { it.addonUrl == url } }.first() } ?: return@collectLatest
+                                channels.selectCatalog(brought)
+                                nav.goTab(Routes.LIVE)
                             }
-                            val back: (NavBackStackEntry) -> () -> Unit = { from ->
-                                { if (from.isFront()) nav.popBackStack() }
+                        }
+                        // Over the page and after it: Up from the first thing on a page leads here.
+                        if (onTv && coreError == null && (topLevel || route == Routes.SEARCH || route == Routes.LIVE || route == Routes.ADDONS)) {
+                            val settings = route == Tab.Settings.route || route == Routes.ADDONS
+                            val user by app.user.collectAsStateWithLifecycle()
+                            val known by app.userKnown.collectAsStateWithLifecycle()
+                            var account by remember { mutableStateOf(false) }
+                            val search = BarPlace("Search", route == Routes.SEARCH) { nav.navigate(Routes.SEARCH) { launchSingleTop = true } }
+                            val live = channels?.let { vm ->
+                                val has by remember(vm) { vm.state.map { it.catalogs.isNotEmpty() }.distinctUntilChanged() }.collectAsStateWithLifecycle(vm.state.value.catalogs.isNotEmpty())
+                                if (has || route == Routes.LIVE) BarPlace("Live", route == Routes.LIVE) { if (route != Routes.LIVE) nav.goTab(Routes.LIVE) } else null
                             }
-                            val signIn = { nav.navigate(Routes.SIGN_IN) { launchSingleTop = true } }
-                            CompositionLocalProvider(LocalFrontPage provides entry?.id) { NavHost(
-                                navController = nav, startDestination = start,
-                                // The pages' own movements are for a tap on Back. This is the swipe: the page goes with the finger.
-                                predictivePopEnterTransition = { edge ->
-                                    if (Platform.current.name == "iOS") DefaultNavTransitions.predictivePopEnterTransition(this, edge) else slideInHorizontally(swipe) { -it / 12 * away(edge) }
-                                },
-                                predictivePopExitTransition = { edge ->
-                                    if (Platform.current.name == "iOS") DefaultNavTransitions.predictivePopExitTransition(this, edge) else slideOutHorizontally(swipe) { it * away(edge) }
-                                },
-                            ) {
-                                page(Tab.Home.route) {
-                                    HomeScreen(
-                                        app = app,
-                                        onOpen = open(it),
-                                        onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } },
-                                        onSeeAll = { query ->
-                                            if (channels != null && isTelevision(query.kind)) {
-                                                channels.apply(query)
-                                                nav.goTab(Routes.LIVE)
-                                            } else {
-                                                app.pendingDiscover.value = query
-                                                nav.goTab(Tab.Discover.route)
-                                            }
-                                        },
-                                        onOpenDownloads = { nav.goTab(Tab.Downloads.route) },
-                                        onSignIn = signIn,
-                                    )
-                                }
-                                page(Routes.SIGN_IN) {
-                                    SignInScreen(app, onBack = back(it), onDone = back(it))
-                                }
-                                page(Tab.Discover.route) {
-                                    DiscoverScreen(app = app, onOpen = open(it), onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } })
-                                }
-                                page(Tab.Library.route) {
-                                    LibraryScreen(
-                                        app = app, onOpen = open(it), onSignIn = signIn,
-                                        onNewEpisodes = { nav.navigate(Routes.NEW_EPISODES) { launchSingleTop = true } },
-                                        onBrowse = { nav.goTab(Tab.Home.route) },
-                                    )
-                                }
-                                page(Routes.NEW_EPISODES) {
-                                    NewEpisodesScreen(app = app, onOpen = open(it), onBack = back(it))
-                                }
-                                page(Tab.Downloads.route) { from ->
-                                    DownloadsScreen(
-                                        app = app,
-                                        onOpenShow = { metaId -> if (from.isFront()) nav.navigate(Routes.offlineShow(metaId)) },
-                                        onBrowse = { nav.goTab(Tab.Home.route) },
-                                        onOpenTitle = open(from),
-                                    )
-                                }
-                                page(Tab.Settings.route) {
-                                    SettingsScreen(app = app, addons = addons, onSignIn = signIn)
-                                }
-                                if (channels != null) page(Routes.LIVE) { TvLive(channels, onOpen = open(it)) }
-                                page(Routes.SEARCH) {
-                                    SearchScreen(onOpen = open(it), onBack = back(it))
-                                }
-                                page(Routes.DETAIL) { backStack ->
-                                    DetailScreen(
-                                        app = app,
-                                        kind = backStack.arguments?.read { getStringOrNull("kind") }.orEmpty(),
-                                        id = backStack.arguments?.read { getStringOrNull("id") }.orEmpty(),
-                                        onBack = back(backStack),
-                                        onOpenDownloads = { nav.goTab(Tab.Downloads.route) },
-                                        onOtherTitle = { kind, id -> nav.navigate(Routes.detail(kind, id)) },
-                                    )
-                                }
-                                page(Routes.ADDONS) { backStack ->
-                                    BrowseAddonsScreen(
-                                        app = app,
-                                        addons = addons,
-                                        provides = Provides.of(backStack.arguments?.read { getStringOrNull("provides") }),
-                                        onBack = back(backStack),
-                                    )
-                                }
-                                page(Routes.OFFLINE_SHOW) { backStack ->
-                                    OfflineShowScreen(
-                                        app = app,
-                                        metaId = backStack.arguments?.read { getStringOrNull("metaId") }.orEmpty(),
-                                        onBack = back(backStack),
-                                        onOpenTitle = open(backStack),
-                                    )
-                                }
-                            } }
-                            // [platform] A download notification was tapped (see DownloadWork.EXTRA_OPEN_DOWNLOADS).
-                            val openDownloads by Platform.current.openDownloadsRequest.collectAsStateWithLifecycle()
-                            LaunchedEffect(openDownloads) {
-                                if (openDownloads) {
-                                    nav.goTab(Tab.Downloads.route)
-                                    Platform.current.downloadsShown()
-                                }
-                            }
-                            // stremio:// links, the install sheet, and "Browse addons" of any screen.
-                            AddonHost(
-                                app, addons,
-                                // A title opens over the one that is shown: Back returns to that one.
-                                open = { page -> nav.navigate(page) { launchSingleTop = !page.startsWith("detail/") } },
-                                goTab = { nav.goTab(it) },
+                            val words = Tab.entries.filter { it != Tab.Settings }.map { tab -> BarPlace(tab.label, route == tab.route, activeCount.takeIf { tab == Tab.Downloads && it > 0 }?.toString()) { tabTap(tab) } }
+                            TvBar(
+                                places = words.take(1) + search + words.drop(1).take(1) + listOfNotNull(live) + words.drop(2),
+                                ends = listOfNotNull(
+                                    BarPlace(Tab.Settings.label, settings, icon = if (settings) House.settingsOn else House.settings) { tabTap(Tab.Settings) },
+                                    if (!known) null else if (user == null) BarPlace("Sign in", false, icon = House.person, go = { nav.navigate(Routes.SIGN_IN) { launchSingleTop = true } }) else BarPlace("Account", account, icon = if (account) House.personOn else House.person) { account = true },
+                                ),
+                                shown = Scene.menu,
                             )
-                            // An addon that brings channels: they are what it was installed for, and they have their own page.
-                            if (channels != null) LaunchedEffect(channels) {
-                                addons.added.collectLatest { url ->
-                                    val brought = withTimeoutOrNull(3_000) { channels.state.mapNotNull { s -> s.catalogs.firstOrNull { it.addonUrl == url } }.first() } ?: return@collectLatest
-                                    channels.selectCatalog(brought)
-                                    nav.goTab(Routes.LIVE)
-                                }
-                            }
-                            // The player asks for a video's list of streams (the next episode's, most
-                            // often). A title's page opens it itself (DetailScreen); from anywhere
-                            // else, a downloaded show for one, its page is opened first.
-                            val otherStreams by PlayerLauncher.otherStreamsRequest.collectAsStateWithLifecycle()
-                            LaunchedEffect(otherStreams) {
-                                val wanted = otherStreams ?: return@LaunchedEffect
-                                if (nav.currentDestination?.route != Routes.DETAIL) nav.navigate(Routes.detail(wanted.kind, wanted.metaId))
-                            }
-                            // Over the page and after it: Up from the first thing on a page leads here.
-                            if (onTv && (topLevel || route == Routes.SEARCH || route == Routes.LIVE || route == Routes.ADDONS)) {
-                                val settings = route == Tab.Settings.route || route == Routes.ADDONS
-                                val user by app.user.collectAsStateWithLifecycle()
-                                val known by app.userKnown.collectAsStateWithLifecycle()
-                                var account by remember { mutableStateOf(false) }
-                                val search = BarPlace("Search", route == Routes.SEARCH) { nav.navigate(Routes.SEARCH) { launchSingleTop = true } }
-                                val live = channels?.let { vm ->
-                                    val has by remember(vm) { vm.state.map { it.catalogs.isNotEmpty() }.distinctUntilChanged() }.collectAsStateWithLifecycle(vm.state.value.catalogs.isNotEmpty())
-                                    if (has || route == Routes.LIVE) BarPlace("Live", route == Routes.LIVE) { if (route != Routes.LIVE) nav.goTab(Routes.LIVE) } else null
-                                }
-                                val words = Tab.entries.filter { it != Tab.Settings }.map { tab -> BarPlace(tab.label, route == tab.route, activeCount.takeIf { tab == Tab.Downloads && it > 0 }?.toString()) { tabTap(tab) } }
-                                TvBar(
-                                    places = words.take(1) + search + words.drop(1).take(1) + listOfNotNull(live) + words.drop(2),
-                                    ends = listOfNotNull(
-                                        BarPlace(Tab.Settings.label, settings, icon = if (settings) House.settingsOn else House.settings) { tabTap(Tab.Settings) },
-                                        if (!known) null else if (user == null) BarPlace("Sign in", false, icon = House.person, go = signIn) else BarPlace("Account", account, icon = if (account) House.personOn else House.person) { account = true },
-                                    ),
-                                    shown = Scene.menu,
-                                )
-                                user?.let { if (account) AccountSheet(app, it, onDismiss = { account = false }) }
-                            }
+                            user?.let { if (account) AccountSheet(app, it, onDismiss = { account = false }) }
                         }
                     }
                 }
             }
             if (onTv) StartScene()
         }
+    }
+}
+
+/** All pages, and what opens over them. [search]: the one of the bar at the top, on a computer. */
+@Composable
+private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostController, start: String, search: SearchViewModel? = null, recent: RecentSearchesViewModel? = null, channels: DiscoverViewModel? = null) {
+    val coreError by app.coreError.collectAsStateWithLifecycle()
+    coreError?.let {
+        MessageBox(Icons.Rounded.CloudOff, "The app could not start", detail = it)
+        return
+    }
+    // Double taps during a transition must not navigate or pop twice.
+    val open: (NavBackStackEntry) -> (String, String) -> Unit = { from ->
+        { kind, id -> if (from.isFront()) nav.navigate(Routes.detail(kind, id)) }
+    }
+    val back: (NavBackStackEntry) -> () -> Unit = { from ->
+        { if (from.isFront()) nav.popBackStack() }
+    }
+    val signIn = { nav.navigate(Routes.SIGN_IN) { launchSingleTop = true } }
+    NavHost(
+        navController = nav, startDestination = start,
+        // The pages' own movements are for a tap on Back. This is the swipe: the page goes with the finger.
+        predictivePopEnterTransition = { edge ->
+            if (Platform.current.name == "iOS") DefaultNavTransitions.predictivePopEnterTransition(this, edge) else slideInHorizontally(swipe) { -it / 12 * away(edge) }
+        },
+        predictivePopExitTransition = { edge ->
+            if (Platform.current.name == "iOS") DefaultNavTransitions.predictivePopExitTransition(this, edge) else slideOutHorizontally(swipe) { it * away(edge) }
+        },
+    ) {
+        page(Tab.Home.route) {
+            HomeScreen(
+                app = app,
+                onOpen = open(it),
+                onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } },
+                onSeeAll = { query ->
+                    if (channels != null && isTelevision(query.kind)) {
+                        channels.apply(query)
+                        nav.goTab(Routes.LIVE)
+                    } else {
+                        app.pendingDiscover.value = query
+                        nav.goTab(Tab.Discover.route)
+                    }
+                },
+                onOpenDownloads = { nav.goTab(Tab.Downloads.route) },
+                onSignIn = signIn,
+            )
+        }
+        page(Routes.SIGN_IN) {
+            SignInScreen(app, onBack = back(it), onDone = back(it))
+        }
+        page(Routes.WHO) {
+            WhoPage(app, first = it.arguments?.read { getStringOrNull("id") }, onBack = back(it))
+        }
+        page(Tab.Discover.route) {
+            DiscoverScreen(app = app, onOpen = open(it), onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } }, onOpenDownloads = { nav.goTab(Tab.Downloads.route) })
+        }
+        page(Tab.Library.route) {
+            LibraryScreen(
+                app = app, onOpen = open(it), onSignIn = signIn,
+                onNewEpisodes = { nav.navigate(Routes.NEW_EPISODES) { launchSingleTop = true } },
+                onBrowse = { nav.goTab(Tab.Home.route) },
+            )
+        }
+        page(Routes.NEW_EPISODES) {
+            NewEpisodesScreen(app = app, onOpen = open(it), onBack = back(it))
+        }
+        page(Tab.Downloads.route) { from ->
+            DownloadsScreen(
+                app = app,
+                onOpenShow = { metaId -> if (from.isFront()) nav.navigate(Routes.offlineShow(metaId)) },
+                onBrowse = { nav.goTab(Tab.Home.route) },
+                onOpenTitle = open(from),
+            )
+        }
+        page(Tab.Settings.route) {
+            if (LocalDesk.current != null) DeskSettings(app, onSignIn = signIn) else SettingsScreen(app = app, addons = addons, onSignIn = signIn)
+        }
+        if (channels != null) page(Routes.LIVE) { TvLive(channels, onOpen = open(it)) }
+        page(Routes.SEARCH) {
+            if (search == null || recent == null) SearchScreen(onOpen = open(it), onBack = back(it))
+            else SearchScreen(onOpen = open(it), onBack = back(it), vm = search, recentVm = recent)
+        }
+        page(Routes.DETAIL) { backStack ->
+            DetailScreen(
+                app = app,
+                kind = backStack.arguments?.read { getStringOrNull("kind") }.orEmpty(),
+                id = backStack.arguments?.read { getStringOrNull("id") }.orEmpty(),
+                onBack = back(backStack),
+                onOpenDownloads = { nav.goTab(Tab.Downloads.route) },
+                onOtherTitle = { kind, id -> nav.navigate(Routes.detail(kind, id)) },
+            )
+        }
+        page(Routes.ADDONS) { backStack ->
+            if (LocalDesk.current != null) DeskAddons(addons, onAdd = { if (backStack.isFront()) nav.navigate(Routes.addAddon(null)) })
+            else BrowseAddonsScreen(
+                app = app,
+                addons = addons,
+                provides = Provides.of(backStack.arguments?.read { getStringOrNull("provides") }),
+                onBack = back(backStack),
+            )
+        }
+        // (Only a computer has this page.)
+        page(Routes.ADD_ADDON) { backStack ->
+            DeskAddAddon(app, addons, Provides.of(backStack.arguments?.read { getStringOrNull("provides") }))
+        }
+        page(Routes.OFFLINE_SHOW) { backStack ->
+            OfflineShowScreen(
+                app = app,
+                metaId = backStack.arguments?.read { getStringOrNull("metaId") }.orEmpty(),
+                onBack = back(backStack),
+                onOpenTitle = open(backStack),
+            )
+        }
+    }
+    val asked by app.profiles.asked.collectAsStateWithLifecycle()
+    LaunchedEffect(asked) {
+        asked?.let { nav.navigate(Routes.who(it)) { launchSingleTop = true } }
+        app.profiles.asked.value = null
+    }
+    // Another profile: every page is of the one before.
+    LaunchedEffect(nav) {
+        var before: String? = null
+        app.user.map { it?.id }.distinctUntilChanged().collect { id ->
+            if (before != null && id != null) {
+                app.pendingDiscover.value = null
+                PlayerLauncher.otherStreamsShown()
+                search?.setQuery("")
+                recent?.reload()
+                nav.startAgain(start)
+            }
+            before = id
+        }
+    }
+    // [platform] A download notification was tapped (see DownloadWork.EXTRA_OPEN_DOWNLOADS).
+    val openDownloads by Platform.current.openDownloadsRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(openDownloads) {
+        if (openDownloads) {
+            nav.goTab(Tab.Downloads.route)
+            Platform.current.downloadsShown()
+        }
+    }
+    // stremio:// links, the install sheet, and "Browse addons" of any screen.
+    AddonHost(
+        app, addons,
+        // A title opens over the one that is shown: Back returns to that one.
+        open = { page -> nav.navigate(page) { launchSingleTop = !page.startsWith("detail/") } },
+        goTab = { nav.goTab(it) },
+    )
+    // The player asks for a video's list of streams (the next episode's, most
+    // often). A title's page opens it itself (DetailScreen); from anywhere
+    // else, a downloaded show for one, its page is opened first.
+    val otherStreams by PlayerLauncher.otherStreamsRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(otherStreams) {
+        val wanted = otherStreams ?: return@LaunchedEffect
+        if (nav.currentDestination?.route != Routes.DETAIL) nav.navigate(Routes.detail(wanted.kind, wanted.metaId))
     }
 }
 
@@ -521,14 +603,14 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     route,
     enterTransition = {
         when (move(targetState)) {
-            Move.Fade -> if (onTv) fadeIn(tween(220, delayMillis = 60)) else fadeIn(tween(150))
+            Move.Fade -> if (onTv) fadeIn(tween(220, delayMillis = 60)) else fadeIn(tween(fadeMillis))
             Move.Push -> slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(200))
             Move.System -> null
         }
     },
     exitTransition = {
         when (move(targetState)) {
-            Move.Fade -> if (onTv) fadeOut(tween(120)) else fadeOut(tween(1, delayMillis = 150))
+            Move.Fade -> if (onTv) fadeOut(tween(120)) else fadeOut(tween(1, delayMillis = fadeMillis))
             Move.Push -> slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 12 }
             Move.System -> null
         }
@@ -542,7 +624,7 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
     },
     popExitTransition = {
         when (move(initialState)) {
-            Move.Fade -> fadeOut(tween(120))
+            Move.Fade -> fadeOut(tween(minOf(120, fadeMillis)))
             Move.Push -> slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } + fadeOut(tween(180))
             Move.System -> null
         }
@@ -555,7 +637,7 @@ private fun NavGraphBuilder.page(route: String, content: @Composable AnimatedCon
                 if (route !in TitledPages) Show(null, Plan.Dark)
                 scope.content(entry)
             }
-        } else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { scope.content(entry) }
+        } else Box(Modifier.fillMaxSize().then(if (LocalDesk.current == null) Modifier.background(MaterialTheme.colorScheme.background) else Modifier.onGround().padding(besideBars(route)))) { scope.content(entry) }
     },
 )
 
@@ -567,19 +649,31 @@ private val TitledPages = setOf(Tab.Home.route, Tab.Discover.route, Tab.Library.
 
 private enum class Move { Fade, Push, System }
 
+/** How long tabs take to change. A click on a computer wants its page now. */
+private val fadeMillis: Int get() = if (Platform.current.name == "iOS" || Platform.current.name == "Android") 150 else 60
+
 /** By the page [top] that comes or goes over the other. */
 private fun move(top: NavBackStackEntry): Move = when {
     onTv || top.destination.route == Routes.SEARCH || Tab.entries.any { it.route == top.destination.route } -> Move.Fade
     Platform.current.name == "iOS" -> Move.System
-    else -> Move.Push
+    Platform.current.name == "Android" -> Move.Push
+    // A page as large as a computer's window does not go sideways.
+    else -> Move.Fade
 }
 
-private fun NavHostController.goTab(route: String) {
+internal fun NavHostController.goTab(route: String) {
     navigate(route) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
     }
+}
+
+/** As after a start, on Home. */
+private fun NavHostController.startAgain(start: String) {
+    (Tab.entries.map { it.route } + Routes.ADDONS).forEach { clearBackStack(it) }
+    navigate(start) { popUpTo(graph.findStartDestination().id) { inclusive = true } }
+    if (start != Tab.Home.route) goTab(Tab.Home.route)
 }
 
 private fun activeDownloads(items: List<DownloadItem>): Int =

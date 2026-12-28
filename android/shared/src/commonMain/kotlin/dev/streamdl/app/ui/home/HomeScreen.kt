@@ -1,5 +1,17 @@
 package dev.streamdl.app.ui.home
 
+import dev.streamdl.app.ui.common.expectPictures
+import dev.streamdl.app.ui.common.picturesAhead
+import dev.streamdl.app.ui.desk.RefreshBox
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.posterWidth
+import dev.streamdl.app.ui.desk.rowWidth
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.rightClick
+import dev.streamdl.app.ui.desk.atMouse
+import dev.streamdl.app.ui.desk.handOverLink
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -25,7 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,7 +45,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -129,6 +140,7 @@ import dev.streamdl.app.ui.tv.TvBlankHome
 import dev.streamdl.app.ui.tv.TvHome
 import dev.streamdl.app.ui.tv.TvTile
 import dev.streamdl.app.ui.tv.front
+import dev.streamdl.app.ui.tv.stillOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -222,7 +234,9 @@ class HomeViewModel : ViewModel() {
                 var said = false
                 if (online) {
                     try {
-                        CoreProvider.await().sync()
+                        val core = CoreProvider.await()
+                        core.forgetAnswers()
+                        core.sync()
                     } catch (t: Throwable) {
                         if (t is CancellationException) throw t
                         said = true
@@ -346,6 +360,10 @@ fun HomeScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
+    if (LocalDesk.current != null) {
+        DeskHome(app, vm, state, online, onOpen, onSeeAll, onOpenDownloads)
+        return
+    }
 
     val listState = rememberLazyListState()
     // A tap on the Home tab while Home is shown: back to the top.
@@ -356,6 +374,8 @@ fun HomeScreen(
     // list would keep its place as a number of pixels into the first row in view, which in the
     // new shape can be the middle of a row of posters with its heading above the screen. Each
     // list item starts with its heading: the first one in view is put at the top instead.
+    val posters = posterWidth()
+    val wides = rowWidth(200.dp)
     val window = windowDp()
     val windowShape = "${window.width}x${window.height}"
     var shapeLaidOut by rememberSaveable { mutableStateOf(windowShape) }
@@ -386,7 +406,7 @@ fun HomeScreen(
             Show(null, Plan.Dark)
         }
         // Pulling down syncs the account and loads the catalogs again, also from an empty or failed screen.
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize(), enabled = !onTv) {
+        RefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
             when {
                 state.error != null && state.rows.isEmpty() -> {
                     if (!online && onTv) {
@@ -405,11 +425,11 @@ fun HomeScreen(
                     actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) },
                 )
                 onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
-                else -> FromTop { LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+                else -> LazyColumn(Modifier.fillMaxSize().scrolls(listState), state = listState, contentPadding = PaddingValues(bottom = 24.dp), cacheWindow = picturesAhead(listState)) {
                     val featured = state.featured
                     if (featured != null) {
                         item(key = "featured", contentType = "featured") {
-                            Featured(featured, Modifier.remotePlace(remote, "featured", first = true), onClick = {
+                            Featured(featured, onClick = {
                                 TitleCache.tapped(featured)
                                 onOpen(featured.kind, featured.id)
                             })
@@ -417,30 +437,25 @@ fun HomeScreen(
                     }
                     if (state.continueWatching.isNotEmpty()) {
                         item(key = "continue", contentType = "continue") {
-                            Titled {
-                                SectionLabel("Continue watching")
-                                ContinueRow(state.continueWatching, onOpen, onRemove = app::dismissContinueWatching, remote = remote)
-                            }
+                            SectionLabel("Continue watching")
+                            ContinueRow(state.continueWatching, onOpen, onRemove = app::dismissContinueWatching)
                         }
                     }
                     items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
-                        Titled {
-                            SectionLabel(row.title) {
-                                val query = row.discover
-                                if (query != null) TextButton(onClick = { onSeeAll(query) }) { Text("See all") }
-                            }
-                            LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
-                                    PosterCard(
-                                        item,
-                                        width = if (item.posterShape == PosterShape.LANDSCAPE) 200.dp else 116.dp,
-                                        onClick = {
-                                            TitleCache.tapped(item)
-                                            onOpen(item.kind, item.id)
-                                        },
-                                        modifier = Modifier.remotePlace(remote, "${row.id}:${item.id}", first = state.featured == null && row === state.rows.first() && item === row.items.first()),
-                                    )
-                                }
+                        SectionLabel(row.title) {
+                            val query = row.discover
+                            if (query != null) TextButton(onClick = { onSeeAll(query) }) { Text("See all") }
+                        }
+                        SideRow(pictures = if (row.items.firstOrNull()?.posterShape == PosterShape.LANDSCAPE) wides * 9 / 16 else posters * 1.5f) {
+                            items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
+                                PosterCard(
+                                    item,
+                                    width = if (item.posterShape == PosterShape.LANDSCAPE) wides else posters,
+                                    onClick = {
+                                        TitleCache.tapped(item)
+                                        onOpen(item.kind, item.id)
+                                    },
+                                )
                             }
                         }
                     }
@@ -449,7 +464,7 @@ fun HomeScreen(
                             Box(Modifier.pulse(rememberPulse()).loading()) { BlankPosterRow() }
                         }
                     }
-                } }
+                }
             }
         }
     }
@@ -503,29 +518,19 @@ private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Uni
 }
 
 @Composable
-private fun Featured(item: MetaPreview, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val touches = remember { MutableInteractionSource() }
+private fun Featured(item: MetaPreview, onClick: () -> Unit) {
     Box(
-        modifier
+        Modifier
             .padding(horizontal = PageSide, vertical = 6.dp)
             .fillMaxWidth()
             .heightIn(min = featuredHeight())
-            .remoteFrame(touches.hasRemote(), MaterialTheme.shapes.large, grows = 1f)
             .clip(MaterialTheme.shapes.large)
-            .posterClick(touches, onClick),
+            .clickable(onClick = onClick).handOverLink(),
     ) {
-        if (onTv) {
-            Box(Modifier.matchParentSize().background(Palette.Night))
-            // (In a box of its own: as high as the banner, not the other way round.)
-            Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
-                SidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.fillMaxWidth(0.56f).fillMaxHeight(), ground = Palette.Night)
-            }
-        } else {
-            WidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.matchParentSize())
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink.copy(alpha = 0.9f)))))
-        }
+        WidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink.copy(alpha = 0.9f)))))
         // (The largest text sizes make the picture higher, not the title shorter.)
-        Column(Modifier.align(Alignment.BottomStart).then(if (onTv) Modifier.fillMaxWidth(0.6f) else Modifier).padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 16.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 16.dp)) {
             Text("FEATURED", style = Overline, color = Palette.Amber)
             Text(item.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val line = listOfNotNull(item.releaseInfo, item.genres.take(2).joinToString(" / ").ifBlank { null }).joinToString("  ·  ")
@@ -534,14 +539,14 @@ private fun Featured(item: MetaPreview, modifier: Modifier = Modifier, onClick: 
     }
 }
 
+/** The place of a row whose first title, [firstId], is the one watched last. */
 @Composable
-fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> Unit, onRemove: ((LibraryItem) -> Unit)? = null, remote: RemotePlace? = null) {
+internal fun rememberNewestFirst(firstId: String?): LazyListState {
     val rowState = rememberLazyListState()
     // Another title is first now (it was just watched, or a sync brought it): the row shows it.
     // A lazy row keeps the poster that was first in view where it is, so the new first one
     // would come in off screen to its left. Not when the row merely comes back as it was (the
     // return from a title's page): its place is kept then.
-    val firstId = items.firstOrNull()?.id
     var firstShown by rememberSaveable { mutableStateOf(firstId) }
     LaunchedEffect(firstId) {
         if (firstId != firstShown) {
@@ -549,16 +554,22 @@ fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> 
             rowState.scrollToItem(0)
         }
     }
-    LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    return rowState
+}
+
+@Composable
+fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> Unit, onRemove: ((LibraryItem) -> Unit)? = null) {
+    val rowState = rememberNewestFirst(items.firstOrNull()?.id)
+    val width = rowWidth(132.dp)
+    SideRow(state = rowState, pictures = width * 1.5f) {
         items(items, key = { it.id }, contentType = { "continue" }) { item ->
             ContinueCard(
-                item,
+                item, width,
                 onOpen = {
                     TitleCache.tapped(item)
                     onOpen(item.kind, item.id)
                 },
                 onRemove = onRemove?.let { remove -> { remove(item) } },
-                modifier = if (remote != null) Modifier.remotePlace(remote, "continue:${item.id}") else Modifier,
             )
         }
     }
@@ -570,25 +581,23 @@ fun ContinueRow(items: List<LibraryItem>, onOpen: (kind: String, id: String) -> 
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun ContinueCard(item: LibraryItem, width: Dp, onOpen: () -> Unit, onRemove: (() -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
-    if (onTv) return TvTile(
-        remember(item) { item.front() }, item.posterShape, onOpen, modifier, width = PosterWidth, progress = item.progress, fresh = item.newEpisodes,
-        menu = rememberRowMenu(if (onRemove == null) emptyList() else remember(item) { listOf(RowAction("Remove from Continue watching") { onRemove() }) }),
-    )
+    var mouse by remember { mutableStateOf<Offset?>(null) }
+    val open = { at: Offset? ->
+        mouse = at
+        menu = true
+    }
     val left = remainingText(item)
-    val touches = remember { MutableInteractionSource() }
-    Column(Modifier.width(132.dp)) {
+    Column(Modifier.width(width)) {
         Box(
-            modifier.fillMaxWidth().aspectRatio(2f / 3f).remoteFrame(touches.hasRemote(), MaterialTheme.shapes.small).clip(MaterialTheme.shapes.small)
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small).expectPictures(item.poster, stillOf(item.id, item.kind))
                 .combinedClickable(
-                    interactionSource = touches,
-                    indication = if (onTv) null else LocalIndication.current,
                     onClickLabel = "Play ${item.name}",
                     onLongClickLabel = if (onRemove != null) "More options" else null,
-                    onLongClick = if (onRemove != null) ({ menu = true }) else null,
+                    onLongClick = if (onRemove != null) ({ open(null) }) else null,
                     onClick = onOpen,
-                ),
+                ).then(if (onRemove != null) Modifier.rightClick(open) else Modifier).handOverLink(),
         ) {
             Artwork(item.poster, item.name, Modifier.fillMaxSize(), showTitle = false)
             // A play badge: the tap continues the title.
@@ -615,18 +624,20 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
                     val over = 8.dp.roundToPx()
                     layout(button.width - 2 * over, button.height - over) { button.place(-over, -over) }
                 }) {
-                    IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { open(null) }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "More options for ${item.name}", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                     }
-                    Menu(expanded = menu, onDismiss = { menu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Remove from Continue watching") },
-                            leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
-                            onClick = {
-                                menu = false
-                                onRemove()
-                            },
-                        )
+                    Box(Modifier.atMouse(mouse)) {
+                        Menu(expanded = menu, onDismiss = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Remove from Continue watching") },
+                                leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
+                                onClick = {
+                                    menu = false
+                                    onRemove()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -635,7 +646,7 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
 }
 
 /** "49 min left" for a title in progress whose length is known. */
-private fun remainingText(item: LibraryItem): String? {
+internal fun remainingText(item: LibraryItem): String? {
     if (item.durationMs <= 0 || item.positionMs <= 0) return null
     val secs = ((item.durationMs - item.positionMs) / 1000).coerceAtLeast(0)
     return if (secs < 60) null else formatEta(secs)

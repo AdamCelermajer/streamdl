@@ -10,11 +10,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use futures::future::{self, BoxFuture};
+use futures::future::{self, BoxFuture, WeakShared};
 use futures::{Future, FutureExt};
 use http::{Method, Request};
 use serde::{Deserialize, Serialize};
@@ -34,10 +34,143 @@ pub(super) const CONNECT_REASON: &str = "cannot connect to the server";
 
 /// One request to the Stremio API or to an addon.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// What addons answer is kept as long as they allow (`Cache-Control: max-age`), at most this long: what is opened
+/// again is there at once. The links of streams can end soon.
+const STREAMS_KEPT: Duration = Duration::from_secs(3 * 60);
+const TITLES_KEPT: Duration = Duration::from_secs(3600);
+const KEPT_BYTES: usize = 16 * 1024 * 1024;
 /// The largest answer that is read from an addon. Many are asked at once, and none is trusted.
 const ADDON_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// And from the Stremio API: a whole library comes in one piece (a big one stays far below).
 const API_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// Answers of addons: address, until when, the answer. The oldest first. (An address can hold a key: in memory only.)
+static KEPT: Mutex<Vec<(String, Instant, Arc<[u8]>)>> = Mutex::new(Vec::new());
+
+/// The requests that run, by address: who asks the same meanwhile gets the same answer. One nobody waits for any more ends.
+static RUNNING: Mutex<Vec<(String, WeakShared<BoxFuture<'static, Result<Reply, EnvError>>>)>> = Mutex::new(Vec::new());
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn kept() -> MutexGuard<'static, Vec<(String, Instant, Arc<[u8]>)>> {
+    let mut kept = lock(&KEPT);
+    kept.retain(|(_, until, _)| *until > Instant::now());
+    kept
+}
+
+/// The addons are asked again for everything.
+pub(super) fn forget_answers() {
+    lock(&RUNNING).clear();
+    kept().clear();
+}
+
+/// How long an answer may be kept at most: `/stream/<type>/<id>.json`, `/meta/<type>/<id>.json`,
+/// `/catalog/<type>/<id>.json`, `/catalog/<type>/<id>/<extra>.json`. None: it never is.
+fn kept_for(url: &str) -> Option<Duration> {
+    let mut parts = url.rsplit('/');
+    if parts.next()? == "manifest.json" {
+        return None;
+    }
+    match (parts.nth(1)?, parts.next()) {
+        ("stream", _) => Some(STREAMS_KEPT),
+        ("meta" | "catalog", _) | (_, Some("catalog")) => Some(TITLES_KEPT),
+        _ => None,
+    }
+}
+
+fn max_age(headers: &http::HeaderMap) -> Option<Duration> {
+    let rules = headers.get(http::header::CACHE_CONTROL)?.to_str().ok()?.to_ascii_lowercase();
+    if rules.contains("no-store") || rules.contains("no-cache") {
+        return None;
+    }
+    let secs = rules.split(',').find_map(|rule| rule.trim().strip_prefix("max-age="))?;
+    Some(Duration::from_secs(secs.parse().ok()?)).filter(|age| !age.is_zero())
+}
+
+fn keep(url: String, age: Duration, answer: Arc<[u8]>) {
+    let mut kept = kept();
+    kept.retain(|(of, ..)| *of != url);
+    kept.push((url, Instant::now() + age, answer));
+    while kept.iter().map(|(.., answer)| answer.len()).sum::<usize>() > KEPT_BYTES {
+        kept.remove(0);
+    }
+}
+
+/// What a server answered.
+#[derive(Clone)]
+struct Reply {
+    status: http::StatusCode,
+    from_api: bool,
+    age: Option<Duration>,
+    bytes: Arc<[u8]>,
+}
+
+async fn ask(request: reqwest::RequestBuilder) -> Result<Reply, EnvError> {
+    let resp = request.send().await.map_err(|e| EnvError::Fetch(net_reason(e)))?;
+    let (status, from_api, age) = (resp.status(), is_api(resp.url()), max_age(resp.headers()));
+    let bytes = read_capped(resp).await?;
+    if !from_api {
+        super::guard::check(&bytes).map_err(|e| match status.is_success() {
+            true => EnvError::Serde(json_fault(e)),
+            false => EnvError::Fetch(format!("{STATUS_REASON}{}", status.as_u16())),
+        })?;
+    }
+    Ok(Reply { status, from_api, age, bytes: bytes.into() })
+}
+
+/// The answer to this address, of the request that runs already if there is one.
+async fn ask_once(url: &str, request: reqwest::RequestBuilder) -> Result<Reply, EnvError> {
+    let reply = {
+        let mut running = lock(&RUNNING);
+        running.retain(|(_, reply)| reply.upgrade().is_some());
+        match running.iter().find(|(of, _)| of == url).and_then(|(_, reply)| reply.upgrade()) {
+            Some(reply) => reply,
+            None => {
+                let reply = ask(request).boxed().shared();
+                running.extend(reply.downgrade().map(|reply| (url.to_owned(), reply)));
+                reply
+            }
+        }
+    };
+    reply.await
+}
+
+#[cfg(not(test))]
+fn is_api(url: &url::Url) -> bool {
+    url.host_str() == API_URL.host_str()
+}
+
+/// Tests: the server on this computer that stands in for Stremio's. Once it is set, nothing outside
+/// this computer is asked.
+#[cfg(test)]
+pub(super) static PRETEND: OnceLock<url::Url> = OnceLock::new();
+
+#[cfg(test)]
+fn is_api(url: &url::Url) -> bool {
+    let api = PRETEND.get().unwrap_or(&API_URL);
+    (url.host_str(), url.port()) == (api.host_str(), api.port())
+}
+
+#[cfg(test)]
+fn pretend(url: String) -> String {
+    let Some(server) = PRETEND.get() else { return url };
+    match url.strip_prefix(API_URL.as_str()) {
+        Some(path) => format!("{server}{path}"),
+        None if url.starts_with("http://127.0.0.1:") => url,
+        None => "http://127.0.0.1:1/".to_owned(),
+    }
+}
+
+/// What an addon answered, with every subtitle file in it.
+fn from_addon<OUT: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<OUT, EnvError> {
+    match super::guard::with_whole_subtitles(bytes) {
+        Some(answer) => serde_json::from_value(answer),
+        None => serde_json::from_slice(bytes),
+    }
+    .map_err(|e| EnvError::Serde(json_fault(e)))
+}
 
 /// What is wrong with JSON, without what is in it: serde's own text names values, which can be a
 /// key or an address with one, and this text gets into the log.
@@ -47,7 +180,7 @@ fn json_fault(e: serde_json::Error) -> String {
 
 /// The body, read in pieces and given up when it is too large.
 async fn read_capped(mut resp: reqwest::Response) -> Result<Vec<u8>, EnvError> {
-    let most = if resp.url().host_str() == API_URL.host_str() { API_MAX_BYTES } else { ADDON_MAX_BYTES };
+    let most = if is_api(resp.url()) { API_MAX_BYTES } else { ADDON_MAX_BYTES };
     let too_large = || EnvError::Fetch("the answer is too large".to_owned());
     if resp.content_length().is_some_and(|l| l > most as u64) {
         return Err(too_large());
@@ -98,10 +231,6 @@ pub fn init(ctx: &Arc<Ctx>) -> std::io::Result<()> {
         EnvState { ctx: ctx.clone(), dir, memory, sequential: tx }
     });
     Ok(())
-}
-
-fn lock(memory: &Memory) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Option<Vec<u8>>>> {
-    memory.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Every stored file that is still plain text (written by an older version) is read and written
@@ -184,7 +313,7 @@ fn write_value(ctx: &Ctx, memory: &Memory, path: &Path, json: Option<Vec<u8>>) -
     let tmp = path.with_extension("json.tmp");
     // A write that fails (a full disk) leaves no temporary file behind, and the file that was
     // there before stays as it was.
-    if let Err(e) = std::fs::write(&tmp, &sealed).and_then(|()| std::fs::rename(&tmp, path)) {
+    if let Err(e) = std::fs::write(&tmp, &sealed).and_then(|()| fastdl::platform::rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
@@ -224,6 +353,8 @@ impl Env for AppEnv {
     ) -> TryEnvFuture<OUT> {
         let (parts, body) = request.into_parts();
         let url = parts.uri.to_string();
+        #[cfg(test)]
+        let url = pretend(url);
         let body = if parts.method == Method::GET {
             None
         } else {
@@ -237,29 +368,31 @@ impl Env for AppEnv {
             if !st.ctx.is_online() {
                 return Err(offline());
             }
+            let keeps = kept_for(&url).filter(|_| parts.method == Method::GET);
+            if keeps.is_some() {
+                let known = kept().iter().find(|(of, ..)| *of == url).map(|(.., answer)| answer.clone());
+                if let Some(answer) = known {
+                    return from_addon(&answer);
+                }
+            }
             let mut req = st.ctx.http.request(parts.method, url.as_str()).headers(parts.headers).timeout(FETCH_TIMEOUT);
             if let Some(body) = body {
                 req = req.header(http::header::CONTENT_TYPE, "application/json").body(body);
             }
-            let resp = req.send().await.map_err(|e| EnvError::Fetch(net_reason(e)))?;
-            let status = resp.status();
-            let from_api = resp.url().host_str() == API_URL.host_str();
-            let bytes = read_capped(resp).await?;
-            if !from_api {
-                super::guard::check(&bytes).map_err(|e| match status.is_success() {
-                    true => EnvError::Serde(json_fault(e)),
-                    false => EnvError::Fetch(format!("{STATUS_REASON}{}", status.as_u16())),
-                })?;
-            }
+            let Reply { status, from_api, age, bytes } = if keeps.is_some() { ask_once(&url, req).await? } else { ask(req).await? };
             if !status.is_success() {
                 // The API answers some errors with a JSON body and an error status.
                 return serde_json::from_slice::<OUT>(&bytes)
                     .map_err(|_| EnvError::Fetch(format!("{STATUS_REASON}{}", status.as_u16())));
             }
-            if let Some(answer) = (!from_api).then(|| super::guard::with_whole_subtitles(&bytes)).flatten() {
-                return serde_json::from_value::<OUT>(answer).map_err(|e| EnvError::Serde(json_fault(e)));
+            if from_api {
+                return serde_json::from_slice(&bytes).map_err(|e| EnvError::Serde(json_fault(e)));
             }
-            serde_json::from_slice::<OUT>(&bytes).map_err(|e| EnvError::Serde(json_fault(e)))
+            let answer = from_addon(&bytes)?;
+            if let (Some(most), Some(age)) = (keeps, age) {
+                keep(url, age.min(most), bytes);
+            }
+            Ok(answer)
         }
         .boxed_env()
     }
@@ -267,6 +400,8 @@ impl Env for AppEnv {
     fn fetch_text(request: Request<()>) -> TryEnvFuture<String> {
         let (parts, _) = request.into_parts();
         let url = parts.uri.to_string();
+        #[cfg(test)]
+        let url = pretend(url);
         async move {
             let st = state()?;
             if !st.ctx.is_online() {

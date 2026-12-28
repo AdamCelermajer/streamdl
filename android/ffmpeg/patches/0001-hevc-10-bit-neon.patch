@@ -1,0 +1,1821 @@
+HEVC with 10 bit on ARM, 32 and 64 bit: motion compensation, SAO, deblocking, intra prediction and dequantization with NEON,
+where FFmpeg has only C; and the pixels of a block are asked for before they are needed, for processors that work in order.
+
+diff --git a/libavcodec/aarch64/hevcdsp_init_aarch64.c b/libavcodec/aarch64/hevcdsp_init_aarch64.c
+index 12f8d93..b832c62 100644
+--- a/libavcodec/aarch64/hevcdsp_init_aarch64.c
++++ b/libavcodec/aarch64/hevcdsp_init_aarch64.c
+@@ -27,6 +27,7 @@
+ #include "libavutil/aarch64/cpu.h"
+ #include "libavcodec/aarch64/h26x/dsp.h"
+ #include "libavcodec/hevc/dsp.h"
++#include "libavcodec/neon/hevcdsp_10.h"
+ 
+ void ff_hevc_v_loop_filter_chroma_8_neon(uint8_t *_pix, ptrdiff_t _stride,
+                                          const int *_tc, const uint8_t *_no_p, const uint8_t *_no_q);
+@@ -321,6 +322,8 @@ av_cold void ff_hevc_dsp_init_aarch64(HEVCDSPContext *c, const int bit_depth)
+ 
+     }
+     if (bit_depth == 10) {
++        ff_hevc_mc_init_10_neon(c);
++        ff_hevc_filter_init_10_neon(c);
+         c->hevc_h_loop_filter_luma     = ff_hevc_h_loop_filter_luma_10_neon;
+         c->hevc_v_loop_filter_luma     = ff_hevc_v_loop_filter_luma_10_neon;
+         c->hevc_h_loop_filter_chroma   = ff_hevc_h_loop_filter_chroma_10_neon;
+diff --git a/libavcodec/aarch64/hevcpred_init_aarch64.c b/libavcodec/aarch64/hevcpred_init_aarch64.c
+index 03fc5c4..582c1c2 100644
+--- a/libavcodec/aarch64/hevcpred_init_aarch64.c
++++ b/libavcodec/aarch64/hevcpred_init_aarch64.c
+@@ -24,6 +24,7 @@
+ #include "libavutil/avassert.h"
+ #include "libavutil/aarch64/cpu.h"
+ #include "libavcodec/hevc/pred.h"
++#include "libavcodec/neon/hevcdsp_10.h"
+ 
+ // DC prediction
+ void ff_hevc_pred_dc_4x4_8_neon(uint8_t *src, const uint8_t *top,
+@@ -143,4 +144,6 @@ av_cold void ff_hevc_pred_init_aarch64(HEVCPredContext *hpc, int bit_depth)
+         hpc->pred_angular[2] = pred_angular_2_neon;
+         hpc->pred_angular[3] = pred_angular_3_neon;
+     }
++    if (bit_depth == 10)
++        ff_hevc_pred_init_10_neon(hpc);
+ }
+diff --git a/libavcodec/arm/hevcdsp_init_arm.c b/libavcodec/arm/hevcdsp_init_arm.c
+index 5e5da5a..1e93bea 100644
+--- a/libavcodec/arm/hevcdsp_init_arm.c
++++ b/libavcodec/arm/hevcdsp_init_arm.c
+@@ -23,6 +23,8 @@
+ #include "libavutil/arm/cpu.h"
+ 
+ #include "libavcodec/hevc/dsp.h"
++#include "libavcodec/hevc/pred.h"
++#include "libavcodec/neon/hevcdsp_10.h"
+ #include "hevcdsp_arm.h"
+ 
+ av_cold void ff_hevc_dsp_init_arm(HEVCDSPContext *c, const int bit_depth)
+@@ -32,3 +34,11 @@ av_cold void ff_hevc_dsp_init_arm(HEVCDSPContext *c, const int bit_depth)
+     if (have_neon(cpu_flags))
+         ff_hevc_dsp_init_neon(c, bit_depth);
+ }
++
++av_cold void ff_hevc_pred_init_arm(HEVCPredContext *hpc, int bit_depth)
++{
++    int cpu_flags = av_get_cpu_flags();
++
++    if (have_neon(cpu_flags) && bit_depth == 10)
++        ff_hevc_pred_init_10_neon(hpc);
++}
+diff --git a/libavcodec/arm/hevcdsp_init_neon.c b/libavcodec/arm/hevcdsp_init_neon.c
+index 1bda997..537c4ad 100644
+--- a/libavcodec/arm/hevcdsp_init_neon.c
++++ b/libavcodec/arm/hevcdsp_init_neon.c
+@@ -21,6 +21,7 @@
+ #include "libavutil/attributes.h"
+ #include "libavutil/arm/cpu.h"
+ #include "libavcodec/hevc/dsp.h"
++#include "libavcodec/neon/hevcdsp_10.h"
+ #include "libavcodec/avcodec.h"
+ #include "hevcdsp_arm.h"
+ 
+@@ -303,6 +304,9 @@ av_cold void ff_hevc_dsp_init_neon(HEVCDSPContext *c, const int bit_depth)
+     }
+ 
+     if (bit_depth == 10) {
++        ff_hevc_mc_init_10_neon(c);
++        ff_hevc_filter_init_10_neon(c);
++
+         c->add_residual[0] = ff_hevc_add_residual_4x4_10_neon;
+         c->add_residual[1] = ff_hevc_add_residual_8x8_10_neon;
+         c->add_residual[2] = ff_hevc_add_residual_16x16_10_neon;
+diff --git a/libavcodec/hevc/filter.c b/libavcodec/hevc/filter.c
+index a4f1b24..2b673e6 100644
+--- a/libavcodec/hevc/filter.c
++++ b/libavcodec/hevc/filter.c
+@@ -26,6 +26,7 @@
+ #include "libavutil/internal.h"
+ 
+ #include "hevcdec.h"
++#include "libavcodec/prefetch_block.h"
+ #include "libavcodec/progressframe.h"
+ 
+ #define LUMA 0
+@@ -150,22 +151,10 @@ static void copy_CTB(uint8_t *dst, const uint8_t *src, int width, int height,
+ 
+     if (((intptr_t)dst | (intptr_t)src | stride_dst | stride_src) & 15) {
+         for (i = 0; i < height; i++) {
+-            for (j = 0; j < width - 7; j+=8)
+-                AV_COPY64U(dst+j, src+j);
++            memcpy(dst, src, width);
+             dst += stride_dst;
+             src += stride_src;
+         }
+-        if (width&7) {
+-            dst += ((width>>3)<<3) - stride_dst * height;
+-            src += ((width>>3)<<3) - stride_src * height;
+-            width &= 7;
+-            for (i = 0; i < height; i++) {
+-                for (j = 0; j < width; j++)
+-                    dst[j] = src[j];
+-                dst += stride_dst;
+-                src += stride_src;
+-            }
+-        }
+     } else {
+         for (i = 0; i < height; i++) {
+             for (j = 0; j < width; j+=16)
+@@ -341,6 +330,9 @@ static void sao_filter_CTB(HEVCLocalContext *lc, const HEVCLayerContext *l,
+         ptrdiff_t stride_dst;
+         uint8_t *dst;
+ 
++        if (sao->type_idx[c_idx] == SAO_BAND || sao->type_idx[c_idx] == SAO_EDGE)
++            ff_prefetch_block(src, stride_src, width << sps->pixel_shift, height);
++
+         switch (sao->type_idx[c_idx]) {
+         case SAO_BAND:
+             copy_CTB_to_hv(l, sps, src, stride_src, x0, y0, width, height, c_idx,
+@@ -544,6 +536,8 @@ static void deblocking_filter_CTB(const HEVCContext *s, const HEVCLayerContext *
+     if (x_end2 != sps->width)
+         x_end2 -= 8;
+     for (y = y0; y < y_end; y += 8) {
++        ff_prefetch_block(&data[LUMA][y * linesize[LUMA] + (x0 << sps->pixel_shift)],
++                          linesize[LUMA], (x_end - x0) << sps->pixel_shift, 8);
+         // vertical filtering luma
+         tc_offset   = cur_tc_offset;
+         beta_offset = cur_beta_offset;
+@@ -611,6 +605,10 @@ static void deblocking_filter_CTB(const HEVCContext *s, const HEVCLayerContext *
+ 
+             // vertical filtering chroma
+             for (y = y0; y < y_end; y += (8 * v)) {
++                ff_prefetch_block(&data[chroma][(y >> sps->vshift[chroma]) * linesize[chroma] +
++                                                ((x0 >> sps->hshift[chroma]) << sps->pixel_shift)],
++                                  linesize[chroma],
++                                  ((x_end - x0) >> sps->hshift[chroma]) << sps->pixel_shift, 8);
+                 for (x = x0 ? x0 : 8 * h; x < x_end; x += (8 * h)) {
+                     const int bs0 = l->vertical_bs[(x +  y            * l->bs_width) >> 2];
+                     const int bs1 = l->vertical_bs[(x + (y + (4 * v)) * l->bs_width) >> 2];
+diff --git a/libavcodec/hevc/hevcdec.c b/libavcodec/hevc/hevcdec.c
+index 9593256..ac5b5a2 100644
+--- a/libavcodec/hevc/hevcdec.c
++++ b/libavcodec/hevc/hevcdec.c
+@@ -51,6 +51,7 @@
+ #include "libavcodec/hwconfig.h"
+ #include "libavcodec/internal.h"
+ #include "libavcodec/profiles.h"
++#include "libavcodec/prefetch_block.h"
+ #include "libavcodec/progressframe.h"
+ #include "libavcodec/thread.h"
+ #include "libavcodec/threadprogress.h"
+@@ -2072,6 +2073,25 @@ static void hevc_await_progress(const HEVCContext *s, const HEVCFrame *ref,
+     }
+ }
+ 
++/* the pixels a prediction reads */
++static void hevc_prefetch(const HEVCSPS *sps, const AVFrame *ref, const Mv *mv,
++                          int x0, int y0, int w, int h)
++{
++    int sh = sps->pixel_shift;
++    int x  = av_clip(x0 + (mv->x >> 2) - 3, 0, sps->width  - 1);
++    int y  = av_clip(y0 + (mv->y >> 2) - 3, 0, sps->height - 1);
++
++    ff_prefetch_block(ref->data[0] + y * ref->linesize[0] + (x << sh),
++                      ref->linesize[0], (w + 7) << sh, FFMIN(h + 7, sps->height - y));
++    for (int i = 1; i < 3 && ref->data[i]; i++) {
++        int hs = sps->hshift[i], vs = sps->vshift[i];
++        int xc = x >> hs, yc = y >> vs;
++        ff_prefetch_block(ref->data[i] + yc * ref->linesize[i] + (xc << sh),
++                          ref->linesize[i], ((w >> hs) + 4) << sh,
++                          FFMIN((h >> vs) + 4, (sps->height >> vs) - yc));
++    }
++}
++
+ static void hevc_luma_mv_mvp_mode(HEVCLocalContext *lc,
+                                   const HEVCPPS *pps, const HEVCSPS *sps,
+                                   int x0, int y0, int nPbW,
+@@ -2179,12 +2199,14 @@ static void hls_prediction_unit(HEVCLocalContext *lc,
+         if (!ref0 || !ref0->f)
+             return;
+         hevc_await_progress(s, ref0, &current_mv.mv[0], y0, nPbH);
++        hevc_prefetch(sps, ref0->f, &current_mv.mv[0], x0, y0, nPbW, nPbH);
+     }
+     if (current_mv.pred_flag & PF_L1) {
+         ref1 = refPicList[1].ref[current_mv.ref_idx[1]];
+         if (!ref1 || !ref1->f)
+             return;
+         hevc_await_progress(s, ref1, &current_mv.mv[1], y0, nPbH);
++        hevc_prefetch(sps, ref1->f, &current_mv.mv[1], x0, y0, nPbW, nPbH);
+     }
+ 
+     if (current_mv.pred_flag == PF_L0) {
+diff --git a/libavcodec/hevc/pred.c b/libavcodec/hevc/pred.c
+index 673c02d..95d2067 100644
+--- a/libavcodec/hevc/pred.c
++++ b/libavcodec/hevc/pred.c
+@@ -79,6 +79,9 @@ void ff_hevc_pred_init(HEVCPredContext *hpc, int bit_depth)
+         break;
+     }
+ 
++#if ARCH_ARM
++    ff_hevc_pred_init_arm(hpc, bit_depth);
++#endif
+ #if ARCH_AARCH64
+     ff_hevc_pred_init_aarch64(hpc, bit_depth);
+ #endif
+diff --git a/libavcodec/hevc/pred.h b/libavcodec/hevc/pred.h
+index 9c0cf17..c8681c9 100644
+--- a/libavcodec/hevc/pred.h
++++ b/libavcodec/hevc/pred.h
+@@ -50,6 +50,7 @@ typedef struct HEVCPredContext {
+ 
+ void ff_hevc_pred_init(HEVCPredContext *hpc, int bit_depth);
+ void ff_hevc_pred_init_mips(HEVCPredContext *hpc, int bit_depth);
++void ff_hevc_pred_init_arm(HEVCPredContext *hpc, int bit_depth);
+ void ff_hevc_pred_init_aarch64(HEVCPredContext *hpc, int bit_depth);
+ void ff_hevc_pred_init_x86(HEVCPredContext *hpc, int bit_depth);
+ 
+diff --git a/libavcodec/neon/Makefile b/libavcodec/neon/Makefile
+index 83c2f00..55ba695 100644
+--- a/libavcodec/neon/Makefile
++++ b/libavcodec/neon/Makefile
+@@ -2,3 +2,5 @@ clean::
+ 	$(RM) $(CLEANSUFFIXES:%=libavcodec/neon/%)
+ 
+ OBJS-$(CONFIG_MPEGVIDEO)          += neon/mpegvideo.o
++OBJS-$(CONFIG_HEVC_DECODER)       += neon/hevc_filter_10.o neon/hevc_mc_10.o \
++                                     neon/hevc_pred_10.o
+diff --git a/libavcodec/neon/hevc_filter_10.c b/libavcodec/neon/hevc_filter_10.c
+new file mode 100644
+index 0000000..bd1e4b7
+--- /dev/null
++++ b/libavcodec/neon/hevc_filter_10.c
+@@ -0,0 +1,423 @@
++/*
++ * HEVC deblocking, sample adaptive offset and small transforms for 10-bit video,
++ * NEON for ARM; for AArch64 only what it does not have in assembler
++ *
++ * This file is part of FFmpeg.
++ *
++ * FFmpeg is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * FFmpeg is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with FFmpeg; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#include <arm_neon.h>
++
++#include "config.h"
++
++#include "libavutil/attributes.h"
++#include "libavcodec/defs.h"
++#include "libavcodec/hevc/dsp.h"
++#include "libavcodec/hevc/hevcdec.h"
++#include "hevcdsp_10.h"
++
++static av_always_inline int16x8_t clip_pixel(int16x8_t v)
++{
++    uint16x8_t u = vqshluq_n_s16(v, 0);
++    return vreinterpretq_s16_u16(vminq_u16(u, vdupq_n_u16(1023)));
++}
++
++#if !ARCH_AARCH64
++static av_always_inline int16x8_t clip3(int16x8_t v, int16x8_t limit)
++{
++    return vmaxq_s16(vminq_s16(v, limit), vnegq_s16(limit));
++}
++
++/* one value for each half */
++static av_always_inline int16x8_t dup2(int a, int b)
++{
++    return vcombine_s16(vdup_n_s16(a), vdup_n_s16(b));
++}
++
++/* the outer two of the four lines, added up, for the whole half */
++static av_always_inline int16x8_t outer(int16x8_t v)
++{
++    v = vaddq_s16(v, vrev64q_s16(v));
++    return vcombine_s16(vdup_lane_s16(vget_low_s16(v), 0),
++                        vdup_lane_s16(vget_high_s16(v), 0));
++}
++
++/* bits 0..31 tell of the first half, bits 32..63 of the second */
++static av_always_inline uint64_t mask_bits(uint16x8_t m)
++{
++    return vget_lane_u64(vreinterpret_u64_u8(vmovn_u16(m)), 0);
++}
++
++static av_always_inline void transpose4(int16x8_t *a, int16x8_t *b,
++                                        int16x8_t *c, int16x8_t *d)
++{
++    int16x8x2_t ab = vtrnq_s16(*a, *b), cd = vtrnq_s16(*c, *d);
++    int32x4x2_t ac = vtrnq_s32(vreinterpretq_s32_s16(ab.val[0]), vreinterpretq_s32_s16(cd.val[0]));
++    int32x4x2_t bd = vtrnq_s32(vreinterpretq_s32_s16(ab.val[1]), vreinterpretq_s32_s16(cd.val[1]));
++    *a = vreinterpretq_s16_s32(ac.val[0]);
++    *b = vreinterpretq_s16_s32(bd.val[0]);
++    *c = vreinterpretq_s16_s32(ac.val[1]);
++    *d = vreinterpretq_s16_s32(bd.val[1]);
++}
++
++/*
++ * Eight lines across an edge, two groups of four with their own limits.
++ * Gives 0 when nothing changes.
++ */
++static av_always_inline int filter_luma(int16x8_t p[4], int16x8_t q[4],
++                                        int beta, const int32_t *_tc)
++{
++    int16x8_t p3 = p[3], p2 = p[2], p1 = p[1], p0 = p[0];
++    int16x8_t q3 = q[3], q2 = q[2], q1 = q[1], q0 = q[0];
++    int16x8_t dp, dq, dp_sum, dq_sum, tc;
++    uint16x8_t on, strong;
++    uint64_t on_bits, strong_bits;
++
++    beta *= 4;
++    dp = vabdq_s16(vaddq_s16(p2, p0), vaddq_s16(p1, p1));
++    dq = vabdq_s16(vaddq_s16(q2, q0), vaddq_s16(q1, q1));
++    dp_sum = outer(dp);
++    dq_sum = outer(dq);
++    tc = dup2(_tc[0] * 4, _tc[1] * 4);
++    on = vandq_u16(vcltq_s16(vaddq_s16(dp_sum, dq_sum), vdupq_n_s16(beta)),
++                   vcgtq_s16(tc, vdupq_n_s16(0)));
++    on_bits = mask_bits(on);
++    if (!on_bits)
++        return 0;
++
++    strong = vcltq_s16(vaddq_s16(vabdq_s16(p3, p0), vabdq_s16(q3, q0)), vdupq_n_s16(beta >> 3));
++    strong = vandq_u16(strong, vcltq_s16(vabdq_s16(p0, q0),
++                                         dup2((_tc[0] * 20 + 1) >> 1, (_tc[1] * 20 + 1) >> 1)));
++    strong = vandq_u16(strong, vcltq_s16(vshlq_n_s16(vaddq_s16(dp, dq), 1), vdupq_n_s16(beta >> 2)));
++    strong = vandq_u16(strong, vrev64q_u16(strong));
++    strong = vcombine_u16(vdup_lane_u16(vget_low_u16(strong), 0),
++                          vdup_lane_u16(vget_high_u16(strong), 0));
++    strong = vandq_u16(strong, on);
++    strong_bits = mask_bits(strong);
++
++    if (strong_bits != on_bits) {
++        int16x8_t delta, tc_2 = vshrq_n_s16(tc, 1);
++        int16x8_t side  = vdupq_n_s16((beta + (beta >> 1)) >> 3);
++        uint16x8_t weak = vbicq_u16(on, strong), wp, wq;
++        int16x8_t dpq   = vsubq_s16(q0, p0), d1 = vsubq_s16(q1, p1);
++
++        /* (9 * (q0 - p0) - 3 * (q1 - p1) + 8) >> 4 */
++        delta = vaddq_s16(vshlq_n_s16(dpq, 3), dpq);
++        delta = vrshrq_n_s16(vsubq_s16(delta, vaddq_s16(vaddq_s16(d1, d1), d1)), 4);
++        weak  = vandq_u16(weak, vcltq_s16(vabsq_s16(delta), vmulq_n_s16(tc, 10)));
++        wp    = vandq_u16(weak, vcltq_s16(dp_sum, side));
++        wq    = vandq_u16(weak, vcltq_s16(dq_sum, side));
++        delta = clip3(delta, tc);
++
++        d1   = vshrq_n_s16(vaddq_s16(vsubq_s16(vrhaddq_s16(p2, p0), p1), delta), 1);
++        p[1] = vbslq_s16(wp, clip_pixel(vaddq_s16(p1, clip3(d1, tc_2))), p1);
++        d1   = vshrq_n_s16(vsubq_s16(vsubq_s16(vrhaddq_s16(q2, q0), q1), delta), 1);
++        q[1] = vbslq_s16(wq, clip_pixel(vaddq_s16(q1, clip3(d1, tc_2))), q1);
++        p[0] = vbslq_s16(weak, clip_pixel(vaddq_s16(p0, delta)), p0);
++        q[0] = vbslq_s16(weak, clip_pixel(vsubq_s16(q0, delta)), q0);
++    }
++    if (strong_bits) {
++        int16x8_t tc2 = vaddq_s16(tc, tc);
++        int16x8_t pq  = vaddq_s16(p0, q0);
++        int16x8_t sp  = vaddq_s16(pq, p1), sq = vaddq_s16(pq, q1), n;
++
++        /* sp = p1 + p0 + q0, sq = q1 + q0 + p0 */
++#define STRONG(out, old, value)                                                \
++        n   = vaddq_s16(old, clip3(vsubq_s16(value, old), tc2));               \
++        out = vbslq_s16(strong, n, out)
++        STRONG(p[0], p0, vrshrq_n_s16(vaddq_s16(vaddq_s16(sp, sp), vaddq_s16(p2, q1)), 3));
++        STRONG(p[1], p1, vrshrq_n_s16(vaddq_s16(sp, p2), 2));
++        STRONG(p[2], p2, vrshrq_n_s16(vaddq_s16(vaddq_s16(sp, p2),
++                                                vshlq_n_s16(vaddq_s16(p3, p2), 1)), 3));
++        STRONG(q[0], q0, vrshrq_n_s16(vaddq_s16(vaddq_s16(sq, sq), vaddq_s16(q2, p1)), 3));
++        STRONG(q[1], q1, vrshrq_n_s16(vaddq_s16(sq, q2), 2));
++        STRONG(q[2], q2, vrshrq_n_s16(vaddq_s16(vaddq_s16(sq, q2),
++                                                vshlq_n_s16(vaddq_s16(q3, q2), 1)), 3));
++#undef STRONG
++        return 2;
++    }
++    return 1;
++}
++
++/* across a horizontal edge */
++static void loop_filter_luma_h(uint8_t *_pix, ptrdiff_t stride, int beta, const int32_t *tc,
++                               const uint8_t *no_p, const uint8_t *no_q)
++{
++    int16_t *pix = (int16_t *)_pix;
++    int16x8_t p[4], q[4];
++    int changed;
++
++    stride /= 2;
++    for (int i = 0; i < 4; i++) {
++        p[i] = vld1q_s16(pix - (i + 1) * stride);
++        q[i] = vld1q_s16(pix + i * stride);
++    }
++    changed = filter_luma(p, q, beta, tc);
++    if (!changed)
++        return;
++    if (changed == 2) {
++        vst1q_s16(pix - 3 * stride, p[2]);
++        vst1q_s16(pix + 2 * stride, q[2]);
++    }
++    vst1q_s16(pix - 2 * stride, p[1]);
++    vst1q_s16(pix -     stride, p[0]);
++    vst1q_s16(pix,              q[0]);
++    vst1q_s16(pix +     stride, q[1]);
++}
++
++/* across a vertical edge */
++static void loop_filter_luma_v(uint8_t *_pix, ptrdiff_t stride, int beta, const int32_t *tc,
++                               const uint8_t *no_p, const uint8_t *no_q)
++{
++    int16_t *pix = (int16_t *)_pix - 4;
++    int16x8_t p[4], q[4], r[8];
++
++    stride /= 2;
++    for (int i = 0; i < 8; i++)
++        r[i] = vld1q_s16(pix + i * stride);
++    /* p3..p0 of the lines 0..3 and 4..7, then q0..q3 */
++    p[3] = vcombine_s16(vget_low_s16(r[0]),  vget_low_s16(r[4]));
++    p[2] = vcombine_s16(vget_low_s16(r[1]),  vget_low_s16(r[5]));
++    p[1] = vcombine_s16(vget_low_s16(r[2]),  vget_low_s16(r[6]));
++    p[0] = vcombine_s16(vget_low_s16(r[3]),  vget_low_s16(r[7]));
++    q[0] = vcombine_s16(vget_high_s16(r[0]), vget_high_s16(r[4]));
++    q[1] = vcombine_s16(vget_high_s16(r[1]), vget_high_s16(r[5]));
++    q[2] = vcombine_s16(vget_high_s16(r[2]), vget_high_s16(r[6]));
++    q[3] = vcombine_s16(vget_high_s16(r[3]), vget_high_s16(r[7]));
++    transpose4(&p[3], &p[2], &p[1], &p[0]);
++    transpose4(&q[0], &q[1], &q[2], &q[3]);
++
++    if (!filter_luma(p, q, beta, tc))
++        return;
++
++    transpose4(&p[3], &p[2], &p[1], &p[0]);
++    transpose4(&q[0], &q[1], &q[2], &q[3]);
++    for (int i = 0; i < 4; i++) {
++        vst1q_s16(pix +  i      * stride, vcombine_s16(vget_low_s16(p[3 - i]),  vget_low_s16(q[i])));
++        vst1q_s16(pix + (i + 4) * stride, vcombine_s16(vget_high_s16(p[3 - i]), vget_high_s16(q[i])));
++    }
++}
++
++/* p0 and q0 from p1, p0, q0, q1 */
++static av_always_inline void filter_chroma(int16x8_t p1, int16x8_t *p0,
++                                           int16x8_t *q0, int16x8_t q1, const int32_t *tc)
++{
++    int16x8_t delta = vshlq_n_s16(vsubq_s16(*q0, *p0), 2);
++    delta = vrshrq_n_s16(vaddq_s16(delta, vsubq_s16(p1, q1)), 3);
++    delta = clip3(delta, dup2(tc[0] * 4, tc[1] * 4));
++    *p0 = clip_pixel(vaddq_s16(*p0, delta));
++    *q0 = clip_pixel(vsubq_s16(*q0, delta));
++}
++
++static void loop_filter_chroma_h(uint8_t *_pix, ptrdiff_t stride, const int32_t *tc,
++                                 const uint8_t *no_p, const uint8_t *no_q)
++{
++    int16_t *pix = (int16_t *)_pix;
++    int16x8_t p0, q0;
++
++    stride /= 2;
++    p0 = vld1q_s16(pix - stride);
++    q0 = vld1q_s16(pix);
++    filter_chroma(vld1q_s16(pix - 2 * stride), &p0, &q0, vld1q_s16(pix + stride), tc);
++    vst1q_s16(pix - stride, p0);
++    vst1q_s16(pix, q0);
++}
++
++static void loop_filter_chroma_v(uint8_t *_pix, ptrdiff_t stride, const int32_t *tc,
++                                 const uint8_t *no_p, const uint8_t *no_q)
++{
++    int16_t *pix = (int16_t *)_pix - 2;
++    int16x8_t a, b, c, d;
++    int16x8x2_t pq;
++
++    stride /= 2;
++    a = vcombine_s16(vld1_s16(pix),              vld1_s16(pix + 4 * stride));
++    b = vcombine_s16(vld1_s16(pix +     stride), vld1_s16(pix + 5 * stride));
++    c = vcombine_s16(vld1_s16(pix + 2 * stride), vld1_s16(pix + 6 * stride));
++    d = vcombine_s16(vld1_s16(pix + 3 * stride), vld1_s16(pix + 7 * stride));
++    transpose4(&a, &b, &c, &d);
++    filter_chroma(a, &b, &c, d, tc);
++
++    /* p0 and q0 of a line are next to each other */
++    pq.val[0] = b;
++    pq.val[1] = c;
++    pix++;
++    vst2q_lane_s16(pix,              pq, 0);
++    vst2q_lane_s16(pix +     stride, pq, 1);
++    vst2q_lane_s16(pix + 2 * stride, pq, 2);
++    vst2q_lane_s16(pix + 3 * stride, pq, 3);
++    vst2q_lane_s16(pix + 4 * stride, pq, 4);
++    vst2q_lane_s16(pix + 5 * stride, pq, 5);
++    vst2q_lane_s16(pix + 6 * stride, pq, 6);
++    vst2q_lane_s16(pix + 7 * stride, pq, 7);
++}
++#endif /* !ARCH_AARCH64 */
++
++/* the last pixels of a row whose width is no multiple of 8 */
++static av_always_inline void store_part(uint16_t *dst, uint16x8_t v, int width)
++{
++    uint16x4_t d = vget_low_u16(v);
++    if (width >= 8) {
++        vst1q_u16(dst, v);
++        return;
++    }
++    if (width & 4) {
++        vst1_u16(dst, d);
++        dst += 4;
++        d = vget_high_u16(v);
++    }
++    if (width & 2) {
++        vst1_lane_u32((uint32_t *)dst, vreinterpret_u32_u16(d), 0);
++        dst += 2;
++        d = vext_u16(d, d, 2);
++    }
++    if (width & 1)
++        vst1_lane_u16(dst, d, 0);
++}
++
++/* looks up 16-bit values: k = 0..7, or anything above for 0 */
++static av_always_inline int16x8_t lookup(uint8x16_t table, uint16x8_t k)
++{
++    uint8x16_t bytes = vreinterpretq_u8_u16(vmlaq_n_u16(vdupq_n_u16(0x0100), k, 0x0202));
++#if ARCH_AARCH64
++    return vreinterpretq_s16_u8(vqtbl1q_u8(table, bytes));
++#else
++    uint8x8x2_t t = {{ vget_low_u8(table), vget_high_u8(table) }};
++    return vreinterpretq_s16_u8(vcombine_u8(vtbl2_u8(t, vget_low_u8(bytes)),
++                                            vtbl2_u8(t, vget_high_u8(bytes))));
++#endif
++}
++
++static av_always_inline uint16x8_t add_offset(uint16x8_t v, int16x8_t offset)
++{
++    return vreinterpretq_u16_s16(clip_pixel(vaddq_s16(vreinterpretq_s16_u16(v), offset)));
++}
++
++static void sao_band_filter(uint8_t *_dst, const uint8_t *_src, ptrdiff_t stride_dst,
++                            ptrdiff_t stride_src, const int16_t *offset_val,
++                            int left_class, int width, int height)
++{
++    uint8x16_t table = vreinterpretq_u8_s16(vcombine_s16(vld1_s16(offset_val + 1), vdup_n_s16(0)));
++    uint16x8_t left  = vdupq_n_u16(left_class), mask = vdupq_n_u16(31);
++
++    for (; height > 0; height--, _dst += stride_dst, _src += stride_src) {
++        const uint16_t *src = (const uint16_t *)_src;
++        uint16_t *dst = (uint16_t *)_dst;
++        for (int w = width; w > 0; w -= 8, src += 8, dst += 8) {
++            uint16x8_t v = vld1q_u16(src);
++            uint16x8_t k = vandq_u16(vsubq_u16(vshrq_n_u16(v, 5), left), mask);
++            store_part(dst, add_offset(v, lookup(table, k)), w);
++        }
++    }
++}
++
++#if !ARCH_AARCH64
++static void sao_edge_filter(uint8_t *_dst, const uint8_t *_src, ptrdiff_t stride_dst,
++                            const int16_t *offset_val, int eo, int width, int height)
++{
++    const ptrdiff_t stride_src = 2 * MAX_PB_SIZE + AV_INPUT_BUFFER_PADDING_SIZE;
++    const ptrdiff_t s = stride_src / 2;
++    const ptrdiff_t a = eo == SAO_EO_HORIZ ? -1 : eo == SAO_EO_VERT ? -s :
++                        eo == SAO_EO_135D  ? -s - 1 : -s + 1;
++    /* by how many of the two neighbours are lower, minus those that are higher */
++    const int16_t offsets[8] = { offset_val[1], offset_val[2], offset_val[0],
++                                 offset_val[3], offset_val[4] };
++    uint8x16_t table = vreinterpretq_u8_s16(vld1q_s16(offsets));
++    uint16x8_t two   = vdupq_n_u16(2);
++
++    for (; height > 0; height--, _dst += stride_dst, _src += stride_src) {
++        const uint16_t *src = (const uint16_t *)_src;
++        uint16_t *dst = (uint16_t *)_dst;
++        for (int w = width; w > 0; w -= 8, src += 8, dst += 8) {
++            uint16x8_t v = vld1q_u16(src), va = vld1q_u16(src + a), vb = vld1q_u16(src - a);
++            /* a mask is -1 */
++            uint16x8_t k = vsubq_u16(vcltq_u16(v, va), vcgtq_u16(v, va));
++            k = vaddq_u16(k, vsubq_u16(vcltq_u16(v, vb), vcgtq_u16(v, vb)));
++            store_part(dst, add_offset(v, lookup(table, vaddq_u16(k, two))), w);
++        }
++    }
++}
++
++static void dequant(int16_t *coeffs, int16_t log2_size)
++{
++    int16x8_t shift = vdupq_n_s16(log2_size - 5);
++
++    if (log2_size == 5)
++        return;
++    for (int i = 0; i < 1 << (2 * log2_size); i += 8)
++        vst1q_s16(coeffs + i, vrshlq_s16(vld1q_s16(coeffs + i), shift));
++}
++#endif /* !ARCH_AARCH64 */
++
++/* the sine transform of four columns, and the result turned over */
++static av_always_inline void sine4(int16x4_t *s, int shift)
++{
++    const int16x4_t k = { 29, 55, 74, 84 };
++    int32x4_t down = vdupq_n_s32(-shift), a, b, c, d;
++    int16x4x2_t ab, cd;
++    int32x2x2_t ac, bd;
++
++    b = vmull_lane_s16(s[1], k, 2);
++    a = vmlal_lane_s16(b, s[0], k, 0);
++    a = vmlal_lane_s16(a, s[2], k, 3);
++    a = vmlal_lane_s16(a, s[3], k, 1);
++    d = vmlsl_lane_s16(vmull_lane_s16(s[0], k, 3), s[1], k, 2);
++    d = vmlal_lane_s16(d, s[2], k, 1);
++    d = vmlsl_lane_s16(d, s[3], k, 0);
++    b = vmlal_lane_s16(b, s[0], k, 1);
++    b = vmlsl_lane_s16(b, s[2], k, 0);
++    b = vmlsl_lane_s16(b, s[3], k, 3);
++    c = vmull_lane_s16(s[0], k, 2);
++    c = vmlsl_lane_s16(c, s[2], k, 2);
++    c = vmlal_lane_s16(c, s[3], k, 2);
++
++    ab = vtrn_s16(vqmovn_s32(vrshlq_s32(a, down)), vqmovn_s32(vrshlq_s32(b, down)));
++    cd = vtrn_s16(vqmovn_s32(vrshlq_s32(c, down)), vqmovn_s32(vrshlq_s32(d, down)));
++    ac = vtrn_s32(vreinterpret_s32_s16(ab.val[0]), vreinterpret_s32_s16(cd.val[0]));
++    bd = vtrn_s32(vreinterpret_s32_s16(ab.val[1]), vreinterpret_s32_s16(cd.val[1]));
++    s[0] = vreinterpret_s16_s32(ac.val[0]);
++    s[1] = vreinterpret_s16_s32(bd.val[0]);
++    s[2] = vreinterpret_s16_s32(ac.val[1]);
++    s[3] = vreinterpret_s16_s32(bd.val[1]);
++}
++
++static void transform_4x4_luma(int16_t *coeffs)
++{
++    int16x4_t s[4];
++    for (int i = 0; i < 4; i++)
++        s[i] = vld1_s16(coeffs + 4 * i);
++    sine4(s, 7);
++    sine4(s, 10);
++    for (int i = 0; i < 4; i++)
++        vst1_s16(coeffs + 4 * i, s[i]);
++}
++
++av_cold void ff_hevc_filter_init_10_neon(HEVCDSPContext *c)
++{
++    for (int i = 0; i < 5; i++)
++        c->sao_band_filter[i] = sao_band_filter;
++    c->transform_4x4_luma = transform_4x4_luma;
++
++#if !ARCH_AARCH64
++    for (int i = 0; i < 5; i++)
++        c->sao_edge_filter[i] = sao_edge_filter;
++    c->dequant                   = dequant;
++    c->hevc_h_loop_filter_luma   = loop_filter_luma_h;
++    c->hevc_v_loop_filter_luma   = loop_filter_luma_v;
++    c->hevc_h_loop_filter_chroma = loop_filter_chroma_h;
++    c->hevc_v_loop_filter_chroma = loop_filter_chroma_v;
++#endif
++}
+diff --git a/libavcodec/neon/hevc_mc_10.c b/libavcodec/neon/hevc_mc_10.c
+new file mode 100644
+index 0000000..a73fbdf
+--- /dev/null
++++ b/libavcodec/neon/hevc_mc_10.c
+@@ -0,0 +1,275 @@
++/*
++ * HEVC motion compensation for 10-bit video, NEON for ARM and AArch64
++ *
++ * This file is part of FFmpeg.
++ *
++ * FFmpeg is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * FFmpeg is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with FFmpeg; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++/*
++ * How the filters stay in 16 bits:
++ *
++ * 512 is taken from every pixel, so they are -512..511. The products of each
++ * filter are then added up in two parts, a and b, that both fit into 16 bits:
++ *     a = 17 * p[1] - 10 * p[-1] - 5 * p[2] - p[-3]    (quarter)
++ *     b = 58 * p[0] +  4 * p[-2] +     p[3]
++ * All filters add up to 64, so a + b = sum - 32768, and the halving addition
++ *     h = (a + b) >> 1 = (sum >> 1) - 16384
++ * is exact. Eight pixels are done at once where 32-bit sums do four.
++ *
++ * The filter of three quarters is the one of a quarter mirrored: vertically
++ * the block is walked through from its last row up, horizontally the pixels are
++ * taken in reverse.
++ */
++
++#include <arm_neon.h>
++#include <string.h>
++
++#include "config.h"
++
++#include "libavutil/attributes.h"
++#include "libavutil/intreadwrite.h"
++#include "libavutil/mem_internal.h"
++#include "libavcodec/hevc/dsp.h"
++#include "libavcodec/hevc/hevcdec.h"
++#include "hevcdsp_10.h"
++
++#define TMP_STRIDE (MAX_PB_SIZE * 2)
++
++enum Kind { PUT, UNI, BI, UNI_W, BI_W };
++enum Filter { QUARTER, HALF, QUARTER3 };
++
++/* what is done with the filtered pixels */
++typedef struct Weight {
++    int32x4_t offset, shift;
++    int16x4_t w;        // w0, w1, and for UNI_W the offset
++} Weight;
++
++/* factors without their signs: 17, 10, 5, 58 and 4 in the notation above */
++DECLARE_ALIGNED(16, static const int16_t, qpel_factors)[2][8] = {
++    { 17, 10,  5, 58, 4 },
++    { 40, 11, 11, 40, 4 },
++};
++
++static av_always_inline Weight weight_uni(int denom, int wx, int ox)
++{
++    Weight w;
++    w.shift  = vdupq_n_s32(-(denom + 4));
++    w.offset = vdupq_n_s32(ox * 4);
++    w.w      = vdup_n_s16(wx);
++    return w;
++}
++
++static av_always_inline Weight weight_bi(int denom, int wx0, int wx1, int ox)
++{
++    Weight w;
++    int log2wd = denom + 4;
++    w.shift  = vdupq_n_s32(-(log2wd + 1));
++    w.offset = vdupq_n_s32((ox * 4 + 1) * (1 << log2wd));
++    w.w      = vset_lane_s16(wx1, vdup_n_s16(wx0), 1);
++    return w;
++}
++
++static const Weight no_weight;
++
++#define N 8
++#include "hevc_mc_10_template.c"
++#undef N
++#define N 4
++#include "hevc_mc_10_template.c"
++#undef N
++
++/* a block of any width, in strips of 8 and then 4 (or 2) pixels */
++#define STRIPS(call8, call4)                                                   \
++    do {                                                                       \
++        for (; width >= 8; width -= 8) {                                       \
++            call8;                                                             \
++            dst += 16; src += 16; src2 += 8;                                   \
++        }                                                                      \
++        for (; width > 0; width -= 4) {                                        \
++            call4;                                                             \
++            dst += 8; src += 8; src2 += 4;                                     \
++        }                                                                      \
++    } while (0)
++
++static av_always_inline int16x4_t epel_filter(int m)
++{
++    return vget_low_s16(vmovl_s8(vreinterpret_s8_u32(vdup_n_u32(AV_RN32(ff_hevc_epel_filters[m])))));
++}
++
++/* walks through the block from below */
++#define FLIP(tap)                                                              \
++    do {                                                                       \
++        src  += (height - 1 + (tap)) * ss; ss = -ss;                           \
++        dst  += (height - 1) * ds;         ds = -ds;                           \
++        src2 += (height - 1) * s2s;        s2s = -s2s;                         \
++    } while (0)
++
++#define MC_ARGS uint8_t *dst, ptrdiff_t ds, const uint8_t *src, ptrdiff_t ss,  \
++                const int16_t *src2, int height, int mx, int my, int width,    \
++                Weight w
++
++#define MC(name, kind)                                                         \
++static av_noinline void qpel_h_ ## name(MC_ARGS)                               \
++{                                                                              \
++    if (mx == 1)                                                               \
++        STRIPS(qpel_h_strip8(dst, ds, src, ss, src2, height, width, QUARTER,  kind, w), \
++               qpel_h_strip4(dst, ds, src, ss, src2, height, width, QUARTER,  kind, w)); \
++    else if (mx == 2)                                                          \
++        STRIPS(qpel_h_strip8(dst, ds, src, ss, src2, height, width, HALF,     kind, w), \
++               qpel_h_strip4(dst, ds, src, ss, src2, height, width, HALF,     kind, w)); \
++    else                                                                       \
++        STRIPS(qpel_h_strip8(dst, ds, src, ss, src2, height, width, QUARTER3, kind, w), \
++               qpel_h_strip4(dst, ds, src, ss, src2, height, width, QUARTER3, kind, w)); \
++}                                                                              \
++static av_noinline void qpel_v_ ## name(MC_ARGS)                               \
++{                                                                              \
++    ptrdiff_t s2s = MAX_PB_SIZE;                                               \
++    if (my == 2) {                                                             \
++        STRIPS(qpel_v_strip8(dst, ds, src, ss, src2, s2s, height, width, HALF,    kind, w), \
++               qpel_v_strip4(dst, ds, src, ss, src2, s2s, height, width, HALF,    kind, w)); \
++        return;                                                                \
++    }                                                                          \
++    if (my == 3)                                                               \
++        FLIP(1);                                                               \
++    STRIPS(qpel_v_strip8(dst, ds, src, ss, src2, s2s, height, width, QUARTER, kind, w), \
++           qpel_v_strip4(dst, ds, src, ss, src2, s2s, height, width, QUARTER, kind, w)); \
++}                                                                              \
++static av_noinline void qpel_hv_ ## name(MC_ARGS)                              \
++{                                                                              \
++    DECLARE_ALIGNED(16, int16_t, tmp)[(MAX_PB_SIZE + 7) * MAX_PB_SIZE];        \
++    ptrdiff_t s2s = MAX_PB_SIZE;                                               \
++    qpel_h_put((uint8_t *)tmp, TMP_STRIDE, src - 3 * ss, ss, tmp, height + 7,  \
++               mx, 0, width, no_weight);                                       \
++    src = (uint8_t *)(tmp + 3 * MAX_PB_SIZE);                                  \
++    ss  = TMP_STRIDE;                                                          \
++    if (my == 2) {                                                             \
++        STRIPS(qpel_v2_strip8(dst, ds, src, ss, src2, s2s, height, width, HALF,    kind, w), \
++               qpel_v2_strip4(dst, ds, src, ss, src2, s2s, height, width, HALF,    kind, w)); \
++        return;                                                                \
++    }                                                                          \
++    if (my == 3)                                                               \
++        FLIP(1);                                                               \
++    STRIPS(qpel_v2_strip8(dst, ds, src, ss, src2, s2s, height, width, QUARTER, kind, w), \
++           qpel_v2_strip4(dst, ds, src, ss, src2, s2s, height, width, QUARTER, kind, w)); \
++}                                                                              \
++static av_noinline void epel_h_ ## name(MC_ARGS)                               \
++{                                                                              \
++    int16x4_t c = epel_filter(mx);                                             \
++    STRIPS(epel_h_strip8(dst, ds, src, ss, src2, height, width, c, kind, w),   \
++           epel_h_strip4(dst, ds, src, ss, src2, height, width, c, kind, w));  \
++}                                                                              \
++static av_noinline void epel_v_ ## name(MC_ARGS)                               \
++{                                                                              \
++    int16x4_t c = epel_filter(my);                                             \
++    STRIPS(epel_v_strip8(dst, ds, src, ss, src2, height, width, c, kind, w),   \
++           epel_v_strip4(dst, ds, src, ss, src2, height, width, c, kind, w));  \
++}                                                                              \
++static av_noinline void epel_hv_ ## name(MC_ARGS)                              \
++{                                                                              \
++    DECLARE_ALIGNED(16, int16_t, tmp)[(MAX_PB_SIZE + 3) * MAX_PB_SIZE];        \
++    int16x4_t c = epel_filter(my);                                             \
++    epel_h_put((uint8_t *)tmp, TMP_STRIDE, src - ss, ss, tmp, height + 3,      \
++               mx, 0, width, no_weight);                                       \
++    src = (uint8_t *)(tmp + MAX_PB_SIZE);                                      \
++    ss  = TMP_STRIDE;                                                          \
++    STRIPS(epel_v2_strip8(dst, ds, src, ss, src2, height, width, c, kind, w),  \
++           epel_v2_strip4(dst, ds, src, ss, src2, height, width, c, kind, w)); \
++}
++
++#define PEL(name, kind)                                                        \
++static av_noinline void pel_ ## name(MC_ARGS)                                  \
++{                                                                              \
++    STRIPS(pel_strip8(dst, ds, src, ss, src2, height, width, kind, w),         \
++           pel_strip4(dst, ds, src, ss, src2, height, width, kind, w));        \
++}
++
++MC(put,   PUT)
++MC(uni,   UNI)
++MC(bi,    BI)
++MC(uni_w, UNI_W)
++MC(bi_w,  BI_W)
++PEL(put,   PUT)
++PEL(bi,    BI)
++PEL(uni_w, UNI_W)
++PEL(bi_w,  BI_W)
++
++static void pel_uni(uint8_t *dst, ptrdiff_t ds, const uint8_t *src, ptrdiff_t ss,
++                    const int16_t *src2, int height, int mx, int my, int width,
++                    Weight w)
++{
++    for (; height > 0; height--, dst += ds, src += ss)
++        memcpy(dst, src, width * 2);
++}
++
++/* the functions FFmpeg calls */
++#define ENTRY(f)                                                               \
++static void put_hevc_ ## f(int16_t *dst, const uint8_t *src, ptrdiff_t ss,     \
++                           int height, intptr_t mx, intptr_t my, int width)    \
++{                                                                              \
++    f ## _put((uint8_t *)dst, TMP_STRIDE, src, ss, dst, height, mx, my, width, no_weight); \
++}                                                                              \
++static void put_hevc_ ## f ## _uni(uint8_t *dst, ptrdiff_t ds, const uint8_t *src, ptrdiff_t ss, \
++                                   int height, intptr_t mx, intptr_t my, int width) \
++{                                                                              \
++    f ## _uni(dst, ds, src, ss, (const int16_t *)src, height, mx, my, width, no_weight); \
++}                                                                              \
++static void put_hevc_ ## f ## _bi(uint8_t *dst, ptrdiff_t ds, const uint8_t *src, ptrdiff_t ss, \
++                                  const int16_t *src2, int height, intptr_t mx, intptr_t my, int width) \
++{                                                                              \
++    f ## _bi(dst, ds, src, ss, src2, height, mx, my, width, no_weight);        \
++}                                                                              \
++static void put_hevc_ ## f ## _uni_w(uint8_t *dst, ptrdiff_t ds, const uint8_t *src, ptrdiff_t ss, \
++                                     int height, int denom, int wx, int ox,    \
++                                     intptr_t mx, intptr_t my, int width)      \
++{                                                                              \
++    f ## _uni_w(dst, ds, src, ss, (const int16_t *)src, height, mx, my, width, \
++                weight_uni(denom, wx, ox));                                    \
++}                                                                              \
++static void put_hevc_ ## f ## _bi_w(uint8_t *dst, ptrdiff_t ds, const uint8_t *src, ptrdiff_t ss, \
++                                    const int16_t *src2, int height, int denom, int wx0, int wx1, \
++                                    int ox, intptr_t mx, intptr_t my, int width) \
++{                                                                              \
++    f ## _bi_w(dst, ds, src, ss, src2, height, mx, my, width,                  \
++               weight_bi(denom, wx0, wx1, ox));                                \
++}
++
++ENTRY(pel)
++ENTRY(qpel_h)
++ENTRY(qpel_v)
++ENTRY(qpel_hv)
++ENTRY(epel_h)
++ENTRY(epel_v)
++ENTRY(epel_hv)
++
++av_cold void ff_hevc_mc_init_10_neon(HEVCDSPContext *c)
++{
++#define SET(type, kind)                                                        \
++    c->put_hevc_ ## type ## kind[i][0][0] = put_hevc_pel ## kind;              \
++    c->put_hevc_ ## type ## kind[i][0][1] = put_hevc_ ## type ## _h ## kind;   \
++    c->put_hevc_ ## type ## kind[i][1][0] = put_hevc_ ## type ## _v ## kind;   \
++    c->put_hevc_ ## type ## kind[i][1][1] = put_hevc_ ## type ## _hv ## kind
++#define SET_ALL(type)                                                          \
++    SET(type,);                                                                \
++    SET(type, _uni);                                                           \
++    SET(type, _bi);                                                            \
++    SET(type, _uni_w);                                                         \
++    SET(type, _bi_w)
++
++    for (int i = 0; i < 10; i++) {
++        SET_ALL(qpel);
++        SET_ALL(epel);
++    }
++}
+diff --git a/libavcodec/neon/hevc_mc_10_template.c b/libavcodec/neon/hevc_mc_10_template.c
+new file mode 100644
+index 0000000..851d7d6
+--- /dev/null
++++ b/libavcodec/neon/hevc_mc_10_template.c
+@@ -0,0 +1,461 @@
++/*
++ * HEVC motion compensation for 10-bit video: strips of N pixels (8 or 4)
++ *
++ * This file is part of FFmpeg.
++ *
++ * FFmpeg is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * FFmpeg is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with FFmpeg; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#if N == 8
++#define V int16x8_t
++#define FN(name)        name ## 8
++#define LD(p)           vld1q_s16((const int16_t *)(p))
++#define DUP(x)          vdupq_n_s16(x)
++#define ADD(a, b)       vaddq_s16(a, b)
++#define SUB(a, b)       vsubq_s16(a, b)
++#define MUL(a, c, l)    vmulq_lane_s16(a, c, l)
++#define MLA(s, a, c, l) vmlaq_lane_s16(s, a, c, l)
++#define MLS(s, a, c, l) vmlsq_lane_s16(s, a, c, l)
++#define HADD(a, b)      vhaddq_s16(a, b)
++#define RHADD(a, b)     vrhaddq_s16(a, b)
++#define QADD(a, b)      vqaddq_s16(a, b)
++#define SHL(a, n)       vshlq_n_s16(a, n)
++#define S16(a)          vreinterpretq_s16_u16(a)
++/* negative ones become 0, then shifted */
++#define SHR0(a, n)      vshrq_n_u16(vqshluq_n_s16(a, 0), n)
++#define MIN1023(a)      vreinterpretq_s16_u16(vminq_u16(a, vdupq_n_u16(1023)))
++#define LO(a)           vget_low_s16(a)
++#define HI(a)           vget_high_s16(a)
++#else
++#define V int16x4_t
++#define FN(name)        name ## 4
++#define LD(p)           vld1_s16((const int16_t *)(p))
++#define DUP(x)          vdup_n_s16(x)
++#define ADD(a, b)       vadd_s16(a, b)
++#define SUB(a, b)       vsub_s16(a, b)
++#define MUL(a, c, l)    vmul_lane_s16(a, c, l)
++#define MLA(s, a, c, l) vmla_lane_s16(s, a, c, l)
++#define MLS(s, a, c, l) vmls_lane_s16(s, a, c, l)
++#define HADD(a, b)      vhadd_s16(a, b)
++#define RHADD(a, b)     vrhadd_s16(a, b)
++#define QADD(a, b)      vqadd_s16(a, b)
++#define SHL(a, n)       vshl_n_s16(a, n)
++#define S16(a)          vreinterpret_s16_u16(a)
++#define SHR0(a, n)      vshr_n_u16(vqshlu_n_s16(a, 0), n)
++#define MIN1023(a)      vreinterpret_s16_u16(vmin_u16(a, vdup_n_u16(1023)))
++#define LO(a)           (a)
++#endif
++
++/* two halves of 32 bits; 4 pixels have only the first */
++typedef struct FN(Wide) {
++    int32x4_t lo;
++#if N == 8
++    int32x4_t hi;
++#endif
++} FN(Wide);
++
++#if N == 8
++#define EACH(w, f) do { w.lo = f(lo, LO); w.hi = f(hi, HI); } while (0)
++#define NARROW(f, w, ...) vcombine_s16(f(w.lo, ##__VA_ARGS__), f(w.hi, ##__VA_ARGS__))
++#define NARROWU(f, w, ...) vcombine_u16(f(w.lo, ##__VA_ARGS__), f(w.hi, ##__VA_ARGS__))
++#else
++#define EACH(w, f) do { w.lo = f(lo, LO); } while (0)
++#define NARROW(f, w, ...) f(w.lo, ##__VA_ARGS__)
++#define NARROWU(f, w, ...) f(w.lo, ##__VA_ARGS__)
++#endif
++
++static av_always_inline void FN(store)(uint8_t *dst, V v, int width)
++{
++#if N == 8
++    vst1q_s16((int16_t *)dst, v);
++#else
++    if (width >= 4)
++        vst1_s16((int16_t *)dst, v);
++    else
++        vst1_lane_s32((int32_t *)dst, vreinterpret_s32_s16(v), 0);
++#endif
++}
++
++static av_always_inline V FN(weigh)(V x, const int16_t *src2, enum Kind kind, Weight w)
++{
++    FN(Wide) t;
++    if (kind == UNI_W) {
++#define F(p, P) vaddq_s32(vrshlq_s32(vmull_lane_s16(P(x), w.w, 0), w.shift), w.offset)
++        EACH(t, F);
++#undef F
++    } else {
++        V y = LD(src2);
++#define F(p, P) vmull_lane_s16(P(x), w.w, 1)
++        EACH(t, F);
++#undef F
++#define F(p, P) vmlal_lane_s16(t.p, P(y), w.w, 0)
++        EACH(t, F);
++#undef F
++#define F(p, P) vshlq_s32(vaddq_s32(t.p, w.offset), w.shift)
++        EACH(t, F);
++#undef F
++    }
++    return MIN1023(NARROWU(vqmovun_s32, t));
++}
++
++/* from x, a value of 14 bits, to what is stored */
++static av_always_inline V FN(finish)(V x, const int16_t *src2, enum Kind kind, Weight w)
++{
++    if (kind == PUT)
++        return x;
++    if (kind == UNI)    // the saturation is the upper limit: 32767 >> 4 = 2047
++        return MIN1023(SHR0(QADD(x, DUP(8)), 4));
++    if (kind == BI)     // 32767 >> 5 = 1023
++        return S16(SHR0(QADD(QADD(x, LD(src2)), DUP(16)), 5));
++    return FN(weigh)(x, src2, kind, w);
++}
++
++/* the same from h = (sum >> 1) - 16384 */
++static av_always_inline V FN(finish_h)(V h, const int16_t *src2, enum Kind kind, Weight w)
++{
++    if (kind == UNI)
++        return S16(SHR0(QADD(h, DUP(16384 + 16)), 5));
++    if (kind == BI)     // the rounding of 16 is added on the way
++        return S16(SHR0(QADD(RHADD(h, DUP(16383 + 32)), LD(src2)), 5));
++    return FN(finish)(RHADD(h, DUP(16383)), src2, kind, w);
++}
++
++/* the same from the 32-bit sums of the second filter */
++static av_always_inline V FN(finish_w)(FN(Wide) s, const int16_t *src2, enum Kind kind, Weight w)
++{
++    if (kind == UNI)
++        return MIN1023(NARROWU(vqrshrun_n_s32, s, 10));
++    if (kind != PUT) {
++        /* two half filters reach 33247: the value stays in 32 bits */
++        FN(Wide) t;
++#define F(p, P) vshrq_n_s32(s.p, 6)
++        EACH(t, F);
++#undef F
++        if (kind == UNI_W) {
++#define F(p, P) vaddq_s32(vrshlq_s32(vmulq_s32(t.p, vmovl_s16(vdup_lane_s16(w.w, 0))), w.shift), w.offset)
++            EACH(t, F);
++#undef F
++        } else {
++            V y = LD(src2);
++            if (kind == BI) {
++#define F(p, P) vaddw_s16(t.p, P(y))
++                EACH(t, F);
++#undef F
++                return MIN1023(NARROWU(vqrshrun_n_s32, t, 5));
++            }
++#define F(p, P) vmlal_lane_s16(vmulq_s32(t.p, vmovl_s16(vdup_lane_s16(w.w, 1))), P(y), w.w, 0)
++            EACH(t, F);
++#undef F
++#define F(p, P) vshlq_s32(vaddq_s32(t.p, w.offset), w.shift)
++            EACH(t, F);
++#undef F
++        }
++        return MIN1023(NARROWU(vqmovun_s32, t));
++    }
++    return NARROW(vshrn_n_s32, s, 6);
++}
++
++static av_always_inline V FN(qpel)(V p0, V p1, V p2, V p3, V p4, V p5, V p6, V p7,
++                                   int16x4_t c, int16x4_t c4, enum Filter f)
++{
++    V a, b;
++    b = MUL(p3, c, 3);
++    a = MUL(p4, c, 0);
++    b = MLA(b, p1, c4, 0);
++    a = MLS(a, p2, c, 1);
++    b = f == HALF ? MLA(b, p6, c4, 0) : ADD(b, p6);
++    a = MLS(a, p5, c, 2);
++    a = SUB(a, p0);
++    if (f == HALF)
++        a = SUB(a, p7);
++    return HADD(a, b);
++}
++
++static av_always_inline FN(Wide) FN(qpel_wide)(V p0, V p1, V p2, V p3, V p4, V p5, V p6, V p7,
++                                               int16x4_t c, int16x4_t c4, enum Filter f)
++{
++    FN(Wide) s;
++#define F(p, P) vmull_lane_s16(P(p3), c, 3)
++    EACH(s, F);
++#undef F
++#define F(p, P) vmlal_lane_s16(s.p, P(p4), c, 0)
++    EACH(s, F);
++#undef F
++#define F(p, P) vmlsl_lane_s16(s.p, P(p2), c, 1)
++    EACH(s, F);
++#undef F
++#define F(p, P) vmlal_lane_s16(s.p, P(p1), c4, 0)
++    EACH(s, F);
++#undef F
++#define F(p, P) vmlsl_lane_s16(s.p, P(p5), c, 2)
++    EACH(s, F);
++#undef F
++    if (f == HALF) {
++#define F(p, P) vmlal_lane_s16(s.p, P(p6), c4, 0)
++        EACH(s, F);
++#undef F
++#define F(p, P) vsubw_s16(s.p, P(p0))
++        EACH(s, F);
++#undef F
++#define F(p, P) vsubw_s16(s.p, P(p7))
++        EACH(s, F);
++#undef F
++    } else {
++        V d = SUB(p6, p0);
++#define F(p, P) vaddw_s16(s.p, P(d))
++        EACH(s, F);
++#undef F
++    }
++    return s;
++}
++
++static av_always_inline V FN(epel)(V p0, V p1, V p2, V p3, int16x4_t c)
++{
++    V a = MUL(p0, c, 0), b = MUL(p1, c, 1);
++    a = MLA(a, p2, c, 2);
++    b = MLA(b, p3, c, 3);
++    return HADD(a, b);
++}
++
++static av_always_inline FN(Wide) FN(epel_wide)(V p0, V p1, V p2, V p3, int16x4_t c)
++{
++    FN(Wide) s;
++#define F(p, P) vmull_lane_s16(P(p0), c, 0)
++    EACH(s, F);
++#undef F
++#define F(p, P) vmlal_lane_s16(s.p, P(p1), c, 1)
++    EACH(s, F);
++#undef F
++#define F(p, P) vmlal_lane_s16(s.p, P(p2), c, 2)
++    EACH(s, F);
++#undef F
++#define F(p, P) vmlal_lane_s16(s.p, P(p3), c, 3)
++    EACH(s, F);
++#undef F
++    return s;
++}
++
++/* the filters along a row */
++#define ROWS for (; height > 0; height--, dst += ds, src += ss, src2 += MAX_PB_SIZE)
++#if N == 8
++#define AT(i) ((i) ? vextq_s16(s0, s1, (i) & 7) : s0)
++#else
++#define AT(i) ((i) == 0 ? s0 : (i) < 4 ? vext_s16(s0, s1, (i) & 3) : \
++               (i) == 4 ? s1 : vext_s16(s1, s2, (i) & 3))
++#endif
++
++static av_always_inline void FN(qpel_h_strip)(uint8_t *dst, ptrdiff_t ds, const uint8_t *src,
++                                              ptrdiff_t ss, const int16_t *src2, int height,
++                                              int width, enum Filter f, enum Kind kind, Weight w)
++{
++    const int16_t *factors = qpel_factors[f == HALF];
++    int16x4_t c = vld1_s16(factors), c4 = vld1_s16(factors + 4);
++    V half = DUP(512);
++
++    src -= 6;
++    ROWS {
++        V s0 = SUB(LD(src), half), s1 = SUB(LD(src + 2 * N), half), h;
++#if N == 4
++        V s2 = SUB(LD(src + 16), half);
++#endif
++        if (f == QUARTER3)
++            h = FN(qpel)(AT(7), AT(6), AT(5), AT(4), AT(3), AT(2), AT(1), s0, c, c4, f);
++        else
++            h = FN(qpel)(s0, AT(1), AT(2), AT(3), AT(4), AT(5), AT(6),
++                         f == HALF ? AT(7) : s0, c, c4, f);
++        FN(store)(dst, FN(finish_h)(h, src2, kind, w), width);
++    }
++}
++
++static av_always_inline void FN(epel_h_strip)(uint8_t *dst, ptrdiff_t ds, const uint8_t *src,
++                                              ptrdiff_t ss, const int16_t *src2, int height,
++                                              int width, int16x4_t c, enum Kind kind, Weight w)
++{
++    V half = DUP(512);
++
++    src -= 2;
++    ROWS {
++        V s0 = SUB(LD(src), half), s1 = SUB(LD(src + 2 * N), half);
++#if N == 4
++        V s2 = s1;
++#endif
++        V h = FN(epel)(s0, AT(1), AT(2), AT(3), c);
++        FN(store)(dst, FN(finish_h)(h, src2, kind, w), width);
++    }
++}
++#undef AT
++
++static av_always_inline void FN(pel_strip)(uint8_t *dst, ptrdiff_t ds, const uint8_t *src,
++                                           ptrdiff_t ss, const int16_t *src2, int height,
++                                           int width, enum Kind kind, Weight w)
++{
++    ROWS
++        FN(store)(dst, FN(finish)(SHL(LD(src), 4), src2, kind, w), width);
++}
++#undef ROWS
++
++/*
++ * The filters along a column. The rows stay in their registers: the loop is
++ * written out for as many rows as the filter has, each with the names moved on.
++ */
++#define NEXT(p, load) do { p = load(src); src += ss; } while (0)
++#define DONE(v)                                                                \
++    do {                                                                       \
++        FN(store)(dst, v, width);                                              \
++        dst  += ds;                                                            \
++        src2 += s2s;                                                           \
++    } while (0)
++
++#define PIXELS(p) SUB(LD(p), half)
++#define QPEL_ROW(p0, p1, p2, p3, p4, p5, p6, p7)                               \
++    NEXT(p7, PIXELS);                                                          \
++    DONE(FN(finish_h)(FN(qpel)(p0, p1, p2, p3, p4, p5, p6, p7, c, c4, f), src2, kind, w))
++#define QPEL2_ROW(p0, p1, p2, p3, p4, p5, p6, p7)                              \
++    NEXT(p7, LD);                                                              \
++    DONE(FN(finish_w)(FN(qpel_wide)(p0, p1, p2, p3, p4, p5, p6, p7, c, c4, f), src2, kind, w))
++
++/* a quarter has seven factors: its window is one row shorter */
++#define QPEL_COLUMN(ROW, load)                                                 \
++    const int16_t *factors = qpel_factors[f == HALF];                          \
++    int16x4_t c = vld1_s16(factors), c4 = vld1_s16(factors + 4);               \
++    V p0, p1, p2, p3, p4, p5, p6, p7;                                          \
++                                                                               \
++    src -= 3 * ss;                                                             \
++    NEXT(p0, load);                                                            \
++    NEXT(p1, load);                                                            \
++    NEXT(p2, load);                                                            \
++    NEXT(p3, load);                                                            \
++    NEXT(p4, load);                                                            \
++    NEXT(p5, load);                                                            \
++    if (f == HALF) {                                                           \
++        NEXT(p6, load);                                                        \
++        for (;;) {                                                             \
++            ROW(p0, p1, p2, p3, p4, p5, p6, p7);                               \
++            ROW(p1, p2, p3, p4, p5, p6, p7, p0);                               \
++            if (!(height -= 2)) break;                                         \
++            ROW(p2, p3, p4, p5, p6, p7, p0, p1);                               \
++            ROW(p3, p4, p5, p6, p7, p0, p1, p2);                               \
++            if (!(height -= 2)) break;                                         \
++            ROW(p4, p5, p6, p7, p0, p1, p2, p3);                               \
++            ROW(p5, p6, p7, p0, p1, p2, p3, p4);                               \
++            if (!(height -= 2)) break;                                         \
++            ROW(p6, p7, p0, p1, p2, p3, p4, p5);                               \
++            ROW(p7, p0, p1, p2, p3, p4, p5, p6);                               \
++            if (!(height -= 2)) break;                                         \
++        }                                                                      \
++    } else {                                                                   \
++        for (;;) {                                                             \
++            ROW(p0, p1, p2, p3, p4, p5, p6, p6);                               \
++            if (!--height) break;                                              \
++            ROW(p1, p2, p3, p4, p5, p6, p0, p0);                               \
++            if (!--height) break;                                              \
++            ROW(p2, p3, p4, p5, p6, p0, p1, p1);                               \
++            if (!--height) break;                                              \
++            ROW(p3, p4, p5, p6, p0, p1, p2, p2);                               \
++            if (!--height) break;                                              \
++            ROW(p4, p5, p6, p0, p1, p2, p3, p3);                               \
++            if (!--height) break;                                              \
++            ROW(p5, p6, p0, p1, p2, p3, p4, p4);                               \
++            if (!--height) break;                                              \
++            ROW(p6, p0, p1, p2, p3, p4, p5, p5);                               \
++            if (!--height) break;                                              \
++        }                                                                      \
++    }
++
++static av_always_inline void FN(qpel_v_strip)(uint8_t *dst, ptrdiff_t ds, const uint8_t *src,
++                                              ptrdiff_t ss, const int16_t *src2, ptrdiff_t s2s,
++                                              int height, int width, enum Filter f,
++                                              enum Kind kind, Weight w)
++{
++    V half = DUP(512);
++    QPEL_COLUMN(QPEL_ROW, PIXELS)
++}
++
++static av_always_inline void FN(qpel_v2_strip)(uint8_t *dst, ptrdiff_t ds, const uint8_t *src,
++                                               ptrdiff_t ss, const int16_t *src2, ptrdiff_t s2s,
++                                               int height, int width, enum Filter f,
++                                               enum Kind kind, Weight w)
++{
++    QPEL_COLUMN(QPEL2_ROW, LD)
++}
++
++#define EPEL_ROW(p0, p1, p2, p3)                                               \
++    NEXT(p3, PIXELS);                                                          \
++    DONE(FN(finish_h)(FN(epel)(p0, p1, p2, p3, c), src2, kind, w))
++#define EPEL2_ROW(p0, p1, p2, p3)                                              \
++    NEXT(p3, LD);                                                              \
++    DONE(FN(finish_w)(FN(epel_wide)(p0, p1, p2, p3, c), src2, kind, w))
++#define EPEL_COLUMN(ROW, load)                                                 \
++    const ptrdiff_t s2s = MAX_PB_SIZE;                                         \
++    V p0, p1, p2, p3;                                                          \
++                                                                               \
++    src -= ss;                                                                 \
++    NEXT(p0, load);                                                            \
++    NEXT(p1, load);                                                            \
++    NEXT(p2, load);                                                            \
++    for (;;) {                                                                 \
++        ROW(p0, p1, p2, p3);                                                   \
++        ROW(p1, p2, p3, p0);                                                   \
++        if (!(height -= 2)) break;                                             \
++        ROW(p2, p3, p0, p1);                                                   \
++        ROW(p3, p0, p1, p2);                                                   \
++        if (!(height -= 2)) break;                                             \
++    }
++
++static av_always_inline void FN(epel_v_strip)(uint8_t *dst, ptrdiff_t ds, const uint8_t *src,
++                                              ptrdiff_t ss, const int16_t *src2, int height,
++                                              int width, int16x4_t c, enum Kind kind, Weight w)
++{
++    V half = DUP(512);
++    EPEL_COLUMN(EPEL_ROW, PIXELS)
++}
++
++static av_always_inline void FN(epel_v2_strip)(uint8_t *dst, ptrdiff_t ds, const uint8_t *src,
++                                               ptrdiff_t ss, const int16_t *src2, int height,
++                                               int width, int16x4_t c, enum Kind kind, Weight w)
++{
++    EPEL_COLUMN(EPEL2_ROW, LD)
++}
++
++#undef V
++#undef FN
++#undef LD
++#undef DUP
++#undef ADD
++#undef SUB
++#undef MUL
++#undef MLA
++#undef MLS
++#undef HADD
++#undef RHADD
++#undef QADD
++#undef SHL
++#undef SHR0
++#undef MIN1023
++#undef S16
++#undef LO
++#undef HI
++#undef EACH
++#undef NARROW
++#undef NARROWU
++#undef NEXT
++#undef DONE
++#undef PIXELS
++#undef QPEL_ROW
++#undef QPEL2_ROW
++#undef QPEL_COLUMN
++#undef EPEL_ROW
++#undef EPEL2_ROW
++#undef EPEL_COLUMN
+diff --git a/libavcodec/neon/hevc_pred_10.c b/libavcodec/neon/hevc_pred_10.c
+new file mode 100644
+index 0000000..e7847ae
+--- /dev/null
++++ b/libavcodec/neon/hevc_pred_10.c
+@@ -0,0 +1,307 @@
++/*
++ * HEVC intra prediction for 10-bit video, NEON for ARM and AArch64
++ *
++ * This file is part of FFmpeg.
++ *
++ * FFmpeg is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * FFmpeg is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with FFmpeg; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#include <arm_neon.h>
++#include <string.h>
++
++#include "libavutil/attributes.h"
++#include "libavutil/common.h"
++#include "libavcodec/hevc/pred.h"
++#include "hevcdsp_10.h"
++
++/* strides are in pixels here */
++
++static const uint16_t count[32] = {
++     1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15, 16,
++    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
++};
++
++static av_always_inline void store(uint16_t *dst, uint16x8_t v, int size)
++{
++    if (size == 4)
++        vst1_u16(dst, vget_low_u16(v));
++    else
++        vst1q_u16(dst, v);
++}
++
++/*
++ * The weights of a pixel add up to at most 64, so all sums fit 16 bits.
++ */
++static av_always_inline void planar(uint8_t *_src, const uint8_t *_top, const uint8_t *_left,
++                                    ptrdiff_t stride, int log2_size)
++{
++    const uint16_t *top  = (const uint16_t *)_top;
++    const uint16_t *left = (const uint16_t *)_left;
++    const int size = 1 << log2_size;
++    const uint16x8_t bottom = vdupq_n_u16(left[size]);
++    const int16x8_t shift   = vdupq_n_s16(-(log2_size + 1));
++
++    for (int x = 0; x < size; x += 8) {
++        uint16_t *dst    = (uint16_t *)_src + x;
++        uint16x8_t n     = vld1q_u16(count + x);
++        uint16x8_t back  = vsubq_u16(vdupq_n_u16(size), n);
++        uint16x8_t t     = vld1q_u16(top + x);
++        uint16x8_t step  = vsubq_u16(bottom, t);
++        /* everything of the row above the first but the part of the left pixel */
++        uint16x8_t sum   = vmlaq_n_u16(vmulq_n_u16(n, top[size]), t, size);
++        for (int y = 0; y < size; y++, dst += stride) {
++            sum = vaddq_u16(sum, step);
++            store(dst, vrshlq_u16(vmlaq_n_u16(sum, back, left[y]), shift), size);
++        }
++    }
++}
++
++#define PLANAR(n)                                                              \
++static void planar_ ## n(uint8_t *src, const uint8_t *top,                     \
++                         const uint8_t *left, ptrdiff_t stride)                \
++{                                                                              \
++    planar(src, top, left, stride, n);                                         \
++}
++PLANAR(2)
++PLANAR(3)
++PLANAR(4)
++PLANAR(5)
++
++static void pred_dc(uint8_t *_src, const uint8_t *_top, const uint8_t *_left,
++                    ptrdiff_t stride, int log2_size, int c_idx)
++{
++    uint16_t *src = (uint16_t *)_src, *dst = src;
++    const uint16_t *top  = (const uint16_t *)_top;
++    const uint16_t *left = (const uint16_t *)_left;
++    const int size = 1 << log2_size;
++    uint32x4_t sum = vdupq_n_u32(0);
++    uint64x2_t pair;
++    uint16x8_t v;
++    int dc;
++
++    if (size == 4) {
++        sum = vaddl_u16(vld1_u16(top), vld1_u16(left));
++    } else {
++        for (int i = 0; i < size; i += 8)
++            sum = vpadalq_u16(sum, vaddq_u16(vld1q_u16(top + i), vld1q_u16(left + i)));
++    }
++    pair = vpaddlq_u32(sum);
++    dc   = (vgetq_lane_u64(pair, 0) + vgetq_lane_u64(pair, 1) + size) >> (log2_size + 1);
++
++    v = vdupq_n_u16(dc);
++    for (int y = 0; y < size; y++, dst += stride) {
++        if (size == 4)
++            vst1_u16(dst, vget_low_u16(v));
++        else
++            for (int x = 0; x < size; x += 8)
++                vst1q_u16(dst + x, v);
++    }
++
++    if (c_idx == 0 && size < 32) {
++        v = vdupq_n_u16(3 * dc);
++        if (size == 4)
++            vst1_u16(src, vrshr_n_u16(vadd_u16(vld1_u16(top), vget_low_u16(v)), 2));
++        else
++            for (int x = 0; x < size; x += 8)
++                vst1q_u16(src + x, vrshrq_n_u16(vaddq_u16(vld1q_u16(top + x), v), 2));
++        for (int y = 1; y < size; y++)
++            src[y * stride] = (left[y] + 3 * dc + 2) >> 2;
++        src[0] = (left[0] + 2 * dc + top[0] + 2) >> 2;
++    }
++}
++
++static av_always_inline void transpose8(uint16x8_t *r)
++{
++    uint16x8x2_t a = vtrnq_u16(r[0], r[1]), b = vtrnq_u16(r[2], r[3]);
++    uint16x8x2_t c = vtrnq_u16(r[4], r[5]), d = vtrnq_u16(r[6], r[7]);
++#define PAIR(x, y, i) \
++    vtrnq_u32(vreinterpretq_u32_u16(x.val[i]), vreinterpretq_u32_u16(y.val[i]))
++    uint32x4x2_t e = PAIR(a, b, 0), f = PAIR(a, b, 1);
++    uint32x4x2_t g = PAIR(c, d, 0), h = PAIR(c, d, 1);
++#undef PAIR
++#define JOIN(half, x, y, i) \
++    vreinterpretq_u16_u32(vcombine_u32(vget_ ## half ## _u32(x.val[i]), vget_ ## half ## _u32(y.val[i])))
++    r[0] = JOIN(low,  e, g, 0);
++    r[1] = JOIN(low,  f, h, 0);
++    r[2] = JOIN(low,  e, g, 1);
++    r[3] = JOIN(low,  f, h, 1);
++    r[4] = JOIN(high, e, g, 0);
++    r[5] = JOIN(high, f, h, 0);
++    r[6] = JOIN(high, e, g, 1);
++    r[7] = JOIN(high, f, h, 1);
++#undef JOIN
++}
++
++/* pixels from x on of a line of the prediction, along the border */
++static av_always_inline uint16x8_t line(const uint16_t *ref, int pos, int x, int size)
++{
++    uint16x8_t a = vld1q_u16(ref + (pos >> 5) + 1 + x), b;
++    int fact = pos & 31;
++    if (!fact)
++        return a;
++    b = vld1q_u16(ref + (pos >> 5) + 2 + x);
++    return vrshrq_n_u16(vmlaq_n_u16(vmulq_n_u16(a, 32 - fact), b, fact), 5);
++}
++
++static av_always_inline void angular(uint8_t *_src, const uint8_t *_top, const uint8_t *_left,
++                                     ptrdiff_t stride, int c_idx, int mode, int size)
++{
++    static const int8_t angles[] = {
++         32,  26,  21,  17, 13,  9,  5, 2, 0, -2, -5, -9, -13, -17, -21, -26, -32,
++        -26, -21, -17, -13, -9, -5, -2, 0, 2,  5,  9, 13,  17,  21,  26,  32
++    };
++    static const int16_t inv_angle[] = {
++        -4096, -1638, -910, -630, -482, -390, -315, -256, -315, -390, -482,
++        -630, -910, -1638, -4096
++    };
++    uint16_t *src     = (uint16_t *)_src;
++    const int upright = mode >= 18;
++    const uint16_t *top  = (const uint16_t *)_top;
++    const uint16_t *left = (const uint16_t *)_left;
++    const uint16_t *near = upright ? top : left, *side = upright ? left : top;
++    const uint16_t *ref  = near - 1;
++    const int angle = angles[mode - 2];
++    const int last  = (size * angle) >> 5;
++    uint16_t ref_array[3 * 32 + 16];
++
++    if (angle < 0 && last < -1) {
++        uint16_t *tmp = ref_array + size;
++        for (int x = 0; x <= size; x += 8)
++            vst1q_u16(tmp + x, vld1q_u16(ref + x));
++        for (int x = last; x <= -1; x++)
++            tmp[x] = side[-1 + ((x * inv_angle[mode - 11] + 128) >> 8)];
++        ref = tmp;
++    }
++
++    if (upright) {
++        for (int x = 0; x < size; x += 8) {
++            uint16_t *dst = src + x;
++            for (int y = 0, pos = angle; y < size; y++, pos += angle, dst += stride)
++                store(dst, line(ref, pos, x, size), size);
++        }
++        if (mode == 26 && c_idx == 0 && size < 32)
++            for (int y = 0; y < size; y++)
++                src[y * stride] = av_clip_uintp2(top[0] + ((left[y] - left[-1]) >> 1), 10);
++    } else {
++        for (int x = 0, pos = 0; x < size; x += 8, pos += 8 * angle) {
++            for (int y = 0; y < size; y += 8) {
++                uint16_t *dst = src + x + y * stride;
++                uint16x8_t r[8];
++                if (size == 4) {
++                    uint16x4x2_t a, b;
++                    uint32x2x2_t c, d;
++                    a = vtrn_u16(vget_low_u16(line(ref, 1 * angle, 0, 4)),
++                                 vget_low_u16(line(ref, 2 * angle, 0, 4)));
++                    b = vtrn_u16(vget_low_u16(line(ref, 3 * angle, 0, 4)),
++                                 vget_low_u16(line(ref, 4 * angle, 0, 4)));
++                    c = vtrn_u32(vreinterpret_u32_u16(a.val[0]), vreinterpret_u32_u16(b.val[0]));
++                    d = vtrn_u32(vreinterpret_u32_u16(a.val[1]), vreinterpret_u32_u16(b.val[1]));
++                    vst1_u16(dst,              vreinterpret_u16_u32(c.val[0]));
++                    vst1_u16(dst +     stride, vreinterpret_u16_u32(d.val[0]));
++                    vst1_u16(dst + 2 * stride, vreinterpret_u16_u32(c.val[1]));
++                    vst1_u16(dst + 3 * stride, vreinterpret_u16_u32(d.val[1]));
++                    continue;
++                }
++                for (int i = 0; i < 8; i++)
++                    r[i] = line(ref, pos + (i + 1) * angle, y, size);
++                transpose8(r);
++                for (int i = 0; i < 8; i++)
++                    vst1q_u16(dst + i * stride, r[i]);
++            }
++        }
++        if (mode == 10 && c_idx == 0 && size < 32) {
++            for (int x = 0; x < size; x += 8) {
++                int16x8_t t = vreinterpretq_s16_u16(vld1q_u16(top + x));
++                uint16x8_t v;
++                t = vhsubq_s16(t, vdupq_n_s16(top[-1]));
++                v = vqshluq_n_s16(vaddq_s16(t, vdupq_n_s16(left[0])), 0);
++                store(src + x, vminq_u16(v, vdupq_n_u16(1023)), size);
++            }
++        }
++    }
++}
++
++#define ANGULAR(n, size)                                                       \
++static void angular_ ## n(uint8_t *src, const uint8_t *top,                    \
++                          const uint8_t *left, ptrdiff_t stride,               \
++                          int c_idx, int mode)                                 \
++{                                                                              \
++    angular(src, top, left, stride, c_idx, mode, size);                        \
++}
++ANGULAR(0, 4)
++ANGULAR(1, 8)
++ANGULAR(2, 16)
++ANGULAR(3, 32)
++
++static av_always_inline void smooth(uint16_t *dst, const uint16_t *src, int n)
++{
++    for (int i = 0; i < n; i += 8) {
++        uint16x8_t v = vaddq_u16(vld1q_u16(src + i - 1), vld1q_u16(src + i + 1));
++        vst1q_u16(dst + i, vrshrq_n_u16(vaddq_u16(v, vshlq_n_u16(vld1q_u16(src + i), 1)), 2));
++    }
++    dst[n - 1] = src[n - 1];
++}
++
++static void ref_filter_3tap(uint8_t *_filtered_left, uint8_t *_filtered_top,
++                            const uint8_t *_left, const uint8_t *_top, int size)
++{
++    uint16_t *filtered_left = (uint16_t *)_filtered_left;
++    uint16_t *filtered_top  = (uint16_t *)_filtered_top;
++    const uint16_t *left    = (const uint16_t *)_left;
++    const uint16_t *top     = (const uint16_t *)_top;
++
++    smooth(filtered_left, left, 2 * size);
++    smooth(filtered_top,  top,  2 * size);
++    filtered_left[-1] = filtered_top[-1] = (left[0] + 2 * left[-1] + top[0] + 2) >> 2;
++}
++
++/* a straight line from the corner to the last pixel */
++static av_always_inline void ramp(uint16_t *dst, int corner, int end)
++{
++    uint16x8_t v    = vmlaq_n_u16(vdupq_n_u16(64 * corner), vld1q_u16(count), end - corner);
++    uint16x8_t step = vdupq_n_u16(8 * (end - corner));
++    for (int i = 0; i < 64; i += 8) {
++        vst1q_u16(dst + i, vrshrq_n_u16(v, 6));
++        v = vaddq_u16(v, step);
++    }
++}
++
++static void ref_filter_strong(uint8_t *_filtered_top, uint8_t *_left, const uint8_t *_top)
++{
++    uint16_t *filtered_top = (uint16_t *)_filtered_top;
++    uint16_t *left         = (uint16_t *)_left;
++    const uint16_t *top    = (const uint16_t *)_top;
++
++    ramp(filtered_top, top[-1], top[63]);
++    filtered_top[-1] = top[-1];
++    ramp(left, left[-1], left[63]);
++}
++
++av_cold void ff_hevc_pred_init_10_neon(HEVCPredContext *c)
++{
++    c->pred_planar[0]     = planar_2;
++    c->pred_planar[1]     = planar_3;
++    c->pred_planar[2]     = planar_4;
++    c->pred_planar[3]     = planar_5;
++    c->pred_dc            = pred_dc;
++    c->pred_angular[0]    = angular_0;
++    c->pred_angular[1]    = angular_1;
++    c->pred_angular[2]    = angular_2;
++    c->pred_angular[3]    = angular_3;
++    c->ref_filter_3tap[0] = ref_filter_3tap;
++    c->ref_filter_3tap[1] = ref_filter_3tap;
++    c->ref_filter_3tap[2] = ref_filter_3tap;
++    c->ref_filter_strong  = ref_filter_strong;
++}
+diff --git a/libavcodec/neon/hevcdsp_10.h b/libavcodec/neon/hevcdsp_10.h
+new file mode 100644
+index 0000000..5b775ee
+--- /dev/null
++++ b/libavcodec/neon/hevcdsp_10.h
+@@ -0,0 +1,31 @@
++/*
++ * HEVC for 10-bit video, NEON for ARM and AArch64
++ *
++ * This file is part of FFmpeg.
++ *
++ * FFmpeg is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * FFmpeg is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with FFmpeg; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#ifndef AVCODEC_NEON_HEVCDSP_10_H
++#define AVCODEC_NEON_HEVCDSP_10_H
++
++#include "libavcodec/hevc/dsp.h"
++#include "libavcodec/hevc/pred.h"
++
++void ff_hevc_mc_init_10_neon(HEVCDSPContext *c);
++void ff_hevc_filter_init_10_neon(HEVCDSPContext *c);
++void ff_hevc_pred_init_10_neon(HEVCPredContext *c);
++
++#endif /* AVCODEC_NEON_HEVCDSP_10_H */
+diff --git a/libavcodec/prefetch_block.h b/libavcodec/prefetch_block.h
+new file mode 100644
+index 0000000..0dca0be
+--- /dev/null
++++ b/libavcodec/prefetch_block.h
+@@ -0,0 +1,43 @@
++/*
++ * This file is part of FFmpeg.
++ *
++ * FFmpeg is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * FFmpeg is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with FFmpeg; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++#ifndef AVCODEC_PREFETCH_BLOCK_H
++#define AVCODEC_PREFETCH_BLOCK_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "config.h"
++#include "libavutil/attributes.h"
++
++/**
++ * Asks for a block of pixels that will be needed soon. A small processor that
++ * works in order stands still for every line of the cache it has to wait for;
++ * asked for together, they arrive together.
++ */
++static av_always_inline void ff_prefetch_block(const uint8_t *src, ptrdiff_t stride,
++                                               int bytes, int rows)
++{
++#if ARCH_AARCH64 || ARCH_ARM
++    for (; rows > 0; rows--, src += stride)
++        for (int x = -(int)((uintptr_t)src & 63); x < bytes; x += 64)
++            __builtin_prefetch(src + x);
++#endif
++}
++
++#endif /* AVCODEC_PREFETCH_BLOCK_H */

@@ -31,6 +31,19 @@ fun addonHeadersGoTo(
         firstPort == 80 && port == 443
 }
 
+/** Headers that hold no secret; many a server wants them with every request. */
+private val HARMLESS_HEADERS = setOf("user-agent", "referer", "origin", "accept", "accept-language", "accept-encoding")
+
+/** Whether a header of an addon can be a credential: Cookie, Authorization, one of its own. */
+fun isSecretHeader(name: String): Boolean = name.lowercase() !in HARMLESS_HEADERS
+
+/** What the HLS playlist [text] links to: segments, keys, other playlists. */
+fun playlistLinks(text: String): List<String> = text.lines().map { it.trim() }.flatMap { line ->
+    if (line.startsWith("#")) PLAYLIST_URI.findAll(line).map { it.groupValues[1] }.toList() else listOf(line)
+}.filter { it.isNotEmpty() }
+
+private val PLAYLIST_URI = Regex("URI=\"([^\"]*)\"")
+
 /** A placeholder clip is smaller than this (the same rule as the download queue's, `downloads/queue.rs`). */
 private const val PLACEHOLDER_MAX_BYTES = 40L * 1024 * 1024
 
@@ -149,6 +162,7 @@ class SubtitleTrackInfo(
     val label: String?,
     /** The subtitle addon the file comes from; null for a track inside the video. */
     val addon: String?,
+    val kind: SubtitleKind? = null,
 )
 
 /** A line of the subtitle menu: [index] is the track's place in the list given to [subtitleMenu]. */
@@ -212,14 +226,14 @@ fun subtitleMenu(tracks: List<SubtitleTrackInfo>, preferred: List<String>): List
  * It shares the player's buffer with what is still to come: kept for a very large file, it
  * would leave too little of that and the video would stop to load. So it depends on how many
  * bytes a second the file has at most: its [sizeBytes] (as the addon says) over a short running
- * time for its kind. Where the size is not known, [text] (the addon's description) must not
- * name a format that is always large.
+ * time for its kind. Where the size is not known, [text] (the addon's description) must name a
+ * format that is small, and none that is always large.
  */
 fun backBufferMs(sizeBytes: Long?, movie: Boolean, text: String): Int {
     val fits = if (sizeBytes != null && sizeBytes > 0) {
         sizeBytes / (if (movie) SHORT_MOVIE_SECS else SHORT_EPISODE_SECS) * (BACK_BUFFER_MS / 1000) <= BACK_BUFFER_MAX_BYTES
     } else {
-        !LARGE_FORMAT.containsMatchIn(text)
+        SMALL_FORMAT.containsMatchIn(text) && !LARGE_FORMAT.containsMatchIn(text)
     }
     return if (fits) BACK_BUFFER_MS else 0
 }
@@ -227,10 +241,11 @@ fun backBufferMs(sizeBytes: Long?, movie: Boolean, text: String): Int {
 /** The 10 s step, and what is played between two taps. */
 private const val BACK_BUFFER_MS = 15_000
 
-/** A third of the player's buffer (Media3's default for a video file is some 144 MB). */
-private const val BACK_BUFFER_MAX_BYTES = 48_000_000L
+/** A third of the player's buffer. */
+const val BACK_BUFFER_MAX_BYTES = 48_000_000L
 private const val SHORT_MOVIE_SECS = 75 * 60L
 private const val SHORT_EPISODE_SECS = 20 * 60L
+private val SMALL_FORMAT = Regex("\\b(480|576|720|1080)p", RegexOption.IGNORE_CASE)
 private val LARGE_FORMAT = Regex("2160p|\\b4k\\b|\\buhd\\b|remux", RegexOption.IGNORE_CASE)
 
 /**
@@ -248,3 +263,41 @@ fun lateSubtitlesHelp(shown: String?, late: List<String?>, preferred: List<Strin
     val best = late.minOfOrNull(::rank) ?: return false
     return best < rank(shown)
 }
+
+/**
+ * How many bytes of a video the player loads ahead, on a device with [memory] in all, of which the
+ * app may use [heap]. The film shares the heap with the app itself: a box with 1 GB gives it less
+ * than a 4K film would like to have, and an app that wants more is ended by the system.
+ */
+fun playerBufferBytes(heap: Long, memory: Long): Int =
+    minOf(heap - 56 * MIB, memory / 16, 160 * MIB).coerceAtLeast(24 * MIB).toInt()
+
+/**
+ * How many bytes of a film the core keeps for the player, outside the heap (FilmReader): at most an eighth of the device's
+ * [memory], and a third of what is [free] now. The rest is for the pictures, which take as much, and for the system. A 32-bit
+ * app has no more than 4 GB of addresses for all it does, however much memory there is.
+ */
+fun filmRoomBytes(memory: Long, free: Long, is64Bit: Boolean = true): Long =
+    minOf(memory / 8, free / 3, if (is64Bit) 512 * MIB else 256 * MIB).coerceAtLeast(32 * MIB)
+
+/**
+ * How a film of [length] bytes and [secs] seconds uses the [room] it has: what is loaded ahead, and what was read and is kept.
+ * Ahead is at most what plays in a few minutes: who stops watching has not paid for the rest. What is kept is enough to go 10 s
+ * back from the picture, which is behind what the player has read ([FILM_PLAYER_BYTES]); where that is too much, a quarter.
+ * 0 seconds: not known yet.
+ */
+fun filmRoom(room: Long, length: Long, secs: Double): Pair<Long, Long> {
+    if (secs <= 0 || length <= 0) return room - room / 4 to room / 4
+    val rate = length / secs
+    val back = FILM_PLAYER_BYTES + (rate * BACK_BUFFER_MS / 1000).toLong()
+    val behind = if (back <= room / 2) back else room / 4
+    return minOf(room - behind, (rate * FILM_AHEAD_SECS).toLong().coerceAtLeast(24 * MIB)) to behind
+}
+
+/** What the player itself holds of a film that the core reads. */
+const val FILM_PLAYER_BYTES = 32L * 1024 * 1024
+private const val FILM_AHEAD_SECS = 180
+
+/** Under this the buffer has no room for what was played, or for languages nobody listens to. */
+const val LITTLE_BUFFER = 96 * 1024 * 1024
+private const val MIB = 1024 * 1024L

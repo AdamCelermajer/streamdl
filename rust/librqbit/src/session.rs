@@ -6,35 +6,29 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::AtomicUsize,
     },
     time::Duration,
 };
 
 use crate::{
-    ApiError, CreateTorrentOptions, FileInfos, ManagedTorrent, ManagedTorrentShared,
+    FileInfos, ManagedTorrent, ManagedTorrentShared,
     api::TorrentIdOrHash,
-    api_error::WithStatus,
     bitv_factory::{BitVFactory, NonPersistentBitVFactory},
-    create_torrent,
-    create_torrent_file::CreateTorrentResult,
     dht_utils::{ReadMetainfoResult, read_metainfo_from_peer_receiver},
-    ip_ranges::{IpRanges, is_local},
+    ip_ranges::is_local,
     limits::{Limits, LimitsConfig},
     listen::{Accept, ListenerOptions},
     merge_streams::merge_streams,
     metainfo_check,
     peer_connection::PeerConnectionOptions,
     read_buf::ReadBuf,
-    session_persistence::{SessionPersistenceStore, json::JsonSessionPersistenceStore},
     session_stats::SessionStats,
     spawn_utils::BlockingSpawner,
     storage::{
         BoxStorageFactory, StorageFactoryExt, TorrentStorage, filesystem::FilesystemStorageFactory,
     },
-    stream_connect::{
-        ConnectionKind, ConnectionOptions, SocksProxyConfig, StreamConnector, StreamConnectorArgs,
-    },
+    stream_connect::{ConnectionKind, ConnectionOptions, StreamConnector, StreamConnectorArgs},
     torrent_state::{
         ManagedTorrentHandle, ManagedTorrentLocked, ManagedTorrentOptions, ManagedTorrentState,
         TorrentMetadata, TorrentStateLive, initializing::TorrentStateInitializing,
@@ -53,24 +47,21 @@ use futures::{
     future::BoxFuture,
     stream::{BoxStream, FuturesUnordered},
 };
-use http::StatusCode;
 use itertools::Itertools;
 use librqbit_core::{
     crate_version,
-    directories::get_configuration_directory,
     magnet::Magnet,
     peer_id::generate_azereus_style,
     spawn_utils::spawn_with_cancel,
     torrent_metainfo::{TorrentMetaV1Owned, ValidatedTorrentMetaV1Info},
 };
-use librqbit_lsd::{LocalServiceDiscovery, LocalServiceDiscoveryOptions};
-use librqbit_utp::BindDevice;
+use librqbit_dualstack_sockets::BindDevice;
 use parking_lot::RwLock;
 use peer_binary_protocol::Handshake;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, DropGuard};
-use tracing::{Instrument, debug, debug_span, error, info, trace, warn};
+use tracing::{Instrument, debug, debug_span, info, trace, warn};
 use tracker_comms::{TrackerComms, UdpTrackerClient};
 
 pub const SUPPORTED_SCHEMES: [&str; 3] = ["http:", "https:", "magnet:"];
@@ -130,17 +121,12 @@ pub struct Session {
     output_folder: PathBuf,
     peer_opts: PeerConnectionOptions,
     default_storage_factory: Option<BoxStorageFactory>,
-    persistence: Option<Arc<dyn SessionPersistenceStore>>,
     trackers: HashSet<url::Url>,
-
-    lsd: Option<LocalServiceDiscovery>,
 
     // Limits and throttling
     pub(crate) concurrent_initialize_semaphore: Arc<tokio::sync::Semaphore>,
     pub ratelimits: Limits,
 
-    pub blocklist: IpRanges,
-    pub allowlist: Option<IpRanges>,
     pub(crate) no_local_peers: bool,
 
     // Monitoring / tracing / logging
@@ -181,57 +167,19 @@ async fn torrent_from_url(
     torrent_from_bytes(b).context("error decoding torrent")
 }
 
-fn compute_only_files_regex<ByteBuf: AsRef<[u8]>>(
-    torrent: &ValidatedTorrentMetaV1Info<ByteBuf>,
-    filename_re: &str,
-) -> anyhow::Result<Vec<usize>> {
-    let filename_re = regex::Regex::new(filename_re).context("filename regex is incorrect")?;
-    let mut only_files = Vec::new();
-    for (idx, fd) in torrent.iter_file_details().enumerate() {
-        let full_path = fd.filename.to_pathbuf();
-        if filename_re.is_match(full_path.to_str().unwrap()) {
-            only_files.push(idx);
-        }
-    }
-    if only_files.is_empty() {
-        bail!("none of the filenames match the given regex")
-    }
-    Ok(only_files)
-}
-
 fn compute_only_files(
     info: &ValidatedTorrentMetaV1Info<ByteBufOwned>,
     only_files: Option<Vec<usize>>,
-    only_files_regex: Option<String>,
-    list_only: bool,
 ) -> anyhow::Result<Option<Vec<usize>>> {
-    match (only_files, only_files_regex) {
-        (Some(_), Some(_)) => {
-            bail!("only_files and only_files_regex are mutually exclusive");
-        }
-        (Some(only_files), None) => {
-            let total_files = info.iter_file_lengths().count();
-            for id in only_files.iter().copied() {
-                if id >= total_files {
-                    bail!("file id {} is out of range", id);
-                }
+    if let Some(only_files) = &only_files {
+        let total_files = info.iter_file_lengths().count();
+        for id in only_files.iter().copied() {
+            if id >= total_files {
+                bail!("file id {} is out of range", id);
             }
-            Ok(Some(only_files))
         }
-        (None, Some(filename_re)) => {
-            let only_files = compute_only_files_regex(info, &filename_re)?;
-            for (idx, fd) in info.iter_file_details().enumerate() {
-                if !only_files.contains(&idx) {
-                    continue;
-                }
-                if !list_only {
-                    info!(filename=?fd.filename, "will download");
-                }
-            }
-            Ok(Some(only_files))
-        }
-        (None, None) => Ok(None),
     }
+    Ok(only_files)
 }
 
 fn merge_two_optional_streams<T>(
@@ -254,8 +202,6 @@ pub struct AddTorrentOptions {
     /// Start in paused state.
     #[serde(default)]
     pub paused: bool,
-    /// A regex to only download files matching it.
-    pub only_files_regex: Option<String>,
     /// An explicit list of file IDs to download.
     /// To see the file indices, run with "list_only".
     pub only_files: Option<Vec<usize>>,
@@ -385,18 +331,6 @@ impl<'a> AddTorrent<'a> {
     }
 }
 
-pub enum SessionPersistenceConfig {
-    /// The filename for persistence. By default uses an OS-specific folder.
-    Json { folder: Option<PathBuf> },
-}
-
-impl SessionPersistenceConfig {
-    pub fn default_json_persistence_folder() -> anyhow::Result<PathBuf> {
-        let dir = get_configuration_directory("session")?;
-        Ok(dir.data_dir().to_owned())
-    }
-}
-
 /// Configuration for the DHT subsystem.
 /// Set to `None` in `SessionOptions::dht` to disable DHT entirely.
 pub struct DhtSessionConfig {
@@ -427,24 +361,17 @@ pub struct SessionOptions {
     /// Defaults to DHT enabled with persistence.
     pub dht: Option<DhtSessionConfig>,
 
-    /// What network device to bind to for DHT, BT-UDP, BT-TCP, trackers and LSD.
+    /// What network device to bind to for DHT, BT-TCP and trackers.
     /// On OSX will use IP(V6)_BOUND_IF, on Linux will use SO_BINDTODEVICE.
     pub bind_device_name: Option<String>,
 
     /// Disable tracker communication
     pub disable_trackers: bool,
 
-    /// Enable fastresume, to restore state quickly after restart.
-    pub fastresume: bool,
-
-    /// Turn on to dump session contents into a file periodically, so that on next start
-    /// all remembered torrents will continue where they left off.
-    pub persistence: Option<SessionPersistenceConfig>,
-
     /// The peer ID to use. If not specified, a random one will be generated.
     pub peer_id: Option<Id20>,
 
-    /// Options for listening on TCP and/or uTP for incoming connections.
+    /// Options for listening on TCP for incoming connections.
     pub listen: Option<ListenerOptions>,
     /// Options for connecting to peers (for outgiong connections).
     pub connect: Option<ConnectionOptions>,
@@ -465,9 +392,6 @@ pub struct SessionOptions {
 
     pub ratelimits: LimitsConfig,
 
-    pub blocklist_url: Option<String>,
-    pub allowlist_url: Option<String>,
-
     // The list of tracker URLs to always use for each torrent.
     pub trackers: HashSet<url::Url>,
 
@@ -476,9 +400,6 @@ pub struct SessionOptions {
 
     #[cfg(feature = "disable-upload")]
     pub disable_upload: bool,
-
-    /// Disable LSD multicast
-    pub disable_local_service_discovery: bool,
 
     /// Force IPv4 only.
     pub ipv4_only: bool,
@@ -492,7 +413,7 @@ pub struct SessionOptions {
     pub http_client: Option<reqwest::Client>,
 
     /// StreamDL: where to remember which pieces are there, so that they are not all read again
-    /// after a restart. Used instead of what `persistence` and `fastresume` would bring.
+    /// after a restart.
     pub bitv_factory: Option<Arc<dyn BitVFactory>>,
 
     /// StreamDL: nobody in the user's own network is called, no matter who names the address:
@@ -506,8 +427,6 @@ impl Default for SessionOptions {
             dht: Some(DhtSessionConfig::default()),
             bind_device_name: None,
             disable_trackers: false,
-            fastresume: false,
-            persistence: None,
             peer_id: None,
             listen: None,
             connect: None,
@@ -517,13 +436,10 @@ impl Default for SessionOptions {
             runtime_worker_threads: None,
             root_span: None,
             ratelimits: LimitsConfig::default(),
-            blocklist_url: None,
-            allowlist_url: None,
             trackers: HashSet::new(),
             peer_limit: None,
             #[cfg(feature = "disable-upload")]
             disable_upload: false,
-            disable_local_service_discovery: false,
             ipv4_only: false,
             client_name_and_version: None,
             http_client: None,
@@ -614,8 +530,6 @@ impl Session {
                 Some(
                     listen_opts
                         .start(
-                            opts.root_span.as_ref().and_then(|s| s.id()),
-                            token.child_token(),
                             bind_device.as_ref(),
                         )
                         .await
@@ -660,61 +574,16 @@ impl Session {
                 .and_then(|p| p.peer_opts)
                 .unwrap_or_default();
 
-            async fn persistence_factory(
-                opts: &SessionOptions,
-                spawner: BlockingSpawner,
-            ) -> anyhow::Result<(
-                Option<Arc<dyn SessionPersistenceStore>>,
-                Arc<dyn BitVFactory>,
-            )> {
-                macro_rules! make_result {
-                    ($store:expr) => {
-                        if opts.fastresume {
-                            Ok((Some($store.clone()), $store))
-                        } else {
-                            Ok((Some($store), Arc::new(NonPersistentBitVFactory {})))
-                        }
-                    };
-                }
-
-                match &opts.persistence {
-                    Some(SessionPersistenceConfig::Json { folder }) => {
-                        let folder = match folder.as_ref() {
-                            Some(f) => f.clone(),
-                            None => SessionPersistenceConfig::default_json_persistence_folder()?,
-                        };
-
-                        let s = Arc::new(
-                            JsonSessionPersistenceStore::new(folder, spawner)
-                                .await
-                                .context("error initializing JsonSessionPersistenceStore")?,
-                        );
-
-                        make_result!(s)
-                    }
-                    None => Ok((None, Arc::new(NonPersistentBitVFactory {}))),
-                }
-            }
-
             const DEFAULT_BLOCKING_THREADS_IF_NOT_SET: usize = 8;
             let spawner = BlockingSpawner::new(
                 opts.runtime_worker_threads
                     .unwrap_or(DEFAULT_BLOCKING_THREADS_IF_NOT_SET),
             );
 
-            let (persistence, bitv_factory) = persistence_factory(&opts, spawner.clone())
-                .await
-                .context("error initializing session persistence store")?;
-            let bitv_factory = opts.bitv_factory.take().unwrap_or(bitv_factory);
-
-            let proxy_url = opts.connect.as_ref().and_then(|s| s.proxy_url.as_ref());
-            let proxy_config = match proxy_url {
-                Some(pu) => Some(
-                    SocksProxyConfig::parse(pu)
-                        .with_context(|| format!("error parsing proxy url {pu}"))?,
-                ),
-                None => None,
-            };
+            let bitv_factory = opts
+                .bitv_factory
+                .take()
+                .unwrap_or_else(|| Arc::new(NonPersistentBitVFactory {}));
 
             let client_name_and_version = opts
                 .client_name_and_version
@@ -723,81 +592,30 @@ impl Session {
             let reqwest_client = if let Some(client) = opts.http_client.take() {
                 client
             } else {
-                let builder = if let Some(proxy_url) = proxy_url {
-                    let proxy = reqwest::Proxy::all(proxy_url)
-                        .context("error creating socks5 proxy for HTTP")?;
-                    reqwest::Client::builder().proxy(proxy)
-                } else {
-                    #[allow(unused_mut)]
-                    let mut b = reqwest::Client::builder();
-                    #[cfg(not(windows))]
-                    if let Some(bd) = opts.bind_device_name.as_ref() {
-                        b = b.interface(bd);
-                    }
-                    b
-                };
+                #[allow(unused_mut)]
+                let mut builder = reqwest::Client::builder();
+                #[cfg(not(windows))]
+                if let Some(bd) = opts.bind_device_name.as_ref() {
+                    builder = builder.interface(bd);
+                }
 
                 builder
                     .user_agent(&client_name_and_version)
+                    .http1_only()
                     .build()
                     .context("error building HTTP(S) client")?
             };
 
-            let stream_connector = Arc::new(
-                StreamConnector::new(StreamConnectorArgs {
-                    enable_tcp: opts.connect.as_ref().map(|c| c.enable_tcp).unwrap_or(true),
-                    socks_proxy_config: proxy_config,
-                    utp_socket: listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
-                    bind_device: bind_device.clone(),
-                    ipv4_only: opts.ipv4_only,
-                })
-                .await
-                .context("error creating stream connector")?,
-            );
-
-            let blocklist = if let Some(blocklist_url) = opts.blocklist_url {
-                info!(url = blocklist_url, "loading p2p blocklist");
-                let bl = IpRanges::load_from_url(&reqwest_client, &blocklist_url)
-                    .await
-                    .with_context(|| format!("error reading blocklist from {blocklist_url}"))?;
-                info!(len = bl.len(), "loaded blocklist");
-                bl
-            } else {
-                IpRanges::default()
-            };
-
-            let allowlist = if let Some(allowlist_url) = opts.allowlist_url {
-                info!(url = allowlist_url, "loading p2p allowlist");
-                let al = IpRanges::load_from_url(&reqwest_client, &allowlist_url)
-                    .await
-                    .with_context(|| format!("error reading allowlist from {allowlist_url}"))?;
-                info!(len = al.len(), "loaded allowlist");
-                Some(al)
-            } else {
-                None
-            };
+            let stream_connector = Arc::new(StreamConnector::new(StreamConnectorArgs {
+                bind_device: bind_device.clone(),
+                ipv4_only: opts.ipv4_only,
+            }));
 
             let udp_tracker_client = UdpTrackerClient::new(token.clone(), bind_device.as_ref())
                 .await
                 .context("error creating UDP tracker client")?;
 
-            let lsd = {
-                if opts.disable_local_service_discovery {
-                    None
-                } else {
-                    LocalServiceDiscovery::new(LocalServiceDiscoveryOptions {
-                        cancel_token: token.clone(),
-                        bind_device: bind_device.as_ref(),
-                        ..Default::default()
-                    })
-                    .await
-                    .inspect_err(|e| warn!("error starting local service discovery: {e:#}"))
-                    .ok()
-                }
-            };
-
             let session = Arc::new(Self {
-                persistence,
                 bitv_factory,
                 peer_id,
                 dht,
@@ -828,90 +646,18 @@ impl Session {
 
                 #[cfg(feature = "disable-upload")]
                 _disable_upload: opts.disable_upload,
-                blocklist,
-                allowlist,
                 no_local_peers: opts.no_local_peers,
-                lsd,
             });
 
-            if let Some(mut listen) = listen_result {
-                if let Some(tcp) = listen.tcp_socket.take() {
-                    let max_pending_incoming_handshake_checks =
-                        listen.max_pending_incoming_handshake_checks;
-                    session.spawn(
-                        debug_span!(parent: session.rs(), "tcp_listen", addr = ?listen.addr),
-                        "tcp_listen",
-                        {
-                            let this = session.clone();
-                            async move {
-                                this.task_listener(tcp, max_pending_incoming_handshake_checks)
-                                    .await
-                            }
-                        },
-                    );
-                }
-                if let Some(utp) = listen.utp_socket.take() {
-                    let max_pending_incoming_handshake_checks =
-                        listen.max_pending_incoming_handshake_checks;
-                    session.spawn(
-                        debug_span!(parent: session.rs(), "utp_listen", addr = ?listen.addr),
-                        "utp_listen",
-                        {
-                            let this = session.clone();
-                            async move {
-                                this.task_listener(utp, max_pending_incoming_handshake_checks)
-                                    .await
-                            }
-                        },
-                    );
-                }
-                if listen.enable_upnp_port_forwarding
-                    && let Some(announce_port) = listen.announce_port
-                {
-                    info!(port = announce_port, "starting UPnP port forwarder");
-                    let bind_device = bind_device.clone();
-                    session.spawn(
-                        debug_span!(parent: session.rs(), "upnp_forward", port = announce_port),
-                        "upnp_forward",
-                        Self::task_upnp_port_forwarder(announce_port, bind_device),
-                    );
-                }
-            }
-
-            if let Some(persistence) = session.persistence.as_ref() {
-                info!("will use {persistence:?} for session persistence");
-
-                let mut ps = persistence.stream_all().await?;
-                let mut added_all = false;
-                let mut futs = FuturesUnordered::new();
-
-                while !added_all || !futs.is_empty() {
-                    // NOTE: this closure exists purely to workaround rustfmt screwing up when inlining it.
-                    let add_torrent_span = |info_hash: &Id20| -> tracing::Span {
-                        debug_span!(parent: session.rs(), "add_torrent", info_hash=?info_hash)
-                    };
-                    tokio::select! {
-                        Some(res) = futs.next(), if !futs.is_empty() => {
-                            if let Err(e) = res {
-                                error!("error adding torrent to session: {e:#}");
-                            }
-                        }
-                        st = ps.next(), if !added_all => {
-                            match st {
-                                Some(st) => {
-                                    let (id, st) = st?;
-                                    let span = add_torrent_span(st.info_hash());
-                                    let (add_torrent, mut opts) = st.into_add_torrent()?;
-                                    opts.preferred_id = Some(id);
-                                    let fut = session.add_torrent(add_torrent, Some(opts));
-                                    let fut = fut.instrument(span);
-                                    futs.push(fut);
-                                },
-                                None => added_all = true
-                            };
-                        }
-                    };
-                }
+            if let Some(listen) = listen_result {
+                session.spawn(
+                    debug_span!(parent: session.rs(), "tcp_listen", addr = ?listen.addr),
+                    "tcp_listen",
+                    session.clone().task_listener(
+                        listen.tcp_socket,
+                        listen.max_pending_incoming_handshake_checks,
+                    ),
+                );
             }
 
             session.start_speed_estimator_updater();
@@ -932,22 +678,6 @@ impl Session {
             .peer_opts
             .read_write_timeout
             .unwrap_or_else(|| Duration::from_secs(10));
-
-        let incoming_ip = addr.ip();
-        if self.blocklist.has(incoming_ip) {
-            self.stats
-                .counters
-                .blocked_incoming
-                .fetch_add(1, Ordering::Relaxed);
-            bail!("Incoming ip {incoming_ip} is in blocklist");
-        }
-        if self.allowlist.as_ref().is_some_and(|l| !l.has(incoming_ip)) {
-            self.stats
-                .counters
-                .blocked_incoming
-                .fetch_add(1, Ordering::Relaxed);
-            bail!("Incoming ip {incoming_ip} is not in allowlist");
-        }
 
         let mut read_buf = ReadBuf::new();
         let h = read_buf
@@ -1031,14 +761,6 @@ impl Session {
                 else => continue,
             }
         }
-    }
-
-    async fn task_upnp_port_forwarder(
-        port: u16,
-        bind_device: Option<BindDevice>,
-    ) -> anyhow::Result<()> {
-        let pf = librqbit_upnp::UpnpPortForwarder::new(vec![port], None, bind_device)?;
-        pf.run_forever().await
     }
 
     pub fn get_dht(&self) -> Option<&Dht> {
@@ -1306,8 +1028,6 @@ impl Session {
         let only_files = compute_only_files(
             &metadata.info,
             opts.only_files,
-            opts.only_files_regex,
-            opts.list_only,
         )?;
 
         let output_folder = match (opts.output_folder, opts.sub_folder) {
@@ -1341,8 +1061,6 @@ impl Session {
 
         let id = if let Some(id) = opts.preferred_id {
             id
-        } else if let Some(p) = self.persistence.as_ref() {
-            p.next_id().await?
         } else {
             self.next_id
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -1414,13 +1132,6 @@ impl Session {
             g.add_torrent(handle.clone(), id);
             (handle, metadata)
         };
-
-        if let Some(p) = self.persistence.as_ref()
-            && let Err(e) = p.store(id, &managed_torrent).await
-        {
-            self.db.write().torrents.remove(&id);
-            return Err(e);
-        }
 
         let _e = managed_torrent.shared.span.clone().entered();
 
@@ -1501,17 +1212,6 @@ impl Session {
                     .create(removed.shared(), &metadata)
             });
 
-        if let Some(p) = self.persistence.as_ref() {
-            if let Err(e) = p.delete(id).await {
-                error!(
-                    ?id,
-                    "error deleting torrent from persistence database: {e:#}"
-                );
-            } else {
-                debug!(?id, "deleted torrent from persistence database")
-            }
-        }
-
         match (storage, delete_files) {
             (Err(e), true) => return Err(e).context("torrent deleted, but could not delete files"),
             (Ok(storage), true) => {
@@ -1570,14 +1270,6 @@ impl Session {
             })
         };
 
-        let lsd_rx = if is_private {
-            None
-        } else {
-            self.lsd.as_ref().map(|lsd| {
-                lsd.announce(info_hash, if announce { self.announce_port } else { None })
-            })
-        };
-
         if self.disable_trackers {
             trackers.clear();
         }
@@ -1613,11 +1305,8 @@ impl Session {
             Some(futures::stream::iter(initial_peers))
         };
         let peers = merge_two_optional_streams(
-            merge_two_optional_streams(
-                merge_two_optional_streams(dht_rx, tracker_rx),
-                initial_peers_rx,
-            ),
-            lsd_rx,
+            merge_two_optional_streams(dht_rx, tracker_rx),
+            initial_peers_rx,
         )?;
         if self.no_local_peers {
             return Some(
@@ -1629,24 +1318,14 @@ impl Session {
         Some(peers)
     }
 
-    async fn try_update_persistence_metadata(&self, handle: &ManagedTorrentHandle) {
-        if let Some(p) = self.persistence.as_ref()
-            && let Err(e) = p.update_metadata(handle.id(), handle).await
-        {
-            warn!(storage=?p, error=?e, "error updating metadata")
-        }
-    }
-
     pub async fn pause(&self, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
         handle.pause()?;
-        self.try_update_persistence_metadata(handle).await;
         Ok(())
     }
 
     pub async fn unpause(self: &Arc<Self>, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
         let peer_rx = self.make_peer_rx_managed_torrent(handle, true);
         handle.start(peer_rx, false)?;
-        self.try_update_persistence_metadata(handle).await;
         Ok(())
     }
 
@@ -1656,7 +1335,6 @@ impl Session {
         only_files: &HashSet<usize>,
     ) -> anyhow::Result<()> {
         handle.update_only_files(only_files)?;
-        self.try_update_persistence_metadata(handle).await;
         Ok(())
     }
 
@@ -1715,47 +1393,6 @@ impl Session {
                 bail!("input address stream exhausted, no way to discover torrent metainfo")
             }
         }
-    }
-
-    pub async fn create_and_serve_torrent(
-        self: &Arc<Self>,
-        path: &Path,
-        opts: CreateTorrentOptions<'_>,
-    ) -> Result<(CreateTorrentResult, ManagedTorrentHandle), ApiError> {
-        if !path.exists() {
-            return Err(ApiError::from((
-                StatusCode::BAD_REQUEST,
-                "path doesn't exist",
-            )));
-        }
-
-        let torrent = create_torrent(path, opts, &self.spawner)
-            .await
-            .with_status(StatusCode::BAD_REQUEST)?;
-
-        let bytes = torrent.as_bytes()?;
-
-        let handle = self
-            .add_torrent(
-                AddTorrent::TorrentFileBytes(bytes.clone()),
-                Some(AddTorrentOptions {
-                    paused: false,
-                    overwrite: true,
-                    output_folder: Some(
-                        torrent
-                            .output_folder
-                            .to_str()
-                            .context("invalid utf-8")?
-                            .to_owned(),
-                    ),
-                    ..Default::default()
-                }),
-            )
-            .await?
-            .into_handle()
-            .context("error adding to session")?;
-
-        Ok((torrent, handle))
     }
 }
 

@@ -92,7 +92,7 @@ class DownloadJobService : JobService() {
                 // Stopped by the user: the transfers in the Rust core stop too (they would go on for
                 // as long as the process lives, and start again with the app), and the job does not
                 // come back. The downloads stay in the queue as paused.
-                DownloadWork.pauseAllNow(this)
+                DownloadWork.pauseAllNow()
                 false
             }
             // No network: the core waits for it by itself, nothing is transferred meanwhile.

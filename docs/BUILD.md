@@ -14,11 +14,10 @@ Everything below was run on Windows 11 with Git Bash. The API between Rust and K
 | Compose BOM | 2026.12.00 | Needs compileSdk >= 37.1. |
 | compileSdk | 37.2 (`platforms;android-37.2`) | Installed with sdkmanager; 37.0 is too old for the current Compose. targetSdk 37, minSdk 26. |
 | NDK | 29.0.14206865 | |
-| Rust | 1.100.1, targets `aarch64-linux-android`, `x86_64-linux-android` | StreamDL TV: also `armv7-linux-androideabi`. |
-| cargo-ndk | 4.1.2 | |
+| Rust | 1.100.1, targets `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` | |
 | UniFFI | 0.33.0 (proc-macros, library-mode bindgen) | `rust/uniffi-bindgen` is the in-workspace bindgen binary (same version as the bridge). |
 | librqbit | 9.1.0, in the repo (`rust/librqbit`), changed | The torrent engine, Android only (`target_os = "ios"` leaves it out). Pure Rust: no OpenSSL, no aws-lc. What was changed: `rust/librqbit/CHANGES.md`. |
-| stremio-core | git `2a96b5560ed846f237bc884a906508a8fce1dbea` (tag `stremio-core-web-v0.70.1`) | Not on crates.io. Features `env-future-send`, `derive`. |
+| stremio-core | git `e0b1862fd4b5a1f5714dba4d824ead0f580e9372` (tag `stremio-core-web-v0.72.0`) | Not on crates.io. Features `env-future-send`, `derive`. |
 | Android cmdline-tools | 24.0 in `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest` | |
 
 Libraries: Navigation Compose 2.10.2, Lifecycle 2.11.1, Activity Compose 1.13.0, Coil 3.7.0
@@ -31,7 +30,10 @@ decoders for Media3, GPL-3.0; the AAR contains `libmedia3ext.so`, `libavcodec.so
 arm64-v8a, armeabi-v7a, x86, x86_64, all aligned for 16 KB pages; classes in package
 `io.github.anilbeesetti.nextlib.media3ext`). The first part of its version is the Media3
 version it was built against: change the two together. The app packages only the ABIs the Rust
-library is built for (`abiFilters`): arm64-v8a + x86_64, a release arm64-v8a only.
+library is built for (`abiFilters`): arm64-v8a + x86_64, a release arm64-v8a only. For ARM, the app's own build of FFmpeg
+takes the place of the five FFmpeg libraries in it, see "FFmpeg" below. FFmpeg also decodes for `src/main/cpp/film.cpp`,
+which Gradle builds with the NDK's clang (`buildFilm-<abi>`) against the headers in `src/main/cpp/ffmpeg`. With another
+major version of `libavcodec` those headers must change too: until then the app falls back to nextlib's own video renderer.
 
 `org.jellyfin.media3:media3-ffmpeg-decoder` (audio only, about 1.5 MB per ABI) would be the
 smaller choice, but its newest version on Maven Central is 1.9.0+1, built against Media3 1.9.0.
@@ -50,7 +52,7 @@ Git Bash, from the repo root:
 export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
 cd android
 
-# Full build: Rust (cargo-ndk, both ABIs) + Kotlin bindings + APK
+# Full build: Rust (both ABIs) + Kotlin bindings + APK
 ./gradlew assembleDebug
 
 # UI work, no Rust toolchain needed: no cargo, no .so; the app runs on FakeCore
@@ -72,16 +74,14 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk` (release: see "Release 
 
 What the full build does (`android/app/build.gradle.kts`):
 
-1. `cargoNdkBuild`: in `rust/`, with `ANDROID_NDK_HOME` set to the SDK's NDK 29:
-   `cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o android/app/src/main/jniLibs build -p bridge --profile android`
-   (`--profile android-release` for release builds, see "Release build")
-   -> `android/app/src/main/jniLibs/<abi>/libstremio_bridge.so` (gitignored).
-2. `generateUniffiBindings`:
-   `cargo run -q -p uniffi-bindgen -- generate target/<triple>/android/libstremio_bridge.so --language kotlin --no-format --out-dir android/app/src/main/java`
-   -> `android/app/src/main/java/dev/streamdl/app/bridge/stremio_bridge.kt` (**committed**, so
-   `-PskipRust` builds compile with no Rust toolchain). Package and library name come from
-   `rust/bridge/uniffi.toml`.
-3. The normal Android build. Both tasks run before `preBuild` unless `-PskipRust` is given.
+1. `buildRust-<abi>`: `cargo rustc -p bridge --lib --crate-type cdylib` in `rust/`, for all ABIs side by side (each has its
+   own folder in `rust/target`), with the clang of the SDK's NDK 29. (Only the `cdylib`: with a second crate type cargo leaves the link-time optimization out.)
+   `copyRust` puts the libraries into `android/app/src/main/jniLibs/<abi>/libstremio_bridge.so` (gitignored).
+2. `generateUniffiBindings`: uniffi-bindgen writes the Kotlin bindings from the library to `build/generated/uniffi`, and
+   `:bridgeapi:splitUniffiBindings` splits them into the **committed** files of `:bridgeapi` and `:corebridge`, so
+   `-PskipRust` builds compile with no Rust toolchain. Package and library name come from `rust/bridge/uniffi.toml`.
+3. The normal Android build. A debug build waits for the two steps above. A release build compiles the committed bindings
+   while Rust is built, changes no source file, and fails if they are not those of the finished library.
 
 `-PskipRust` also sets `BuildConfig.FAKE_CORE = true`: `CoreProvider` then returns `FakeCore`
 (in-memory sample data) instead of loading the Rust library. An APK built with `-PskipRust`
@@ -91,6 +91,21 @@ The Cargo profile `android` (in `rust/Cargo.toml`): optimized (`opt-level = 2`),
 codegen units, incremental, `strip = "debuginfo"`. Do **not** set `strip = true`: uniffi-bindgen
 reads the API metadata from the library's symbol table and fails with "No UniFFI metadata
 found". The Android Gradle plugin strips the `.so` when it packages the APK.
+
+## FFmpeg
+
+`android/ffmpeg/build.sh` builds FFmpeg 9.1 for arm64-v8a and armeabi-v7a into `android/ffmpeg/out` (gitignored), with the
+patches of `android/ffmpeg/patches`: films with 10-bit colours in HEVC and H.264, which many devices have no video chip for,
+are decoded much faster. `copyRust` packs what is there in place of nextlib's libraries; without it the app has nextlib's and
+does the same, slower. It needs Linux or macOS, an NDK, make, meson and ninja (`pipx install meson`, `pipx install ninja`) and
+takes a few minutes. Run it again when the script or a patch has changed. GitHub keeps the result in its cache.
+
+- The addresses and checksums of FFmpeg and dav1d are in the script. Only the decoders nextlib has are built in; no demuxers,
+  parsers or protocols, because Media3 reads the files.
+- The libraries must have the major versions nextlib was built with (libavcodec 63). A new nextlib: look at its FFmpeg first.
+- The patches give exactly the pictures of FFmpeg's C code. To check a change: FFmpeg's own `tests/checkasm/checkasm`
+  (`--test=hevc_pel`, `hevc_deblock`, `hevc_sao`, `hevc_pred`, `hevc_idct`, `hevc_dequant`, `h264dsp`, `h264qpel`, `h264chroma`)
+  for both processors, and `-f framemd5` of whole films with and without `-cpuflags 0`.
 
 ## Release build
 
@@ -103,15 +118,19 @@ Differences from the debug build:
 
 - **ABI**: only arm64-v8a (every phone of the last years), which makes the APK half as large. It
   does not start on the x86_64 emulator: build it there with
-  `./gradlew assembleRelease -PrustAbis=x86_64`. `-PrustAbis=arm64-v8a,x86_64` gives one for both.
+  `./gradlew assembleRelease -PrustAbis=x86_64`. With more than one, `-PrustAbis=arm64-v8a,armeabi-v7a`, one run makes
+  an APK for each (`app-<abi>-release.apk`); many televisions run 32-bit apps only.
+- **Televisions**: StreamDL TV, an app of its own ([below](#streamdl-tv)). `-PdebugSigned` signs with the debug key,
+  `-PndkVersion=<version>` takes another NDK.
 - **Rust**: the Cargo profile `android-release` instead of `android` (`opt-level = "s"`, fat LTO,
   1 codegen unit, `strip = "debuginfo"`, `panic = "unwind"`). The Gradle script picks it when a
   requested task name contains "release"; `-PrustProfile=<name>` overrides the choice. A clean
-  build of it takes about 1.5 minutes per ABI. `panic` must stay `unwind`:
+  build of it takes some minutes. `panic` must stay `unwind`:
   UniFFI turns a Rust panic into a Kotlin exception, `abort` would kill the app.
 - **R8** minification and resource shrinking, with `android/app/proguard-rules.pro`. The rules
   keep everything in `com.sun.jna`, `dev.streamdl.app.bridge` (the UniFFI bindings) and
-  `io.github.anilbeesetti.nextlib.media3ext` (the player's FFmpeg decoders): these are reached
+  `io.github.anilbeesetti.nextlib.media3ext` (the player's FFmpeg decoders), and the native methods of
+  `dev.streamdl.app.player.Film`: these are reached
   by name from native code or by reflection. The JNA AAR ships no rules of its own, and the
   decoder AAR's rules keep only its native method names. Media3 itself ships its own rules. A
   missing rule shows up only at run time (`UnsatisfiedLinkError`, `NoSuchMethodError`), so
@@ -121,9 +140,7 @@ Differences from the debug build:
 Run `assembleDebug` and `assembleRelease` as **separate** Gradle commands. Both read the Rust
 library from `src/main/jniLibs`, and one Gradle run builds one profile, so
 `./gradlew assembleDebug assembleRelease` puts the release library into both APKs. When the
-profile changes between runs, `cargoNdkBuild` deletes the old library first (cargo-ndk copies
-only a library that is newer than the one already there); the last profile is remembered in
-`android/app/build/rust-profile.txt`.
+profile or the ABIs change between runs, `copyRust` replaces what is there.
 
 Sizes measured on 2026-12-15 (both ABIs in one APK):
 
@@ -139,7 +156,14 @@ Sizes measured on 2026-12-15 (both ABIs in one APK):
 chosen by size: with the same LTO settings the x86_64 library is 11.60 MB at `opt-level = 3`
 and 9.87 MB at `"s"`. Speed was not compared; the library's work is network and disk bound.
 
-The table above is from the time of the libmpv player (about 86 MB of libmpv and ffmpeg for the
+Until 0.7.6 cargo left the LTO out, because it built the bridge as a second crate type, too. With it, measured on 2026-12-27:
+
+| arm64-v8a | Without LTO | Fat LTO | Thin LTO |
+|---|---|---|---|
+| Release APK | 31.8 MB (31,783,776 bytes) | 28.5 MB (28,527,456 bytes) | |
+| `libstremio_bridge.so`, stripped | about 14 MB | 10.8 MB | 12.8 MB, and no quicker to build |
+
+The first table is from the time of the libmpv player (about 86 MB of libmpv and ffmpeg for the
 two ABIs). With the Media3 player, measured on 2026-12-15 (both ABIs in one APK):
 
 | | libmpv player | Media3 player |
@@ -199,17 +223,22 @@ cargo test -p bridge --lib a_real_film -- --ignored --nocapture
 # How fast a video starts and jumps, with made-up seeders, the same every time (run it after changes to librqbit)
 cargo run --release -p librqbit --example swarm -- phone
 
-# Android
-export ANDROID_NDK_HOME="$LOCALAPPDATA/Android/Sdk/ndk/29.0.14206865"
-cargo ndk -t arm64-v8a check -p bridge
-cargo ndk -t arm64-v8a check -p fastdl
-cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o ../android/app/src/main/jniLibs build -p bridge --profile android
+# Android: the library alone, with the NDK's compiler
+(cd ../android && ./gradlew :app:copyRust -PrustAbis=arm64-v8a)
 ```
 
 TLS on Android: reqwest 0.13 with `rustls-no-provider`; `fastdl::net::client_builder()` passes a
 preconfigured rustls `ClientConfig` (`ring` provider + bundled Mozilla roots from
 `webpki-roots`). No aws-lc (hard to cross-build from Windows), no platform verifier (would need
 a Kotlin component and JNI init). Every client must start from that builder.
+
+### Without a signature, on GitHub (`.github/workflows/android.yml`)
+
+`./gradlew assembleRelease -Punsigned -PrustAbis=arm64-v8a,armeabi-v7a` on a free Linux runner, for pushes to `master` and
+branches `android-**`, for a version's tag, and by hand. Its artifact `StreamDL-android-unsigned` has both APKs. The key is
+not there and never goes there: `tools/release.sh sign` signs them (see "A release"). The Kotlin tests
+(`:shared:testAndroidHostTest`, `:app:testDebugUnitTest`) and the Rust tests run beside it. The finished Rust libraries are
+cached by the Rust code: when it has not changed, cargo does not run (`-PrustIsBuilt`).
 
 ## iOS
 
@@ -275,16 +304,69 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
   against a fresh UniFFI run, and the Kotlin/Native and iOS-klib compiles.
 - **macOS jobs, side by side:** `Unsigned IPA` (its artifact is there as soon as that job is done), the
   logic tests on the simulator, and the UI tests on an iPhone and on an iPad simulator. By hand
-  (Actions -> iOS -> Run workflow) and for a version's tag (`v*`); pushes to `master` only build the
-  IPA, which also fills the caches other branches use.
-- **A tag builds nothing again** when a run by hand of the same commit has passed: it takes that IPA.
+  (Actions -> iOS -> Run workflow). A version's tag (`v*`) runs no tests; pushes to `master` only
+  compile, which also fills the caches other branches use.
+- **Quick, to try a change** (Run workflow with "quick", or `gh workflow run ios.yml -f quick=true`): the
+  Linux jobs, the logic tests and `StreamDL-quick-ipa`, whose Kotlin framework is the debug one: slower on a
+  phone, and Settings has the developer card. No UI tests; a release never takes this IPA.
+- **A tag builds nothing again** when a complete run by hand of the same commit has passed: it takes that
+  IPA. Else it builds the IPA alone.
 - **Release job:** only for a version's tag. When everything passed it adds
-  `StreamDL-ios-<version>.ipa` to the release of that tag (create the release with the APK; that
-  makes the tag). The tag must be the version in `ios/project.yml`.
+  `StreamDL-ios-<version>.ipa` to the draft of that release (see "A release"). The tag must be the
+  version in `ios/project.yml`.
 - **Artifacts:** `StreamDL-ipa` (`StreamDL.ipa`: unsigned, `Payload/StreamDL.app`, release Kotlin
   framework), `ios-screenshots-iPhone` and `-iPad` (each main screen, and the test-clip download and
   offline playback),
   and `ios-build-logs-…` (xcodebuild logs and `StreamDLShared.h`, also after a failure).
+
+## Desktop (Windows and macOS)
+
+`android/desktop` is a Gradle build of its own: no Android SDK, JDK 25. It needs two libraries in
+`android/desktop/natives/<system>` (`windows-x64`, `macos-arm64` or `macos-x64`):
+
+```bash
+(cd rust && cargo rustc -p bridge --lib --profile desktop --crate-type cdylib)   # copy target/desktop/stremio_bridge.dll or libstremio_bridge.dylib there
+android/desktop/packaging/natives.sh macos-arm64                         # libmpv: fixed versions, checked by sha256
+cd android && ./gradlew -p desktop run
+```
+
+What people get (the installer and a zip for Windows 10 1809 and newer, a disk image for macOS 12 and newer):
+
+```bash
+./gradlew -p desktop releaseJars && python3 desktop/packaging/pack.py macos-arm64                  # in desktop/build/dist; JAVA_HOME: a JDK 25
+python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                                   # installs, starts and removes it
+```
+
+- `releaseJars` makes the jars, the same for all systems, on any of them. ProGuard takes out what no code uses; what is called by
+  its name alone is in `packaging/shrink.pro`.
+- libmpv for Windows is a build that only plays. After a change of it, `packaging/formats.py` plays small clips in all usual
+  formats with it, and `natives.sh` refuses one with parts under the GPL version 2 only.
+- `pack.py` joins all jars into one, `StreamDL.jar`, which is quicker to open, makes the app with `jlink` and `jpackage`, and
+  starts it once to make Java's start-up cache (`start.aot`). Java takes it only with the same jar, its date included, and the
+  same Java, so it is made for each build. How Java is started is in `packaging/java-options.txt`, also for `run`.
+- `smoke.py` and `play.py` are for a computer that is there for it: they end every StreamDL that runs, use the mouse and the
+  keys, take pictures of the screen, install and remove the app, and change the time zone while they run. Without `--here`
+  (or on CI) they do nothing.
+- The installer is made with Inno Setup 6: for one user, without administrator rights. Its `AppId` never changes. It always
+  takes a folder named `StreamDL`, ends a running app with `StreamDL.exe --quit`, and deletes only what is in the version
+  before's list (`app/files.txt`).
+- Everything that is fetched has a fixed version and a checksum: Java in `java.sh`, libmpv in `natives.sh` and `mpvkit.txt`.
+  When one changes, change `sources.txt` too and run `sources.py notices`; both go with the app (`licenses`).
+- With each release go the sources of the parts under the GPL, LGPL and MPL:
+  `python3 desktop/packaging/sources.py collect <folder>`. Attach the files to the release, or keep them at a release of their
+  own that its notes link to; they stay the same until `sources.txt` changes.
+- Nothing is signed with a certificate: Windows (SmartScreen) and macOS (Privacy & Security, "Open Anyway") ask at the first start.
+- **Updates:** the app on Windows and macOS looks for `desktop.json` at the newest release and takes what it names, when the
+  signature (Ed25519) fits the key in `Updater.kt`. `tools/release.sh finish` writes and signs it (`packaging/update.py`). The key
+  stays on one computer, with a copy in a safe place, and never goes to GitHub: with it lost, nobody gets an update by itself
+  any more. A release without the two files offers no update.
+- The version is Android's (`versionName`), the icons come from `docs/icon`.
+- `.github/workflows/desktop.yml` does this in two ways. A push to `master` or a branch `desktop-**` makes it **quickly**: Windows
+  and Macs with an Apple chip, packed fast (larger, no zip), and a short check of the finished app. **Everything**, as people get it
+  and with all checks, is made for a version's tag, by hand, and on the branch `desktop-release`. Only what `master` has cached
+  is there for tags and new branches. The jars (once, on Linux), both libraries and the tests are made side by side; then each
+  system makes its app of them, and fresh computers try it. Both Mac bridges are built on Apple's processor. The bridge is
+  built, and the Rust tests run, only when `rust/` changed.
 
 ## Emulator
 
@@ -344,3 +426,26 @@ keyPassword=...
 
 Without that file it stops; `-PdebugSigned` signs with the Android debug key, to try it only. Keep two copies of the key and its passwords:
 without the key nobody can update an installed app.
+
+## A release
+
+One release has the files of all systems: an APK for each kind of processor, the IPA, the Windows installer and zip, both disk images, and
+`desktop.json` with its signature, by which the desktop app finds its updates. It is a draft, which nobody else sees, until
+all of them are there: `releases/latest` stays the version before until that moment. `tools/release.sh` leads through it; run
+it in a clean checkout of the commit, with `JAVA_HOME`, `ANDROID_HOME` and `RELEASE_WORDS` set (see the script).
+
+1. The version: `versionName` and `versionCode` in `android/app/build.gradle.kts`, `MARKETING_VERSION` in `ios/project.yml`.
+   Push the commit to `master`, write the notes.
+2. `tools/release.sh check <notes.md>` changes nothing: versions, the notes, the commit.
+3. `tools/release.sh start <notes.md>` checks the same, makes the draft, then pushes the tag. `android.yml`, `ios.yml` and
+   `desktop.yml` build side by side. The last two add their files to the draft. The tag builds without tests.
+   For a tested release start `android.yml`, `ios.yml` and `desktop.yml` by hand on the commit first: when a run of the same
+   commit has passed, the tag takes its files and builds nothing again (Android is built again, in minutes).
+4. `tools/release.sh sign <signing.properties>`, minutes later: fetches the unsigned APKs from GitHub's run of the tag, signs
+   them on this computer, checks them, and adds them to the draft. Try them on a device now. The key never leaves the computer.
+5. `tools/release.sh finish <key.pem>` fetches all files from the draft, checks them, makes and signs `desktop.json` from
+   exactly these, and adds it. A list never comes before its files, and the key never leaves the computer.
+6. `tools/release.sh publish` compares everything with GitHub once more, shows the notes, and asks. Only then it is public.
+
+When a build fails: `gh release delete v<version> --cleanup-tag`, repair it, and begin with step 1. As long as it is a draft,
+the same version can be used again. A file that is public is never replaced: a mistake there needs a new version.

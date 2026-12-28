@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.streams
 
+import dev.streamdl.app.ui.desk.press
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,7 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,7 +81,7 @@ internal fun DownloadArrow(
     modifier: Modifier = Modifier,
     /** Said after "Download [spoken]" when the arrow is not [enabled]. */
     whyNot: String? = null,
-    icon: ImageVector = Icons.Rounded.ArrowDownward,
+    icon: Painter = rememberVectorPainter(Icons.Rounded.ArrowDownward),
     /** A circle around the arrow; without it only the icon (the arrow of every row of a list). */
     outlined: Boolean = true,
 ) {
@@ -131,9 +133,9 @@ internal fun DownloadArrow(
             }
             is ArrowState.Paused -> {
                 Ring(arrow.progress, Palette.TextDim, mark)
-                Icon(Icons.Rounded.Pause, contentDescription = "Paused, tap to resume", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Pause, contentDescription = "Paused, ${press()} to resume", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
             }
-            is ArrowState.Failed -> Icon(Icons.Rounded.Refresh, contentDescription = "Failed, tap to retry", tint = Palette.Rose, modifier = Modifier.size(20.dp))
+            is ArrowState.Failed -> Icon(Icons.Rounded.Refresh, contentDescription = "Failed, ${press()} to retry", tint = Palette.Rose, modifier = Modifier.size(20.dp))
             is ArrowState.Done -> Icon(Icons.Rounded.DownloadDone, contentDescription = "Downloaded", tint = Palette.Mint, modifier = Modifier.size(22.dp))
         }
     } }

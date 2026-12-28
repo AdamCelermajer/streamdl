@@ -578,6 +578,6 @@ fun PlayRequest.following(video: Video, url: String, headers: Map<String, String
     val code = episodeCode(video.season, video.episode)
     return copy(
         url = url, headers = headers, stream = stream, videoId = video.id, season = video.season, episode = video.episode,
-        subtitle = if (code != null) "$code - ${video.title}" else video.title,
+        subtitle = if (code != null) "$code - ${video.title}" else video.title, orStreams = false,
     )
 }

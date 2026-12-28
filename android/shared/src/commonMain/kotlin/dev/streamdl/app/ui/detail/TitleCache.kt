@@ -3,7 +3,11 @@ package dev.streamdl.app.ui.detail
 import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.MetaPreview
+import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.monotonicMillis
+import dev.streamdl.app.ui.tv.stillOf
+import kotlinx.coroutines.CancellationException
 
 /**
  * What the app knows of a title before its addons are asked: the poster that was tapped (name,
@@ -39,8 +43,19 @@ object TitleCache {
     /** A poster of the library or of Continue watching was tapped. */
     fun tapped(item: LibraryItem) = hint(
         MetaDetail(
-            id = item.id, kind = item.kind, name = item.name, poster = item.poster, background = null, logo = null,
+            id = item.id, kind = item.kind, name = item.name, poster = item.poster, background = stillOf(item.id, item.kind), logo = null,
             description = null, releaseInfo = null, year = null, runtime = null,
+            imdbRating = null, genres = emptyList(), cast = emptyList(), directors = emptyList(),
+            videos = emptyList(), defaultVideoId = null, inLibrary = false, watched = false,
+            resumeVideoId = null, resumePositionMs = 0,
+        ),
+    )
+
+    /** A download was clicked: what is known of its title without asking. */
+    fun tapped(kind: String, id: String, name: String, poster: String?, year: Int? = null, description: String? = null) = hint(
+        MetaDetail(
+            id = id, kind = kind, name = name, poster = poster, background = null, logo = null,
+            description = description, releaseInfo = year?.toString(), year = year, runtime = null,
             imdbRating = null, genres = emptyList(), cast = emptyList(), directors = emptyList(),
             videos = emptyList(), defaultVideoId = null, inLibrary = false, watched = false,
             resumeVideoId = null, resumePositionMs = 0,
@@ -65,7 +80,24 @@ object TitleCache {
         while (details.size > MAX_DETAILS) details.remove(details.keys.first())
     }
 
+    /** The title may be opened in a moment: its details are asked for now. */
+    suspend fun expect(kind: String, id: String) {
+        if (details(kind, id) != null || !Platform.current.isOnline()) return
+        try {
+            loaded(kind, id, CoreProvider.await().meta(kind, id))
+        } catch (t: Throwable) {
+            // Its page says so, if it is opened.
+            if (t is CancellationException) throw t
+        }
+    }
+
     /** The details as they were loaded last, if that was not long ago. */
     fun details(kind: String, id: String): MetaDetail? =
         details[key(kind, id)]?.takeIf { monotonicMillis() - it.at < DETAILS_MS }?.meta
+
+    /** Another account or profile is open: "watched" and "in library" were of the one before. */
+    fun clear() {
+        hints.clear()
+        details.clear()
+    }
 }

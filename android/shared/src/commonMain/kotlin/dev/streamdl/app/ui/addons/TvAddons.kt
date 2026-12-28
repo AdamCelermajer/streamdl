@@ -241,8 +241,6 @@ internal fun AddonTile(addon: Addon, size: Dp, corner: Dp) {
     }
 }
 
-private val Breaks = Regex("\\s+")
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Details(addon: Addon, own: Addon?, busy: Set<String>, signedIn: Boolean, vm: AddonsViewModel, first: FocusRequester, modifier: Modifier, onRemove: () -> Unit, onClose: () -> Unit) = Column(modifier) {

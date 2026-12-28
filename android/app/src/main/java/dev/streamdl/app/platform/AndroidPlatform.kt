@@ -1,5 +1,6 @@
 package dev.streamdl.app.platform
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ClipData
 import android.content.Context
@@ -62,6 +63,11 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override val name: String = "Android"
     override val isTv: Boolean = BuildConfig.TV
 
+    /** (One of 2 GB says a little less, one of 3 GB more. Those that run 32-bit apps only are the slow ones.) */
+    override val weak: Boolean = isTv && app.getSystemService(ActivityManager::class.java).let { system ->
+        system.isLowRamDevice || ActivityManager.MemoryInfo().also(system::getMemoryInfo).totalMem < 2_200_000_000 || Build.SUPPORTED_64_BIT_ABIS.isEmpty()
+    }
+
     override suspend fun sample(source: String, width: Int, height: Int): Sample? = withContext(Dispatchers.IO) {
         // Under a name of its own: it must not take the place of the full picture in memory.
         val request = ImageRequest.Builder(app).data(imageModel(source)).size(width, height).precision(Precision.EXACT).allowHardware(false).memoryCacheKey("sample|$width|$source").build()
@@ -117,7 +123,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         AppStartup.resumedActivity?.startActivity(Intent.createChooser(send, null))
     }
 
-    override fun shareVideo(request: PlayRequest): String? {
+    override suspend fun shareVideo(request: PlayRequest): String? {
         val activity = AppStartup.resumedActivity ?: return null
         val video = try {
             addressForOthers(activity, request.url)
@@ -147,8 +153,16 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override fun picture(name: String): ByteArray? = runCatching { app.assets.open("pictures/$name.webp").use { it.readBytes() } }.getOrNull()
     override val licenceNotice: String =
         "GNU GPL, version 3. Uses librqbit by Igor Katson, modified (Apache License 2.0), " +
-            "stremio-core (MIT), AndroidX (Apache License 2.0), and FFmpeg through nextlib (GPL version 3)." +
+            "stremio-core (MIT), AndroidX (Apache License 2.0), nextlib (GPL version 3), FFmpeg (LGPL version 2.1, modified) and dav1d (BSD)." +
             if (BuildConfig.TV) " The typefaces are Alumni Sans and Albert Sans (SIL Open Font License 1.1)." else ""
+
+    private val memory: Long by lazy { ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem }
+
+    // (More than 3 GB: Android itself says less than what is printed on the box.)
+    override val picturesAhead: Boolean by lazy { !isTv && memory > 3L shl 30 }
+
+    // Pictures do not count to what Android lets an app use: more where there is plenty.
+    override val pictureMemory: Long? get() = (160L shl 20).takeIf { !isTv && memory > 5L shl 30 }
 
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(pictureFetcher())

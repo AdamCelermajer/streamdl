@@ -1,5 +1,11 @@
 package dev.streamdl.app.ui.account
 
+import dev.streamdl.app.ui.icons.Ph
+import dev.streamdl.app.ui.icons.Check
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +28,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -33,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -56,12 +63,16 @@ import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.common.TextScale
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.Question
+import dev.streamdl.app.ui.desk.Sheet
+import dev.streamdl.app.ui.desk.closeRoom
 import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.ModalBottomSheet
 import dev.streamdl.app.ui.common.OutlinedButton
 import dev.streamdl.app.ui.common.SheetTop
 import dev.streamdl.app.ui.common.TextButton
-import dev.streamdl.app.ui.common.TextScale
 import dev.streamdl.app.ui.common.markIn
 import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.shade
@@ -246,11 +257,11 @@ fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
 
 /** The account's picture, or the first letter of its address. Says nothing by itself. */
 @Composable
-fun Avatar(user: User, size: Dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(Palette.Amber).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+fun Avatar(user: User, size: Dp, back: Color = Palette.Amber, letter: Color = MaterialTheme.colorScheme.onPrimary) {
+    Box(Modifier.size(size).clip(CircleShape).background(back).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(density.density, 1f)) {
-            Text(initialOf(user.email), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.46f).sp)
+            Text(initialOf(user.email), color = letter, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.46f).sp)
         }
         // Over the letter: it stays when there is no picture, or none can be loaded.
         val picture = user.avatar
@@ -264,25 +275,51 @@ internal fun initialOf(email: String): String = email.firstOrNull { it.isLetterO
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        sheetGesturesEnabled = !onTv,
-        dragHandle = sheetHandle(),
-        containerColor = Palette.Night,
-    ) {
-        SheetTop()
+    Sheet(onClose = onDismiss) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(end = closeRoom()), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(user, 52.dp)
                 Spacer(Modifier.width(14.dp))
                 Text(user.email, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
+            val profiles by app.profiles.state.collectAsStateWithLifecycle()
+            if (profiles.several) ProfileRows(app, profiles, onDismiss)
             AccountActions(app, user, onSignedOut = onDismiss)
         }
+    }
+}
+
+/** The profiles of the account on a phone. A tap opens one. */
+@Composable
+private fun ProfileRows(app: AppViewModel, profiles: ProfilesState, onDismiss: () -> Unit) {
+    val browser = LocalUriHandler.current
+    LaunchedEffect(Unit) {
+        app.profiles.clearProblem()
+        app.profiles.refresh()
+    }
+    Column {
+        profiles.all.forEach { profile ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.medium).clickable(enabled = profiles.opening == null, role = Role.Button) {
+                    if (profile.needsPin && !profile.`open`) onDismiss()
+                    app.profiles.choose(profile)
+                }.semantics { selected = profile.`open` }.alpha(if (profile.locked) 0.5f else 1f),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                ProfileFace(profile, profiles.all, 40.dp)
+                Text(profile.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                when {
+                    profiles.opening == profile.id -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    profile.`open` -> Icon(Icons.Rounded.Check, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(20.dp))
+                    profile.needsPin -> Icon(Ph.Lock, contentDescription = "Has a PIN", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+        profiles.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose, modifier = Modifier.padding(vertical = 6.dp)) }
+        TextButton(onClick = { runCatching { browser.openUri(PROFILES_PAGE) } }) { Text("Manage profiles") }
     }
 }
 
@@ -307,26 +344,17 @@ private fun AccountActions(app: AppViewModel, user: User, onSignedOut: () -> Uni
     if (state.synced) Text("Up to date.", style = MaterialTheme.typography.bodySmall, color = Palette.Mint)
     state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose) }
 
-    if (signingOut) {
-        AlertDialog(
-            onDismissRequest = { signingOut = false },
-            title = { Text("Sign out?") },
-            text = {
-                Text(
-                    "Your downloads stay on this device.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    signingOut = false
-                    vm.logout {
-                        app.say("Signed out")
-                        onSignedOut()
-                    }
-                }) { Text("Sign out", color = shade(Palette.Rose)) }
-            },
-            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Stay signed in", color = shade(Palette.TextDim)) } },
-            containerColor = Palette.Slate,
-        )
+    if (signingOut) SignOutQuestion(app, vm, onClose = { signingOut = false }, onSignedOut)
+}
+
+@Composable
+internal fun SignOutQuestion(app: AppViewModel, vm: AccountViewModel, onClose: () -> Unit, onSignedOut: () -> Unit = {}) {
+    Question(
+        "Sign out?", "Your downloads stay on this ${if (LocalDesk.current == null) "device" else "computer"}.", yes = "Sign out", no = "Stay signed in", danger = true, onClose = onClose,
+    ) {
+        vm.logout {
+            app.say("Signed out")
+            onSignedOut()
+        }
     }
 }

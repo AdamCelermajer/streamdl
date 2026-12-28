@@ -1,0 +1,16 @@
+# How Java is started: by `gradlew run` (build.gradle.kts) and in the finished app (pack.py).
+
+# The screens need about 20 MB of Java's memory: the simple collector is as quick with that, and takes about 30 MB less for itself.
+# (Without -Xms Java takes a 64th of the computer's memory at once; without MetaspaceSize it stops twice to clean up while the
+# first pages are opened.)
+-Xms32m
+-Xmx512m
+-XX:+UseSerialGC
+-XX:MetaspaceSize=64m
+--enable-native-access=ALL-UNNAMED
+# Only Java's quick compiler: the slow, thorough one never earns back its work here (a start takes half the processor time).
+-XX:TieredStopAtLevel=1
+# Java looks after its locks and tables every ten seconds, not five times a second: an app nobody uses sleeps.
+-XX:+UnlockDiagnosticVMOptions
+-XX:AsyncDeflationInterval=10000
+-XX:ServiceThreadCleanupInterval=10000

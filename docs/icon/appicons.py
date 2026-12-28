@@ -63,3 +63,23 @@ y=60
 for bg,fg in (((38,50,56),(178,223,219)),((225,236,214),(56,84,40))):
     t=Image.new('RGB',(1024,1024),bg); m=al.crop((288,288,1440,1440)).resize((1024,1024),Image.LANCZOS); t.paste(fg,(0,0),m); a=cut(t,96,1); b.paste(a,(1254,y),a); y+=130
 b.save(OUT+'/show-final.png')
+
+# the desktop app: a rounded square; macOS wants air and a shadow around it, small sizes a closer look
+def rounded(im,w,r,pad=0):
+    s=w-2*pad; a=im.resize((s,s),Image.LANCZOS).convert('RGBA'); n=4 if w>300 else 8; m=Image.new('L',(s*n,s*n))
+    k=5; R_=r*s*n
+    if pad: # Apple's corners: a superellipse
+        d=ImageDraw.Draw(m); h=s*n/2; d.polygon([(h+h*math.copysign(abs(math.cos(t))**(2/k),math.cos(t)),h+h*math.copysign(abs(math.sin(t))**(2/k),math.sin(t))) for t in [i*math.pi/720 for i in range(1440)]],255)
+    else: ImageDraw.Draw(m).rounded_rectangle((0,0,s*n-1,s*n-1),R_,255)
+    m=m.resize((s,s),Image.LANCZOS); o=Image.new('RGBA',(w,w)); a.putalpha(m)
+    if pad:
+        sh=Image.new('L',(w,w)); sh.paste(m,(pad,pad+w//100)); sh=sh.filter(ImageFilter.GaussianBlur(w/100)).point(lambda v:v*3//10)
+        o.putalpha(sh)
+    o.alpha_composite(a,(pad,pad)); return o
+D=R+'/android/desktop/packaging'; near=icon.crop((190,70,970,850)); mid=icon.crop((100,20,1010,930))
+rounded(mid,1024,.225,100).save(D+'/StreamDL.icns',sizes=[(s,s) for s in (16,32,64,128,256,512,1024)])
+win=[rounded(near if s<=32 else mid,s,.2) for s in (16,20,24,32,40,48,64,128,256)]
+win[-1].save(D+'/StreamDL.ico',append_images=win[:-1],sizes=[i.size for i in win])
+b=Image.new('RGB',(1000,560),(236,234,230)); a=rounded(mid,1024,.225,100).resize((512,512),Image.LANCZOS); b.paste(a,(10,20),a); x=540; y=20
+for i in win: b.paste(i,(x,y) if i.width<200 else (720,20),i); y+=i.height+12 if i.width<200 else 0
+b.save(OUT+'/show-desktop.png')

@@ -27,6 +27,7 @@ impl Torrents {
     }
     pub fn release(&self, _: &str, _: bool) {}
     pub fn turn_off(self: &Arc<Self>) {}
+    pub async fn stop(self: &Arc<Self>) {}
     pub fn status(&self, _: &TorrentRequest) -> Option<TorrentStatus> {
         None
     }

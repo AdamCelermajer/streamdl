@@ -17,6 +17,7 @@ import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.player.AddonSubtitles
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.player.openStream
 import dev.streamdl.app.player.opensAtOnce
 import dev.streamdl.app.torrents.Torrents
@@ -146,7 +147,7 @@ class StreamsViewModel : ViewModel() {
             if (t is CancellationException) throw t
             return
         }
-        _state.update { if (it.target == target) it.copy(doneKeys = done) else it }
+        _state.update { if (it.target.sameVideo(target)) it.copy(doneKeys = done) else it }
     }
 
     /** Which row Resume would start: the stream this video was last played with (memory or a local file, no network). */
@@ -164,10 +165,24 @@ class StreamsViewModel : ViewModel() {
             if (t is CancellationException) throw t
             null
         }
-        _state.update { if (it.target == target) it.copy(lastKey = key?.takeIf(String::isNotEmpty), lastSource = source) else it }
+        _state.update { if (it.target.sameVideo(target)) it.copy(lastKey = key?.takeIf(String::isNotEmpty), lastSource = source) else it }
     }
 
-    fun open(target: StreamsTarget, notice: String? = null) {
+    /** Something was played: another stream may be the last one now. */
+    fun lookAtLast() {
+        val target = _state.value.target ?: return
+        viewModelScope.launch { ready.await().let { loadLastKey(it, target) } }
+    }
+
+    private fun StreamsTarget?.sameVideo(other: StreamsTarget) = this?.snapshot?.videoId == other.snapshot.videoId
+
+    /** Opens [target]. If its streams are the ones shown, only what is known of the title is new. */
+    fun show(target: StreamsTarget) {
+        if (_state.value.target.sameVideo(target)) _state.update { it.copy(target = target) } else open(target)
+    }
+
+    /** [notice]: a stream did not play, so the addons are asked for new links. */
+    fun open(target: StreamsTarget, notice: String? = null, fresh: Boolean = notice != null) {
         stopRequest()
         val id = newRequestId()
         currentId = id
@@ -181,7 +196,10 @@ class StreamsViewModel : ViewModel() {
                 val core = ready.await()
                 if (currentId != id) return@launch
                 val m = target.snapshot
-                withContext(ioDispatcher) { core.requestStreams(id, m.kind, m.metaId, m.videoId) }
+                withContext(ioDispatcher) {
+                    if (fresh) core.forgetAnswers()
+                    core.requestStreams(id, m.kind, m.metaId, m.videoId)
+                }
                 loadDoneKeys(core, target)
                 loadLastKey(core, target)
             } catch (t: Throwable) {
@@ -193,7 +211,7 @@ class StreamsViewModel : ViewModel() {
 
     /** Reloads the streams of the open target (e.g. after an addon was installed). */
     fun reload() {
-        _state.value.target?.let(::open)
+        _state.value.target?.let { open(it, fresh = true) }
     }
 
     /** Shows the streams of one addon alone; null: of all. */
@@ -223,14 +241,14 @@ class StreamsViewModel : ViewModel() {
      * [stream] is the stream [playable] was resolved from: the player notes it as this video's
      * last stream once the file is loaded (`PlayRequest.stream`). Null: the player resolves it.
      */
-    private fun playRequest(target: StreamsTarget, stream: StreamItem, playable: PlayableStream?): PlayRequest {
+    private fun playRequest(target: StreamsTarget, stream: StreamItem?, playable: PlayableStream?, orStreams: Boolean = false): PlayRequest {
         val m = target.snapshot
         return PlayRequest(
             url = playable?.url.orEmpty(), headers = playable?.headers.orEmpty(),
             title = target.title, subtitle = target.subtitle,
             kind = m.kind, metaId = m.metaId, videoId = m.videoId,
             poster = m.poster, season = m.season, episode = m.episode,
-            stream = stream,
+            stream = stream, orStreams = orStreams,
         )
     }
 
@@ -240,11 +258,11 @@ class StreamsViewModel : ViewModel() {
      * video's last one (for Resume) here: a link that then fails to open would replace a good
      * one. The player does that once the file is loaded.
      */
-    private suspend fun start(core: StreamCore, target: StreamsTarget, stream: StreamItem) {
+    private suspend fun start(core: StreamCore, target: StreamsTarget, stream: StreamItem, orStreams: Boolean = false) {
         val playable = if (opensAtOnce(stream)) null else core.resolveStream(stream)
         // The screen was left while the link was resolved: nothing may start any more.
         currentCoroutineContext().ensureActive()
-        plays.send(playRequest(target, stream, playable))
+        plays.send(playRequest(target, stream, playable, orStreams))
     }
 
     /** Opens the player with the stream. */
@@ -282,9 +300,12 @@ class StreamsViewModel : ViewModel() {
     /**
      * Resume: starts the stream this video was last played with, without the sheet. The sheet
      * opens instead when there is no such stream, or when it cannot be played any more.
+     * [orPage]: asked for away from the title's page, where there is no sheet: that page opens
+     * instead, with the streams of this video and without a word about the last one.
      */
-    fun resume(target: StreamsTarget) {
+    fun resume(target: StreamsTarget, orPage: Boolean = false) {
         if (directJob?.isActive == true) return
+        val page = { PlayerLauncher.requestOtherStreams(playRequest(target, stream = null, playable = null)) }
         val m = target.snapshot
         directJob = viewModelScope.launch {
             _state.update { it.copy(directVideoId = m.videoId) }
@@ -294,18 +315,55 @@ class StreamsViewModel : ViewModel() {
                 val core = ready.await()
                 val last = withContext(ioDispatcher) { core.lastStream(m.metaId, m.videoId) }
                 if (last == null || !last.playable) {
-                    then = { open(target) }
+                    then = if (orPage) page else ({ open(target) })
                 } else if (Torrents.gate.before(last, watching = true)) {
-                    start(core, target, last)
+                    start(core, target, last, orStreams = orPage)
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                then = { open(target, notice = "The last stream does not answer: ${t.userMessage()}") }
+                then = if (orPage) page else ({ open(target, notice = "The last stream does not answer: ${t.userMessage()}") })
             } finally {
                 _state.update { if (it.directVideoId == m.videoId) it.copy(directVideoId = null) else it }
             }
             directJob = null
             then?.invoke()
+        }
+    }
+
+    /**
+     * Starts the best stream there is, by the rules of the smart download ([wish]); of a channel its first one. When none
+     * fits, the list of streams says why.
+     */
+    fun watch(target: StreamsTarget, wish: SmartWish) {
+        if (directJob?.isActive == true) return
+        val m = target.snapshot
+        val listed = _state.value.takeIf { it.target == target }
+        directJob = viewModelScope.launch {
+            _state.update { it.copy(directVideoId = m.videoId, notice = null) }
+            // Opening the list cancels this job: done after it.
+            var problem: String? = null
+            try {
+                val core = ready.await()
+                // (A stream that is only watched need not be one that can be saved.)
+                fun usable(streams: List<StreamItem>) = streams.filter { it.playable }.associateBy { it.copy(downloadable = true) }
+                val streams = listed?.takeIf { !it.loading }?.sections?.flatMap { it.streams }
+                    ?: gatherStreams(core, m, enough = { target.channel && usable(it).isNotEmpty() }) { it.playable && isAcceptable(it.copy(downloadable = true), wish) }
+                val best = withContext(Dispatchers.Default) {
+                    val usable = usable(streams)
+                    val best = if (target.channel) usable.keys.firstOrNull() else pickStream(usable.keys.toList(), wish)
+                    if (best == null) problem = if (usable.isEmpty()) "None of these streams can be played".takeIf { streams.isNotEmpty() } else whyNothingFits(usable.keys.toList(), wish)
+                    usable[best]
+                }
+                if (best != null && Torrents.gate.before(best, watching = true)) start(core, target, best)
+                if (best != null) return@launch
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                problem = t.userMessage()
+            } finally {
+                _state.update { if (it.directVideoId == m.videoId) it.copy(directVideoId = null) else it }
+            }
+            directJob = null
+            if (_state.value.target == target) notice(problem) else open(target, notice = problem, fresh = false)
         }
     }
 

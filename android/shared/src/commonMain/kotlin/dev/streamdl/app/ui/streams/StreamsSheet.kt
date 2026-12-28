@@ -1,5 +1,12 @@
 package dev.streamdl.app.ui.streams
 
+import dev.streamdl.app.ui.desk.OnDeskKey
+import dev.streamdl.app.ui.desk.DeskKeys
+import dev.streamdl.app.ui.desk.Sheet
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.closeRoom
+import dev.streamdl.app.ui.desk.SideArrows
+import dev.streamdl.app.ui.desk.handOverLink
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
@@ -31,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -139,7 +145,6 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
     val seenKeys by app.streamKeys.collectAsStateWithLifecycle()
     val offlineFiles by app.offlineFiles.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var starting by remember(target) { mutableStateOf(setOf<String>()) }
     // "Cancel" on the download banner asks first, as in the Downloads tab: it throws the part
     // already downloaded away.
@@ -229,14 +234,8 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
         AppLinks.browseAddons(Provides.Streams)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = vm::close,
-        sheetState = sheetState,
-        sheetGesturesEnabled = !onTv,
-        dragHandle = sheetHandle(),
-        containerColor = Palette.Night,
-        contentColor = Palette.Text,
-    ) {
+    OnDeskKey(DeskKeys.refresh) { if (!state.loading) vm.reload() }
+    Sheet(onClose = vm::close, side = true, top = !onTv) {
         if (onTv) {
             val shown = sections.filter { chosen == null || it.key == chosen }
             val rows = remember(shown) { shown.flatMap { section -> section.streams.map { section to it } } }
@@ -292,16 +291,15 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                 },
                 asking = if (!state.loading) null else if (rows.isEmpty()) "Asking your addons" else "Waiting for more addons", list = listState, remote = remote, first = firstStream,
             )
-            return@ModalBottomSheet
+            return@Sheet
         }
-        SheetTop()
         // With a row of addons the sheet keeps its full height, also for one with few streams: the
         // buttons must not move away under the finger, nor the streams when only one addon has any in the end. (The buttons of an episode that is not out go when all have answered.)
         if (choices.isNotEmpty() && !target.notOut) wasFull = true
-        LazyColumn(if (choices.isEmpty() && !target.notOut && !wasFull) Modifier.fillMaxWidth() else Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
+        LazyColumn((if (choices.isEmpty() && !target.notOut && !wasFull) Modifier.fillMaxWidth() else Modifier.fillMaxSize()).scrolls(listState), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
             item(key = "header") {
                 // The page of a film or a channel has just shown its picture and what it is about.
-                if (snapshot.episode != null && !target.channel) EpisodeHeader(target) else Column(Modifier.padding(horizontal = 20.dp)) {
+                if (snapshot.episode != null && !target.channel) EpisodeHeader(target) else Column(Modifier.padding(start = 20.dp, end = 20.dp + closeRoom())) {
                     Text(target.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (!target.subtitle.isNullOrBlank()) {
                         Text(target.subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -501,7 +499,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
 private const val CHOICES = "addons"
 
 /** Where the installed addon at [addonUrl] is set up; null: there is nothing to set up. */
-private suspend fun configurePage(addonUrl: String): String? = try {
+internal suspend fun configurePage(addonUrl: String): String? = try {
     val core = CoreProvider.await()
     withContext(ioDispatcher) { core.addons().firstOrNull { it.transportUrl == addonUrl }?.configureUrl }
 } catch (t: Throwable) {
@@ -517,7 +515,7 @@ private fun EpisodeHeader(target: StreamsTarget) {
     val instead = episode.background ?: episode.poster
     var picture by remember(target) { mutableStateOf(imageModel(episode.episodeThumbnail) != null || imageModel(instead) != null) }
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(end = closeRoom()), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (picture) EpisodeArtwork(
                 episode.episodeThumbnail, instead, target.title,
                 Modifier.width(if (windowDp().width >= 520) 160.dp else 112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small),
@@ -545,8 +543,9 @@ private fun EpisodeHeader(target: StreamsTarget) {
 /** "All", and a button for each addon: the list shows the streams of the chosen one alone. */
 @Composable
 private fun AddonChoices(choices: List<AddonChoice>, chosen: String?, onChoose: (String?) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(Palette.Night).horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = if (onTv) 10.dp else 20.dp, vertical = 4.dp),
+    val scroll = rememberScrollState()
+    SideArrows(scroll, pictures = null, Modifier.fillMaxWidth()) { row -> Row(
+        row.fillMaxWidth().background(Palette.Night).horizontalScroll(scroll).selectableGroup().padding(horizontal = 20.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         choices.forEach { choice ->
@@ -563,7 +562,7 @@ private fun AddonChoices(choices: List<AddonChoice>, chosen: String?, onChoose: 
                 colors = amberChip(),
             )
         }
-    }
+    } }
 }
 
 /**
@@ -656,6 +655,7 @@ private fun StreamRow(
         modifier
             .fillMaxWidth()
             .clickableWithMenu(menu, enabled = canPlay, onClickLabel = if (resolving) "Stop loading" else words.play, role = Role.Button, onClick = if (resolving) onCancelPlay else onPlay)
+            .then(if (external) Modifier.handOverLink() else Modifier)
             .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -727,7 +727,7 @@ private fun wordsOf(stream: StreamItem, addon: String): StreamWords {
         // Most addons say it in their own words already.
         stream.sizeBytes?.takeIf { it > 0 && !SaysSize.containsMatchIn(description) }?.let(::formatBytes),
         when (source) {
-            is StreamSource.External -> "Opens ${placeOf(source.url)}"
+            is StreamSource.External -> "Opens ${placeOf(source.url)}".takeIf { it !in description }
             is StreamSource.Unsupported -> source.reason
             else -> null
         },
@@ -747,7 +747,7 @@ private val FACTS_LINE = Regex("💾|👤|\\b\\d+(?:[.,]\\d+)?\\s?(?:[KMGT]i?B)\
  * the size or the seeders on, the facts (with a languages line that may follow them). With no
  * such line, the last of several lines counts as the facts.
  */
-private fun splitDescription(description: String): Pair<String, String> {
+internal fun splitDescription(description: String): Pair<String, String> {
     val lines = description.lines().map { it.trim() }.filter { it.isNotEmpty() }
     if (lines.size < 2) return description to ""
     val at = lines.indexOfFirst { FACTS_LINE.containsMatchIn(it) }.takeIf { it > 0 } ?: (lines.size - 1)

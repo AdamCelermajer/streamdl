@@ -16,6 +16,10 @@
 //! (at once on a state change, else at most twice a second), moves finished files into the
 //! library and asks for a fresh link when a direct link has died. The queue is the `downloads`
 //! table of `crate::offline::db` (rows that are not `completed`).
+//!
+//! The queue is that of all profiles: a transfer goes on whoever is open. What the app shows
+//! (`list`, `badges`, `DownloadsChanged`) is only what the open profile (`Ctx::who`) has. One
+//! that asks for a video another one has gets that download, never a second one.
 
 pub(crate) mod engine;
 mod queue;
@@ -70,6 +74,8 @@ pub struct Downloads {
     offline: Arc<Offline>,
     refetch: Arc<dyn Refetch>,
     manager: Arc<dyn engine::Engine>,
+    /// Finished files that are put into the library at once: each can be a copy of many GB.
+    moves: tokio::sync::Semaphore,
     /// The same engine when it is the external one (iOS): the app's transfer reports go here.
     external: Option<Arc<engine::ExternalEngine>>,
     /// The built-in torrent engine (its downloads are part of `manager`).
@@ -78,6 +84,8 @@ pub struct Downloads {
     /// Held while a `DownloadsChanged` event is built and sent, so that the events reach the
     /// app in the order of the states they show.
     emit_gate: Mutex<()>,
+    /// Held while subtitles are written: several requests for one download can be under way.
+    subs_gate: Mutex<()>,
     /// Wakes the supervisor when it sleeps because nothing in the queue can change by itself.
     wake: tokio::sync::Notify,
     stopped: AtomicBool,
@@ -96,6 +104,7 @@ impl Downloads {
 
     /// Queues a download of exactly this stream. Returns the download id. A video that is
     /// already queued with this stream, or downloaded: returns the existing id (no duplicate).
+    /// Another profile has the video, of whatever stream: this one has it too from now on.
     /// Already queued with another stream: `InvalidInput` (the user cancels that one first).
     /// Emits DownloadsChanged.
     pub async fn start(&self, stream: StreamItem, meta: MetaSnapshot) -> CoreResult<String> {
@@ -109,12 +118,13 @@ impl Downloads {
         self.start_download(first, streams.collect(), meta)
     }
 
-    /// `StreamItem::binge_group` of the title's newest finished download.
+    /// `StreamItem::binge_group` of this profile's newest finished download of the title.
     pub fn downloaded_group(&self, meta_id: &str) -> Option<String> {
         self.offline.db().last_group(meta_id)
     }
 
-    /// Unknown ids are ignored by all of these. Each emits DownloadsChanged.
+    /// Unknown ids are ignored by all of these. Each emits DownloadsChanged. The first three do it
+    /// for everybody who has the download.
     pub fn pause(&self, id: String) {
         self.pause_ids(Some(&id));
     }
@@ -125,7 +135,8 @@ impl Downloads {
     pub fn retry(&self, id: String) {
         self.retry_id(&id);
     }
-    /// Removes it from the queue and deletes the partial file.
+    /// This profile does not want it any more. Nobody else has it: it is removed from the queue, and
+    /// the partial file is deleted.
     pub fn cancel(&self, id: String) {
         self.cancel_id(&id);
     }
@@ -140,7 +151,8 @@ impl Downloads {
     }
     pub fn transfer_finished(&self, download_id: String, file_path: String) -> CoreResult<()> {
         let e = self.external.as_ref().ok_or_else(|| CoreError::unsupported("external transfers are off"))?;
-        e.transfer_finished(&download_id, &file_path)?;
+        // (It can be on its way into the library already: found there at the start.)
+        e.transfer_finished(&download_id, &file_path).or_else(|err| if self.is_finalizing(&download_id) { Ok(()) } else { Err(err) })?;
         self.wake.notify_one();
         Ok(())
     }
@@ -150,6 +162,7 @@ impl Downloads {
             self.wake.notify_one();
         }
     }
+    /// Only what this profile has.
     pub fn pause_all(&self) {
         self.pause_ids(None);
     }
@@ -157,23 +170,46 @@ impl Downloads {
         self.resume_ids(None);
     }
 
-    /// The queue: every download that is not finished, in queue order.
+    /// The queue: every download of this profile that is not finished, in queue order.
     pub fn list(&self) -> Vec<DownloadItem> {
-        self.items()
+        self.items(Some(&self.ctx.who()))
     }
 
-    /// Download state of each video of a title that is queued, downloading or downloaded.
+    /// The queue of all profiles.
+    pub fn list_all(&self) -> Vec<DownloadItem> {
+        self.items(None)
+    }
+
+    /// `Ctx::who` is another profile now, `before` was the one until now. What was downloaded before
+    /// anybody signed in becomes this one's.
+    pub fn person_changed(&self, before: &str) {
+        if before != self.ctx.who() {
+            let changed = self.offline.db().take_unowned().map(|()| true);
+            self.profiles_changed(changed);
+        }
+    }
+
+    /// The account of `main` has these profiles now (`main` is one of them): the downloads of a
+    /// profile it had before go to `main`. An empty list says nothing.
+    pub fn profiles_known(&self, ids: &[String], main: &str) {
+        if !ids.is_empty() && !main.is_empty() {
+            let changed = self.offline.db().profiles_known(ids, main);
+            self.profiles_changed(changed);
+        }
+    }
+
+    /// Download state of each video of a title that this profile has queued or downloaded.
     pub fn badges(&self, meta_id: String) -> Vec<DownloadBadge> {
         self.badges_of(&meta_id)
     }
 
-    /// True while anything is Queued, Preparing or Downloading: the app keeps its
+    /// True while anything, of any profile, is Queued, Preparing or Downloading: the app keeps its
     /// background job / foreground service alive while this is true.
     pub fn has_active(&self) -> bool {
         self.any_active()
     }
 
-    /// Connectivity changed (already stored in `ctx`): back online = retry what waits.
+    /// Connectivity, or what plays, changed (already stored in `ctx`): back online = retry what waits.
     pub fn online_changed(&self) {
         self.apply_online();
     }

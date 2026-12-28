@@ -1,5 +1,17 @@
 package dev.streamdl.app.ui.episodes
 
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.RefreshBox
+import dev.streamdl.app.ui.desk.rowWidth
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.rememberPartLight
+import dev.streamdl.app.ui.desk.lightsUp
+import dev.streamdl.app.ui.desk.clickable
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.sideRoom
+import dev.streamdl.app.ui.desk.ListWidth
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,14 +26,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -135,7 +145,7 @@ private val CalendarEpisode.key: String get() = "$metaId|$videoId"
 internal val DeviceOffset = UtcOffset { Platform.current.utcOffsetSeconds(it) }
 
 /** Opens the title's page at the episode, with its list of streams if it is out. */
-private fun open(e: CalendarEpisode, onOpen: (kind: String, id: String) -> Unit) {
+internal fun open(e: CalendarEpisode, onOpen: (kind: String, id: String) -> Unit) {
     TitleCache.tapped(
         LibraryItem(
             id = e.metaId, kind = e.kind, name = e.name, poster = e.poster, posterShape = e.posterShape, videoId = null, season = null,
@@ -152,8 +162,9 @@ fun NewEpisodesRow(state: NewEpisodesState, onOpen: (kind: String, id: String) -
     val cards = remember(state.episodes) { episodeCards(state.episodes, Clock.System.now(), DeviceOffset) }
     Column {
         SectionLabel("New episodes") { TextButton(onClick = onSeeAll) { Text("See all") } }
-        LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(cards, key = { it.episode.key }, contentType = { "episode" }) { card -> Card(card, onClick = { open(card.episode, onOpen) }) }
+        val width = rowWidth(176.dp)
+        SideRow(pictures = width * 9 / 16) {
+            items(cards, key = { it.episode.key }, contentType = { "episode" }) { card -> Card(card, width, onClick = { open(card.episode, onOpen) }) }
         }
     }
 }
@@ -162,10 +173,11 @@ fun NewEpisodesRow(state: NewEpisodesState, onOpen: (kind: String, id: String) -
 fun NewEpisodesState.hasCards(): Boolean = episodeCards(episodes, Clock.System.now(), DeviceOffset).isNotEmpty()
 
 @Composable
-private fun Card(card: EpisodeCard, onClick: () -> Unit) {
+private fun Card(card: EpisodeCard, width: Dp, onClick: () -> Unit) {
     val e = card.episode
-    Column(Modifier.width(176.dp).clip(MaterialTheme.shapes.small).clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.small), onClick = onClick)) {
-        EpisodeArtwork(e.thumbnail, e.poster, e.name, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small), showTitle = false)
+    val light = rememberPartLight()
+    Column(Modifier.width(width).clip(MaterialTheme.shapes.small).clickable(light, onClick)) {
+        EpisodeArtwork(e.thumbnail, e.poster, e.name, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small).lightsUp(light), showTitle = false)
         Text(
             card.day, style = MaterialTheme.typography.labelSmall, color = if (card.out) Palette.Amber else Palette.TextDim,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp),
@@ -190,8 +202,11 @@ fun NewEpisodesScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
+    if (LocalDesk.current != null) return DeskNewEpisodes(state, online, vm::refresh, onOpen)
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("New episodes", onBack = onBack)
+        val list = rememberLazyListState()
+        val side = sideRoom(ListWidth)
+        ScreenHeader("New episodes", Modifier.padding(horizontal = side), onBack = onBack)
         if (state.loading) {
             LoadingBox()
             return@Column
@@ -200,7 +215,7 @@ fun NewEpisodesScreen(
         var out by rememberSaveable { mutableStateOf(episodeDays(state.episodes, true, now, DeviceOffset).isNotEmpty()) }
         val days = remember(state.episodes, out) { episodeDays(state.episodes, out, now, DeviceOffset) }
         if (state.episodes.isNotEmpty()) {
-            Row(Modifier.padding(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.padding(horizontal = side + PageSide), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((label, value) in listOf("Out now" to true, "Coming up" to false)) {
                     FilterChip(
                         selected = out == value, onClick = { out = value }, label = { Text(label) },
@@ -209,7 +224,7 @@ fun NewEpisodesScreen(
                 }
             }
         }
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize(), enabled = !onTv) {
+        RefreshBox(isRefreshing = state.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
             when {
                 state.episodes.isEmpty() && state.error != null -> PullableMessage(
                     Icons.Rounded.CloudOff, if (online) "Could not load the new episodes" else "You are offline",
@@ -221,7 +236,7 @@ fun NewEpisodesScreen(
                 days.isEmpty() -> PullableMessage(
                     Icons.Rounded.Schedule, if (out) "Nothing came out in the last month" else "No dates announced yet",
                 )
-                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                else -> LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = side, end = side, bottom = 24.dp)) {
                     days.forEach { day ->
                         item(key = day.label, contentType = "day") { SectionLabel(day.label) }
                         items(day.episodes, key = { it.key }, contentType = { "episode" }) { e -> EpisodeLine(e, onClick = { open(e, onOpen) }) }

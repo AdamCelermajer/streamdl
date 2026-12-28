@@ -28,7 +28,9 @@ import dev.streamdl.app.bridge.OfflineSeason
 import dev.streamdl.app.bridge.OfflineShow
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.PlaybackEvent
+import dev.streamdl.app.bridge.Playing
 import dev.streamdl.app.bridge.PosterShape
+import dev.streamdl.app.bridge.Profile
 import dev.streamdl.app.bridge.ProgressReport
 import dev.streamdl.app.bridge.StorageStats
 import dev.streamdl.app.bridge.StreamGroup
@@ -59,7 +61,7 @@ import java.util.concurrent.ConcurrentHashMap
  * and land in the offline library. Nothing touches the network or the disk; files "downloaded"
  * here do not exist (the sample direct stream URL is a real, freely licensed video).
  */
-class FakeCore : StreamCore {
+class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
 
     override val isFake: Boolean = true
 
@@ -95,9 +97,26 @@ class FakeCore : StreamCore {
             official = false, `protected` = false, host = "torrents.example",
         ),
     )
-    private val libraryIds = linkedSetOf("fake:show1", "fake:movie1")
-    private val positions = ConcurrentHashMap<String, Pair<Long, Long>>() // videoId -> (position, duration)
-    private val watched = ConcurrentHashMap.newKeySet<String>()
+    /** A profile and what only it has. */
+    private class Person(val profile: Profile, saved: Collection<String>) {
+        val libraryIds = LinkedHashSet(saved)
+        val positions = ConcurrentHashMap<String, Pair<Long, Long>>() // videoId -> (position, duration)
+        val watched: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    }
+
+    private fun person(id: String, name: String, saved: List<String>, main: Boolean = false, needsPin: Boolean = false, managesAddons: Boolean = true) =
+        Person(Profile(id, name, null, null, main = main, needsPin = needsPin, managesAddons = managesAddons, locked = false, `open` = false), saved)
+
+    private val people = listOf(
+        person("fake-user", "Alex", sample?.saved ?: listOf("fake:show1", "fake:movie1"), main = true),
+        person("fake-kids", "Kids", sample?.names("movie")?.take(2)?.map { it.first } ?: listOf("fake:movie3"), managesAddons = false),
+        person("fake-sam", "Sam", sample?.names("series")?.take(2)?.map { it.first } ?: listOf("fake:show2", "fake:movie5"), needsPin = true),
+    )
+    @Volatile private var current = people.first()
+    private val libraryIds get() = current.libraryIds
+    private val positions get() = current.positions
+    private val watched get() = current.watched
+    private val lastStreams = ConcurrentHashMap<String, StreamItem>() // "metaId|videoId" -> stream
     private val streamJobs = ConcurrentHashMap<Long, Job>()
     private val searchJobs = ConcurrentHashMap<Long, Job>()
 
@@ -107,6 +126,20 @@ class FakeCore : StreamCore {
     private val finished = LinkedHashMap<String, Dl>()
     private var ticker: Job? = null
 
+    init {
+        sample?.let {
+            positions.putAll(it.positions)
+            watched.addAll(it.seen)
+            it.loading.forEach { (item, meta) -> queue[item.id] = Dl(item, meta) }
+            // (The film that is here is the third of its streams, and the one in progress was played with the first.)
+            it.finished.forEach { (item, meta) ->
+                val streams = it.streams(0, meta.kind, meta.metaId, meta.videoId).filterIsInstance<CoreEvent.StreamsLoaded>().first().group.streams
+                finished[item.id] = Dl(item.copy(streamKey = streamKey(streams[2])), meta)
+                if (meta.videoId in it.positions) lastStreams["${meta.metaId}|${meta.videoId}"] = streams[0]
+            }
+        }
+    }
+
     // ------------------------------------------------------------------------------------
     // Sample data
     // ------------------------------------------------------------------------------------
@@ -114,7 +147,7 @@ class FakeCore : StreamCore {
     private fun poster(seed: String) = "https://picsum.photos/seed/$seed/300/450"
     private fun wide(seed: String) = "https://picsum.photos/seed/$seed/800/450"
 
-    private val movies = listOf(
+    private val movies = sample?.names("movie") ?: listOf(
         Triple("fake:movie1", "Big Buck Bunny", 2008),
         Triple("fake:movie2", "Sintel", 2010),
         Triple("fake:movie3", "Tears of Steel", 2012),
@@ -122,13 +155,13 @@ class FakeCore : StreamCore {
         Triple("fake:movie5", "Cosmos Laundromat", 2015),
         Triple("fake:movie6", "Spring", 2019),
     )
-    private val shows = listOf(
+    private val shows = sample?.names("series") ?: listOf(
         Triple("fake:show1", "The Sample Show", 2021),
         Triple("fake:show2", "Night Signals", 2023),
         Triple("fake:show3", "Paper Planets", 2019),
     )
 
-    private fun preview(id: String, name: String, year: Int, kind: String) = MetaPreview(
+    private fun preview(id: String, name: String, year: Int, kind: String) = sample?.preview(id) ?: MetaPreview(
         id = id, kind = kind, name = name, poster = poster(id), posterShape = PosterShape.POSTER,
         background = wide(id), logo = null,
         description = "$name is sample content of the fake core, for building the UI without the Rust library.",
@@ -136,10 +169,12 @@ class FakeCore : StreamCore {
         genres = if (kind == "movie") listOf("Animation", "Short") else listOf("Drama", "Sci-Fi"),
     )
 
+    private fun part(videoId: String) = positions[videoId]?.let { if (it.second > 0) it.first.toFloat() / it.second else 0f } ?: 0f
+
     private fun allPreviews(): List<MetaPreview> =
         movies.map { preview(it.first, it.second, it.third, "movie") } + shows.map { preview(it.first, it.second, it.third, "series") }
 
-    private fun episodes(showId: String): List<Video> = (1..2).flatMap { season ->
+    private fun episodes(showId: String): List<Video> = sample?.episodes(showId)?.map { it.copy(watched = it.id in watched, progress = part(it.id)) } ?: (1..2).flatMap { season ->
         (1..6).map { ep ->
             val id = "$showId:$season:$ep"
             val pos = positions[id]
@@ -166,9 +201,11 @@ class FakeCore : StreamCore {
     override suspend fun login(email: String, password: String): User {
         delay(600)
         if (!email.contains('@') || password.isEmpty()) throw CoreException.Auth("Wrong email or password")
-        val user = User(id = "fake-user", email = email, avatar = null)
+        current = people.first()
+        val user = User(id = current.profile.id, email = email, avatar = null)
         currentUser = user
         flow.tryEmit(CoreEvent.AccountChanged(user))
+        flow.tryEmit(CoreEvent.ProfilesChanged)
         flow.tryEmit(CoreEvent.LibraryChanged)
         return user
     }
@@ -188,7 +225,49 @@ class FakeCore : StreamCore {
 
     override suspend fun logout() {
         currentUser = null
+        current = people.first()
+        pinAsked = false
         flow.tryEmit(CoreEvent.AccountChanged(null))
+        flow.tryEmit(CoreEvent.ProfilesChanged)
+    }
+
+    override fun profiles(): List<Profile> = if (currentUser == null) emptyList() else people.map { it.profile.copy(`open` = it === current) }
+
+    override suspend fun refreshProfiles(): List<Profile> {
+        delay(300)
+        return profiles()
+    }
+
+    private var pinAsked = false
+
+    override fun pinNeeded(): Profile? = if (pinAsked) profiles().firstOrNull { it.`open` } else null
+
+    /** As a start in Sam's profile, whose PIN was not entered yet. */
+    fun startWithPin() {
+        current = people.first { it.profile.needsPin }
+        currentUser = User(id = current.profile.id, email = "film.fan@example.org", avatar = null)
+        pinAsked = true
+    }
+
+    /** Sam's PIN is 1234. */
+    override suspend fun switchProfile(id: String, pin: String?) {
+        val user = currentUser ?: throw CoreException.Auth("You are not logged in")
+        val next = people.firstOrNull { it.profile.id == id } ?: throw CoreException.NotFound("This profile is not there any more")
+        if (next === current && !pinAsked) return
+        delay(600)
+        if (next.profile.needsPin && pin.isNullOrEmpty()) throw CoreException.WrongPin("This profile needs its PIN")
+        if (next.profile.needsPin && pin != "1234") throw CoreException.WrongPin("Wrong PIN")
+        current = next
+        pinAsked = false
+        currentUser = user.copy(id = id)
+        flow.tryEmit(CoreEvent.AccountChanged(currentUser))
+        flow.tryEmit(CoreEvent.ProfilesChanged)
+        flow.tryEmit(CoreEvent.AddonsChanged)
+        flow.tryEmit(CoreEvent.LibraryChanged)
+    }
+
+    private fun mayManageAddons() {
+        if (!current.profile.managesAddons) throw CoreException.Unsupported("This profile may not change its addons")
     }
 
     override fun user(): User? = currentUser
@@ -197,9 +276,12 @@ class FakeCore : StreamCore {
         delay(300)
     }
 
-    override fun addons(): List<Addon> = synchronized(lock) { installed.toList() }
+    override fun addons(): List<Addon> = synchronized(lock) {
+        if (current.profile.managesAddons) installed.toList() else installed.map { it.copy(`protected` = true, configureUrl = null) }
+    }
 
     override suspend fun installAddon(url: String): Addon {
+        mayManageAddons()
         delay(500)
         val addon = addonAt(url)
         synchronized(lock) {
@@ -243,6 +325,7 @@ class FakeCore : StreamCore {
     }
 
     override suspend fun replaceAddon(url: String, oldTransportUrl: String): Addon {
+        mayManageAddons()
         delay(500)
         val addon = addonAt(url)
         synchronized(lock) {
@@ -294,6 +377,7 @@ class FakeCore : StreamCore {
     }
 
     override suspend fun arrangeAddons(transportUrls: List<String>) {
+        mayManageAddons()
         delay(300)
         synchronized(lock) {
             val named = transportUrls.mapNotNull { url -> installed.firstOrNull { it.transportUrl == url } }
@@ -304,6 +388,7 @@ class FakeCore : StreamCore {
     }
 
     override suspend fun removeAddon(transportUrl: String) {
+        mayManageAddons()
         synchronized(lock) {
             val addon = installed.firstOrNull { it.transportUrl == transportUrl } ?: throw CoreException.NotFound("No such addon")
             if (addon.`protected`) throw CoreException.InvalidInput("${addon.name} cannot be removed")
@@ -405,17 +490,17 @@ class FakeCore : StreamCore {
         val videos = if (p.kind == "series") episodes(baseId) else emptyList()
         val resume = videos.firstOrNull { (positions[it.id]?.first ?: 0) > 0 && it.id !in watched }
         return MetaDetail(
-            id = baseId, kind = p.kind, name = p.name, poster = p.poster, background = p.background, logo = null,
+            id = baseId, kind = p.kind, name = p.name, poster = p.poster, background = p.background, logo = p.logo,
             description = p.description, releaseInfo = p.releaseInfo, year = p.releaseInfo?.toIntOrNull(),
-            runtime = if (p.kind == "movie") "12 min" else "45 min", imdbRating = p.imdbRating, genres = p.genres,
-            cast = listOf("Ada Example", "Sam Placeholder", "Robin Test"), directors = listOf("Dana Sample"),
+            runtime = sample?.runtime(baseId) ?: if (p.kind == "movie") "12 min" else "45 min", imdbRating = p.imdbRating, genres = p.genres,
+            cast = sample?.cast(baseId) ?: listOf("Ada Example", "Sam Placeholder", "Robin Test"), directors = sample?.directors(baseId) ?: listOf("Dana Sample"),
             videos = videos, defaultVideoId = if (p.kind == "movie") baseId else null,
             inLibrary = synchronized(lock) { baseId in libraryIds },
             watched = baseId in watched || videos.any { it.watched },
             resumeVideoId = resume?.id ?: if (p.kind == "movie" && positions.containsKey(baseId)) baseId else null,
             resumePositionMs = positions[resume?.id ?: baseId]?.first ?: 0,
             trailerUrl = "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
-            links = p.genres.map { MetaLink("genres", it, "stremio:///discover") } +
+            links = sample?.links(baseId) ?: p.genres.map { MetaLink("genres", it, "stremio:///discover") } +
                 listOf("Ada Example", "Sam Placeholder").map { MetaLink("cast", it, "stremio:///search?search=" + it.replace(" ", "%20")) },
             imdbUrl = "https://www.imdb.com/title/tt1254207/", shareUrl = "https://www.imdb.com/title/tt1254207/",
         )
@@ -427,6 +512,8 @@ class FakeCore : StreamCore {
 
     private val sampleVideo = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
 
+    override fun forgetAnswers() = Unit
+
     override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) {
         val hasKey = torrentsUsable
         fun item(i: Int, addonName: String, addonUrl: String, name: String, desc: String, source: StreamSource, size: Long, ok: Boolean) = StreamItem(
@@ -436,6 +523,10 @@ class FakeCore : StreamCore {
             playable = ok, downloadable = ok,
         )
         streamJobs[requestId] = scope.launch {
+            if (sample != null) {
+                sample.streams(requestId, kind, metaId, videoId).forEach { flow.emit(it) }
+                return@launch
+            }
             flow.emit(CoreEvent.StreamsStarted(requestId, listOf("Direct Links", "Torrents", "Slow Addon"), listOf("direct", "torrents", "slow").map { "https://$it.example/manifest.json" }))
             try {
                 delay(500)
@@ -507,8 +598,6 @@ class FakeCore : StreamCore {
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest("${stream.addonUrl}|${stream.videoId}|$file".toByteArray())
         return digest.take(16).joinToString("") { "%02x".format(it) }
     }
-
-    private val lastStreams = ConcurrentHashMap<String, StreamItem>() // "metaId|videoId" -> stream
 
     override fun rememberStream(stream: StreamItem) {
         if (stream.source is StreamSource.Url || stream.source is StreamSource.Torrent) {
@@ -718,6 +807,8 @@ class FakeCore : StreamCore {
 
     override fun downloads(): List<DownloadItem> = synchronized(lock) { queue.values.map { it.item } }
 
+    override fun allDownloads(): List<DownloadItem> = downloads()
+
     override fun downloadBadges(metaId: String): List<DownloadBadge> = synchronized(lock) {
         (queue.values + finished.values).filter { it.item.metaId == metaId }.map {
             DownloadBadge(
@@ -752,12 +843,17 @@ class FakeCore : StreamCore {
         }
     }
 
+    private val before = finished.size
+
+    /** Of those from the start the first ones came last; what is downloaded after that is newer. */
+    private fun completedAt(dl: Dl): Long = 1_797_000_000L + finished.keys.indexOf(dl.item.id).let { if (it < before) -it else it }
+
     override fun offlineLibrary(): OfflineLibrary = synchronized(lock) {
         val (episodes, films) = finished.values.partition { it.meta.season != null && it.meta.episode != null }
         val shows = episodes.groupBy { it.meta.metaId }.map { (metaId, list) ->
             val m = list.first().meta
             OfflineShow(
-                metaId = metaId, kind = m.kind, name = m.name, year = m.year, posterPath = null, description = m.description,
+                metaId = metaId, kind = m.kind, name = m.name, year = m.year, posterPath = m.poster.takeIf { sample != null }, description = m.description,
                 episodeCount = list.size, sizeBytes = list.sumOf { it.item.totalBytes ?: 0 },
                 seasons = list.groupBy { it.meta.season!! }.toSortedMap().map { (season, eps) ->
                     OfflineSeason(
@@ -767,9 +863,9 @@ class FakeCore : StreamCore {
                             OfflineEpisode(
                                 downloadId = it.item.id, videoId = it.meta.videoId, season = season, episode = it.meta.episode!!,
                                 title = it.meta.episodeTitle ?: "Episode ${it.meta.episode}", overview = it.meta.episodeOverview,
-                                thumbnailPath = null, filePath = fakePath(it), sizeBytes = it.item.totalBytes ?: 0,
+                                thumbnailPath = it.meta.episodeThumbnail.takeIf { _ -> sample != null }, filePath = fakePath(it), sizeBytes = it.item.totalBytes ?: 0,
                                 positionMs = pos?.first ?: 0, durationMs = pos?.second ?: 0, watched = it.meta.videoId in watched,
-                                completedAt = 1_797_000_000,
+                                completedAt = completedAt(it),
                             )
                         },
                     )
@@ -780,9 +876,9 @@ class FakeCore : StreamCore {
             val pos = positions[it.meta.videoId]
             OfflineMovie(
                 downloadId = it.item.id, metaId = it.meta.metaId, kind = it.meta.kind, videoId = it.meta.videoId, name = it.meta.name,
-                year = it.meta.year, posterPath = null, description = it.meta.description, filePath = fakePath(it),
+                year = it.meta.year, posterPath = it.meta.poster.takeIf { _ -> sample != null }, description = it.meta.description, filePath = fakePath(it),
                 sizeBytes = it.item.totalBytes ?: 0, positionMs = pos?.first ?: 0, durationMs = pos?.second ?: 0,
-                watched = it.meta.videoId in watched, completedAt = 1_797_000_000,
+                watched = it.meta.videoId in watched, completedAt = completedAt(it),
             )
         }.sortedBy { it.name.lowercase() }
         OfflineLibrary(shows, movies)
@@ -816,6 +912,7 @@ class FakeCore : StreamCore {
 
     override fun setOnline(online: Boolean) {}
     override fun setMetered(metered: Boolean) {}
+    override fun setPlaying(playing: Playing) {}
 
     override fun setTorrentOptions(options: TorrentOptions) {
         torrents = options

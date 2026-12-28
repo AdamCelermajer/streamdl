@@ -3,6 +3,9 @@ package dev.streamdl.app.player
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -20,15 +23,18 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.mediacodec.DefaultMediaCodecAdapterFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -49,6 +55,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -88,19 +95,17 @@ private const val TORRENT_TIMEOUT_MS = 75_000
  */
 @OptIn(UnstableApi::class)
 private class PlayerRenderers(
-    context: Context,
+    private val app: Context,
     private val ffmpeg: Boolean,
     failedDecoders: Set<String>,
-) : DefaultRenderersFactory(context) {
+) : DefaultRenderersFactory(app) {
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
         // A device decoder that fails to start: try the next one for the same format.
         setEnableDecoderFallback(true)
         // A device decoder that started and then failed on this video ([failedDecoders], filled
         // by the activity) is not offered again: the next one takes over, or FFmpeg.
-        setMediaCodecSelector { mimeType, secure, tunneling ->
-            MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling).filter { it.name !in failedDecoders }
-        }
+        setMediaCodecSelector(chipFirst(failedDecoders))
     }
 
     override fun buildAudioRenderers(
@@ -133,9 +138,27 @@ private class PlayerRenderers(
             context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
         )
         if (ffmpeg) {
-            out += FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+            val onTheProcessor = if (Film.isAvailable) {
+                SoftVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+            } else {
+                FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+            }
+            out += OnTheProcessor(context, mediaCodecSelector, onTheProcessor)
         }
     }
+
+    /** Subtitles that are pictures come as they are in the file ([TextSubtitles]): the renderer unpacks them, on a thread of its own. */
+    @Suppress("DEPRECATION")
+    override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
+        out += TextRenderer(output, outputLooper).apply { experimentalSetLegacyDecodingEnabled(true) }
+    }
+
+    /** The threads that carry a film to the chip and back go before those that load, unpack and check: each picture waits for them. */
+    override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory = DefaultMediaCodecAdapterFactory(
+        app,
+        { HandlerThread("StreamDL:decoded", Process.THREAD_PRIORITY_AUDIO) },
+        { HandlerThread("StreamDL:decode", Process.THREAD_PRIORITY_AUDIO) },
+    )
 }
 
 /** True if the FFmpeg decoder libraries of this build load on this device. */
@@ -199,15 +222,26 @@ internal fun buildPlayer(
 
     val closed = stream != null && HomeNetwork.closed(stream.uri.toString())
     val http = streamHttp(headers, stream, radio, if (closed) HomeNetwork.CLOSED_WAIT_MS.toInt() else CONNECT_TIMEOUT_MS)
+    val memory = FilmMemory.of(context)
+    val film = if (closed || radio) null else stream?.let { filmReader(context, headers, it) }
     // DefaultDataSource: http(s) through the factory above, file paths and content: directly.
     val media = DefaultDataSource.Factory(context, http)
     val plain = DefaultDataSource.Factory(context, httpFactory(SUBTITLE_TIMEOUT_MS).setConnectTimeoutMs(SUBTITLE_TIMEOUT_MS))
     val silent = ConcurrentHashMap.newKeySet<String>()
+    val bufferBytes = playerBufferBytes(Runtime.getRuntime().maxMemory(), memory.totalMem)
+    val little = bufferBytes < LITTLE_BUFFER
     val mediaSources = DefaultMediaSourceFactory(
         DataSource.Factory {
-            SubtitleAwareDataSource(media.createDataSource(), plain.createDataSource(), subtitleLinks, silent, stream)
+            val video = media.createDataSource().let { if (stream != null && film != null) FilmDataSource(stream.uri, film, it) else it }
+            SubtitleAwareDataSource(if (stream == null || film != null) ReadAhead(video) else video, plain.createDataSource(), subtitleLinks, silent, stream)
         },
-    ).setLoadErrorHandlingPolicy(SomeAreFinal(closed))
+        FilmExtractors(oneLayer = !takesBothLayers()),
+    )
+        .setSubtitleParserFactory(TextSubtitles())
+        // The other languages of a film take a part of the buffer. Where that is large it is worth it: a change of the language needs no new request.
+        // (Nor does it where the core has the reserve: that has all of them.)
+        .setLoadOnlySelectedTracks(little || film != null)
+        .setLoadErrorHandlingPolicy(SomeAreFinal(closed))
 
     val languages = deviceLanguages(context).toTypedArray()
     val selector = DefaultTrackSelector(context)
@@ -226,8 +260,7 @@ internal fun buildPlayer(
     return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders))
         .setMediaSourceFactory(mediaSources)
         .setTrackSelector(selector)
-        // From the key frame before it: the picture of a jump back is there without a request.
-        .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0).build())
+        .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,
@@ -320,6 +353,25 @@ private fun streamHttp(headers: List<Pair<String, String>>, stream: OpenedStream
         properties.isEmpty() && !radio -> DirectFactory(httpFactory().setUserAgent(userAgent).setConnectTimeoutMs(connectTimeoutMs))
         else -> DirectFactory(headersHttpFactory(properties, userAgent, stream?.uri, connectTimeoutMs))
     }
+}
+
+/**
+ * [stream] read by the core, which is asked for it now: the answer is there sooner than the player. null: not a film on a web
+ * server, or the system has a proxy, which the core does not know.
+ */
+@OptIn(UnstableApi::class)
+private fun filmReader(context: Context, headers: List<Pair<String, String>>, stream: OpenedStream): FilmReader? {
+    val scheme = stream.uri.scheme?.lowercase(Locale.US)
+    val ours = stream.isFilm && (scheme == "http" || scheme == "https") && !isTorrentAddress(stream.uri.toString()) &&
+        !isManifest(stream.uri.path.orEmpty(), null) && System.getProperty("$scheme.proxyHost").isNullOrEmpty()
+    if (!ours || !FilmBytes.isAvailable) return null
+    val named = if (headers.any { it.first.equals("User-Agent", ignoreCase = true) }) headers else headers + ("User-Agent" to System.getProperty("http.agent").orEmpty())
+    val app = context.applicationContext
+    val reader = FilmReader(stream.uri.toString(), named, isMemoryLow = { FilmMemory.of(app).lowMemory }) {
+        FilmMemory.of(app).let { filmRoomBytes(it.totalMem, it.availMem - it.threshold, Process.is64Bit()) }
+    }
+    thread(name = "StreamDL:film") { reader.ask() }
+    return reader
 }
 
 /** What to open in the place of an address that turned out to be a playlist ([lookInside]). */
@@ -431,8 +483,8 @@ private class AddonHeaders(private val headers: Map<String, String>, private val
     }
 }
 
-/** The stream a player was built for: its link, and the size its addon named for it, if any. */
-internal class OpenedStream(val uri: Uri, val expectedBytes: Long?)
+/** The stream a player was built for: its link, the size its addon named for it, if any, and whether it is a film, not a broadcast. */
+internal class OpenedStream(val uri: Uri, val expectedBytes: Long?, val isFilm: Boolean = false)
 
 /**
  * The link led to an addon's placeholder clip ("your file is being downloaded"), not to

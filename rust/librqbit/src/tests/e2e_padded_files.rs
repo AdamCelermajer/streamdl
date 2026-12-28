@@ -8,7 +8,7 @@ use tokio::time::timeout;
 use tracing::{error_span, info};
 
 use crate::{
-    AddTorrentOptions, ConnectionOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
+    AddTorrentOptions, ConnectionOptions, ListenerOptions, Session, SessionOptions,
     tests::test_util::setup_test_logging,
 };
 
@@ -63,11 +63,9 @@ async fn e2e_download_duplicate_pad_filenames() -> anyhow::Result<()> {
         SessionOptions {
             dht: None,
             listen: Some(ListenerOptions {
-                mode: ListenerMode::TcpOnly,
                 listen_addr: (Ipv4Addr::LOCALHOST, 15177).into(),
                 ..Default::default()
             }),
-            disable_local_service_discovery: true,
             root_span: Some(error_span!(parent: None, "seeder")),
             ..Default::default()
         },
@@ -129,7 +127,6 @@ async fn e2e_download_duplicate_pad_filenames() -> anyhow::Result<()> {
             dht: None,
             listen: None,
             connect: Some(ConnectionOptions::default()),
-            disable_local_service_discovery: true,
             root_span: Some(error_span!(parent: None, "client")),
             ..Default::default()
         },
@@ -305,7 +302,6 @@ async fn test_e2e_empty_file_inside_a_piece() {
         let torrent = torrent.clone();
         async move {
             let listen = listen.then(|| ListenerOptions {
-                mode: ListenerMode::TcpOnly,
                 listen_addr: (Ipv4Addr::LOCALHOST, 0).into(),
                 ipv4_only: true,
                 ..Default::default()
@@ -313,7 +309,6 @@ async fn test_e2e_empty_file_inside_a_piece() {
             let options = SessionOptions {
                 dht: None,
                 listen,
-                disable_local_service_discovery: true,
                 ..Default::default()
             };
             let session = Session::new_with_opts(dir.clone(), options).await.unwrap();

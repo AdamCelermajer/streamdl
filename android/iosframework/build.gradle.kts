@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 
 // The iOS framework the Xcode app embeds (docs/IOS_DESIGN.md): :shared (Compose UI, view models)
 // wired to :corebridge (the Rust bridge over cinterop). Kept apart from :shared so that :shared
@@ -19,10 +20,12 @@ kotlin {
             // library (through :corebridge's cinterop) are linked into it; the app embeds it.
             baseName = "StreamDLShared"
             isStatic = false
-            // Swift implements :shared's platform interfaces (the VLCKit player) and calls its
-            // entry points, so they are in the framework's header.
-            export(project(":shared"))
-            export(project(":bridgeapi"))
+            // Nothing is exported: what the entry points use (StreamDLApp.kt) is in the header anyway, and the rest
+            // can be left out of the app. Exported, all of :shared, Compose and Skia was kept for Swift.
+            if (buildType == NativeBuildType.RELEASE) {
+                // No line tables: they are not in the app, only in a .dSYM file that nobody keeps.
+                freeCompilerArgs += "-Xadd-light-debug=disable"
+            }
         }
     }
 

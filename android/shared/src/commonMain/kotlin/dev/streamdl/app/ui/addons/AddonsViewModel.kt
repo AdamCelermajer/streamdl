@@ -49,12 +49,20 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
     private val _installed = MutableStateFlow<List<Addon>>(emptyList())
     val installed: StateFlow<List<Addon>> = _installed
 
+    /** [installed] is what there is, not only empty because nobody has looked yet. */
+    private val _known = MutableStateFlow(false)
+    val known: StateFlow<Boolean> = _known
+
     private val _sheet = MutableStateFlow<AddonSheetState?>(null)
     val sheet: StateFlow<AddonSheetState?> = _sheet
 
     /** The addresses that are being installed or removed from a list. */
     private val _busy = MutableStateFlow<Set<String>>(emptySet())
     val busy: StateFlow<Set<String>> = _busy
+
+    /** False: the profile that is open may not change them. */
+    private val _mayChange = MutableStateFlow(true)
+    val mayChange: StateFlow<Boolean> = _mayChange
 
     /** The addon to be removed, while the user is asked. */
     private val _removing = MutableStateFlow<Addon?>(null)
@@ -86,8 +94,12 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
     private suspend fun reload() {
         try {
             val core = CoreProvider.await()
-            val addons = withContext(ioDispatcher) { core.addons().distinctBy { it.transportUrl } }
+            val addons = withContext(ioDispatcher) {
+                _mayChange.value = core.profiles().none { it.`open` && !it.managesAddons }
+                core.addons().distinctBy { it.transportUrl }
+            }
             _installed.value = wanted?.let { order -> arranged(addons, order) { it.transportUrl } } ?: addons
+            _known.value = true
             viewModelScope.launch { HomeNetwork.askOnce(addons.map { it.transportUrl }) }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t

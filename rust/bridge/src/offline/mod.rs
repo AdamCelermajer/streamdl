@@ -5,6 +5,10 @@
 //!   Movies/<Movie (Year)>/<Movie (Year)>.<ext>                      (+ poster.jpg)
 //! and `.streamdl.json` in every title's folder (`info`), by which they are found again.
 //!
+//! There is one file for a video, also when several profiles have it; a profile sees only what it
+//! has (`Row::mine`), and the file goes when nobody has it any more. The folders and what is done
+//! with them (looking, moving) are everybody's. Nothing about a person is written there.
+//!
 //! This file is the module's surface (docs/CONTRACT.md).
 //!
 //! Sub-modules: `paths` (the layout above, name sanitizing), `db` (the table; it also holds the
@@ -19,6 +23,8 @@ pub(crate) mod subs;
 #[cfg(test)]
 mod library_tests;
 #[cfg(test)]
+mod profile_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 
 use std::collections::{BTreeMap, HashSet};
@@ -31,13 +37,14 @@ use crate::types::*;
 
 use db::{Db, Row};
 use info::Files;
-use place::{Note, PickedFolders, Place};
+use place::{Note, PickedFolders, Place, COPY_LATER};
 
 pub struct Offline {
     ctx: Arc<Ctx>,
     db: Mutex<Db>,
     /// Last played streams that could not be stored (there is no storage key): for this run.
-    last_streams: Mutex<std::collections::HashMap<(String, String), StreamItem>>,
+    /// By (profile, title, video).
+    last_streams: Mutex<std::collections::HashMap<(String, String, String), StreamItem>>,
     folders: Option<Arc<dyn PickedFolders>>,
     /// Where finished downloads go: a plain path or a picked folder.
     library_root: Mutex<String>,
@@ -84,6 +91,8 @@ impl Offline {
         // What the app did not finish before it ended. (Listed now: later there are new ones. A
         // renamed file is put back before anybody looks for it.)
         let mut notes: Vec<PathBuf> = std::fs::read_dir(me.copies_dir()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        // (What a ".tmp" tells of was not begun.)
+        notes.retain(|n| n.extension().is_none_or(|e| e != "tmp") || std::fs::remove_file(n).is_err());
         notes.retain(|n| !me.undo_rename(n));
         me.reroot_moved_files();
         // A card can be slow: until it was looked at, its videos count as being there.
@@ -133,8 +142,8 @@ impl Offline {
             return;
         }
         let Some(json) = crate::downloads::stored::to_json(&stream) else { return };
-        let key = (stream.meta_id.clone(), stream.video_id.clone());
-        let stored = self.db().set_last_stream(&key.0, &key.1, &json).unwrap_or_else(|e| {
+        let key = (self.ctx.who(), stream.meta_id.clone(), stream.video_id.clone());
+        let stored = self.db().set_last_stream(&key.1, &key.2, &json).unwrap_or_else(|e| {
             log::warn!("remembering the last stream failed: {e}");
             false
         });
@@ -149,8 +158,8 @@ impl Offline {
     /// The stream remembered for this video, with `playable`/`downloadable` as torrents are
     /// on or off now.
     pub fn last_stream(&self, meta_id: &str, video_id: &str) -> Option<StreamItem> {
-        let in_memory =
-            self.last_streams.lock().unwrap_or_else(|e| e.into_inner()).get(&(meta_id.to_owned(), video_id.to_owned())).cloned();
+        let key = (self.ctx.who(), meta_id.to_owned(), video_id.to_owned());
+        let in_memory = self.last_streams.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         let mut stream = match in_memory {
             Some(stream) => stream,
             None => {
@@ -170,15 +179,15 @@ impl Offline {
         Some(stream)
     }
 
-    /// Forgets every last stream (the account was logged out: its addons' links are not for
+    /// Forgets every last stream, of all profiles (the account was logged out: its addons' links are not for
     /// the next account).
     pub fn forget_streams(&self) {
         self.last_streams.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.db().clear_last_streams();
     }
 
-    /// Finished downloads, grouped show -> season -> episode, and movies. Entries whose file is
-    /// gone are left out.
+    /// This profile's finished downloads, grouped show -> season -> episode, and movies. Entries
+    /// whose file is gone are left out.
     pub fn library(&self) -> OfflineLibrary {
         let rows = self.db().completed().unwrap_or_else(|e| {
             log::warn!("offline library: {e}");
@@ -187,8 +196,10 @@ impl Offline {
         let mut shows: Vec<(OfflineShow, BTreeMap<i32, Vec<OfflineEpisode>>)> = Vec::new();
         let mut movies = Vec::new();
         let mut shown = HashSet::new();
-        for row in rows {
+        for row in rows.into_iter().filter(|r| r.mine) {
             let Some(file_path) = row.file_path.clone().filter(|p| self.is_there(p)) else { continue };
+            // (When it came into this list: another profile can have had the video before.)
+            let completed_at = row.completed_at.max(row.added_at);
             shown.insert((row.id.clone(), file_path.clone()));
             let file = PathBuf::from(&file_path);
             let m = &row.meta;
@@ -208,7 +219,7 @@ impl Offline {
                     position_ms: row.position_ms,
                     duration_ms: row.duration_ms,
                     watched: row.watched,
-                    completed_at: row.completed_at,
+                    completed_at,
                 };
                 let idx = match shows.iter().position(|(s, _)| s.meta_id == m.meta_id) {
                     Some(i) => i,
@@ -249,7 +260,7 @@ impl Offline {
                     position_ms: row.position_ms,
                     duration_ms: row.duration_ms,
                     watched: row.watched,
-                    completed_at: row.completed_at,
+                    completed_at,
                 });
             }
         }
@@ -272,48 +283,101 @@ impl Offline {
         OfflineLibrary { shows, movies }
     }
 
-    /// Deletes finished downloads (files + rows; empty season/show folders and the poster go
-    /// too). Unknown ids are ignored. Emits OfflineLibraryChanged.
+    /// Deletes finished downloads of this profile. What no other profile has goes for good (files +
+    /// rows; empty season/show folders and the poster too). Unknown ids are ignored. Emits
+    /// OfflineLibraryChanged.
     pub fn delete(&self, download_ids: Vec<String>) -> CoreResult<()> {
+        let who = self.ctx.who();
         let mut rows = Vec::new();
         {
             let db = self.db();
             for id in &download_ids {
-                if let Some(row) = db.get(id)?.filter(|r| r.state == db::RowState::Completed) {
+                if let Some(row) = db.get(id)?.filter(|r| r.mine && r.state == db::RowState::Completed) {
                     rows.push(row);
                 }
             }
         }
-        self.delete_rows(rows)
+        self.delete_rows(rows, &who)
     }
 
-    /// Deletes every finished download of a show (or the movie). Emits OfflineLibraryChanged.
+    /// Deletes every finished download of a show (or the movie), as `delete`.
     pub fn delete_title(&self, meta_id: String) -> CoreResult<()> {
+        let who = self.ctx.who();
         let rows: Vec<Row> =
-            self.db().for_meta(&meta_id)?.into_iter().filter(|r| r.state == db::RowState::Completed).collect();
-        self.delete_rows(rows)
+            self.db().for_meta(&meta_id)?.into_iter().filter(|r| r.mine && r.state == db::RowState::Completed).collect();
+        self.delete_rows(rows, &who)
+    }
+
+    /// The finished download of this video, if its file is there: this profile has it from now on,
+    /// whoever downloaded it. True: that is news. Can wait for a look into the folders.
+    pub(crate) fn take_share(&self, meta_id: &str, video_id: &str) -> CoreResult<Option<(String, bool)>> {
+        let find = || -> CoreResult<Option<Row>> {
+            let row = self.db().find(meta_id, video_id)?;
+            Ok(row.filter(|r| r.state == db::RowState::Completed && r.file_path.as_deref().is_some_and(|p| self.is_there(p))))
+        };
+        let Some(row) = find()? else { return Ok(None) };
+        if row.mine {
+            return Ok(Some((row.id, false)));
+        }
+        // (The last one who has it can be deleting it now.)
+        let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(row) = find()? else { return Ok(None) };
+        self.db().share(&row.id, &self.ctx.who())?;
+        Ok(Some((row.id, true)))
     }
 
     pub fn storage_stats(&self) -> StorageStats {
         let own = Place::Plain(self.ctx.downloads_dir.clone());
         let library = self.library_place();
+        // 0 when it cannot be read (the app then shows no bar).
+        let (free, mut total) = library.as_ref().unwrap_or(&own).space();
         let mut downloads_bytes = disk_usage(&self.ctx.downloads_dir) as i64;
+        // What lies on another drive than the library, told by its size (which can differ a little
+        // by the way it is asked).
+        let same = |place: &Place| place.space().1.abs_diff(total) <= total / 50;
+        let mut other_drive = if same(&own) { 0 } else { downloads_bytes };
+        let mut places: Vec<(Place, bool)> = Vec::new();
         let mut elsewhere = 0;
+        let (mut mine, mut others_bytes) = (false, 0);
+        // (Those in another folder are not counted at all: `downloads_bytes`.)
+        for row in self.db().queue().unwrap_or_default().into_iter().filter(|r| r.folder.as_ref().is_none_or(|f| *f == self.ctx.config.downloads_dir)) {
+            mine |= row.mine;
+            others_bytes += if row.mine { 0 } else { row.downloaded_bytes };
+        }
         let rows = self.db().completed().unwrap_or_default();
         for row in rows {
             let Some(file) = row.file_path.filter(|p| self.is_there(p)) else { continue };
+            mine |= row.mine;
+            others_bytes += if row.mine { 0 } else { row.size_bytes };
             // (A public folder can also hold what is not the app's: only its videos count.)
             if own.rel_of(&file).is_none() {
                 downloads_bytes += row.size_bytes;
             }
-            if library.as_ref().is_some_and(|l| l.rel_of(&file).is_none()) && self.place_of(&file).is_some() {
-                elsewhere += 1;
+            if library.as_ref().is_some_and(|l| l.rel_of(&file).is_none()) {
+                let known = places.iter().position(|(p, _)| p.rel_of(&file).is_some());
+                let known = known.or_else(|| {
+                    let (place, _) = self.place_of(&file)?;
+                    let same = same(&place);
+                    places.push((place, same));
+                    Some(places.len() - 1)
+                });
+                if let Some(i) = known {
+                    elsewhere += 1;
+                    if own.rel_of(&file).is_none() && !places[i].1 {
+                        other_drive += row.size_bytes;
+                    }
+                }
             }
         }
-        // 0 when it cannot be read (the app then shows no bar).
-        let (free, total) = library.unwrap_or(own).space();
+        // One bar cannot show two drives. (Less than a hundredth would not be seen in it.)
+        if other_drive.max(0) as u64 > total / 100 {
+            total = 0;
+        }
+        // What is not a video (posters, notes) is this profile's, unless it has nothing here.
+        others_bytes = if others_bytes > 0 && !mine { downloads_bytes } else { others_bytes.min(downloads_bytes) };
         StorageStats {
-            downloads_bytes,
+            downloads_bytes: downloads_bytes - others_bytes,
+            others_bytes,
             free_bytes: free.min(i64::MAX as u64) as i64,
             total_bytes: total.min(i64::MAX as u64) as i64,
             downloads_dir: self.library_root.lock().unwrap_or_else(|e| e.into_inner()).clone(),
@@ -322,8 +386,8 @@ impl Offline {
         }
     }
 
-    /// Remembers the position of a downloaded video (called on every progress report, also
-    /// offline). Reports for videos that are not downloaded are ignored. Emits
+    /// Remembers this profile's position in a downloaded video (called on every progress report,
+    /// also offline). Reports for videos it has not downloaded are ignored. Emits
     /// OfflineLibraryChanged when the Downloads tab would show something else: the position on
     /// start/pause/stop/end, and "watched" as soon as it is reached.
     pub fn record_progress(&self, report: &ProgressReport) {
@@ -333,7 +397,7 @@ impl Offline {
         let position = if ended { 0 } else { report.position_ms.max(0) };
         let watched = (ended || near_end).then_some(true);
         let before = match self.db().find(&report.meta_id, &report.video_id) {
-            Ok(Some(row)) if row.state == db::RowState::Completed => row,
+            Ok(Some(row)) if row.mine && row.state == db::RowState::Completed => row,
             _ => return,
         };
         // (The guard of `db()` is gone before the event is sent.)
@@ -364,10 +428,10 @@ impl Offline {
         row.meta.poster.filter(web)
     }
 
-    /// The saved position of a downloaded video, if any.
+    /// This profile's saved position in a downloaded video, if any.
     pub fn resume_position(&self, meta_id: &str, video_id: &str) -> Option<i64> {
         let row = self.db().find(meta_id, video_id).ok()??;
-        (row.state == db::RowState::Completed).then_some(row.position_ms)
+        (row.mine && row.state == db::RowState::Completed).then_some(row.position_ms)
     }
 
     // ---- for crate::downloads -------------------------------------------------------------
@@ -395,7 +459,7 @@ impl Offline {
     /// The subtitle files saved with this video's download, with absolute paths.
     pub fn saved_subtitles(&self, meta_id: &str, video_id: &str) -> Vec<SubtitleTrack> {
         match self.db().find(meta_id, video_id) {
-            Ok(Some(row)) => subs::read(&self.subs_dir(&row.id)).tracks(&self.subs_dir(&row.id)),
+            Ok(Some(row)) if row.mine => subs::read(&self.subs_dir(&row.id)).tracks(&self.subs_dir(&row.id)),
             _ => Vec::new(),
         }
     }
@@ -423,46 +487,53 @@ impl Offline {
         for i in items.iter().filter(|i| i.is_dir) {
             place.remove_if_empty(&place::join(dir, &i.name));
         }
-        let own = |i: &info::Item| !i.is_dir && (info::is_info(&i.name) || i.name == "poster.jpg");
         let Some(items) = place.list(dir) else { return };
+        let infos: Vec<(String, Option<Vec<u8>>)> = items
+            .iter()
+            .filter(|i| !i.is_dir && info::is_info(&i.name))
+            .map(|i| place::join(dir, &i.name))
+            .map(|rel| { let bytes = place.read(&rel, info::MAX_BYTES).filter(|b| info::is_ours(b)); (rel, bytes) })
+            .collect();
         // (What the info file says of a video that was removed outside the app does not count.)
         let mut videos_left = false;
-        let others = items.iter().any(|i| !own(i));
+        let others = infos.iter().any(|(_, bytes)| bytes.is_none()) || items.iter().any(|i| i.is_dir || !(info::is_info(&i.name) || i.name == "poster.jpg"));
         if others {
-            for i in items.iter().filter(|i| !i.is_dir && info::is_info(&i.name)) {
-                let rel = place::join(dir, &i.name);
+            for (rel, bytes) in &infos {
                 // Not readable: another installation's, for what is left here.
-                let Some(bytes) = place.read(&rel, info::MAX_BYTES).filter(|b| info::is_ours(b)) else {
+                let Some(bytes) = bytes else {
                     videos_left = true;
                     continue;
                 };
-                match info::without_video(&bytes, meta_id, video_id) {
+                match info::without_video(bytes, meta_id, video_id) {
                     Some(rest) => {
                         videos_left = true;
-                        if rest != bytes {
-                            place.write(&rel, &rest);
+                        if rest != *bytes {
+                            place.write(rel, &rest);
                         }
                     }
-                    None => _ = place.remove(&rel),
+                    None => _ = place.remove(rel),
                 }
             }
         } else {
-            for i in items.iter().filter(|i| i.name != "poster.jpg") {
-                place.remove(&place::join(dir, &i.name));
+            for (rel, _) in &infos {
+                place.remove(rel);
             }
         }
         if !videos_left {
-            // (Among files of the user's it can be theirs.)
+            // (It can be the user's. The one of an older version is only here, next to what the app wrote.)
             let poster = place::join(dir, "poster.jpg");
-            let same = || std::fs::read(self.poster_file(meta_id)).is_ok_and(|p| place.read(&poster, MAX_POSTER_BYTES) == Some(p));
-            if !others || same() {
+            let own = match std::fs::read(self.poster_file(meta_id)) {
+                Ok(p) => place.read(&poster, MAX_POSTER_BYTES) == Some(p),
+                Err(_) => !others && !infos.is_empty(),
+            };
+            if own {
                 place.remove(&poster);
             }
             place.remove_if_empty(dir);
         }
     }
 
-    fn delete_rows(&self, rows: Vec<Row>) -> CoreResult<()> {
+    fn delete_rows(&self, rows: Vec<Row>, who: &str) -> CoreResult<()> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -478,6 +549,15 @@ impl Offline {
                 }
             };
             let Some(row) = row else { continue };
+            let left = self.db().leave(&row.id, who);
+            match left {
+                Ok(Some(0)) => {} // nobody else has it
+                Ok(_) => continue,
+                Err(e) => {
+                    first_err.get_or_insert(e);
+                    continue;
+                }
+            }
             // (Nothing outside the app's folders is ever deleted.)
             let at = row.file_path.as_deref().and_then(|f| self.place_of(f));
             if let Some((place, rel)) = &at {
@@ -578,10 +658,11 @@ impl Offline {
     fn refresh_now(&self) -> bool {
         let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let there = |rows: &[Row]| -> HashSet<(String, String)> {
-            rows.iter().filter_map(|r| Some((r.id.clone(), r.file_path.clone().filter(|p| self.is_there(p))?))).collect()
+            rows.iter().filter(|r| r.mine).filter_map(|r| Some((r.id.clone(), r.file_path.clone().filter(|p| self.is_there(p))?))).collect()
         };
         let rows = self.db().completed().unwrap_or_default();
-        // (A file that was deleted a moment ago is only missing in what the app was told.)
+        // (What the app is told of is this profile's. A file that was deleted a moment ago is only
+        // missing in what it was told.)
         let shown = self.shown.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let before = shown.unwrap_or_else(|| there(&rows));
         let mut changed = false;
@@ -633,7 +714,8 @@ impl Offline {
         }
     }
 
-    /// A video that was found in a folder: its row points at it. True if that is news.
+    /// A video that was found in a folder: its row points at it. One that nobody has is this
+    /// profile's. True if that is news.
     fn take_in(&self, place: &Place, f: &info::Found, address: &str) -> CoreResult<bool> {
         let row = self.db().find(&f.meta.meta_id, &f.meta.video_id)?;
         let size = f.size.min(i64::MAX as u64) as i64;
@@ -704,20 +786,6 @@ impl Offline {
         ext: &str,
         record: impl FnOnce(&str, u64) -> Result<bool, String>,
     ) -> Result<String, String> {
-        let note = self.new_note();
-        let result = self.put_and_record(from, meta, ext, record, &note);
-        self.settle(&note);
-        result
-    }
-
-    fn put_and_record(
-        &self,
-        from: &Path,
-        meta: &MetaSnapshot,
-        ext: &str,
-        record: impl FnOnce(&str, u64) -> Result<bool, String>,
-        note: &Path,
-    ) -> Result<String, String> {
         let from_text = from.to_string_lossy().into_owned();
         let size = std::fs::metadata(from).map_err(|e| format!("The downloaded file is missing: {e}"))?.len();
         let rel = paths::rel_target(meta, ext);
@@ -726,33 +794,40 @@ impl Offline {
         places.dedup_by(|a, b| a.same_as(b));
         let mut failed = String::new();
         let mut put = None;
+        // (A copy reads and writes for minutes: not beside a film.)
+        let copies = self.ctx.playing() == Playing::Nothing;
         for place in places {
-            match place.put(&from_text, size, &rel, self.folders.as_ref(), &|n| self.write_note(note, n)) {
+            let note = self.new_note();
+            match place.put(&from_text, size, &rel, self.folders.as_ref(), copies, &|n| self.write_note(&note, n)) {
                 Ok(done) => {
-                    put = Some((place, done));
+                    put = Some((place, done, note));
                     break;
                 }
                 Err(e) => failed = e,
             }
-            // (The next place has something of its own to write down.)
-            self.settle(note);
+            self.settle(&note);
+            if failed == COPY_LATER {
+                break;
+            }
         }
-        let Some((place, put)) = put else { return Err(failed) };
+        let Some((place, put, note)) = put else { return Err(failed) };
         // (Not while it is copied: that can take minutes.)
         let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
         if place::is_picked(&put.address) {
             self.present().insert(put.address.clone());
         }
         let undo = |back: bool| {
-            // (Goes back: `settle`, now or at the next start. It is the only one.)
-            if !(put.moved && back) {
+            if put.moved && back {
+                self.go_back(&from_text, &put.address, &note);
+            } else {
                 place.remove(&put.rel);
             }
             self.present().remove(&put.address);
+            self.settle(&note);
         };
         match record(&put.address, put.size) {
             Ok(true) => {
-                let _ = std::fs::remove_file(note); // it is a video of the library now
+                let _ = std::fs::remove_file(&note); // it is a video of the library now
                 if !put.moved {
                     let _ = std::fs::remove_file(from);
                 }
@@ -796,10 +871,29 @@ impl Offline {
 
     fn write_note(&self, at: &Path, note: Note) {
         let _ = std::fs::create_dir_all(self.copies_dir());
-        let written = serde_json::to_vec(&note).map_err(std::io::Error::from).and_then(|b| std::fs::write(at, b));
+        // (In one step: cut off in the middle, the copy it tells of would stay for good.)
+        let (at_text, tmp) = (at.to_string_lossy(), at.with_extension("tmp"));
+        let written = serde_json::to_vec(&note).map_err(std::io::Error::from).and_then(|b| place::write_whole(&tmp.to_string_lossy(), &at_text, &b));
         if let Err(e) = written {
             log::warn!("offline library: {}", e.kind());
+            let _ = std::fs::remove_file(at);
         }
+    }
+
+    /// A file that was renamed and could not be recorded is the only one there is: it goes back now,
+    /// also when nothing can be written down (the disk is full). Else (it is locked) `settle` does it.
+    fn go_back(&self, from: &str, to: &str, note: &Path) {
+        if fastdl::platform::rename_new(to.as_ref(), from.as_ref()).is_err() && !note.exists() {
+            self.write_note(note, Note { renamed: Some((from.to_owned(), to.to_owned())), ..Note::default() });
+        }
+    }
+
+    /// The drive or card this file is on is not there now: nothing is known of the file.
+    pub(crate) fn is_away(&self, address: &str) -> bool {
+        self.place_of(address).is_some_and(|(place, _)| match &place {
+            Place::Plain(root) => !root.is_dir(),
+            _ => place.list("").is_none(),
+        })
     }
 
     /// It is over: what was made or renamed and is no video of the library goes, or goes back.
@@ -816,7 +910,7 @@ impl Offline {
                 return true;
             }
             let Some((place, rel)) = self.place_of(address) else { return true };
-            place.space().1 > 0 && place.remove(&rel)
+            !self.is_away(address) && place.space().1 > 0 && place.remove(&rel)
         };
         if made.iter().filter(|a| !gone(a)).count() == 0 {
             let _ = std::fs::remove_file(at);
@@ -831,9 +925,10 @@ impl Offline {
         let recorded = rows.iter().any(|r| r.file_path.as_ref() == Some(&to));
         let back = || {
             let _ = Path::new(&from).parent().map(std::fs::create_dir_all);
-            std::fs::rename(&to, &from).is_ok()
+            fastdl::platform::rename_new(Path::new(&to), Path::new(&from)).is_ok()
         };
-        if recorded || Path::new(&from).exists() || !Path::new(&to).exists() || back() {
+        let lost = || !Path::new(&to).exists() && !self.is_away(&to);
+        if recorded || Path::new(&from).exists() || lost() || back() {
             let _ = std::fs::remove_file(at);
         }
         true
@@ -860,21 +955,22 @@ impl Offline {
         }
         self.stop_moving.store(false, SeqCst);
         self.ctx.emit(CoreEvent::OfflineLibraryChanged);
-        let note = self.new_note();
-        let result = self.move_each(&note);
-        self.settle(&note);
+        let result = self.move_each();
         self.moving.store(false, SeqCst);
         self.ctx.emit(CoreEvent::OfflineLibraryChanged);
         result
     }
 
-    fn move_each(&self, note: &Path) -> CoreResult<i32> {
+    fn move_each(&self) -> CoreResult<i32> {
         let library = self.library_place().ok_or_else(|| CoreError::storage("The download folder cannot be used"))?;
         let mut moved = 0;
         // (A statement of its own: the loop must not hold the database.)
         let ids: Vec<String> = self.db().completed()?.into_iter().map(|r| r.id).collect();
         for id in ids {
-            self.settle(note);
+            // (Not beside a film: most of them have to be copied.)
+            while self.ctx.playing() != Playing::Nothing && !self.stop_moving.load(SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
             if self.stop_moving.load(SeqCst) {
                 break;
             }
@@ -882,19 +978,26 @@ impl Offline {
             let Some(row) = self.db().get(&id)?.filter(|r| r.state == db::RowState::Completed) else { continue };
             let Some(from) = row.file_path.clone().filter(|p| self.is_there(p)) else { continue };
             let Some((old, old_rel)) = self.place_of(&from).filter(|(p, _)| !p.same_as(&library)) else { continue };
-            let ext = paths::extension_of(place::split(&old_rel).1).unwrap_or_default();
-            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref(), &|n| self.write_note(note, n)).map_err(CoreError::storage)?;
+            let ext = paths::pick_extension(place::split(&old_rel).1, None);
+            // (One for each file: what cannot be settled now is still known at the next start.)
+            let note = self.new_note();
+            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref(), true, &|n| self.write_note(&note, n));
+            let put = put.map_err(|e| { self.settle(&note); CoreError::storage(e) })?;
             let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
             // Deleted while it was copied: the copy goes too.
             let still = self.db().get(&id)?.is_some_and(|r| r.file_path.as_deref() == Some(from.as_str()));
-            if !still || self.db().set_file(&id, &put.address, row.size_bytes).is_err() {
-                // (Goes back: `settle`, now or at the next start. It is the only one.)
-                if !(put.moved && still) {
+            let saved = if still { self.db().set_file(&id, &put.address, row.size_bytes) } else { Ok(()) };
+            if !still || saved.is_err() {
+                if put.moved && still {
+                    self.go_back(&from, &put.address, &note);
+                } else {
                     library.remove(&put.rel);
                 }
+                self.settle(&note);
+                saved?;
                 continue;
             }
-            let _ = std::fs::remove_file(note); // it is a video of the library now
+            let _ = std::fs::remove_file(&note); // it is a video of the library now
             if place::is_picked(&put.address) {
                 self.present().insert(put.address.clone());
             }
@@ -975,16 +1078,9 @@ fn allocated_size(dir: &Path) -> u64 {
         match e.file_type() {
             Ok(t) if t.is_dir() => total += allocated_size(&e.path()),
             Ok(t) if t.is_file() => {
-                if let Ok(md) = e.metadata() {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::MetadataExt;
-                        total += (md.blocks() * 512).min(md.len());
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        total += md.len();
-                    }
+                // (Of the file itself: a folder's entry on Windows says 0 while the file is still written.)
+                if let Ok(md) = std::fs::symlink_metadata(e.path()) {
+                    total += fastdl::platform::allocated(&e.path(), &md).min(md.len());
                 }
             }
             _ => {}

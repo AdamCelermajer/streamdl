@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -32,18 +34,20 @@ const WATCHED: &str = "watched";
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    fastdl::platform::rename(&tmp, path)
 }
 
 /// The folders of all torrents.
 #[derive(Clone)]
 pub(super) struct Folders {
     root: PathBuf,
+    /// Where torrents were kept before, on other drives: what was begun there stays there.
+    before: Vec<PathBuf>,
 }
 
 impl Folders {
-    pub fn new(root: PathBuf) -> Folders {
-        Folders { root }
+    pub fn new(root: PathBuf, before: Vec<PathBuf>) -> Folders {
+        Folders { root, before }
     }
 
     pub fn root(&self) -> &Path {
@@ -51,7 +55,9 @@ impl Folders {
     }
 
     pub fn of(&self, hash: &str) -> PathBuf {
-        self.root.join(hash)
+        let here = self.root.join(hash);
+        let there = || self.before.iter().map(|root| root.join(hash)).find(|dir| dir.is_dir());
+        if here.is_dir() { here } else { there().unwrap_or(here) }
     }
 
     /// The torrents that have a folder.
@@ -64,9 +70,16 @@ impl Folders {
         std::fs::read(self.of(hash).join(INFO)).ok()
     }
 
-    pub fn remove(&self, hash: &str) {
+    /// The saved details are of no use: they are fetched again, and the data that is there is checked.
+    pub fn forget_info(&self, hash: &str) {
         let dir = self.of(hash);
-        if dir.exists() {
+        let _ = std::fs::remove_file(dir.join(INFO));
+        let _ = std::fs::remove_file(dir.join(HAVE));
+    }
+
+    /// (Everywhere: downloads of one torrent can have begun on two drives.)
+    pub fn remove(&self, hash: &str) {
+        for dir in std::iter::once(&self.root).chain(&self.before).map(|root| root.join(hash)).filter(|dir| dir.exists()) {
             if let Err(e) = std::fs::remove_dir_all(&dir) {
                 log::warn!("removing the data of a torrent failed: {}", e.kind());
             }
@@ -92,19 +105,7 @@ impl Folders {
     /// Bytes its files take on the disk (without the holes).
     pub fn size(&self, hash: &str) -> u64 {
         let Ok(rd) = std::fs::read_dir(self.of(hash)) else { return 0 };
-        rd.flatten().filter_map(|e| e.metadata().ok()).map(|m| allocated(&m)).sum()
-    }
-}
-
-fn allocated(m: &std::fs::Metadata) -> u64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        m.blocks() * 512
-    }
-    #[cfg(not(unix))]
-    {
-        m.len()
+        rd.flatten().filter_map(|e| Some(fastdl::platform::allocated(&e.path(), &e.metadata().ok()?))).sum()
     }
 }
 
@@ -138,6 +139,10 @@ impl Store {
             return Ok(f.clone());
         }
         let f = Arc::new(OpenOptions::new().read(true).write(true).create(create).truncate(false).open(self.path(file))?);
+        if create {
+            // Pieces arrive in any order: what is not there yet takes no room. (Windows has to be told.)
+            let _ = fastdl::platform::set_sparse(&f, true);
+        }
         open.insert(file, f.clone());
         Ok(f)
     }
@@ -154,7 +159,39 @@ impl Store {
         if let Some(dir) = to.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::rename(self.path(file), to)
+        fastdl::platform::rename(&self.path(file), to)
+    }
+
+    /// `move_out` to another drive: a whole copy is made there, and the file stays (`delete`). Takes
+    /// minutes. `stop`: true ends it, with nothing left.
+    pub fn copy_out(&self, file: usize, to: &Path, stop: &AtomicBool) -> std::io::Result<()> {
+        // One at a time: the one before, for the same file, may only just have been told to stop.
+        static COPYING: Mutex<()> = Mutex::new(());
+        let _one = COPYING.lock().unwrap_or_else(|e| e.into_inner());
+        let go_on = || if stop.load(SeqCst) { Err(std::io::Error::from(std::io::ErrorKind::Interrupted)) } else { Ok(()) };
+        go_on()?;
+        if let Some(dir) = to.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut part = to.as_os_str().to_owned();
+        part.push(".part");
+        let copy = || {
+            let (mut from, mut out) = (File::open(self.path(file))?, File::create(&part)?);
+            let mut buf = vec![0u8; 1024 * 1024];
+            loop {
+                go_on()?;
+                match from.read(&mut buf)? {
+                    0 => break,
+                    n => out.write_all(&buf[..n])?,
+                }
+            }
+            out.sync_all()?;
+            drop(out);
+            fastdl::platform::rename(part.as_ref(), to)
+        };
+        copy().inspect_err(|_| {
+            let _ = std::fs::remove_file(&part);
+        })
     }
 
     /// Deletes the data of a file that nobody needs any more.
@@ -208,10 +245,6 @@ impl TorrentStorage for Handle {
 
     fn pwrite_all(&self, file: usize, offset: u64, buf: &[u8]) -> anyhow::Result<()> {
         self.0.file(file, true)?.pwrite_all(offset, buf)
-    }
-
-    fn pwrite_all_vectored(&self, file: usize, offset: u64, bufs: [std::io::IoSlice<'_>; 2]) -> anyhow::Result<usize> {
-        self.0.file(file, true)?.pwrite_all_vectored(offset, bufs)
     }
 
     // (The app deletes the folder, not the library.)
@@ -302,5 +335,33 @@ impl BitV for Have {
 impl Drop for Have {
     fn drop(&mut self) {
         let _ = self.flush(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A film of 60 GB whose last bytes are written first: the disk does not fill it with zeros
+    /// up to there, and every byte has its place, also past 4 GB.
+    #[test]
+    fn a_big_file_takes_only_what_has_arrived() {
+        const END: u64 = 60_000_000_000;
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path().to_path_buf());
+        let handle = Handle(store.clone());
+        let places = [END - 4096, (1 << 32) - 100, (1 << 32) + 5000, 0];
+        for (i, at) in places.into_iter().enumerate() {
+            handle.pwrite_all(0, at, &[i as u8 + 1; 4096]).unwrap();
+        }
+        for (i, at) in places.into_iter().enumerate() {
+            let mut back = [0u8; 4096];
+            handle.pread_exact(0, at, &mut back).unwrap();
+            assert_eq!(back, [i as u8 + 1; 4096], "at {at}");
+        }
+        let path = store.path(0);
+        let md = std::fs::metadata(&path).unwrap();
+        assert_eq!(md.len(), END);
+        assert!(fastdl::platform::allocated(&path, &md) < 10_000_000);
     }
 }

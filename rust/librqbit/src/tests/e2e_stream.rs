@@ -33,7 +33,6 @@ async fn e2e_stream() -> anyhow::Result<()> {
         crate::SessionOptions {
             dht: None,
             peer_id: Some(TestPeerMetadata::good().as_peer_id()),
-            persistence: None,
             listen: Some(crate::listen::ListenerOptions {
                 listen_addr: (Ipv4Addr::LOCALHOST, 16001).into(),
                 ..Default::default()
@@ -78,7 +77,6 @@ async fn e2e_stream() -> anyhow::Result<()> {
         client_dir.path().into(),
         crate::SessionOptions {
             dht: None,
-            persistence: None,
             peer_id: Some(TestPeerMetadata::good().as_peer_id()),
             ..Default::default()
         },

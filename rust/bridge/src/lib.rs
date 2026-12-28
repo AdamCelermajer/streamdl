@@ -6,6 +6,7 @@
 //!   downloads/ the download queue (fastdl Manager), playable links
 //!   offline/   finished downloads (SQLite + files), storage
 //!   torrents/  the built-in torrent engine (Android): watching and downloading
+//!   play/      films from the net: their bytes for mpv (on a computer) and Media3 (Android), without a server in between
 //! docs/CONTRACT.md describes it.
 //!
 //! Threads: exported `async fn`s run their work on the bridge's tokio runtime (`on_runtime`)
@@ -17,6 +18,8 @@ uniffi::setup_scaffolding!();
 pub mod ctx;
 pub mod downloads;
 pub mod offline;
+#[cfg(not(target_os = "ios"))]
+pub mod play;
 pub mod stremio;
 #[cfg_attr(target_os = "ios", path = "torrents/none.rs")]
 mod torrents;
@@ -107,13 +110,32 @@ impl Bridge {
         let stremio = stremio::Stremio::new(ctx.clone())?;
         let offline = offline::Offline::open_with(ctx.clone(), folders)?;
         let downloads = downloads::Downloads::new(ctx.clone(), stremio.clone(), offline.clone())?;
-        // The last played streams hold the links of the account's addons: they go at every
-        // logout, also one the server causes (the session ended).
-        let streams = offline.clone();
-        stremio.on_logged_out(move || streams.forget_streams());
+        // (Weak: the downloads know the account.)
+        let (streams, queue) = (offline.clone(), Arc::downgrade(&downloads));
+        stremio.on_change(move |change| match change {
+            // The last played streams hold the links of the account's addons: they go at every
+            // logout, also one the server causes (the session ended).
+            stremio::AccountChange::LoggedOut => streams.forget_streams(),
+            stremio::AccountChange::Person { before } => drop(queue.upgrade().map(|q| q.person_changed(&before))),
+            stremio::AccountChange::Profiles { ids, main } => drop(queue.upgrade().map(|q| q.profiles_known(&ids, &main))),
+        });
         Ok(Arc::new(Bridge { ctx, stremio, downloads, offline }))
     }
 }
+
+/// The app is closed in an orderly way (a computer: the phones just end the process): downloads
+/// stop with their progress saved, and go on at the next start.
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return self.downloads.shutdown(); // (one of the runtime's own threads may not wait)
+        }
+        let _ = ctx::runtime().block_on(async { tokio::time::timeout(STOP_WAIT, self.downloads.stop()).await });
+    }
+}
+
+/// A slow disk or a server that does not hang up must not keep the app from closing.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[uniffi::export]
 impl Bridge {
@@ -189,8 +211,39 @@ impl Bridge {
         self.stremio.user()
     }
 
-    /// Pulls addons and library from the account (does nothing when logged out). Call at
-    /// start-up when online and on pull-to-refresh.
+    /// The profiles of the signed-in account, the main one first. No network. Empty: logged out, or
+    /// an account without profiles. `sync` and `refresh_profiles` ask Stremio for the list again.
+    pub fn profiles(&self) -> Vec<Profile> {
+        self.stremio.profiles()
+    }
+
+    /// Asks Stremio for the list of profiles. Errors: `Network`, `Auth`.
+    pub async fn refresh_profiles(&self) -> Result<Vec<Profile>, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.refresh_profiles().await }).await
+    }
+
+    /// Opens another profile of the account. Everything of the open one that waits is sent first,
+    /// and the other one's addons and library are loaded; then it takes the place in one step. With
+    /// any error, or when it is cancelled (the coroutine), the open one stays open as it was.
+    /// With the id of the open one: its PIN after a start (`pin_needed`), also without a network
+    /// when Stremio took it on this device before.
+    /// Errors: `WrongPin`, `Locked`, `NotFound` (the profile is gone), `Network`, `Auth` (Stremio
+    /// refused).
+    pub async fn switch_profile(&self, id: String, pin: Option<String>) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime_or_stop(async move { s.switch_profile(id, pin).await }).await
+    }
+
+    /// The app was started in this profile, and its PIN was not entered yet: nothing of it is to be
+    /// shown, and nothing is pulled. The PIN goes to `switch_profile`; opening another profile and
+    /// logging out are possible, too. No network.
+    pub fn pin_needed(&self) -> Option<Profile> {
+        self.stremio.pin_needed()
+    }
+
+    /// Pulls addons and library from the account (does nothing when logged out, or while the PIN is
+    /// needed). Call at start-up when online and on pull-to-refresh.
     pub async fn sync(&self) -> Result<(), CoreError> {
         let s = self.stremio.clone();
         on_runtime(async move { s.sync().await }).await
@@ -324,7 +377,8 @@ impl Bridge {
     // Meta details
     // ---------------------------------------------------------------------------------------
 
-    /// Details of a title, with seasons/episodes and the user's watch state.
+    /// Details of a title, with seasons/episodes and the user's watch state: the first addon's, in addon
+    /// order, that has them. If another one was quicker, its details come first, as `MetaEarly`.
     /// Errors: `NotFound` (no addon has it), `Network`.
     pub async fn meta(&self, kind: String, id: String) -> Result<MetaDetail, CoreError> {
         let s = self.stremio.clone();
@@ -347,8 +401,14 @@ impl Bridge {
     /// `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
     /// counter) and starts listening for it BEFORE this call, so no event can be missed.
     /// For a movie, `video_id` is `MetaDetail.default_video_id`.
+    /// What an addon answered a moment ago is used again if the addon allows it (`forget_answers`).
     pub fn request_streams(&self, request_id: i64, kind: String, meta_id: String, video_id: String) {
         self.stremio.request_streams(request_id, kind, meta_id, video_id)
+    }
+
+    /// Everything is asked of the addons again: streams, details, catalogs.
+    pub fn forget_answers(&self) {
+        self.stremio.forget_answers()
     }
 
     /// Stops a stream request (the sheet was closed). `StreamsFinished` still arrives.
@@ -492,6 +552,9 @@ impl Bridge {
         let o = self.offline.clone();
         on_runtime(async move {
             let mut report = report.settled();
+            if s.is_of_another_profile(&report) {
+                return Ok(());
+            }
             o.record_progress(&report);
             // From the Downloads tab the poster is a file on the device, not a web address.
             report.poster = o.web_poster(&report);
@@ -577,7 +640,8 @@ impl Bridge {
         self.downloads.retry(id)
     }
 
-    /// Removes an unfinished download from the queue and deletes its partial file.
+    /// Removes an unfinished download from the queue and deletes its partial file. One that another
+    /// profile has too goes on for that one.
     pub fn cancel_download(&self, id: String) {
         self.downloads.cancel(id)
     }
@@ -609,17 +673,25 @@ impl Bridge {
         self.downloads.active_transfers()
     }
 
+    /// Pauses what this profile has, not what only others have.
     pub fn pause_all_downloads(&self) {
         self.downloads.pause_all()
     }
 
+    /// As `pause_all_downloads`.
     pub fn resume_all_downloads(&self) {
         self.downloads.resume_all()
     }
 
-    /// The queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
+    /// This profile's queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
     pub fn downloads(&self) -> Vec<DownloadItem> {
         self.downloads.list()
+    }
+
+    /// The queue of all profiles: for what keeps the app awake or has to stop everything. Not to
+    /// be shown.
+    pub fn all_downloads(&self) -> Vec<DownloadItem> {
+        self.downloads.list_all()
     }
 
     /// Download state of a title's videos (queued, downloading, downloaded), for the small
@@ -628,7 +700,7 @@ impl Bridge {
         self.downloads.badges(meta_id)
     }
 
-    /// True while a download is queued, preparing or running, or `move_library` runs: keep the background job /
+    /// True while a download of any profile is queued, preparing or running, or `move_library` runs: keep the background job /
     /// foreground service alive.
     pub fn has_active_downloads(&self) -> bool {
         self.downloads.has_active() || self.offline.is_moving()
@@ -642,7 +714,8 @@ impl Bridge {
         self.offline.library()
     }
 
-    /// Deletes finished downloads by `download_id` (episodes or movies).
+    /// Deletes finished downloads by `download_id` (episodes or movies). The file stays while another
+    /// profile has it.
     pub fn delete_offline(&self, download_ids: Vec<String>) -> Result<(), CoreError> {
         self.offline.delete(download_ids)
     }
@@ -709,6 +782,13 @@ impl Bridge {
     /// sent to others on a metered one. Watching is not stopped: the app asks before.
     pub fn set_metered(&self, metered: bool) {
         self.ctx.set_metered(metered);
+        self.downloads.online_changed();
+    }
+
+    /// The player says what plays: downloads and copies make room for a film (`Playing`), and go on
+    /// with `Nothing`.
+    pub fn set_playing(&self, playing: Playing) {
+        self.ctx.set_playing(playing);
         self.downloads.online_changed();
     }
 }

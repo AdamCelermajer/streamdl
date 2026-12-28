@@ -1,0 +1,442 @@
+# The desktop app for Windows and macOS (android/desktop), complete: Java, the Rust bridge and libmpv are inside.
+# - side by side: the jars (once, on Linux: they are the same for all systems), the Rust bridge, libmpv (packaging/natives.sh),
+#   and the tests of the Rust code and of the app;
+# - then one job per system makes the app of them (packaging/pack.py), and the finished app is started: do both libraries load,
+#   does the window come, and is a video played as it should (packaging/smoke.py, play.py)? In the full build on fresh computers;
+# - nothing is signed with a certificate;
+# - a push to a branch makes it quickly: Windows and Macs with an Apple chip only, packed without the slow last
+#   percents, and a short check of the finished app;
+# - everything, as people get it and with all checks, is made by hand and on the branch desktop-release;
+# - what does not change is not made or tested again: the bridge and the Rust tests go by the Rust code;
+# - a version's tag (v*) puts the files into the draft of its release (tools/release.sh), beside the iPhone's and without
+#   waiting for it. It takes those of a run of the same commit in which every job passed, if there is one, and builds nothing
+#   again. Else it builds them without tests: a tested release is a run by hand first, then the tag;
+# - master fills the caches: only what is cached there is there for tags and new branches.
+name: Desktop
+
+on:
+  push:
+    branches: [master, "desktop-**"]
+    tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "tools/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: never
+  # The oldest macOS the app runs on.
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+
+jobs:
+  # What is to be done? And for a version's tag: has a run of this very commit made the files and passed all tests?
+  plan:
+    name: What to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+      quick: ${{ steps.quick.outputs.quick }}
+    env:
+      QUICK: ${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != 'desktop-release' }}
+    steps:
+      - id: quick
+        run: echo "quick=$QUICK" >> "$GITHUB_OUTPUT"
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          RUN=
+          if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+            for run in $(gh run list --workflow desktop.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq '.[].databaseId'); do
+              # (Its files are kept for some days only.)
+              FILES=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.expired == false and (.name | startswith("StreamDL-")))] | length')
+              if [ "$FILES" = 3 ]; then RUN=$run; break; fi
+            done
+          fi
+          echo "earlier run: ${RUN:-none}"
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+
+  rust-tests:
+    name: Tests of the Rust code (${{ matrix.system }})
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' && github.ref_type != 'tag' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy: &both
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows-x64, runner: windows-2025 }
+          - { system: macos-arm64, runner: macos-26 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # (Kept after the tests passed: the same Rust code is not tested again.)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: tested
+        with:
+          path: rust/tested
+          key: rust-tested-${{ matrix.system }}-${{ hashFiles('rust/**') }}
+          lookup-only: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ steps.tested.outputs.cache-hit != 'true' }}
+        with:
+          workspaces: rust -> target
+          key: tests
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: cargo test
+        if: ${{ steps.tested.outputs.cache-hit != 'true' }}
+        working-directory: rust
+        run: |
+          cargo test --locked --no-fail-fast -p bridge -p fastdl
+          date > tested
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.tested.outputs.cache-hit != 'true' }}
+        with:
+          path: rust/tested
+          key: ${{ steps.tested.outputs.cache-primary-key }}
+
+  app-tests:
+    name: Tests of the app (${{ matrix.system }})
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' && github.ref_type != 'tag' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy: *both
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Java
+        id: java
+        run: android/desktop/packaging/java.sh ${{ matrix.system }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: jdkfile
+          jdkFile: ${{ steps.java.outputs.file }}
+          java-version: 25.0.5
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      # (On a Mac with its real keychain.)
+      - run: bash android/gradlew -p android/desktop --console=plain jvmTest
+
+  # The program and its libraries, only what is used of them: the same for all systems.
+  jars:
+    name: The jars
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - run: bash android/gradlew -p android/desktop --console=plain releaseJars
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jars
+          path: android/desktop/build/jars
+          compression-level: 0
+          retention-days: 1
+
+  # libmpv, and in the full build whether it plays the usual formats. And the video for the check of the finished app.
+  # (No job waits for it: what is not in the cache yet, the app's job makes itself. It begins after the jars, because only
+  # about five Macs are there at once, and the bridges need them first.)
+  libmpv:
+    name: libmpv (${{ matrix.system }})
+    needs: [plan, jars]
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows-x64, runner: windows-2025 }
+          - { system: macos-arm64, runner: macos-26 }
+          - { system: macos-x64, runner: macos-15-intel }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: libmpv
+        with:
+          path: android/desktop/build/libmpv
+          key: libmpv-${{ matrix.system }}-${{ hashFiles('android/desktop/packaging/natives.sh', 'android/desktop/packaging/mpvkit.txt') }}
+      - run: android/desktop/packaging/natives.sh ${{ matrix.system }}
+      # (At once: a later step that fails does not lose it.)
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.libmpv.outputs.cache-hit != 'true' }}
+        with:
+          path: android/desktop/build/libmpv
+          key: ${{ steps.libmpv.outputs.cache-primary-key }}
+      # (The video that the finished app plays: made once, until its script changes.)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ github.ref_type != 'tag' }}
+        with:
+          path: android/desktop/build/check
+          key: clip-${{ hashFiles('android/desktop/packaging/clip.py') }}
+          enableCrossOsArchive: true
+      - run: python3 android/desktop/packaging/clip.py ${{ matrix.system }}
+        if: ${{ github.ref_type != 'tag' }}
+      - name: The usual formats
+        if: ${{ needs.plan.outputs.quick != 'true' && github.ref_type != 'tag' }}
+        run: python3 android/desktop/packaging/formats.py ${{ matrix.system }} android/desktop/natives/${{ matrix.system }}/libmpv*
+
+  # The Rust bridge takes the longest, and is the same as long as the Rust code, its compiler and the flags are.
+  # (Each system has jobs of its own from here on: none waits for another.)
+  # (crt-static: the C runtime inside the bridge, a fresh Windows has none.)
+  bridge-windows:
+    name: The Rust bridge (windows-x64)
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    env:
+      SYSTEM: windows-x64
+      TARGET: x86_64-pc-windows-msvc
+      LIBRARY: stremio_bridge.dll
+      FLAGS: -C target-feature=+crt-static
+      FILES: |
+        android/desktop/natives/windows-x64/stremio_bridge.dll
+        android/desktop/build/notices
+    steps: &bridge
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: key
+        env:
+          KEY: bridge-${{ env.SYSTEM }}-${{ runner.arch }}-${{ hashFiles('rust/**', 'android/desktop/packaging/sources.py') }}${{ env.FLAGS }}
+        run: echo "key=$KEY-$(rustc -V | tr -c 'a-zA-Z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: bridge
+        with:
+          path: ${{ env.FILES }}
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
+        with:
+          workspaces: rust -> target
+          shared-key: desktop-${{ env.TARGET }}-bridge
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: The Rust bridge
+        if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
+        working-directory: rust
+        env:
+          RUSTFLAGS: ${{ env.FLAGS }}
+        run: |
+          rustup target add "$TARGET"
+          cargo rustc --locked -p bridge --lib --profile desktop --target "$TARGET" --crate-type cdylib
+          mkdir -p "../android/desktop/natives/$SYSTEM" ../android/desktop/build/notices
+          cp "target/$TARGET/desktop/$LIBRARY" "../android/desktop/natives/$SYSTEM/"
+          python3 ../android/desktop/packaging/sources.py rust "$TARGET" "$PWD/../android/desktop/build/notices/$SYSTEM.txt"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: ${{ steps.bridge.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ env.FILES }}
+          key: ${{ steps.key.outputs.key }}
+
+  bridge-arm64:
+    name: The Rust bridge (macos-arm64)
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    env:
+      SYSTEM: macos-arm64
+      TARGET: aarch64-apple-darwin
+      LIBRARY: libstremio_bridge.dylib
+      FLAGS: ""
+      FILES: |
+        android/desktop/natives/macos-arm64/libstremio_bridge.dylib
+        android/desktop/build/notices
+    steps: *bridge
+
+  # (On Apple's own processor, which needs half the time. It is built each time, for the cache: a version's tag finds what master has.)
+  bridge-intel:
+    name: The Rust bridge (macos-x64)
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    env:
+      SYSTEM: macos-x64
+      TARGET: x86_64-apple-darwin
+      LIBRARY: libstremio_bridge.dylib
+      FLAGS: ""
+      FILES: |
+        android/desktop/natives/macos-x64/libstremio_bridge.dylib
+        android/desktop/build/notices
+    steps: *bridge
+
+  app-windows:
+    name: The app (windows-x64)
+    needs: [plan, jars, bridge-windows]
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      SYSTEM: windows-x64
+      LIBRARY: stremio_bridge.dll
+      BRIDGE: ${{ needs.bridge-windows.outputs.key }}
+      QUICK: ${{ needs.plan.outputs.quick }}
+      CHECK: ${{ needs.plan.outputs.quick }}
+    steps: &app
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            android/desktop/natives/${{ env.SYSTEM }}/${{ env.LIBRARY }}
+            android/desktop/build/notices
+          fail-on-cache-miss: true
+          key: ${{ env.BRIDGE }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: android/desktop/build/libmpv
+          key: libmpv-${{ env.SYSTEM }}-${{ hashFiles('android/desktop/packaging/natives.sh', 'android/desktop/packaging/mpvkit.txt') }}
+      - run: android/desktop/packaging/natives.sh "$SYSTEM"
+      - name: Java
+        id: java
+        run: android/desktop/packaging/java.sh "$SYSTEM"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: jdkfile
+          jdkFile: ${{ steps.java.outputs.file }}
+          java-version: 25.0.5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: jars
+          path: android/desktop/build/jars
+      - name: The app, its installer or disk image
+        timeout-minutes: 20
+        run: python3 android/desktop/packaging/pack.py "$SYSTEM"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: StreamDL-${{ env.SYSTEM }}
+          path: android/desktop/build/dist/StreamDL-*
+          # They are packed already.
+          compression-level: 0
+          retention-days: 14
+      # As a user gets it: from the installer or the disk image. (For Windows here only when it is quick, see below.)
+      - &clip
+        if: ${{ env.CHECK == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: android/desktop/build/check
+          key: clip-${{ hashFiles('android/desktop/packaging/clip.py') }}
+          enableCrossOsArchive: true
+      - &smoke
+        name: The finished app starts and plays a video
+        if: ${{ env.CHECK == 'true' }}
+        timeout-minutes: 15
+        run: python3 android/desktop/packaging/smoke.py "$SYSTEM" "$RUNNER_TEMP/smoke" $PART
+      - &pictures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && env.CHECK == 'true' }}
+        with:
+          name: smoke-${{ env.SYSTEM }}${{ env.PART && format('-{0}', env.PART) }}
+          path: ${{ runner.temp }}/smoke
+          if-no-files-found: ignore
+          retention-days: 14
+
+  app-arm64:
+    name: The app (macos-arm64)
+    needs: [plan, jars, bridge-arm64]
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      SYSTEM: macos-arm64
+      LIBRARY: libstremio_bridge.dylib
+      BRIDGE: ${{ needs.bridge-arm64.outputs.key }}
+      QUICK: ${{ needs.plan.outputs.quick }}
+      CHECK: ${{ github.ref_type != 'tag' }}
+    steps: *app
+
+  # (Not macos-26-intel: on its virtual graphics a window that goes full screen never arrives there, with or without a video, and
+  # programs of macOS itself end with errors.)
+  app-intel:
+    name: The app (macos-x64)
+    needs: [plan, jars, bridge-intel]
+    if: ${{ needs.plan.outputs.run == '' && needs.plan.outputs.quick != 'true' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      SYSTEM: macos-x64
+      LIBRARY: libstremio_bridge.dylib
+      BRIDGE: ${{ needs.bridge-intel.outputs.key }}
+      QUICK: ${{ needs.plan.outputs.quick }}
+      CHECK: ${{ github.ref_type != 'tag' }}
+    steps: *app
+
+  # The check of the finished app takes the longest on Windows: in parts, side by side, on fresh computers.
+  check-windows:
+    name: Check (windows-x64, ${{ matrix.part }})
+    needs: [plan, app-windows]
+    if: ${{ needs.plan.outputs.run == '' && needs.plan.outputs.quick != 'true' && github.ref_type != 'tag' }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [start, play, tray]
+    env:
+      SYSTEM: windows-x64
+      PART: ${{ matrix.part }}
+      CHECK: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: StreamDL-windows-x64
+          path: android/desktop/build/dist
+      - *clip
+      - *smoke
+      - *pictures
+
+  release:
+    name: The files into the release
+    needs: [plan, rust-tests, app-tests, libmpv, app-windows, app-arm64, app-intel, check-windows]
+    # Every job passed, or was not needed because an earlier run of the commit has them all. Never from a branch.
+    if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/tags/v') && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      RUN: ${{ needs.plan.outputs.run || github.run_id }}
+    steps:
+      - name: Add the Windows and Mac files
+        run: |
+          gh run download "$RUN" -p "StreamDL-*" -D files
+          VERSION=${TAG#v}
+          FILES=()
+          for end in windows-x64-setup.exe windows-x64.zip macos-arm64.dmg macos-x64.dmg; do
+            file=$(find files -name "StreamDL-$VERSION-$end")
+            [ -s "$file" ] || { echo "no StreamDL-$VERSION-$end: $(find files -type f)"; exit 1; }
+            FILES+=("$file")
+          done
+          sha256sum "${FILES[@]}"
+          # Only into a draft: a file that is public is not replaced, and nobody sees half a release.
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || { echo "there is no draft of a release for $TAG"; exit 1; }
+          gh release upload "$TAG" "${FILES[@]}" --clobber

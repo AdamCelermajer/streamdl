@@ -436,6 +436,7 @@ impl Manager {
         if let Some(old) = old {
             job.name = old.name;
             job.no_ranges = old.no_ranges;
+            job.asked_again = old.asked_again;
             job.extra_files = old.extra_files;
             job.headers = old.headers;
         }
@@ -495,10 +496,11 @@ impl Manager {
                 Status::Paused | Status::Failed | Status::Waiting => {
                     let Some(job) = it.job.as_mut() else { continue }; // invalid link
                     job.attempts = 0;
+                    job.asked_again = false;
                     job.not_before = Instant::now();
                     it.status = Status::Queued;
                     it.message.clear();
-                            }
+                }
                 Status::Running if it.after == After::Pause => it.after = After::Nothing,
                 _ => {}
             }
@@ -1324,6 +1326,47 @@ mod tests {
         assert!(log.contains(&format!("[resume] {name}")), "the file started again from zero:\n{log}");
         check_file(&dir, &name, size);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One answer without byte ranges, at the start or in the middle, does not cost what is there of
+    /// a large file. A server that never has them sends the whole file.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_answer_without_ranges_does_not_cost_a_large_partial_file() {
+        let dir = test_dir("full");
+        let (size, there) = (48 * 1024 * 1024 + 9u64, 40 * 1024 * 1024u64);
+        let begin = |name: &str| {
+            let mut part = testkit::content(there);
+            part.resize(size as usize, 0);
+            std::fs::write(dir.join(format!("{name}.part")), part).unwrap();
+            let meta = serde_json::json!({"v": 1, "url": "", "size": size, "etag": null, "last_modified": null, "remaining": [[there, size - 1]]});
+            std::fs::write(dir.join(format!("{name}.part.meta")), meta.to_string()).unwrap();
+        };
+        let name = size.to_string();
+        for (id, query, kept) in [("fu1", "full=1", true), ("fu2", "full=2", true), ("fu3", "norange=1", false)] {
+            begin(&name);
+            let (m, mut rx) = fixed(4, 2);
+            m.add(&[format!("{BASE}/d/{id}/{size}?{query}")], &dir);
+            let v = run_until(&m, 60, all_finished).await;
+            let log = log_text(&mut rx);
+            assert_eq!(v[0].status, Status::Done, "{id} {}\n{log}", v[0].message);
+            check_file(&dir, &name, size);
+            assert_eq!(log.contains(&format!("[resume] {name}")), kept, "{id}: {log}");
+            assert!(!kept || !log.contains("restarting"), "{id}: {log}");
+            assert!(testkit::requests(id).iter().any(|r| r.status == 200), "{id}: every answer had ranges");
+            std::fs::remove_file(dir.join(&name)).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Begun again by the user: a server without ranges for a moment is asked once more, as at first.
+    #[test]
+    fn a_resumed_download_asks_again_for_ranges() {
+        let (m, _rx) = manager();
+        let ids = m.add(&["https://example.com/a.bin".into()], &std::env::temp_dir());
+        m.pause(&ids);
+        m.items.lock().unwrap()[0].job.as_mut().unwrap().asked_again = true;
+        m.resume(&ids);
+        assert!(!m.items.lock().unwrap()[0].job.as_ref().unwrap().asked_again);
     }
 
     /// `add_with_headers`: a plain link's extra headers go with every request; the view tells

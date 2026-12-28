@@ -1,10 +1,10 @@
 //! The queue itself: the entries, the supervisor that follows fastdl's Manager, and what the
 //! user's commands do. See the module text in `mod.rs`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Relaxed, SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use fastdl::engine::NO_ANSWER;
@@ -20,6 +20,7 @@ use super::stored::{self, clean};
 use super::{Downloads, Refetch};
 use crate::ctx::{runtime, Ctx};
 use crate::offline::db::{Row, RowState};
+use crate::offline::place::COPY_LATER;
 use crate::offline::{paths, subs, Offline};
 use crate::torrents::{self, Rules, Torrents};
 use crate::types::*;
@@ -44,9 +45,12 @@ pub(super) const TORRENTS_OFF: &str = "Torrents are off. Turn them on in Setting
 pub(super) const NO_TORRENTS: &str = "This stream is a torrent. Torrents do not work on this device";
 const WAITING_NETWORK: &str = "Waiting for a network connection";
 const WAITING_WIFI: &str = "Waiting for Wi-Fi";
+const AFTER_FILM: &str = "Goes on after the film";
 const OTHER_STREAM: &str = "This video is already in the download queue";
 const KEPT_FOR_LATER: &str = "This video already has a download that cannot be opened right now: the app could not read its \
                               secure storage. Restart the app, then try again";
+/// The drive it is on is unplugged.
+const AWAY: &str = "The download folder cannot be used";
 const PLACEHOLDER: &str =
     "The video is not ready yet. Try again in a few minutes";
 /// A stream was of no use, and the next one is being connected to.
@@ -123,6 +127,8 @@ struct Live {
 
 struct Entry {
     id: String,
+    /// The profiles that have it, as in the database (`Db::profiles_of`).
+    profiles: Vec<String>,
     meta: MetaSnapshot,
     stream: StreamItem,
     /// The app picked the stream: these are the next best ones (`Downloads::next_stream`).
@@ -130,11 +136,13 @@ struct Entry {
     others: VecDeque<StreamItem>,
     /// How many streams of the list were of no use since it was last begun.
     tried: usize,
+    /// The downloads folder it was begun in, where it stays (`Downloads::folder_of`).
+    folder: PathBuf,
     /// Its item in the Manager, if it has one.
     mid: Option<ItemId>,
     phase: Phase,
     /// Its Manager item is paused because there is no network, or because it has to wait for
-    /// Wi-Fi (`Downloads::held`).
+    /// Wi-Fi or the end of a film (`Downloads::held`).
     net_paused: bool,
     /// Failed because torrents are off: restarted when they are turned on.
     torrents_off: bool,
@@ -166,13 +174,15 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(id: String, meta: MetaSnapshot, stream: StreamItem) -> Entry {
+    fn new(id: String, meta: MetaSnapshot, stream: StreamItem, folder: PathBuf) -> Entry {
         Entry {
             id,
+            profiles: Vec::new(),
             meta,
             stream,
             others: VecDeque::new(),
             tried: 0,
+            folder,
             mid: None,
             phase: Phase::Active,
             net_paused: false,
@@ -191,6 +201,15 @@ impl Entry {
         }
     }
 
+    fn is_of(&self, who: &str) -> bool {
+        self.profiles.iter().any(|p| p == who)
+    }
+
+    /// Where it is kept while it is worked on.
+    fn staging(&self) -> PathBuf {
+        paths::staging_dir(&self.folder, &self.id)
+    }
+
     fn state(&self) -> DownloadState {
         match (&self.phase, &self.asking) {
             (Phase::Active, Some(asking)) if asking.task.is_some() => DownloadState::Preparing,
@@ -198,6 +217,8 @@ impl Entry {
             (Phase::Active, Some(_)) => DownloadState::Queued,
             (Phase::Active, None) => self.live.state,
             (Phase::Paused, _) => DownloadState::Paused,
+            // Its file waits for the end of a film.
+            (Phase::Finalizing, _) if self.live.note.is_some() => DownloadState::Queued,
             (Phase::Finalizing, _) => DownloadState::Downloading,
             (Phase::Failed(_), _) => DownloadState::Failed,
         }
@@ -221,8 +242,23 @@ impl Entry {
     fn row_state(&self) -> (RowState, Option<&str>) {
         match &self.phase {
             Phase::Paused => (RowState::Paused, None),
+            // (It goes on at the next start with the drive.)
+            Phase::Failed(m) if m == AWAY => (RowState::Queued, None),
             Phase::Failed(m) => (RowState::Failed, Some(m.as_str())),
             Phase::Active | Phase::Finalizing => (RowState::Queued, None),
+        }
+    }
+
+    /// `len`: the size of its finished file.
+    fn finalize_job(&self, len: u64) -> FinalizeJob {
+        FinalizeJob {
+            id: self.id.clone(),
+            meta: self.meta.clone(),
+            staging: self.staging(),
+            mid: self.mid,
+            size_hint: expected_size(&self.stream, len),
+            filename: self.stream.filename.clone(),
+            group: self.stream.binge_group.clone(),
         }
     }
 }
@@ -240,6 +276,7 @@ pub(super) struct State {
 struct FinalizeJob {
     id: String,
     meta: MetaSnapshot,
+    staging: PathBuf,
     mid: Option<ItemId>,
     /// The size and file name the addon named for the stream.
     size_hint: Option<i64>,
@@ -386,8 +423,18 @@ fn move_into_library(offline: &Offline, staging: &Path, job: &FinalizeJob, recor
     offline.put_finished(&file, &job.meta, &ext, record)
 }
 
-/// Saves the image at `url` as `dest` (nothing happens if `dest` exists). Best effort.
+/// Saves the image at `url` as `dest` (nothing happens if `dest` exists). Best effort. The episodes
+/// of a series have one poster: it is fetched once, the others wait for that.
 async fn save_image(http: reqwest::Client, url: String, dest: PathBuf) {
+    static SAVING: Mutex<BTreeMap<PathBuf, Weak<tokio::sync::Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let one = {
+        let mut saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        saving.retain(|_, one| one.strong_count() > 0);
+        let one = saving.get(&dest).and_then(Weak::upgrade).unwrap_or_default();
+        saving.insert(dest.clone(), Arc::downgrade(&one));
+        one
+    };
+    let _one = one.lock().await;
     if dest.exists() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return;
     }
@@ -454,16 +501,19 @@ impl Downloads {
             offline,
             refetch,
             manager,
+            moves: tokio::sync::Semaphore::new(2),
             external,
             torrents,
             state: Mutex::new(State { entries: Vec::new(), last_emit: Instant::now(), unsent: false, online: true }),
             wake: tokio::sync::Notify::new(),
             emit_gate: Mutex::new(()),
+            subs_gate: Mutex::new(()),
             stopped: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             looks: Default::default(),
         });
-        me.restore(rows);
+        me.take_over(&rows);
+        let whole = me.restore(rows);
         me.remove_orphans(&staging);
         let weak = me.me.clone();
         me.torrents.set_queue(move || weak.upgrade().and_then(|me| me.torrent_hashes()));
@@ -471,15 +521,28 @@ impl Downloads {
         rt.spawn(async move { while log_rx.recv().await.is_some() {} });
         me.manager.clone().start();
         rt.spawn(me.clone().supervise());
+        for job in whole {
+            rt.spawn(me.clone().finalize_task(job));
+        }
         Ok(me)
     }
 
-    /// Stops the Manager and the supervisor (progress is saved). For tests ("the app restarts").
-    #[cfg(test)]
+    /// Stops the Manager and the supervisor (progress is saved). The queue stays as it is, and goes
+    /// on when the app is started again.
     pub(crate) fn shutdown(&self) {
         self.stopped.store(true, SeqCst);
         self.manager.shutdown();
         self.wake.notify_one();
+    }
+
+    /// `shutdown`, and waits until what has arrived is on the disk with a note of how much that is.
+    pub(crate) async fn stop(&self) {
+        self.shutdown();
+        let links_run = || self.manager.snapshot().iter().any(|i| i.id < torrents::FIRST_ID && i.status == Status::Running);
+        while links_run() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.torrents.stop().await;
     }
 
     #[cfg(test)]
@@ -526,19 +589,70 @@ impl Downloads {
             Some(WAITING_NETWORK)
         } else if mid >= torrents::FIRST_ID && self.ctx.torrents_need_wifi() {
             Some(WAITING_WIFI)
+        } else if self.ctx.playing() == Playing::NeedsAll {
+            Some(AFTER_FILM)
         } else {
             None
         }
     }
 
-    fn staging(&self, id: &str) -> PathBuf {
-        paths::staging_dir(&self.ctx.downloads_dir, id)
+    /// An older version had one folder for every installation that has its library on this drive:
+    /// what is this one's is taken from there (its downloads have ids of their own). The rest stays.
+    fn take_over(&self, rows: &[Row]) {
+        let own = &self.ctx.downloads_dir;
+        let Some(before) = paths::shared_before(own) else { return };
+        let take = |from: PathBuf, to: PathBuf| {
+            if from.is_dir() && !to.exists() {
+                let _ = to.parent().map(std::fs::create_dir_all);
+                if let Err(e) = fastdl::platform::rename(&from, &to) {
+                    log::warn!("taking over an unfinished download failed: {}", e.kind());
+                }
+            }
+        };
+        for row in rows {
+            take(paths::staging_dir(before, &row.id), paths::staging_dir(own, &row.id));
+            if let Some(hash) = stored::from_json(&row.stream_json).as_ref().and_then(torrent_hash) {
+                take(paths::torrents_root(before).join(&hash), paths::torrents_root(own).join(&hash));
+            }
+        }
+    }
+
+    /// The downloads folder a download of an earlier run is in. Not today's when it was begun in
+    /// another one the app still knows: on a drive that is unplugged now, or was then.
+    fn folder_of(&self, row: &Row) -> PathBuf {
+        let own = &self.ctx.downloads_dir;
+        let begun = row.folder.as_deref().filter(|f| self.ctx.config.library_roots.iter().any(|root| root == f));
+        // (Both can have something: of a stream that another one took the place of while the drive was unplugged.)
+        match begun.map(PathBuf::from) {
+            Some(f) if paths::staging_dir(&f, &row.id).exists() || !paths::staging_dir(own, &row.id).exists() => f,
+            _ => own.clone(),
+        }
+    }
+
+    /// The drive with what there is of the download is unplugged: it waits, and is not begun anew
+    /// somewhere else.
+    fn is_away(&self, e: &Entry) -> bool {
+        e.folder != self.ctx.downloads_dir && !e.folder.is_dir()
+    }
+
+    /// From now on (it has nothing yet, or begins anew) the download is in today's folder.
+    fn begin_here(&self, e: &mut Entry) {
+        e.folder = self.ctx.downloads_dir.clone();
+        self.save_folder(e);
+    }
+
+    fn save_folder(&self, e: &Entry) {
+        if let Err(err) = self.offline.db().set_folder(&e.id, &e.folder.to_string_lossy()) {
+            log::warn!("saving the download queue failed: {err}");
+        }
     }
 
     /// Puts the saved queue back (before the Manager runs): queued ones start again, paused
     /// ones stay paused, failed ones stay failed. With no network (`BridgeConfig.online`) the
     /// queued ones only wait: `activate` pauses their items before the Manager runs.
-    fn restore(&self, rows: Vec<Row>) {
+    /// Returns those that are whole already.
+    fn restore(&self, rows: Vec<Row>) -> Vec<FinalizeJob> {
+        let mut whole = Vec::new();
         // The streams are in memory now: plain ones of an older version that could not be
         // encrypted (no storage key) leave the file.
         self.offline.db().forget_plain_streams();
@@ -561,7 +675,13 @@ impl Downloads {
                     log::warn!("saving the download queue failed: {err}");
                 }
             }
-            let mut e = Entry::new(row.id, row.meta, stream);
+            let folder = self.folder_of(&row);
+            let begun = row.folder.as_deref().map(Path::new) == Some(folder.as_path());
+            let mut e = Entry::new(row.id, row.meta, stream, folder);
+            self.read_profiles(&mut e);
+            if !begun {
+                self.save_folder(&e);
+            }
             e.others = stored::others_from_json(&row.stream_json).into();
             // How far it was: shown until its transfer runs again (a paused one: until resumed).
             e.live.downloaded = u64::try_from(row.downloaded_bytes).unwrap_or(0);
@@ -580,7 +700,19 @@ impl Downloads {
                 }
                 // Not an attempt that fails: turning torrents on would then start it.
                 RowState::Paused if stored::is_torrent(&e.stream) && self.torrents_off().is_some() => e.phase = Phase::Paused,
+                RowState::Queued if self.is_away(&e) => e.phase = Phase::Failed(AWAY.into()),
+                RowState::Paused if self.is_away(&e) => e.phase = Phase::Paused,
                 state => {
+                    // The app ended while the finished file was on its way into the library (a
+                    // copy to another drive takes minutes): its link need not work any more.
+                    let len = self.whole(&e).filter(|_| state != RowState::Paused || self.external.is_some());
+                    if let Some(len) = len {
+                        e.live.downloaded = len;
+                        e.phase = Phase::Finalizing;
+                        whole.push(e.finalize_job(len));
+                        st.entries.push(e);
+                        continue;
+                    }
                     self.enqueue(&mut e);
                     if state == RowState::Paused && matches!(e.phase, Phase::Active) {
                         e.phase = Phase::Paused;
@@ -593,6 +725,28 @@ impl Downloads {
             }
             st.entries.push(e);
         }
+        whole
+    }
+
+    pub(super) fn is_finalizing(&self, id: &str) -> bool {
+        self.lock().entries.iter().any(|e| e.id == id && matches!(e.phase, Phase::Finalizing))
+    }
+
+    /// The size of the download's file if that is complete, and only not in the library yet.
+    fn whole(&self, e: &Entry) -> Option<u64> {
+        let len = std::fs::metadata(finished_file(&e.staging())?).ok()?.len();
+        // (The app's own transfers put a file there only when it is whole, also one of unknown size.)
+        (self.external.is_some() || e.live.total == Some(len)).then_some(len)
+    }
+
+    /// A failed download of which only the way into the library failed (no space, the card was
+    /// out): it is tried again. False: the file is not whole.
+    fn finalize_whole(&self, e: &mut Entry) -> bool {
+        let (Some(len), Some(me)) = (self.whole(e), self.me.upgrade()) else { return false };
+        e.phase = Phase::Finalizing;
+        e.live.note = None;
+        runtime().spawn(me.finalize_task(e.finalize_job(len)));
+        true
     }
 
     /// Staging folders of downloads that are no longer in the queue (cancelled or finished
@@ -629,8 +783,12 @@ impl Downloads {
             e.phase = Phase::Failed("This stream cannot be downloaded".into());
             return;
         };
+        if self.is_away(e) {
+            e.phase = Phase::Failed(AWAY.into());
+            return;
+        }
         let torrent = stored::is_torrent(&e.stream);
-        let dir = self.staging(&e.id);
+        let dir = e.staging();
         if torrent && has_part(&dir) {
             self.start_over(e, &dir);
         }
@@ -655,8 +813,7 @@ impl Downloads {
         }
     }
 
-    /// The entry's Manager item is queued (again): it is active, or waits for the network (or
-    /// for Wi-Fi).
+    /// The entry's Manager item is queued (again): it is active, or has to wait (`held`).
     fn activate(&self, e: &mut Entry, mid: ItemId) {
         e.phase = Phase::Active;
         e.live.state = DownloadState::Queued;
@@ -667,6 +824,25 @@ impl Downloads {
             e.net_paused = true;
             e.live.note = Some(why.into());
         }
+    }
+
+    fn read_profiles(&self, e: &mut Entry) {
+        match self.offline.db().profiles_of(&e.id) {
+            Ok(profiles) => e.profiles = profiles,
+            Err(err) => log::warn!("reading the download queue failed: {err}"),
+        }
+    }
+
+    /// The profile that is open is another one, or downloads went from one to another (`changed`).
+    pub(super) fn profiles_changed(&self, changed: CoreResult<bool>) {
+        match changed {
+            Ok(false) => return,
+            Ok(true) => {}
+            Err(err) => log::warn!("giving the downloads to another profile failed: {err}"),
+        }
+        self.lock().entries.iter_mut().for_each(|e| self.read_profiles(e));
+        self.emit();
+        self.ctx.emit(CoreEvent::OfflineLibraryChanged);
     }
 
     fn save_stream(&self, e: &Entry) {
@@ -693,10 +869,10 @@ impl Downloads {
         };
         let error = match (&e.phase, &e.asking) {
             (Phase::Failed(m), _) => Some(m.clone()),
-            (Phase::Paused, _) | (Phase::Finalizing, _) => None,
+            (Phase::Paused, _) => None,
             (Phase::Active, Some(asking)) if asking.task.is_some() => Some(format!("Asking {} for a fresh link", e.stream.addon_name)),
             (Phase::Active, Some(_)) => Some(WAITING_NETWORK.to_string()),
-            (Phase::Active, None) => e.live.note.clone(),
+            (Phase::Active, None) | (Phase::Finalizing, _) => e.live.note.clone(),
         };
         let poster = e.poster_file.clone().or_else(|| e.meta.poster.clone());
         let subtitle = if paths::is_episode(&e.meta) {
@@ -737,9 +913,11 @@ impl Downloads {
         }
     }
 
-    fn items_of(&self, st: &mut State) -> Vec<DownloadItem> {
+    /// `who` None: of every profile.
+    fn items_of(&self, st: &mut State, who: Option<&str>) -> Vec<DownloadItem> {
         st.entries
             .iter_mut()
+            .filter(|e| who.is_none_or(|who| e.is_of(who)))
             .map(|e| {
                 self.look_for_poster(e);
                 self.item_of(e)
@@ -747,9 +925,9 @@ impl Downloads {
             .collect()
     }
 
-    pub(super) fn items(&self) -> Vec<DownloadItem> {
+    pub(super) fn items(&self, who: Option<&str>) -> Vec<DownloadItem> {
         let mut st = self.lock();
-        self.items_of(&mut st)
+        self.items_of(&mut st, who)
     }
 
     /// `Downloads::has_active`, without building the list.
@@ -757,7 +935,7 @@ impl Downloads {
         self.lock().entries.iter().any(Entry::is_active)
     }
 
-    /// Sends the whole queue to the app. Never called with the state lock held. One at a time
+    /// Sends this profile's queue to the app. Never called with the state lock held. One at a time
     /// (the supervisor and the app's commands both send): a list built earlier is never
     /// delivered after a newer one. The listener only queues the event, it does not call back.
     fn emit(&self) {
@@ -766,7 +944,7 @@ impl Downloads {
             let mut st = self.lock();
             st.last_emit = Instant::now();
             st.unsent = false;
-            self.items_of(&mut st)
+            self.items_of(&mut st, Some(&self.ctx.who()))
         };
         self.ctx.emit(CoreEvent::DownloadsChanged { items });
         // Whatever changed the queue may have given the supervisor something to watch.
@@ -774,11 +952,12 @@ impl Downloads {
     }
 
     pub(super) fn badges_of(&self, meta_id: &str) -> Vec<DownloadBadge> {
+        let who = self.ctx.who();
         let mut badges: Vec<DownloadBadge> = {
             let st = self.lock();
             st.entries
                 .iter()
-                .filter(|e| e.meta.meta_id == meta_id)
+                .filter(|e| e.meta.meta_id == meta_id && e.is_of(&who))
                 .map(|e| DownloadBadge {
                     video_id: e.meta.video_id.clone(),
                     download_id: e.id.clone(),
@@ -790,7 +969,7 @@ impl Downloads {
                 .collect()
         };
         let rows = self.offline.db().for_meta(meta_id).unwrap_or_default();
-        for row in rows {
+        for row in rows.into_iter().filter(|r| r.mine) {
             let Some(path) = row.file_path.filter(|p| row.state == RowState::Completed && self.offline.is_there(p)) else { continue };
             if badges.iter().any(|b| b.download_id == row.id) {
                 continue;
@@ -829,22 +1008,31 @@ impl Downloads {
         if meta.kind.is_empty() {
             meta.kind = stream.kind.clone();
         }
-        if let Some((id, restarted)) = self.restart_failed(&stream, &others, &meta)? {
-            if restarted {
-                self.emit();
+        let id = loop {
+            if let Some((id, changed)) = self.join_queued(&stream, &others, &meta)? {
+                if changed {
+                    self.emit();
+                }
+                return Ok(id);
             }
-            return Ok(id);
-        }
-        let id = {
+            // (It can wait for a look into the folders.)
+            if let Some((id, new)) = tokio::task::block_in_place(|| self.offline.take_share(&meta.meta_id, &meta.video_id))? {
+                if new {
+                    self.emit();
+                    self.ctx.emit(CoreEvent::OfflineLibraryChanged);
+                }
+                return Ok(id);
+            }
             let mut st = self.lock();
-            if let Some(e) = st.entries.iter().find(|e| e.meta.meta_id == meta.meta_id && e.meta.video_id == meta.video_id) {
-                return if stored::same_stream(&e.stream, &stream) { Ok(e.id.clone()) } else { Err(CoreError::invalid(OTHER_STREAM)) };
+            if st.entries.iter().any(|e| e.meta.meta_id == meta.meta_id && e.meta.video_id == meta.video_id) {
+                continue; // another call was faster
             }
             let existing = self.offline.db().find(&meta.meta_id, &meta.video_id)?;
+            let mut others_have_it = Vec::new();
             if let Some(row) = existing {
-                let has_file = row.file_path.as_deref().is_some_and(|p| self.offline.is_there(p));
-                if row.state == RowState::Completed && has_file {
-                    return Ok(row.id);
+                let file = row.file_path.as_deref().filter(|_| row.state == RowState::Completed);
+                if file.is_some_and(|p| self.offline.is_there(p)) {
+                    continue; // it was finished just now
                 }
                 if row.state != RowState::Completed && self.ctx.storage_key().is_none() {
                     // A download of an earlier run that this run cannot open (`restore` left it
@@ -852,18 +1040,27 @@ impl Downloads {
                     return Err(CoreError::storage(KEPT_FOR_LATER));
                 }
                 // Finished once, but the file is gone (or a row left behind): download it again.
+                // (Gone for everybody. On a card that is out it is not gone: the others still have it.)
+                if file.is_some_and(|p| self.offline.is_away(p)) {
+                    others_have_it = self.offline.db().profiles_of(&row.id)?;
+                }
                 self.offline.db().delete(&row.id)?;
             }
             let id = new_id(&meta);
-            std::fs::create_dir_all(self.staging(&id))
+            let mut e = Entry::new(id.clone(), meta.clone(), stream, self.ctx.downloads_dir.clone());
+            std::fs::create_dir_all(e.staging())
                 .map_err(|e| CoreError::storage(format!("cannot create the download folder: {e}")))?;
-            self.offline.db().insert_queued(&id, &meta, &json, &stream_key(&stream))?;
-            let mut e = Entry::new(id.clone(), meta.clone(), stream);
+            self.offline.db().insert_queued(&id, &meta, &json, &stream_key(&e.stream))?;
+            for who in &others_have_it {
+                self.offline.db().share(&id, who)?;
+            }
+            self.read_profiles(&mut e);
+            self.save_folder(&e);
             e.others = others;
             self.enqueue(&mut e);
             self.persist(&e);
             st.entries.push(e);
-            id
+            break id;
         };
         // Poster and the episode's thumbnail, for the offline library.
         if let Some(url) = meta.poster.clone() {
@@ -876,17 +1073,30 @@ impl Downloads {
         Ok(id)
     }
 
-    /// The video is already in the queue: its id, and whether it was restarted. A FAILED
+    /// The video is already in the queue: its id, and whether something changed. Queued by another
+    /// profile: this one has it too now, whatever stream it is, and a paused one goes on. A FAILED
     /// download is restarted with the stream the user picked now (it may be another one: then
     /// the partial file of the old stream is dropped). Any other state: nothing changes, and
     /// if the stream picked now is another one, the user is told (the arrow on a stream row
     /// must not pretend that this stream is being downloaded).
-    fn restart_failed(&self, stream: &StreamItem, others: &VecDeque<StreamItem>, meta: &MetaSnapshot) -> CoreResult<Option<(String, bool)>> {
+    fn join_queued(&self, stream: &StreamItem, others: &VecDeque<StreamItem>, meta: &MetaSnapshot) -> CoreResult<Option<(String, bool)>> {
         let mut st = self.lock();
         let Some(e) = st.entries.iter_mut().find(|e| e.meta.meta_id == meta.meta_id && e.meta.video_id == meta.video_id) else {
             return Ok(None);
         };
+        let who = self.ctx.who();
+        let joins = !e.is_of(&who);
+        if joins {
+            self.offline.db().share(&e.id, &who)?;
+            self.read_profiles(e);
+        }
         if !matches!(e.phase, Phase::Failed(_)) {
+            if joins {
+                if matches!(e.phase, Phase::Paused) {
+                    self.go_on(e);
+                }
+                return Ok(Some((e.id.clone(), true)));
+            }
             return if stored::same_stream(&e.stream, stream) { Ok(Some((e.id.clone(), false))) } else { Err(CoreError::invalid(OTHER_STREAM)) };
         }
         if let Some(mid) = e.mid.take() {
@@ -896,8 +1106,9 @@ impl Downloads {
             subs::forget_stream(&self.offline.subs_dir(&e.id));
         }
         if stored::link_of(&e.stream) != stored::link_of(stream) {
-            let _ = std::fs::remove_dir_all(self.staging(&e.id));
+            let _ = std::fs::remove_dir_all(e.staging());
             self.discard_torrent(&e.stream);
+            self.begin_here(e);
             e.live.downloaded = 0;
             e.live.total = None;
             e.saved = (0, None);
@@ -910,7 +1121,9 @@ impl Downloads {
         e.tried = 0;
         e.refetch_bytes = None;
         self.save_stream(e);
-        self.enqueue(e);
+        if !self.finalize_whole(e) {
+            self.enqueue(e);
+        }
         self.persist(e);
         Ok(Some((e.id.clone(), true)))
     }
@@ -927,7 +1140,7 @@ impl Downloads {
         if let Some(mid) = e.mid.take() {
             self.manager.remove(&[mid], false);
         }
-        let dir = self.staging(&e.id);
+        let dir = e.staging();
         self.start_over(e, &dir);
         let old = std::mem::replace(&mut e.stream, next);
         if torrent_hash(&old) != torrent_hash(&e.stream) {
@@ -983,11 +1196,12 @@ impl Downloads {
         runtime().spawn(me.refetch_task(e.id.clone(), e.stream.clone(), e.asked));
     }
 
-    /// `id` None: every download.
+    /// `id` None: every download this profile has.
     pub(super) fn pause_ids(&self, id: Option<&str>) {
+        let who = self.ctx.who();
         {
             let mut st = self.lock();
-            for e in st.entries.iter_mut().filter(|e| id.is_none_or(|i| e.id == i)) {
+            for e in st.entries.iter_mut().filter(|e| id.map_or_else(|| e.is_of(&who), |i| e.id == i)) {
                 if matches!(e.phase, Phase::Active) {
                     e.phase = Phase::Paused;
                     e.net_paused = false;
@@ -1005,34 +1219,38 @@ impl Downloads {
         self.emit();
     }
 
-    /// `id` None: every paused download. Failed downloads are restarted (`retry`).
+    /// A paused download goes on.
+    fn go_on(&self, e: &mut Entry) {
+        match (e.asking.is_some(), e.mid) {
+            // It waits for a fresh link: the dead link in the Manager is not
+            // started again. The question goes out now, unless it still runs.
+            (true, _) => {
+                e.phase = Phase::Active;
+                e.live.state = DownloadState::Queued;
+                self.send_question(e);
+            }
+            (false, Some(mid)) => {
+                e.phase = Phase::Active;
+                e.live.state = DownloadState::Queued;
+                e.net_paused = self.held(mid).is_some();
+                if !e.net_paused {
+                    self.manager.resume(&[mid]);
+                }
+            }
+            (false, None) => self.enqueue(e),
+        }
+        self.persist(e);
+    }
+
+    /// `id` None: every paused download this profile has. Failed downloads are restarted (`retry`).
     pub(super) fn resume_ids(&self, id: Option<&str>) {
+        let who = self.ctx.who();
         let mut retry = Vec::new();
         {
             let mut st = self.lock();
-            for e in st.entries.iter_mut().filter(|e| id.is_none_or(|i| e.id == i)) {
+            for e in st.entries.iter_mut().filter(|e| id.map_or_else(|| e.is_of(&who), |i| e.id == i)) {
                 match e.phase {
-                    Phase::Paused => {
-                        match (e.asking.is_some(), e.mid) {
-                            // It waits for a fresh link: the dead link in the Manager is not
-                            // started again. The question goes out now, unless it still runs.
-                            (true, _) => {
-                                e.phase = Phase::Active;
-                                e.live.state = DownloadState::Queued;
-                                self.send_question(e);
-                            }
-                            (false, Some(mid)) => {
-                                e.phase = Phase::Active;
-                                e.live.state = DownloadState::Queued;
-                                e.net_paused = self.held(mid).is_some();
-                                if !e.net_paused {
-                                    self.manager.resume(&[mid]);
-                                }
-                            }
-                            (false, None) => self.enqueue(e),
-                        }
-                        self.persist(e);
-                    }
+                    Phase::Paused => self.go_on(e),
                     Phase::Failed(_) => retry.push(e.id.clone()),
                     _ => {}
                 }
@@ -1050,7 +1268,9 @@ impl Downloads {
         {
             let mut st = self.lock();
             if let Some(e) = st.entries.iter_mut().find(|e| e.id == id && matches!(e.phase, Phase::Failed(_))) {
-                if stored::is_torrent(&e.stream) {
+                if self.finalize_whole(e) {
+                    // Nothing is fetched.
+                } else if stored::is_torrent(&e.stream) {
                     // There is no link to expire: people who share it are looked for again.
                     self.enqueue(e);
                 } else {
@@ -1077,21 +1297,41 @@ impl Downloads {
     }
 
     pub(super) fn cancel_id(&self, id: &str) {
+        let who = self.ctx.who();
         let removed = {
             let mut st = self.lock();
-            st.entries.iter().position(|e| e.id == id).map(|i| st.entries.remove(i))
+            let Some(i) = st.entries.iter().position(|e| e.id == id && e.is_of(&who)) else { return };
+            // (In one step: another profile can want the video just now.)
+            let db = self.offline.db();
+            let left = db.leave(id, &who).and_then(|others| {
+                if others == Some(0) {
+                    db.delete(id)?;
+                }
+                db.profiles_of(id)
+            });
+            drop(db);
+            match left {
+                // It goes on for them.
+                Ok(others) if !others.is_empty() => {
+                    st.entries[i].profiles = others;
+                    None
+                }
+                left => {
+                    if let Err(err) = left {
+                        log::warn!("removing a download from the queue failed: {err}");
+                    }
+                    Some(st.entries.remove(i))
+                }
+            }
         };
-        let Some(e) = removed else { return };
+        let Some(e) = removed else { return self.emit() };
         if let Some(mid) = e.mid {
             self.manager.remove(&[mid], true);
-        }
-        if let Err(err) = self.offline.db().delete(&e.id) {
-            log::warn!("removing a download from the queue failed: {err}");
         }
         let _ = std::fs::remove_file(self.offline.thumb_path(&e.id));
         self.offline.remove_subtitles(&e.id);
         // A running download stops a moment later: its folder goes once the Manager let go.
-        let (manager, offline, dir, mid, meta) = (self.manager.clone(), self.offline.clone(), self.staging(&e.id), e.mid, e.meta);
+        let (manager, offline, dir, mid, meta) = (self.manager.clone(), self.offline.clone(), e.staging(), e.mid, e.meta);
         let ctx = self.ctx.clone();
         let (torrents, torrent) = (self.torrents.clone(), torrent_hash(&e.stream));
         runtime().spawn(async move {
@@ -1145,7 +1385,7 @@ impl Downloads {
 
     /// Offline: running downloads are paused in the Manager (they would only use up their
     /// retries) and shown as waiting. Back online: they continue, and what waited to ask an
-    /// addon for a fresh link asks now. The same for torrents that have to wait for Wi-Fi
+    /// addon for a fresh link asks now. The same for whatever else they wait for
     /// (`held`).
     pub(super) fn apply_online(&self) {
         let online = self.ctx.is_online();
@@ -1237,8 +1477,7 @@ impl Downloads {
     fn reconcile(self: &Arc<Self>) -> bool {
         #[cfg(test)]
         self.looks.fetch_add(1, Relaxed);
-        let snapshot: HashMap<ItemId, ItemView> = self.manager.snapshot().into_iter().map(|v| (v.id, v)).collect();
-        let online = self.ctx.is_online();
+        let (online, who) = (self.ctx.is_online(), self.ctx.who());
         let now = Instant::now();
         let mut changed = false;
         let mut moving = false;
@@ -1248,6 +1487,9 @@ impl Downloads {
         let due;
         {
             let mut st = self.lock();
+            // (Under the lock: an older look would take an item that has just got a fresh link,
+            // or was just started again, for a failed one.)
+            let snapshot: HashMap<ItemId, ItemView> = self.manager.snapshot().into_iter().map(|v| (v.id, v)).collect();
             for e in st.entries.iter_mut() {
                 if matches!(e.phase, Phase::Finalizing) {
                     continue;
@@ -1291,14 +1533,14 @@ impl Downloads {
                         e.samples.clear();
                         e.live.speed = 0;
                         e.live.note = None;
-                        finished.push(FinalizeJob {
-                            id: e.id.clone(),
-                            meta: e.meta.clone(),
-                            mid: e.mid,
-                            size_hint: expected_size(&e.stream, v.progress.size().unwrap_or(received)),
-                            filename: e.stream.filename.clone(),
-                            group: e.stream.binge_group.clone(),
-                        });
+                        let size = v.progress.size().unwrap_or(received);
+                        if !clip {
+                            // (By this the next start knows that the file is whole.)
+                            e.live.total = Some(size);
+                            e.saved = (size, Some(size));
+                            save.push((e.id.clone(), e.saved));
+                        }
+                        finished.push(e.finalize_job(size));
                         changed = true;
                         continue;
                     }
@@ -1390,7 +1632,7 @@ impl Downloads {
                 if e.state() != before_state || e.live.note != before.note {
                     changed = true;
                 } else if e.live != before {
-                    moving = true;
+                    moving |= e.is_of(&who); // (nobody is shown the others' numbers)
                 }
             }
             st.unsent |= moving;
@@ -1419,11 +1661,22 @@ impl Downloads {
     /// calls go on meanwhile.
     async fn finalize_task(self: Arc<Self>, job: FinalizeJob) {
         let me = self.clone();
-        let (id, meta) = (job.id.clone(), job.meta.clone());
+        let (id, meta, job) = (job.id.clone(), job.meta.clone(), Arc::new(job));
         let mut finished = None;
-        let result = tokio::task::spawn_blocking(move || me.finalize(&job))
-            .await
-            .unwrap_or_else(|_| Err("Moving the finished file into the library failed".to_string()));
+        let result = loop {
+            let (me, job) = (me.clone(), job.clone());
+            let turn = self.moves.acquire().await;
+            let result = tokio::task::spawn_blocking(move || me.finalize(&job))
+                .await
+                .unwrap_or_else(|_| Err("Moving the finished file into the library failed".to_string()));
+            drop(turn);
+            if !matches!(&result, Err(why) if why == COPY_LATER) {
+                break result;
+            }
+            self.note_finalizing(&id, Some(AFTER_FILM));
+            self.ctx.film_over().await;
+            self.note_finalizing(&id, None);
+        };
         let cancelled = {
             let mut st = self.lock();
             match st.entries.iter().position(|e| e.id == id) {
@@ -1436,7 +1689,7 @@ impl Downloads {
                                 self.manager.remove(&[mid], false);
                             }
                             if msg == PLACEHOLDER {
-                                let dir = self.staging(&e.id);
+                                let dir = e.staging();
                                 self.start_over(e, &dir);
                                 self.next_or_fail(e, msg.clone());
                             } else {
@@ -1476,10 +1729,17 @@ impl Downloads {
         }
     }
 
+    fn note_finalizing(&self, id: &str, note: Option<&str>) {
+        if let Some(e) = self.lock().entries.iter_mut().find(|e| e.id == id) {
+            e.live.note = note.map(String::from);
+        }
+        self.emit();
+    }
+
     /// The blocking part of `finalize_task`: the finished file goes from its staging folder
     /// into the library layout and is recorded. If recording fails, the move is undone.
     fn finalize(&self, job: &FinalizeJob) -> Result<String, String> {
-        let dir = self.staging(&job.id);
+        let dir = job.staging.clone();
         let target = move_into_library(&self.offline, &dir, job, |target, size| {
             self.offline
                 .db()
@@ -1533,9 +1793,9 @@ impl Downloads {
                     e.refetch_bytes = Some(e.live.downloaded);
                     // The failed item in the Manager takes the fresh link, with the request
                     // headers that came with it (the old ones belong to the dead link), and
-                    // keeps its partial file. Paused meanwhile, or no network: it ends paused
+                    // keeps its partial file. Paused meanwhile, or held: it ends paused
                     // in the same step, so the Manager cannot start it in between.
-                    let hold = paused || !self.ctx.is_online();
+                    let hold = paused || e.mid.is_some_and(|mid| self.held(mid).is_some());
                     let headers = stored::link_headers(&e.stream);
                     let replaced = match (e.mid, stored::link_of(&e.stream)) {
                         (Some(mid), Some(link)) => self.manager.replace_link_with(mid, &link, &headers, hold).then_some(mid),
@@ -1543,11 +1803,11 @@ impl Downloads {
                     };
                     match replaced {
                         Some(_) if paused => {}
-                        // (With no network `activate` marks it as waiting for the network.)
+                        // (`activate` marks it as waiting, if it is held.)
                         Some(mid) => {
                             self.activate(e, mid);
                             if hold && !e.net_paused {
-                                // The network came back between the two looks at it: the
+                                // What held it went between the two looks at it: the
                                 // item was left paused and nobody else would start it.
                                 self.manager.resume(&[mid]);
                             }
@@ -1616,7 +1876,7 @@ mod unit {
     use crate::offline::tests::snapshot;
 
     fn job(id: &str) -> FinalizeJob {
-        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), mid: None, size_hint: None, filename: None, group: None }
+        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), staging: PathBuf::new(), mid: None, size_hint: None, filename: None, group: None }
     }
 
     /// A finished file is in the library only together with its record.

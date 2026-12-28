@@ -1,6 +1,14 @@
 package dev.streamdl.app.ui.search
 
-import androidx.compose.foundation.layout.Arrangement
+import dev.streamdl.app.ui.common.picturesAhead
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.posterWidth
+import dev.streamdl.app.ui.desk.rowWidth
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.OnDeskKey
+import dev.streamdl.app.ui.desk.DeskKeys
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
@@ -237,6 +244,22 @@ fun SearchScreen(
             vm.setQuery(it)
         }
     }
+    if (LocalDesk.current != null) {
+        // The field is in the bar at the top, on every page.
+        DeskSearch(
+            state, recent, onForget = recentVm::forget, onAgain = { vm.setQuery(state.query) },
+            onSearch = {
+                recentVm.remember(it)
+                vm.setQuery(it)
+            },
+            onOpen = {
+                TitleCache.tapped(it)
+                recentVm.remember(state.resultQuery)
+                onOpen(it.kind, it.id)
+            },
+        )
+        return
+    }
     LaunchedEffect(Unit) { if (state.query.isEmpty() && linked.isNullOrEmpty()) runCatching { focus.requestFocus() } }
 
     if (onTv) return TvSearch(
@@ -294,13 +317,15 @@ fun SearchScreen(
                     listed = state.resultQuery
                 }
                 val remote = rememberRemotePlace()
-                FromTop { LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                val posters = posterWidth()
+                val wides = rowWidth(200.dp)
+                FromTop { LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 24.dp), cacheWindow = picturesAhead(list)) {
                     items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
                         Titled {
                             SectionLabel(row.title)
-                            LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SideRow(pictures = if (row.items.firstOrNull()?.posterShape == PosterShape.LANDSCAPE) wides * 9 / 16 else posters * 1.5f) {
                                 items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
-                                    PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) 200.dp else 116.dp, onClick = {
+                                    PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) wides else posters, onClick = {
                                         TitleCache.tapped(item)
                                         recentVm.remember(state.resultQuery)
                                         onOpen(item.kind, item.id)

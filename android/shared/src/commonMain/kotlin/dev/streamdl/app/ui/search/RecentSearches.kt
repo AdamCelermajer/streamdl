@@ -1,5 +1,9 @@
 package dev.streamdl.app.ui.search
 
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.sideRoom
+import dev.streamdl.app.ui.desk.ListWidth
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -52,6 +56,9 @@ class RecentSearchesViewModel : ViewModel() {
         change { }
     }
 
+    /** Another profile is open. */
+    fun reload() = change { }
+
     fun remember(query: String) {
         val text = query.trim()
         if (text.length >= 2) change { it.rememberSearch(text) }
@@ -77,7 +84,8 @@ class RecentSearchesViewModel : ViewModel() {
 
 @Composable
 fun RecentSearches(searches: List<String>, onSearch: (String) -> Unit, onForget: (String?) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    val list = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(end = sideRoom(ListWidth) * 2, bottom = 24.dp)) {
         item(key = "label") {
             SectionLabel("Recent") { TextButton(onClick = { onForget(null) }) { Text("Clear all") } }
         }

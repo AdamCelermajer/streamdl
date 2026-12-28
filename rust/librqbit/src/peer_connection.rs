@@ -35,6 +35,8 @@ use crate::{
 
 /// How long a peer may send nothing at all.
 const QUIET: Duration = Duration::from_secs(150);
+/// Bytes of a request, and of one that is taken back.
+const REQUEST_LEN: usize = 17;
 
 pub trait PeerConnectionHandler {
     fn on_connected(&self, _connection_time: Duration) {}
@@ -352,9 +354,13 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             trace!("sent unchoke");
 
             let mut broadcast_closed = false;
+            let mut next = None;
 
             loop {
                 let req = loop {
+                    if let Some(req) = next.take() {
+                        break req;
+                    }
                     break tokio::select! {
                         r = have_broadcast.recv(), if !broadcast_closed => match r {
                             Ok(id) => {
@@ -394,7 +400,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                         .unwrap_or_default()
                 };
 
-                let len = match req {
+                let mut len = match req {
                     WriterRequest::Message(msg) => msg.serialize(&mut *write_buf, ext_msg_ids)?,
                     WriterRequest::UtMetadata(utm) => {
                         Message::Extended(ExtendedMessage::UtMetadata(utm.as_borrowed()))
@@ -461,6 +467,20 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                     }
                 };
 
+                // StreamDL: requests come many at a time. They go out together, not each in a
+                // packet of its own.
+                while len + REQUEST_LEN <= write_buf.len() {
+                    match outgoing_chan.try_recv() {
+                        Ok(WriterRequest::Message(msg @ (Message::Request(_) | Message::Cancel(_)))) => {
+                            len += msg.serialize(&mut write_buf[len..], ext_msg_ids)?;
+                        }
+                        other => {
+                            next = other.ok();
+                            break;
+                        }
+                    }
+                }
+
                 with_timeout(
                     "writing",
                     rwtimeout,
@@ -486,8 +506,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             loop {
                 let message = read_buf.read_message(&mut read, read_timeout).await?;
                 trace!("received: {:?}", &message);
-
-                tokio::task::yield_now().await;
 
                 if let Message::Extended(ExtendedMessage::Handshake(h)) = &message {
                     *extended_handshake_ref.write() = Some(h.peer_extended_messages());

@@ -21,15 +21,20 @@ import dev.streamdl.app.ui.common.rememberRemotePlace
 import dev.streamdl.app.ui.common.remotePlace
 import kotlinx.coroutines.delay
 
-/** A way out while a stream does not start: not at once, most need a moment. */
+/** Whether it is time to offer a way out while a stream does not start: not at once, most need a moment. */
 @Composable
-fun BoxScope.OthersAfterAWhile(onOtherStreams: () -> Unit) {
-    var shown by remember { mutableStateOf(false) }
+fun waitsForLong(): Boolean {
+    var long by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(OTHERS_AFTER_MS)
-        shown = true
+        long = true
     }
-    if (shown) {
+    return long
+}
+
+@Composable
+fun BoxScope.OthersAfterAWhile(onOtherStreams: () -> Unit) {
+    if (waitsForLong()) {
         OutlinedButton(
             onClick = onOtherStreams,
             modifier = if (onTv) Modifier.align(Alignment.BottomEnd).padding(48.dp).remotePlace(rememberRemotePlace(), "others", first = true) else Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 24.dp),

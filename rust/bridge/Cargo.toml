@@ -20,6 +20,7 @@ async-trait = "0.1"
 # `http2` is for the addons only (many small answers of one server at once); fastdl, which needs
 # one TCP connection per segment, builds its clients with `http1_only`.
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "gzip", "form", "http2", "query"] }
+bytes = "1"
 http = "1.2"
 url = { version = "2.4", features = ["serde"] }
 percent-encoding = "2"
@@ -33,8 +34,8 @@ semver = { version = "1", features = ["serde"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Stremio account, addons, catalogs, meta, streams, library (MIT). Git only (not on crates.io);
-# pinned to tag stremio-core-web-v0.70.1.
-stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "2a96b5560ed846f237bc884a906508a8fce1dbea", features = ["env-future-send", "derive"] }
+# pinned to tag stremio-core-web-v0.72.0.
+stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "e0b1862fd4b5a1f5714dba4d824ead0f580e9372", features = ["env-future-send", "derive"] }
 
 # Downloads.
 fastdl = { path = "../fastdl" }
@@ -59,7 +60,10 @@ bitvec = "1"
 tokio = { version = "1", features = ["net"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+# `play/android.rs`: the player's own array is filled from here.
+jni-sys = "0.4"
 android_logger = "0.15"
+libc = "0.2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util", "test-util"] }

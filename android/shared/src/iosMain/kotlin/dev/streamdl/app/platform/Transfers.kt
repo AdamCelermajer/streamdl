@@ -10,6 +10,7 @@ import dev.streamdl.app.core.StreamCore
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -60,6 +61,11 @@ internal class Transfers(
     private val tasks = HashMap<String, NSURLSessionDownloadTask>()
     /** Ids whose task was cancelled on purpose (pause, cancel): its "cancelled" error is not a failure. */
     private val stopping = HashSet<String>()
+    /** Ids whose paused task still hands over its resume data, each with the number of that pause. */
+    private val pausing = HashMap<String, Int>()
+    private var pauses = 0
+    /** What is begun as soon as that data is there: sooner it would start from zero. */
+    private val next = HashMap<String, Transfer>()
     private val lastReport = HashMap<String, Long>()
     private var backgroundEventsDone: (() -> Unit)? = null
     /**
@@ -98,7 +104,8 @@ internal class Transfers(
         }
         scope.launch(Dispatchers.Default) {
             val core = CoreProvider.await()
-            launch {
+            // (Listens before the transfers are read below: none that is handed over in between is missed.)
+            launch(start = CoroutineStart.UNDISPATCHED) {
                 core.events.collect { event ->
                     when (event) {
                         is CoreEvent.TransferReady -> onQueue { begin(event.transfer) }
@@ -113,7 +120,7 @@ internal class Transfers(
             // run without the storage key: the downloads whose stream is sealed are missing from
             // the queue then, but they are not gone (Android leaves them alone too).
             if (!cleanUpAllowed()) return@launch
-            val known = core.downloads().map { it.id }.toSet()
+            val known = core.allDownloads().map { it.id }.toSet()
             onQueue {
                 tasks.keys.filter { it !in known }.forEach { id ->
                     stopping += id
@@ -146,6 +153,10 @@ internal class Transfers(
 
     private fun begin(t: Transfer) {
         setStaging(t.downloadId, t.stagingPath)
+        if (t.downloadId in pausing) {
+            next[t.downloadId] = t
+            return
+        }
         val running = tasks[t.downloadId]
         if (running != null && running.state != NSURLSessionTaskStateCompleted) return // it goes on
         val resume = resumeData(t.downloadId)
@@ -172,16 +183,32 @@ internal class Transfers(
     private fun control(id: String, action: TransferAction) {
         val task = tasks.remove(id)
         stopping += id
+        next.remove(id)
         when (action) {
-            TransferAction.PAUSE -> task?.cancelByProducingResumeData { data ->
-                if (data != null) queue.addOperationWithBlock { saveResumeData(id, data) }
+            TransferAction.PAUSE -> if (task != null) {
+                val pause = ++pauses
+                pausing[id] = pause
+                task.cancelByProducingResumeData { data ->
+                    queue.addOperationWithBlock {
+                        // (Not after a cancel: it would belong to another file.)
+                        if (pausing[id] == pause) {
+                            pausing.remove(id)
+                            if (data != null) saveResumeData(id, data)
+                            next.remove(id)?.let(::begin)
+                        }
+                    }
+                }
             }
             TransferAction.CANCEL -> {
+                pausing.remove(id)
                 task?.cancel()
                 forget(id)
             }
         }
     }
+
+    /** Another task has taken its place (the download was cancelled and begun anew): what it reports is of no use. */
+    private fun isOld(id: String, task: NSURLSessionTask): Boolean = tasks[id].let { it != null && it.taskIdentifier != task.taskIdentifier }
 
     // ---- URLSession delegate (on [queue]) ------------------------------------------------------
 
@@ -193,6 +220,7 @@ internal class Transfers(
         totalBytesExpectedToWrite: Long,
     ) {
         val id = downloadTask.taskDescription ?: return
+        if (isOld(id, downloadTask)) return
         val now = monotonicMillis()
         if (now - (lastReport[id] ?: 0L) < 1000L) return
         lastReport[id] = now
@@ -201,6 +229,7 @@ internal class Transfers(
 
     override fun URLSession(session: NSURLSession, downloadTask: NSURLSessionDownloadTask, didFinishDownloadingToURL: NSURL) {
         val id = downloadTask.taskDescription ?: return
+        if (isOld(id, downloadTask)) return
         tasks.remove(id)
         val status = (downloadTask.response as? NSHTTPURLResponse)?.statusCode?.toInt()
         if (status != null && status >= 400) {
@@ -209,6 +238,9 @@ internal class Transfers(
             return
         }
         val staging = staging(id) ?: return
+        // (It was being paused, and is complete after all.)
+        pausing.remove(id)
+        next.remove(id)
         // The temporary file is deleted when this returns: moved now.
         val files = NSFileManager.defaultManager
         files.removeItemAtPath(staging, null)
@@ -218,21 +250,21 @@ internal class Transfers(
             runCatching { core.transferFailed(id, null, "The finished file could not be moved into place") }
             return
         }
+        // (Null: only another profile has it, and nobody is told of it here.)
         val name = runCatching { core.downloads().firstOrNull { it.id == id }?.title }.getOrNull()
         val finished = runCatching { core.transferFinished(id, staging) }.isSuccess
         forget(id)
-        if (finished) Notifications.finished(id, name)
+        if (finished && name != null) Notifications.finished(id, name)
     }
 
     override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
         val id = task.taskDescription ?: return
-        val current = tasks[id]
-        if (current === task) tasks.remove(id)
-        val error = didCompleteWithError ?: return // finished: handled in didFinishDownloadingTo
-        if (stopping.remove(id)) return // paused or cancelled on purpose
         // An older task of a download that already runs again (started anew after a relaunch):
         // its resume data would belong to an older link.
-        if (current != null && current !== task) return
+        if (isOld(id, task)) return
+        tasks.remove(id)
+        val error = didCompleteWithError ?: return // finished: handled in didFinishDownloadingTo
+        if (stopping.remove(id)) return // paused or cancelled on purpose
         // Kept for every failure, also a cancellation by iOS: when the app is swiped away, iOS
         // cancels its background tasks and hands over resume data at the next start. Rust is told
         // as for a network error; it tries again, and the new task goes on from the resume data.

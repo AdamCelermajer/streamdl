@@ -1,5 +1,14 @@
 package dev.streamdl.app.ui.addons
 
+import dev.streamdl.app.ui.desk.sideRoom
+import dev.streamdl.app.ui.desk.RefreshBox
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.OnDeskKey
+import dev.streamdl.app.ui.desk.DeskKeys
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.rightClick
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,7 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,7 +98,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-private val Breaks = Regex("\\s+")
+internal val Breaks = Regex("\\s+")
 
 data class BrowseState(
     val addons: List<Addon> = emptyList(),
@@ -125,7 +132,7 @@ class BrowseAddonsViewModel : ViewModel() {
 }
 
 // An address can hold the user's keys: it is never written to the saved-state bundle.
-private val QuerySaver = Saver<String, String>(save = { if (looksLikeAddress(it)) "" else it }, restore = { it })
+internal val QuerySaver = Saver<String, String>(save = { if (looksLikeAddress(it)) "" else it }, restore = { it })
 
 /**
  * The addons: the installed ones, then Stremio's public list to install from (the official ones,
@@ -158,6 +165,7 @@ fun BrowseAddonsScreen(
     }
     val listState = rememberLazyListState()
     // Held, a row can be dragged. Not in search results: those have an order of their own.
+    val mayChange by addons.mayChange.collectAsStateWithLifecycle()
     val drag = rememberDragOrder(listState, own.map { OWN + it.transportUrl }) { keys -> addons.arrange(keys.map { it.removePrefix(OWN) }) }
     val ownRows = drag.order?.let { order -> arranged(own, order) { OWN + it.transportUrl } } ?: own
     // Another search or filter: from the top.
@@ -175,11 +183,11 @@ fun BrowseAddonsScreen(
         state, installed, busy, online, waiting = state.loading || reconnecting, signedIn = user != null, addons, query, { query = it }, filter, { filterName = it?.name }, startAtShop = provides != null, onRetry = vm::load,
     )
     else Column(Modifier.fillMaxSize().imePadding()) {
-        ScreenHeader("Addons", onBack = onBack)
+        ScreenHeader("Addons", Modifier.padding(horizontal = sideRoom(640.dp)), onBack = onBack)
         if (pinned) controls()
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
+        RefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
             LazyColumn(
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().scrolls(listState),
                 state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -191,12 +199,8 @@ fun BrowseAddonsScreen(
                     item(key = "installed") { Heading("Installed") }
                     items(ownRows, key = { OWN + it.transportUrl }, contentType = { "own" }) { addon ->
                         DragPlace(drag, OWN + addon.transportUrl) {
-                            InstalledRow(addon, busy, addons, drag.takeIf { query.isBlank() && own.size > 1 }) { by ->
-                                val urls = own.map { it.transportUrl }
-                                val from = urls.indexOf(addon.transportUrl)
-                                val to = (from + by).takeIf { from >= 0 && it in urls.indices } ?: return@InstalledRow false
-                                addons.arrange(urls.toMutableList().apply { add(to, removeAt(from)) })
-                                true
+                            InstalledRow(addon, busy, addons, drag.takeIf { mayChange && query.isBlank() && own.size > 1 }) { by ->
+                                moved(own.map { it.transportUrl }, addon.transportUrl, by)?.let(addons::arrange) != null
                             }
                         }
                     }
@@ -261,9 +265,16 @@ private fun InstalledRow(
     browser: UriHandler = LocalUriHandler.current, move: (Int) -> Boolean,
 ) {
     val held = drag?.held == OWN + addon.transportUrl
+    val menu = rememberRowMenu(
+        listOfNotNull(
+            if (addon.configureUrl != null) RowAction("Configure") { vm.configure(addon, browser) } else null,
+            if (!addon.`protected`) RowAction("Remove") { vm.askRemove(addon) } else null,
+        ),
+    )
     Row(
         Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.medium).background(if (held) Palette.Slate else Palette.Night)
             .clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.medium), onClickLabel = "Show the addon") { vm.show(addon.transportUrl, addon.host, addon) }
+            .then(if (menu.hasActions && addon.transportUrl !in busy) Modifier.rightClick { menu.open(it) } else Modifier)
             .then(
                 if (drag == null) Modifier
                 else Modifier.dragHandle(drag, OWN + addon.transportUrl).semantics {
@@ -275,12 +286,6 @@ private fun InstalledRow(
     ) {
         AddonPicture(addon, 36)
         Text(addon.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-        val menu = rememberRowMenu(
-            listOfNotNull(
-                if (addon.configureUrl != null) RowAction("Configure") { vm.configure(addon, browser) } else null,
-                if (!addon.`protected`) RowAction("Remove") { vm.askRemove(addon) } else null,
-            ),
-        )
         when {
             addon.transportUrl in busy -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(15.dp).size(18.dp))
             menu.hasActions -> RowMenuButton(menu, addon.name)
@@ -290,7 +295,9 @@ private fun InstalledRow(
 
 @Composable
 private fun Controls(query: String, onQuery: (String) -> Unit, filter: Provides?, onFilter: (Provides?) -> Unit) {
-    val side = if (windowDp().height >= 480) 16.dp else 0.dp
+    val side = if (windowDp().height >= 480) 16.dp + sideRoom(672.dp) else 0.dp
+    val focus = remember { FocusRequester() }
+    OnDeskKey(DeskKeys.search) { runCatching { focus.requestFocus() } }
     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         OutlinedTextField(
             value = query, onValueChange = onQuery,
@@ -299,9 +306,9 @@ private fun Controls(query: String, onQuery: (String) -> Unit, filter: Provides?
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") } },
             // An address can carry the user's keys: the keyboard must not learn it.
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = side).leftByArrows(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = side).focusRequester(focus).leftByArrows(),
         )
-        LazyRow(contentPadding = PaddingValues(horizontal = side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SideRow(contentPadding = PaddingValues(horizontal = side), spacing = 8.dp) {
             items(listOf<Provides?>(null) + Provides.entries) { choice ->
                 FilterChip(
                     selected = choice == filter,

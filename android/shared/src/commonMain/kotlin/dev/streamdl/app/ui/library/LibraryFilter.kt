@@ -1,11 +1,10 @@
 package dev.streamdl.app.ui.library
 
-import androidx.compose.foundation.layout.Arrangement
+import dev.streamdl.app.ui.desk.SideRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -102,7 +101,7 @@ fun LibraryFilterBar(filter: LibraryFilter, kinds: List<String>, onChange: (Libr
     val colors = amberChip()
     Column {
         SectionLabel("All titles") { SortMenu(filter.sort, onSelect = { onChange(filter.copy(sort = it)) }) }
-        LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SideRow(spacing = 8.dp) {
             if (kinds.size > 1) {
                 item(key = "all") { FilterChip(selected = filter.kind == null, onClick = { onChange(filter.copy(kind = null)) }, label = { Text("All") }, colors = colors) }
                 items(kinds, key = { "k:$it" }) { kind ->

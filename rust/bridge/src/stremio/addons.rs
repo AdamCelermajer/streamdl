@@ -414,7 +414,8 @@ impl Stremio {
         if url == old_url {
             return self.install_addon(url.into()).await;
         }
-        self.refuse_offline_change()?;
+        let uid = self.uid();
+        self.refuse_change(&uid)?;
         let descriptor = self.descriptor_to_install(&url).await?;
         if descriptor.manifest.behavior_hints.configuration_required {
             return Err(ctx_error(&CtxError::Other(OtherError::AddonConfigurationRequired)));
@@ -432,7 +433,7 @@ impl Stremio {
         if old.flags.protected {
             return Err(CoreError::invalid(format!("{} cannot be replaced", addon_name(&old))));
         }
-        self.refuse_offline_change()?;
+        self.refuse_change(&uid)?;
         self.refuse_locked_change(&old).await?;
         let logged_in = self.user().is_some();
         let mut rx = self.core.subscribe();
@@ -451,7 +452,8 @@ impl Stremio {
     /// Puts the installed addons at `transport_urls` in this order; the others keep their places.
     /// Logged in: only if the account takes it, as for `install_addon`. Emits AddonsChanged.
     pub async fn arrange_addons(&self, transport_urls: Vec<String>) -> CoreResult<()> {
-        self.refuse_offline_change()?;
+        let uid = self.uid();
+        self.refuse_change(&uid)?;
         // From here to the account's answer: nothing else changes the addon list.
         let _one_at_a_time = self.addon_change.lock().await;
         // First: a pull that unlocks the addons can also change the list looked at below.
@@ -459,7 +461,7 @@ impl Stremio {
         let before = self.installed();
         let after = arranged(&before, &transport_urls);
         let Some(any) = before.iter().find(|a| !a.flags.protected).filter(|_| after != before) else { return Ok(()) };
-        self.refuse_offline_change()?;
+        self.refuse_change(&uid)?;
         self.refuse_locked_change(any).await?;
         let logged_in = self.user().is_some();
         let mut rx = self.core.subscribe();

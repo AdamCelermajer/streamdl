@@ -81,6 +81,7 @@ import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.live.continuesAsSound
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.still
 import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.platform.fileAddress
@@ -94,6 +95,7 @@ import dev.streamdl.app.torrents.releaseTorrent
 import dev.streamdl.app.torrents.torrentErrorMessage
 import dev.streamdl.app.torrents.torrentStatusText
 import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.tv.Scene
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -228,6 +230,7 @@ class PlayerActivity : ComponentActivity() {
     private var prefs: PlayerPrefs? = null
 
     /** The next episode: which one, when and from what. This activity only does what it says ([nextUpPlayer]). */
+    private val filmWatch by lazy { FilmWatch(lifecycleScope) }
     private val nextUp by lazy { NextUp(lifecycleScope, CoreNextUpSource, nextUpPlayer, autoplay = { prefs?.autoplayNext != false }) }
     private val skipIntro = SkipIntro()
 
@@ -264,6 +267,8 @@ class PlayerActivity : ComponentActivity() {
     /** Left out for this video, and the video has not played with another decoder yet. */
     private val blamedDecoders = ArrayList<String>()
     private var decoderRetries = 0
+    private var hiccups = 0            // how often a decoder that had played well was started again
+    private var hiccupAtMs: Long? = null
     private var openedAtMs = 0L       // when the player was told to open the video
     private var resumedAtMs = 0L      // the saved position the video was opened at
     private var resumeChecked = false // [resumedAtMs] was compared with the length of the video
@@ -320,6 +325,7 @@ class PlayerActivity : ComponentActivity() {
         }
         this.request = request
         current = WeakReference(this)
+        Scene.leaveTo(this)
         ui.title = request.title
         ui.subtitle = request.subtitle
         ui.film.shows(request)
@@ -352,7 +358,7 @@ class PlayerActivity : ComponentActivity() {
             null
         }
 
-        setContent {
+        setContent(still()) {
             PlayerScreen(
                 state = ui,
                 videoView = view,
@@ -450,7 +456,7 @@ class PlayerActivity : ComponentActivity() {
         val headers = if (localFile) emptyList() else sanitizeHeaders(request.headers)
         failedDecoders += decoderBans.leftOutFor(videoKey(request))
         // (A torrent's own file is no placeholder clip, however small: its addon may have named the size of the whole torrent.)
-        val stream = if (localFile) null else OpenedStream(Uri.parse(request.url), request.stream?.sizeBytes.takeIf { !torrent })
+        val stream = if (localFile) null else OpenedStream(Uri.parse(request.url), request.stream?.sizeBytes.takeIf { !torrent }, isFilm = !Kinds.hasLogo(request.kind))
         // A downloaded file is read again in no time.
         val keepMs = if (localFile) 0 else backBufferMs(
             request.stream?.sizeBytes, movie = request.season == null && request.episode == null,
@@ -463,6 +469,7 @@ class PlayerActivity : ComponentActivity() {
         player.addListener(listener)
         player.addAnalyticsListener(decoderLog)
         if (choices.speed != 1f) player.setPlaybackSpeed(choices.speed)
+        filmWatch.start(player, localFile)
         return player
     }
 
@@ -746,7 +753,7 @@ class PlayerActivity : ComponentActivity() {
                     ui.loadingText = if (waits) torrentStatusText(status) else null
                     ui.loadingProgress = if (ui.waiting) startProgress.next(status) else null
                     // (Often while the seek bar is there: after a jump the last answer counts from the old place.)
-                    delay(if (waits && !ui.controlsVisible) 1_000L else 250L)
+                    delay(if (ui.controlsVisible) 250L else 1_000L)
                 }
             }
         }
@@ -817,8 +824,8 @@ class PlayerActivity : ComponentActivity() {
      * The subtitle files to open the video with: those saved with a download, those that came with
      * the stream, and those the installed subtitle addons (e.g. OpenSubtitles) have for it
      * ([fromAddons]; null: they cannot be asked). The addons' are an extra the video hardly waits for: not at all when
-     * the user has subtitles off or one of the first two in the language they want, else a moment
-     * ([STREAM_SUBTITLES_WAIT_MS]). What comes later is [lateSubtitles].
+     * it is on the device, or the user has subtitles off or one of the first two in the language they want, else a
+     * moment ([STREAM_SUBTITLES_WAIT_MS]). What comes later is [lateSubtitles].
      */
     private suspend fun subtitlesAtStart(request: PlayRequest, fromAddons: Deferred<List<SubtitleTrack>>?): List<MediaItem.SubtitleConfiguration> {
         if (localFile) {
@@ -833,9 +840,8 @@ class PlayerActivity : ComponentActivity() {
         val ofStream = request.stream?.subtitles.orEmpty()
         val own = addonSubtitles(emptyList(), preferred, savedSubtitles, ofStream)
         val waitMs = when {
-            fromAddons == null || fromAddons.isCompleted || prefs?.subtitleLanguage == "" -> 0L
+            localFile || fromAddons == null || fromAddons.isCompleted || prefs?.subtitleLanguage == "" -> 0L
             own.any { it.language == preferred.firstOrNull() } -> 0L
-            localFile -> FILE_SUBTITLES_WAIT_MS
             else -> STREAM_SUBTITLES_WAIT_MS
         }
         val tracks = when {
@@ -980,6 +986,7 @@ class PlayerActivity : ComponentActivity() {
     private fun release() {
         main.removeCallbacksAndMessages(null)
         live?.release()
+        filmWatch.stop()
         nextUp.stop()
         closeSession()
         val player = player ?: return
@@ -1056,6 +1063,8 @@ class PlayerActivity : ComponentActivity() {
         failedDecoders.clear()
         blamedDecoders.clear()
         decoderRetries = 0
+        hiccups = 0
+        hiccupAtMs = null
         openedAtMs = 0
         resumedAtMs = 0
         resumeChecked = false
@@ -1526,7 +1535,7 @@ class PlayerActivity : ComponentActivity() {
         val normalized = code?.let(Util::normalizeLanguageCode)
         val name = normalized?.let { lang ->
             val display = Locale.forLanguageTag(lang).getDisplayName(Locale.getDefault())
-            (display.takeIf { it.isNotBlank() && !it.equals(lang, ignoreCase = true) } ?: code)
+            (display.takeIf { it.isNotBlank() && !it.equals(lang, ignoreCase = true) } ?: languageName(code) ?: code)
                 .replaceFirstChar { it.titlecase(Locale.getDefault()) }
         }
         return SubtitleTrackInfo(
@@ -1720,6 +1729,10 @@ class PlayerActivity : ComponentActivity() {
                 // Neither the picture nor the sound can be decoded: the player would "play" nothing.
                 Log.w(TAG, "player: no track of this video can be decoded on this device")
                 fail("This device cannot play this format.")
+            }
+            if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && playing) {
+                Log.w(TAG, "player: the picture of this video cannot be decoded on this device")
+                fail("This device cannot show the picture of this video.")
             }
         }
 
@@ -2024,13 +2037,23 @@ class PlayerActivity : ComponentActivity() {
             }
             cause = cause.cause
         }
-        // The system took the decoder away for another app: nothing is wrong with it.
-        if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) return false
-        if (name == null || decoderRetries >= MAX_FAILED_DECODERS || !failedDecoders.add(name)) return false
+        // One that played well until here met a damaged piece, or the system took it away for another app: nothing is wrong
+        // with it. It goes on, unless it fails at the same place again. (What comes after a chip is a slide show for a large film.)
+        val at = player.currentPosition
+        val taken = error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
+        if ((taken || started && name != null) && hiccups < MAX_HICCUPS && hiccupAtMs.let { it == null || abs(at - it) > SAME_PLACE_MS }) {
+            hiccups++
+            hiccupAtMs = at
+            Log.w(TAG, "player: the decoder stopped, it is started again")
+            if (foreground) player.prepare() else pendingPrepare = true
+            return true
+        }
+        if (taken || name == null || decoderRetries >= MAX_FAILED_DECODERS || !failedDecoders.add(name)) return false
         decoderRetries++
         // Only a decoder that never showed a picture of this video is a candidate for being left
-        // out of later videos: one that fails in the middle may have met a damaged piece.
-        if (!started) blamedDecoders += name
+        // out of later videos: one that fails in the middle may have met a damaged piece. And one
+        // that did not even start with it can still be right for a smaller one.
+        if (!started && error.errorCode != PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) blamedDecoders += name
         Log.w(TAG, "player: the decoder $name failed on this video, opening it with another one")
         if (foreground) player.prepare() else pendingPrepare = true
         return true
@@ -2057,6 +2080,15 @@ class PlayerActivity : ComponentActivity() {
             initializationDurationMs: Long,
         ) {
             Log.i(TAG, "player: audio decoder $decoderName")
+        }
+
+        /** (With much loaded ahead the decoder or the screen was late, with nothing the source.) */
+        override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+            Log.i(TAG, "player: $droppedFrames pictures left out in $elapsedMs ms, ${eventTime.totalBufferedDurationMs} ms loaded ahead")
+        }
+
+        override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+            Log.i(TAG, "player: the sound ran out, ${eventTime.totalBufferedDurationMs} ms loaded ahead")
         }
 
         override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
@@ -2174,7 +2206,6 @@ class PlayerActivity : ComponentActivity() {
          * the player opens). A stream takes a moment to open anyway; a downloaded file does not.
          */
         private const val STREAM_SUBTITLES_WAIT_MS = 700L
-        private const val FILE_SUBTITLES_WAIT_MS = 250L
 
         /** The speeds of the settings menu (the controller's own list). */
         private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -2210,6 +2241,8 @@ class PlayerActivity : ComponentActivity() {
 
         /** After this many decoders failed on one video, the next failure is shown. */
         private const val MAX_FAILED_DECODERS = 4
+        private const val MAX_HICCUPS = 10
+        private const val SAME_PLACE_MS = 10_000L
 
         private const val PLACEHOLDER_MESSAGE =
             "The video is not ready yet. Try again in a few minutes."

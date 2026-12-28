@@ -1,5 +1,13 @@
 package dev.streamdl.app.ui.library
 
+import androidx.compose.foundation.lazy.grid.GridCells
+import dev.streamdl.app.ui.common.expectPictures
+import dev.streamdl.app.ui.common.picturesAhead
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.RefreshBox
+import dev.streamdl.app.ui.desk.posterCells
+import dev.streamdl.app.ui.desk.scrolls
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,15 +15,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -42,6 +47,7 @@ import dev.streamdl.app.ui.common.PullableMessage
 import dev.streamdl.app.ui.common.RemotePlace
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.Titled
+import dev.streamdl.app.ui.common.asksAhead
 import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.rememberRemotePlace
 import dev.streamdl.app.ui.common.remotePlace
@@ -71,6 +77,7 @@ import dev.streamdl.app.ui.tv.TvStrip
 import dev.streamdl.app.ui.tv.TvTile
 import dev.streamdl.app.ui.tv.front
 import dev.streamdl.app.ui.tv.rememberSpotlight
+import dev.streamdl.app.ui.tv.stillOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -167,6 +174,7 @@ fun LibraryScreen(
 ) {
     val episodes by episodesVm.state.collectAsStateWithLifecycle()
     val hasEpisodes = remember(episodes.episodes) { episodes.hasCards() }
+    if (LocalDesk.current != null) return DeskLibrary(app, vm, filterVm, hasEpisodes, onOpen, onSignIn, onNewEpisodes)
     val state by vm.state.collectAsStateWithLifecycle()
     val user by app.user.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
@@ -177,6 +185,7 @@ fun LibraryScreen(
 
     val remote = rememberRemotePlace()
     if (onTv) return TvLibrary(state, filter, kinds, shown, remote, user == null, filterVm::set, vm::reload, onSignIn, onBrowse, onOpen)
+    val gridState = rememberLazyGridState()
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Library")
         if (state.loading) {
@@ -184,7 +193,7 @@ fun LibraryScreen(
             return@Column
         }
         // Pulling down brings the library and watch progress of the account up to date.
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
+        RefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
             when {
                 state.error != null && state.items.isEmpty() && state.continueWatching.isEmpty() -> {
                     PullableMessage(Icons.Rounded.CloudOff, "Could not load your library", detail = state.error, actionLabel = "Try again", onAction = vm::reload)
@@ -200,11 +209,13 @@ fun LibraryScreen(
                     }
                 }
                 else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(108.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    columns = posterCells(),
+                    modifier = Modifier.fillMaxSize().scrolls(gridState),
+                    state = gridState,
                     contentPadding = PaddingValues(start = PageSide, end = PageSide, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
+                    cacheWindow = picturesAhead(gridState),
                 ) {
                     if (state.continueWatching.isNotEmpty()) {
                         item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
@@ -234,7 +245,7 @@ fun LibraryScreen(
                             PosterTile(item.poster, item.name, item.posterShape, onClick = {
                                 TitleCache.tapped(item)
                                 onOpen(item.kind, item.id)
-                            }, progress = item.progress.takeIf { it > 0f }, kind = item.kind)
+                            }, modifier = Modifier.asksAhead(item.kind, item.id).expectPictures(item.poster, stillOf(item.id, item.kind)), progress = item.progress.takeIf { it > 0f }, kind = item.kind)
                             NewMark(item.newEpisodes, Modifier.align(Alignment.TopEnd))
                         }
                     }

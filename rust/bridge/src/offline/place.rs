@@ -15,6 +15,8 @@ use super::info::{Files, Item, PlainFiles};
 
 /// Kept free on a volume a video is copied to.
 const SPARE_BYTES: u64 = 100 * 1024 * 1024;
+/// `Place::put` would have to copy, and may not now.
+pub const COPY_LATER: &str = "The video is copied later";
 
 /// What Android's `Uri.encode` leaves as it is.
 const DOCUMENT: &AsciiSet =
@@ -72,6 +74,38 @@ pub fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") }
 }
 
+/// The system does not tell big letters from small ones in a path. (Not said of shared storage on
+/// Android, where only the app names the folders.)
+const ANY_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
+/// The names of `path` below `root`. None: it is not in there. `any_case`: "c:\\videos" is "C:\\Videos".
+fn below<'a>(root: &Path, path: &'a Path, any_case: bool) -> Option<Vec<&'a str>> {
+    let mut rest = path.components();
+    for part in root.components() {
+        let (a, b) = (part.as_os_str(), rest.next()?.as_os_str());
+        if a != b && !(any_case && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()) {
+            return None;
+        }
+    }
+    rest.map(|c| if let std::path::Component::Normal(p) = c { p.to_str() } else { None }).collect()
+}
+
+/// Makes or replaces a small file in one step. The app's own notes (".streamdl.json") are hidden,
+/// also where a dot in front does not do that.
+pub(super) fn write_whole(tmp: &str, to: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create(true).truncate(true);
+    #[cfg(windows)]
+    if to.rsplit(['/', '\\']).next().is_some_and(|name| name.starts_with('.')) {
+        std::os::windows::fs::OpenOptionsExt::attributes(&mut new, 2); // FILE_ATTRIBUTE_HIDDEN
+    }
+    let done = new.open(tmp).and_then(|mut f| std::io::Write::write_all(&mut f, bytes)).and_then(|()| fastdl::platform::rename(tmp.as_ref(), to.as_ref()));
+    if done.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    done
+}
+
 /// A video was brought into a place.
 pub struct Put {
     pub rel: String,
@@ -100,7 +134,7 @@ impl Place {
 
     pub fn same_as(&self, other: &Place) -> bool {
         match (self, other) {
-            (Place::Plain(a), Place::Plain(b)) => a == b,
+            (Place::Plain(a), Place::Plain(b)) => a == b || (ANY_CASE && below(a, b, true).is_some_and(|rest| rest.is_empty())),
             (Place::Picked { root: a, .. }, Place::Picked { root: b, .. }) => a == b,
             _ => false,
         }
@@ -121,15 +155,7 @@ impl Place {
     /// The reverse of `address`. None: not in this place.
     pub fn rel_of(&self, address: &str) -> Option<String> {
         let rel = match self {
-            Place::Plain(root) => {
-                let parts: Option<Vec<&str>> = Path::new(address)
-                    .strip_prefix(root)
-                    .ok()?
-                    .components()
-                    .map(|c| if let std::path::Component::Normal(p) = c { p.to_str() } else { None })
-                    .collect();
-                parts?.join("/")
-            }
+            Place::Plain(root) => below(root, Path::new(address), ANY_CASE)?.join("/"),
             Place::Picked { root, .. } => {
                 let rest = address.strip_prefix(root.as_str())?;
                 let rest = if root.ends_with("%3A") { rest } else { rest.strip_prefix("%2F")? };
@@ -188,25 +214,24 @@ impl Place {
         }
         match self {
             Place::Plain(_) => {
-                let (tmp, to) = (self.address(&join(dir, &format!(".{name}.tmp"))), self.address(rel));
-                let done = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &to)).is_ok();
-                if !done {
-                    let _ = std::fs::remove_file(&tmp);
-                }
-                done
+                write_whole(&self.address(&join(dir, &format!(".{name}.tmp"))), &self.address(rel), bytes).is_ok()
             }
             Place::Picked { folders, .. } => folders.write(self.address(dir), name.to_owned(), bytes.to_vec()),
         }
     }
 
-    /// Removes a file. True when it is gone, also if it was not there.
+    /// Removes a file. True when it is gone, also if it was not there (a folder of that name is not it).
     pub fn remove(&self, rel: &str) -> bool {
         match self {
             Place::Plain(_) => match std::fs::remove_file(self.address(rel)) {
                 Ok(()) => true,
                 Err(e) => e.kind() == std::io::ErrorKind::NotFound,
             },
-            Place::Picked { folders, .. } => folders.remove(self.address(rel)) || self.has_file(rel) == Some(false),
+            // (The system would remove a folder with all that is in it.)
+            Place::Picked { folders, .. } => match self.has_file(rel) {
+                Some(true) => folders.remove(self.address(rel)) || self.has_file(rel) == Some(false),
+                there => there == Some(false),
+            },
         }
     }
 
@@ -263,10 +288,32 @@ impl Place {
         Some((join(dir, &free), Reserved(key)))
     }
 
+    /// A copy that is whole gets its name: `rel`, or a free one next to it when another file has taken
+    /// that meanwhile (a copy takes minutes).
+    fn publish(&self, part: &str, rel: &str, note: &dyn Fn(Note)) -> Option<(String, String)> {
+        let mut rel = rel.to_owned();
+        let mut _name = None;
+        for _ in 0..3 {
+            let to = self.address(&rel);
+            if std::fs::symlink_metadata(&to).is_err() {
+                note(Note { made: vec![part.to_owned(), to.clone()], ..Note::default() });
+                match fastdl::platform::rename_new(part.as_ref(), to.as_ref()) {
+                    Ok(()) => return Some((rel, to)),
+                    // (What is there now is not a copy of the app's.)
+                    Err(_) => note(Note { made: vec![part.to_owned()], ..Note::default() }),
+                }
+            }
+            let (free, reserved) = self.free_name(&rel)?;
+            (rel, _name) = (free, Some(reserved));
+        }
+        None
+    }
+
     /// Brings the file at `from` (an address or a plain path, `size` bytes) here as `rel`, or with
     /// a free name next to it. Whatever fails, nothing is left here and `from` is untouched.
-    /// `note`: called with what is about to be made or renamed, before it is.
-    pub fn put(&self, from: &str, size: u64, rel: &str, folders: Option<&Arc<dyn PickedFolders>>, note: &dyn Fn(Note)) -> Result<Put, String> {
+    /// `note`: called with what is about to be made or renamed, before it is. Not `copies`: it is
+    /// `COPY_LATER` where a rename does not do.
+    pub fn put(&self, from: &str, size: u64, rel: &str, folders: Option<&Arc<dyn PickedFolders>>, copies: bool, note: &dyn Fn(Note)) -> Result<Put, String> {
         const UNUSABLE: &str = "The download folder cannot be used";
         let (dir, _) = split(rel);
         if !self.ensure(dir) {
@@ -279,7 +326,8 @@ impl Place {
             if !is_picked(from) {
                 note(Note { renamed: Some((from.to_owned(), to.clone())), ..Note::default() });
                 // A second look: the file can be locked for a moment (a scanner).
-                if std::fs::rename(from, &to).is_ok() || { std::thread::sleep(Duration::from_millis(200)); std::fs::rename(from, &to).is_ok() } {
+                let rename = || fastdl::platform::rename_new(from.as_ref(), to.as_ref()).is_ok();
+                if rename() || { std::thread::sleep(Duration::from_millis(200)); rename() } {
                     return Ok(Put { address: to, rel, size, moved: true });
                 }
             }
@@ -288,21 +336,32 @@ impl Place {
         if free > 0 && free < size.saturating_add(SPARE_BYTES) {
             return Err("There is not enough space in the download folder".into());
         }
+        if !copies {
+            return Err(COPY_LATER.into());
+        }
         let copied = match self {
             Place::Plain(_) => {
                 // Under a name of its own until it is whole.
-                let part = self.address(&join(dir, &format!(".{name}.part")));
-                note(Note { made: vec![part.clone(), to.clone()], ..Note::default() });
-                let done = if is_picked(from) {
+                let mut parts = (1..100).map(|i| self.address(&join(dir, &format!(".{name}{}.part", if i > 1 { format!(" ({i})") } else { String::new() }))));
+                let part = parts.find(|p| std::fs::symlink_metadata(p).is_err()).ok_or(UNUSABLE)?;
+                note(Note { made: vec![part.clone()], ..Note::default() });
+                if std::fs::File::create_new(&part).is_err() {
+                    note(Note::default());
+                    return Err(UNUSABLE.into());
+                }
+                let copied = if is_picked(from) {
                     folders.is_some_and(|f| f.copy_out(from.to_owned(), part.clone()))
                 } else {
                     std::fs::copy(from, &part).is_ok()
                 };
-                let whole = done && std::fs::metadata(&part).is_ok_and(|m| m.len() == size) && std::fs::rename(&part, &to).is_ok();
-                if !whole {
+                // On the disk, and not only on its way there: the original goes after this.
+                let done = copied && std::fs::OpenOptions::new().write(true).open(&part).and_then(|f| f.sync_all()).is_ok();
+                let whole = done && std::fs::metadata(&part).is_ok_and(|m| m.len() == size);
+                let put = whole.then(|| self.publish(&part, &rel, note)).flatten();
+                if put.is_none() {
                     let _ = std::fs::remove_file(&part);
                 }
-                whole.then_some((rel.clone(), to))
+                put
             }
             // (Only what was made here is ever written down, and removed: it can have another name.)
             Place::Picked { folders, .. } => folders.create(self.address(dir), name.to_owned()).and_then(|address| {
@@ -480,17 +539,40 @@ mod tests {
     }
 
     #[test]
+    fn a_path_is_found_below_its_folder_whatever_its_letters() {
+        let rel = |root: &str, path: &'static str, any_case| below(Path::new(root), Path::new(path), any_case).map(|p| p.join("/"));
+        assert_eq!(rel("/Vids/StreamDL", "/vids/streamdl/Movies/A.mkv", true).as_deref(), Some("Movies/A.mkv"));
+        assert_eq!(rel("/Vids/StreamDL", "/vids/streamdl/Movies/A.mkv", false), None);
+        assert_eq!(rel("/Vids/StreamDL/", "/Vids/StreamDL/A.mkv", false).as_deref(), Some("A.mkv"));
+        assert_eq!(rel("/Vids", "/VidsToo/A.mkv", true), None);
+        assert_eq!(rel("/Vids", "/Vids", true).as_deref(), Some(""));
+        assert_eq!(rel("/Vids/StreamDL", "/Vids", true), None);
+        assert_eq!(rel("/Vids", "/Vids/../etc", true), None);
+    }
+
+    /// Runs where paths look like this.
+    #[cfg(windows)]
+    #[test]
+    fn drives_and_backslashes() {
+        let place = Place::of("D:\\Videos\\StreamDL", None).unwrap();
+        assert_eq!(place.address("Movies/A (2000)/A.mkv"), "D:\\Videos\\StreamDL\\Movies\\A (2000)\\A.mkv");
+        assert_eq!(place.rel_of("d:\\videos\\StreamDL\\Movies\\A (2000)\\A.mkv").as_deref(), Some("Movies/A (2000)/A.mkv"));
+        assert_eq!(place.rel_of("C:\\Videos\\StreamDL\\A.mkv"), None);
+        assert!(place.same_as(&Place::of("d:/videos/streamdl", None).unwrap()));
+    }
+
+    #[test]
     fn a_video_is_put_removed_and_never_replaces_another() {
         let tmp = tempfile::tempdir().unwrap();
         for (i, (place, folders, dir)) in both(tmp.path()).into_iter().enumerate() {
             let from = tmp.path().join(format!("from{i}.mkv"));
             std::fs::write(&from, b"first").unwrap();
-            let one = place.put(&from.to_string_lossy(), 5, "Movies/A (2000)/A.mkv", Some(&folders), &|_| ()).unwrap();
+            let one = place.put(&from.to_string_lossy(), 5, "Movies/A (2000)/A.mkv", Some(&folders), true, &|_| ()).unwrap();
             assert_eq!(one.rel, "Movies/A (2000)/A.mkv");
             assert_eq!(one.moved, i == 0);
             assert_eq!(from.exists(), i == 1);
             std::fs::write(&from, b"second").unwrap();
-            let two = place.put(&from.to_string_lossy(), 6, "Movies/A (2000)/a.mkv", Some(&folders), &|_| ()).unwrap();
+            let two = place.put(&from.to_string_lossy(), 6, "Movies/A (2000)/a.mkv", Some(&folders), true, &|_| ()).unwrap();
             assert_eq!(two.rel, "Movies/A (2000)/a (2).mkv");
             assert_eq!(std::fs::read(dir.join("Movies/A (2000)/A.mkv")).unwrap(), b"first");
             assert_eq!(std::fs::read(dir.join("Movies/A (2000)/a (2).mkv")).unwrap(), b"second");
@@ -509,6 +591,37 @@ mod tests {
         }
     }
 
+    /// Other programs write into the folder as well.
+    #[test]
+    fn a_copy_replaces_nothing_that_is_not_the_apps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [(plain, ..), (card, folders, card_dir)] = both(tmp.path()).try_into().ok().unwrap();
+        let dir = tmp.path().join("plain/Movies/A");
+        for d in [&dir, &card_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(card_dir.join("v.mkv"), b"video").unwrap();
+        std::fs::write(dir.join(".A.mkv.part"), b"theirs").unwrap();
+        let noted = std::cell::Cell::new(false);
+        let appears = |n: Note| {
+            // Known before it is there: the app can end at any moment.
+            if let ([part], false) = (n.made.as_slice(), noted.replace(true)) {
+                assert!(!Path::new(part).exists());
+            }
+            // (While it is copied. What is there from then on is never noted down as a copy.)
+            if n.made.len() == 1 && !dir.join("A.mkv").exists() {
+                std::fs::write(dir.join("A.mkv"), b"theirs too").unwrap();
+            }
+            assert!(!n.made.contains(&plain.address("Movies/A/A.mkv")));
+        };
+        let put = plain.put(&card.address("v.mkv"), 5, "Movies/A/A.mkv", Some(&folders), true, &appears).unwrap();
+        assert_eq!((put.rel.as_str(), put.moved), ("Movies/A/A (2).mkv", false));
+        assert_eq!(std::fs::read(dir.join("A.mkv")).unwrap(), b"theirs too");
+        assert_eq!(std::fs::read(dir.join(".A.mkv.part")).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(dir.join("A (2).mkv")).unwrap(), b"video");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+    }
+
     #[test]
     fn no_space_or_no_folder_leaves_everything_as_it_was() {
         let tmp = tempfile::tempdir().unwrap();
@@ -518,14 +631,14 @@ mod tests {
         let from = tmp.path().join("v.mkv");
         std::fs::write(&from, b"video").unwrap();
         fake.free.store(1000, std::sync::atomic::Ordering::SeqCst);
-        let err = place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), &|_| ()).err().unwrap();
+        let err = place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), true, &|_| ()).err().unwrap();
         assert!(err.contains("not enough space"), "{err}");
         fake.gone.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), &|_| ()).is_err());
+        assert!(place.put(&from.to_string_lossy(), 5, "Movies/A/A.mkv", Some(&folders), true, &|_| ()).is_err());
         // Says it has another size than was copied: not whole.
         fake.gone.store(false, std::sync::atomic::Ordering::SeqCst);
         fake.free.store(0, std::sync::atomic::Ordering::SeqCst);
-        assert!(place.put(&from.to_string_lossy(), 6, "Movies/A/A.mkv", Some(&folders), &|_| ()).is_err());
+        assert!(place.put(&from.to_string_lossy(), 6, "Movies/A/A.mkv", Some(&folders), true, &|_| ()).is_err());
         assert!(from.exists() && place.has_file("Movies/A/A.mkv") == Some(false));
     }
 }

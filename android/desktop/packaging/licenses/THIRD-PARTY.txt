@@ -1,0 +1,27 @@
+StreamDL is free software under the GNU General Public License, version 3 (StreamDL-GPL-3.0.txt).
+Its source: https://github.com/AdamCelermajer/streamdl, for this version the tag with its number.
+
+It comes with the work of others. Each part stays under its own licence:
+
+SOURCES.txt      every part of libmpv, Java and more: its licence, its exact version, and where its source is
+NOTICES.txt      their licence texts and copyright notices
+NOTICES-MORE.txt the same for what is inside Skia, the Java libraries and parts of libmpv
+NOTICES-RUST.txt the Rust libraries, with theirs
+BUILD.txt        what exactly this build was made of, with checksums
+
+mpv 0.42.0 (libmpv), LGPL 2.1 or later, with FFmpeg, LGPL 3 or later as it is built here, and the libraries in SOURCES.txt.
+  Windows: the build 20261123 of the media_kit project, https://github.com/media-kit/libmpv-win32-video-cmake.
+  macOS: the libraries of MPVKit 1.1.1, https://github.com/mpvkit/MPVKit/tree/1.1.1, linked by
+  android/desktop/packaging/natives.sh in the source of StreamDL.
+  libmpv is a file of its own (libmpv-2.dll, libmpv.dylib): another build of it can be put in its place.
+
+Java (OpenJDK 25.0.5.1+2, Eclipse Temurin), GPL 2 with the Classpath Exception.
+  Its own notices are in the folder "legal" of the runtime.
+
+Kotlin and its libraries, Compose Multiplatform, AndroidX, Coil, OkHttp, Okio, Skiko, JNA: Apache 2.0 (Apache-2.0.txt).
+Sofia Sans and Sofia Sans Extra Condensed (the letters): SIL Open Font License 1.1 (OFL-SofiaSans.txt).
+Phosphor Icons: MIT (MIT-Phosphor.txt).
+Skia: BSD 3-Clause.
+stremio-core: MIT.
+librqbit: Apache 2.0, changed: rust/librqbit/CHANGES.md in the source of StreamDL.
+SQLite: public domain.

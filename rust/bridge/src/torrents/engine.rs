@@ -129,13 +129,24 @@ impl Torrents {
     }
 }
 
+/// Says so to a copy when the download that waits for it is paused or cancelled.
+#[derive(Default)]
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, SeqCst);
+    }
+}
+
 /// The name a file gets in the staging folder: its own, made safe.
 fn staged_name(file: &pick::TorrentFile) -> String {
     let name = file.name();
-    match file.extension() {
+    let name = match file.extension() {
         Some(e) => format!("{}.{e}", paths::sanitize(&name[..name.len() - e.len() - 1])),
         None => paths::sanitize(name),
-    }
+    };
+    paths::no_device(name, cfg!(windows))
 }
 
 /// A complete file from before a restart, which the queue had not taken over yet.
@@ -287,16 +298,32 @@ impl TorrentEngine {
 
         job.progress.received.store(len, Relaxed);
         job.progress.set_phase(Phase::Finishing);
-        // The player reads this very file: it is moved when it is done with it.
-        while self.torrents.is_watched(&hash, file) {
-            tokio::time::sleep(LOOK).await;
-        }
         let store = ready.store.clone();
         let failed = |e: std::io::Error| format!("Saving the video failed: {}", e.kind());
         tokio::task::spawn_blocking(move || store.sync(file)).await.map_err(|_| "Saving the video failed")?.map_err(failed)?;
-        // (No `await` between these two.)
+        // The player reads this very file: it is moved when it is done with it. (Asked last, as
+        // somebody can begin to watch it while it is written.)
+        let unwatched = async || {
+            while self.torrents.is_watched(&hash, file) {
+                tokio::time::sleep(LOOK).await;
+            }
+        };
+        unwatched().await;
+        // (No `await` between the last look and the end of the file's data here.)
         let name = staged_name(&ready.files[file]);
-        ready.store.move_out(file, &job.out_dir.join(&name)).map_err(failed)?;
+        let to = job.out_dir.join(&name);
+        match ready.store.move_out(file, &to) {
+            // The torrent is where another download of it began, on another drive than this one.
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                let (store, stop) = (ready.store.clone(), StopOnDrop::default());
+                let stopped = stop.0.clone();
+                let copied = tokio::task::spawn_blocking(move || store.copy_out(file, &to, &stopped)).await;
+                copied.map_err(|_| "Saving the video failed")?.map_err(failed)?;
+                unwatched().await;
+                let _ = ready.store.delete(file);
+            }
+            moved => moved.map_err(failed)?,
+        }
         let _ = ready.handle.forget_files(&HashSet::from([file]));
         drop(chosen);
         Ok(name)
@@ -387,7 +414,8 @@ mod unit {
     fn names_in_the_staging_folder() {
         let name = |p: &str| staged_name(&pick::TorrentFile { path: p.into(), len: 1, padding: false });
         assert_eq!(name("Show/S01E02: The \"One\".MKV"), "S01E02 The One.mkv");
-        assert_eq!(name(&format!("{}.mp4", "x".repeat(300))), format!("{}.mp4", "x".repeat(120)));
+        assert_eq!(name(&format!("{}.mp4", "x".repeat(300))), format!("{}.mp4", "x".repeat(crate::offline::paths::MAX_NAME_BYTES)));
         assert_eq!(name("video"), "video");
+        assert_eq!(name("NUL.mkv"), if cfg!(windows) { "_NUL.mkv" } else { "NUL.mkv" });
     }
 }

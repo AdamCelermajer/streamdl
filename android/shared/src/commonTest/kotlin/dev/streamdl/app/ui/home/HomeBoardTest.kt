@@ -95,11 +95,20 @@ class HomeBoardTest {
         assertNull(featuredOf(emptyList(), null))
         val rows = listOf(
             CatalogRow("a", "A", "Addon", "movie", listOf(item("plain"), item("wide", background = "x")), null),
-            row("b", "other"),
+            CatalogRow("b", "B", "Addon", "movie", listOf(item("other", background = "x")), null),
         )
         assertEquals("wide", featuredOf(rows, null)?.id)
         assertEquals("other", featuredOf(rows, item("other"))?.id)
         assertEquals("wide", featuredOf(rows, item("gone"))?.id)
+    }
+
+    @Test
+    fun theFeaturedTitleHasAWidePictureIfAnyHas() {
+        val plain = listOf(row("a", "one", "two"))
+        assertEquals("one", featuredOf(plain, null)?.id)
+        assertEquals("two", featuredOf(plain, item("two"))?.id)
+        val more = plain + CatalogRow("b", "B", "Addon", "movie", listOf(item("wide", background = "x")), null)
+        assertEquals("wide", featuredOf(more, item("two"))?.id)
     }
 
     @Test

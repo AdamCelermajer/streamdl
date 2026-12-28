@@ -35,8 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -73,20 +73,25 @@ import dev.streamdl.app.ui.common.episodeCode
 import dev.streamdl.app.ui.common.formatBytes
 import dev.streamdl.app.ui.common.formatEta
 import dev.streamdl.app.ui.common.formatSpeed
-import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.rememberRowMenu
-import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.desk.ListWidth
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.Question
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.sideRoom
 import dev.streamdl.app.ui.icons.CheckCircle
 import dev.streamdl.app.ui.icons.Close
 import dev.streamdl.app.ui.icons.DeleteOutline
 import dev.streamdl.app.ui.icons.Download
 import dev.streamdl.app.ui.icons.FolderOpen
-import dev.streamdl.app.ui.icons.House
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.KeyboardArrowRight
 import dev.streamdl.app.ui.icons.Pause
 import dev.streamdl.app.ui.icons.PlayArrow
 import dev.streamdl.app.ui.icons.Refresh
+import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.icons.House
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 import dev.streamdl.app.ui.tv.episodeWords
@@ -94,21 +99,12 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.cancel
 
 /** What a confirmation dialog is about to delete. */
-private class PendingDelete(val title: String, val text: String, val confirm: String = "Delete", val run: () -> Unit)
+internal class PendingDelete(val title: String, val text: String, val confirm: String = "Delete", val run: () -> Unit)
 
 @Composable
-private fun ConfirmDelete(pending: PendingDelete?, onDone: () -> Unit) {
+internal fun ConfirmDelete(pending: PendingDelete?, onDone: () -> Unit) {
     if (pending == null) return
-    AlertDialog(
-        onDismissRequest = onDone,
-        title = { Text(pending.title) },
-        text = { Text(pending.text) },
-        confirmButton = {
-            TextButton(onClick = { pending.run(); onDone() }) { Text(pending.confirm, color = shade(Palette.Rose)) }
-        },
-        dismissButton = { TextButton(onClick = onDone) { Text("Keep", color = shade(Palette.TextDim)) } },
-        containerColor = Palette.Slate,
-    )
+    Question(pending.title, pending.text, yes = pending.confirm, no = "Keep", danger = true, onClose = onDone, run = pending.run)
 }
 
 @Composable
@@ -119,6 +115,10 @@ fun DownloadsScreen(
     /** The title's page. "Choose another stream" on a failed download opens it with the streams of that video. */
     onOpenTitle: (kind: String, metaId: String) -> Unit,
 ) {
+    if (LocalDesk.current != null) {
+        DeskDownloads(app, onOpenTitle)
+        return
+    }
     val downloads by app.downloads.collectAsStateWithLifecycle()
     val offline by app.offline.collectAsStateWithLifecycle()
     val storage by app.storage.collectAsStateWithLifecycle()
@@ -160,15 +160,17 @@ fun DownloadsScreen(
         else -> TvDownloads(app, downloads, shows, movies, storage, folderNow, onOpenShow, onOpenTitle, otherStream, cancel, deleteShow, deleteMovie) { delete, request -> fileActions(app, delete, request) }
     }
     else Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Downloads") {
-            if (hasOffline && !editing && folderNow?.canOpen == true) IconButton(onClick = { app.changeFolder { it.open() } }) { Icon(Icons.Rounded.FolderOpen, contentDescription = "Open folder", tint = shade(Palette.TextDim)) }
+        val list = rememberLazyListState()
+        val side = sideRoom(ListWidth)
+        ScreenHeader("Downloads", Modifier.padding(horizontal = side)) {
+            if (hasOffline && !editing && folderNow?.canOpen == true) IconButton(onClick = { app.changeFolder { it.open() } }) { Icon(Icons.Rounded.FolderOpen, contentDescription = "Open folder", tint = Palette.TextDim) }
             if (hasOffline) TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
         }
         if (library == null) {
             LoadingBox()
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = side, end = side, bottom = 24.dp)) {
             val stats = storage
             if (stats != null) {
                 item(key = "storage", contentType = "storage") { StorageBar(stats, online) }
@@ -389,15 +391,21 @@ internal fun downloadLines(item: DownloadItem): List<List<String>> {
     }
     val status = when (item.state) {
         DownloadState.DOWNLOADING -> listOfNotNull(formatSpeed(item.speedBps), item.etaSecs?.let(::formatEta))
-        DownloadState.QUEUED -> listOf(item.error ?: "Queued")
-        DownloadState.PREPARING -> listOf(item.error ?: "Preparing")
-        DownloadState.PAUSED -> listOf("Paused")
-        DownloadState.FAILED -> listOf(item.error ?: "Failed")
-        DownloadState.COMPLETED -> listOf("Finishing")
+        else -> listOf(waitText(item.state, item.error))
     }.filter { it.isNotBlank() }
     // A download that waits shows how far it got only when it got anywhere.
     val first = sizes.takeIf { item.downloadedBytes > 0 || item.state == DownloadState.DOWNLOADING }
     return listOfNotNull(first, status.takeIf { it.isNotEmpty() })
+}
+
+/** What a download that does not run now says of itself. [note]: what the core says, `DownloadItem.error`. */
+internal fun waitText(state: DownloadState, note: String?): String = when (state) {
+    DownloadState.DOWNLOADING -> ""
+    DownloadState.QUEUED -> note ?: "Queued"
+    DownloadState.PREPARING -> note ?: "Preparing"
+    DownloadState.PAUSED -> "Paused"
+    DownloadState.FAILED -> note ?: "Failed"
+    DownloadState.COMPLETED -> "Finishing"
 }
 
 @Composable
@@ -428,9 +436,9 @@ private fun TitleRow(
 }
 
 /** What can be done with a downloaded file. [delete] asks first. */
-private fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> PlayRequest): List<RowAction> = listOfNotNull(
+internal fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> PlayRequest): List<RowAction> = listOfNotNull(
     OtherPlayer.labelForFile()?.let { RowAction(it, icon = House.external) { app.openElsewhere(request()) } },
-    if (onTv) null else RowAction("Share") { app.shareVideo(request()) },
+    if (onTv) null else RowAction(Platform.current.shareVideoLabel) { app.shareVideo(request()) },
     RowAction("Delete", danger = true, icon = House.trash, run = delete),
 )
 
@@ -464,7 +472,8 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
         // The name is large at the top of the page: up here only when that has been scrolled away.
         val list = rememberLazyListState()
         val far = with(LocalDensity.current) { 40.dp.toPx() }
-        ScreenHeader(show?.name.orEmpty(), onBack = onBack, titleAlpha = {
+        val side = sideRoom(ListWidth)
+        ScreenHeader(show?.name.orEmpty(), Modifier.padding(horizontal = side), onBack = onBack, titleAlpha = {
             if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / far - 1f).coerceIn(0f, 1f)
         }) {
             if (show != null) {
@@ -475,7 +484,7 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
             LoadingBox()
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(start = side, end = side, bottom = 24.dp)) {
             item(key = "summary", contentType = "summary") { ShowSummary(show, onOpen = { onOpenTitle(show.kind, show.metaId) }) }
             if (editing) {
                 item(key = "deleteAll", contentType = "deleteAll") {

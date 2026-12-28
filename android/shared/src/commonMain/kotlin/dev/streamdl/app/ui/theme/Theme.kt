@@ -1,5 +1,8 @@
 package dev.streamdl.app.ui.theme
 
+import dev.streamdl.app.ui.desk.DeskFonts
+import dev.streamdl.app.ui.desk.DeskLights
+import dev.streamdl.app.ui.desk.LocalDesk
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
@@ -26,40 +29,99 @@ import androidx.compose.ui.unit.sp
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.common.onTv
 
-/** StreamDL palette: warm dark surfaces, the colour of a room lit by one lamp, and that lamp's amber for what can be done. */
+/**
+ * StreamDL palette. By touch: warm dark surfaces, the colour of a room lit by one lamp, and that lamp's amber for what can be
+ * done. On a computer ([onComputers]) the app is without a colour of its own, what can be done is white, and the lamp shines
+ * only on what was watched.
+ */
 object Palette {
-    /** On a television: the tones of its room ([Stage]). */
-    private fun tone(phone: Color, tv: Color): Color = if (onTv) tv else phone
-    private fun light(phone: Color, alpha: Float): Color = if (onTv) Stage.Paper.copy(alpha = alpha).compositeOver(Stage.Room) else phone
-
-    val Ink get() = tone(Color(0xFF080706), Stage.Room)
-    val Night get() = tone(Color(0xFF12100E), Stage.Room)
-    val Slate get() = tone(Color(0xFF1B1815), Stage.Card)
-    val SlateHigh get() = tone(Color(0xFF26211D), Stage.Panel)
+    var Ink = Color(0xFF080706)
+        private set
+    var Night = Color(0xFF12100E)
+        private set
+    var Slate = Color(0xFF1B1815)
+        private set
+    var SlateHigh = Color(0xFF26211D)
+        private set
 
     /** Lines that only divide, and the empty part of a bar. */
-    val Line get() = light(Color(0xFF2E2924), 0.2f)
+    var Line = Color(0xFF2E2924)
+        private set
 
     /** Around what can be tapped or typed in. */
-    val Outline get() = light(Color(0xFF6B6054), 0.5f)
-    val Amber get() = tone(Color(0xFFFFB54A), Stage.Lamp)
-    val AmberDeep get() = tone(Color(0xFF2C1E08), Color(0xFF3A2A1D))
+    var Outline = Color(0xFF6B6054)
+        private set
+
+    /** What can be done, and what is chosen. */
+    var Amber = Color(0xFFFFB54A)
+        private set
+    var AmberDeep = Color(0xFF2C1E08)
+        private set
+
+    /** On [Amber]. */
+    var OnAmber = Color(0xFF1A1100)
+        private set
+
+    /** How far something was watched. */
+    var Lamp = Color(0xFFFFB54A)
+        private set
 
     /** Done: downloaded, installed. */
-    val Mint = Color(0xFF6FD4A4)
-    val Rose get() = if (onTv) Color(0xFFFF9C9C) else Color(0xFFF07178)
-    val Text get() = if (onTv) Stage.Paper else Color(0xFFF5F1EB)
-    val TextDim get() = tone(Color(0xFFB8B0A4), Stage.Mid)
-    val TextFaint get() = tone(Color(0xFF948B80), Stage.Dim)
+    var Mint = Color(0xFF6FD4A4)
+        private set
+    var Rose = Color(0xFFF07178)
+        private set
+    var Text = Color(0xFFF5F1EB)
+        private set
+    var TextDim = Color(0xFFB8B0A4)
+        private set
+    var TextFaint = Color(0xFF948B80)
+        private set
+
+    /** Called once, before anything is drawn. */
+    fun onComputers() {
+        Ink = Color(0xFF151516)
+        Night = Color(0xFF1A1A1C)
+        Slate = Color(0xFF222224)
+        SlateHigh = Color(0xFF2C2C2F)
+        Line = Color(0xFF333335)
+        Outline = Color(0xFF79787A)
+        Text = Color(0xFFF3F2EF)
+        TextDim = Color(0xFFABAAA8)
+        TextFaint = Color(0xFF8A8987)
+        Amber = Text
+        AmberDeep = Color(0xFF38383B)
+        OnAmber = Ink
+        Mint = Text
+    }
+
+    /** The same on a television: the tones of its room ([Stage]). */
+    fun onTelevision() {
+        fun light(alpha: Float) = Stage.Paper.copy(alpha = alpha).compositeOver(Stage.Room)
+        Ink = Stage.Room
+        Night = Stage.Room
+        Slate = Stage.Card
+        SlateHigh = Stage.Panel
+        Line = light(0.2f)
+        Outline = light(0.5f)
+        Amber = Stage.Lamp
+        AmberDeep = Color(0xFF3A2A1D)
+        OnAmber = Stage.Ink
+        Lamp = Stage.Lamp
+        Rose = Color(0xFFFF9C9C)
+        Text = Stage.Paper
+        TextDim = Stage.Mid
+        TextFaint = Stage.Dim
+    }
 }
 
-private fun colors() = darkColorScheme(
+private val Colors by lazy { darkColorScheme(
     primary = Palette.Amber,
-    onPrimary = if (onTv) Stage.Ink else Color(0xFF1A1100),
+    onPrimary = Palette.OnAmber,
     primaryContainer = Palette.AmberDeep,
     onPrimaryContainer = Palette.Amber,
     secondary = Palette.Amber,
-    onSecondary = if (onTv) Stage.Ink else Color(0xFF1A1100),
+    onSecondary = Palette.OnAmber,
     secondaryContainer = Palette.AmberDeep,
     onSecondaryContainer = Palette.Amber,
     tertiary = Palette.Mint,
@@ -86,7 +148,10 @@ private fun colors() = darkColorScheme(
     inverseSurface = Palette.SlateHigh,
     inverseOnSurface = Palette.Text,
     inversePrimary = Palette.Amber,
-)
+) }
+
+/** A computer's screen is often dim or in a bright room: the edge of what can be clicked is easier to see. */
+private val DeskColors by lazy { Colors.copy(outlineVariant = Color(0xFF5C5B5D)) }
 
 private val PhoneType = Typography().let { base ->
     base.copy(
@@ -99,6 +164,17 @@ private val PhoneType = Typography().let { base ->
         // Years, sizes, speeds: figures of one width, so that they do not tremble while they count.
         labelSmall = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.01.em, lineHeight = 16.sp, fontFeatureSettings = "tnum"),
     )
+}
+
+/** The same sizes in the computer's own letters. */
+private val DeskType by lazy {
+    fun TextStyle.own() = copy(fontFamily = DeskFonts.text, letterSpacing = 0.sp)
+    with(PhoneType) {
+        Typography(
+            displayLarge.own(), displayMedium.own(), displaySmall.own(), headlineLarge.own(), headlineMedium.own(), headlineSmall.own(), titleLarge.own(), titleMedium.own(), titleSmall.own(),
+            bodyLarge.own(), bodyMedium.own(), bodySmall.own(), labelLarge.own(), labelMedium.own(), labelSmall.own(),
+        )
+    }
 }
 
 /**
@@ -131,8 +207,6 @@ private fun inPosterFace(letter: Char): Boolean = !letter.isLetter() || letter.c
 fun posterFor(text: String, style: TextStyle): TextStyle =
     if (text.all(::inPosterFace)) style else style.copy(fontFamily = FontFamily.SansSerif, fontSize = style.fontSize * 0.72f, fontWeight = FontWeight.Bold)
 
-private val PhoneColors by lazy { colors() }
-
 /** For a word or two in capitals above something. */
 val Overline = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.08.em, lineHeight = 14.sp)
 
@@ -161,10 +235,11 @@ private val RemoteRing = RippleThemeConfiguration(RippleThemeConfiguration.Focus
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StreamDlTheme(content: @Composable () -> Unit) {
-    if (!onTv) return MaterialTheme(colorScheme = PhoneColors, typography = PhoneType, shapes = AppShapes, content = content)
+    val desk = LocalDesk.current != null
+    if (!onTv) return MaterialTheme(colorScheme = if (desk) DeskColors else Colors, typography = if (desk) DeskType else PhoneType, shapes = AppShapes) { if (desk) DeskLights(content) else content() }
     // The type is made once: with the first theme, when the platform is there.
     val type = remember { tvType() }
-    MaterialTheme(colorScheme = remember { colors() }, typography = type, shapes = TvShapes) {
+    MaterialTheme(colorScheme = Colors, typography = type, shapes = TvShapes) {
         CompositionLocalProvider(LocalRippleThemeConfiguration provides RemoteRing, LocalRippleConfiguration provides RemoteMarks, LocalContentColor provides Stage.Paper, content = content)
     }
 }

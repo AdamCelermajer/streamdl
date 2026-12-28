@@ -208,6 +208,12 @@ public interface BridgeInterface {
     fun `addons`(): List<Addon>
     
     /**
+     * The queue of all profiles: for what keeps the app awake or has to stop everything. Not to
+     * be shown.
+     */
+    fun `allDownloads`(): List<DownloadItem>
+    
+    /**
      * Puts the installed addons with these `Addon.transport_url`s in this order. They share the
      * places they have now; addons that are not named stay where they are. Everything that asks
      * the addons goes by this order (streams, home rows, search, subtitles).
@@ -224,7 +230,8 @@ public interface BridgeInterface {
     suspend fun `calendar`(`refresh`: kotlin.Boolean): List<CalendarEpisode>
     
     /**
-     * Removes an unfinished download from the queue and deletes its partial file.
+     * Removes an unfinished download from the queue and deletes its partial file. One that another
+     * profile has too goes on for that one.
      */
     fun `cancelDownload`(`id`: kotlin.String)
     
@@ -252,7 +259,8 @@ public interface BridgeInterface {
     fun `continueWatching`(): List<LibraryItem>
     
     /**
-     * Deletes finished downloads by `download_id` (episodes or movies).
+     * Deletes finished downloads by `download_id` (episodes or movies). The file stays while another
+     * profile has it.
      */
     fun `deleteOffline`(`downloadIds`: List<kotlin.String>)
     
@@ -290,7 +298,7 @@ public interface BridgeInterface {
     fun `downloadedGroup`(`metaId`: kotlin.String): kotlin.String?
     
     /**
-     * The queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
+     * This profile's queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
      */
     fun `downloads`(): List<DownloadItem>
     
@@ -300,6 +308,11 @@ public interface BridgeInterface {
      * Errors: `NotFound` (not done in time: begin again), `Auth`, `Network`.
      */
     suspend fun `finishBrowserLogin`(`code`: kotlin.String): User
+    
+    /**
+     * Everything is asked of the addons again: streams, details, catalogs.
+     */
+    fun `forgetAnswers`()
     
     /**
      * Takes one search out of `recent_searches`, or with None all of them.
@@ -314,7 +327,7 @@ public interface BridgeInterface {
     suspend fun `freshStream`(`stream`: StreamItem): StreamItem
     
     /**
-     * True while a download is queued, preparing or running, or `move_library` runs: keep the background job /
+     * True while a download of any profile is queued, preparing or running, or `move_library` runs: keep the background job /
      * foreground service alive.
      */
     fun `hasActiveDownloads`(): kotlin.Boolean
@@ -364,7 +377,8 @@ public interface BridgeInterface {
     suspend fun `markWatched`(`metaId`: kotlin.String, `videoId`: kotlin.String, `watched`: kotlin.Boolean)
     
     /**
-     * Details of a title, with seasons/episodes and the user's watch state.
+     * Details of a title, with seasons/episodes and the user's watch state: the first addon's, in addon
+     * order, that has them. If another one was quicker, its details come first, as `MetaEarly`.
      * Errors: `NotFound` (no addon has it), `Network`.
      */
     suspend fun `meta`(`kind`: kotlin.String, `id`: kotlin.String): MetaDetail
@@ -383,9 +397,25 @@ public interface BridgeInterface {
      */
     fun `parseLink`(`link`: kotlin.String): AppLink
     
+    /**
+     * Pauses what this profile has, not what only others have.
+     */
     fun `pauseAllDownloads`()
     
     fun `pauseDownload`(`id`: kotlin.String)
+    
+    /**
+     * The app was started in this profile, and its PIN was not entered yet: nothing of it is to be
+     * shown, and nothing is pulled. The PIN goes to `switch_profile`; opening another profile and
+     * logging out are possible, too. No network.
+     */
+    fun `pinNeeded`(): Profile?
+    
+    /**
+     * The profiles of the signed-in account, the main one first. No network. Empty: logged out, or
+     * an account without profiles. `sync` and `refresh_profiles` ask Stremio for the list again.
+     */
+    fun `profiles`(): List<Profile>
     
     /**
      * What was searched for lately (at most 20), the newest first. No network.
@@ -397,6 +427,11 @@ public interface BridgeInterface {
      * `OfflineLibraryChanged` when something is different. (It is done at start, too.)
      */
     suspend fun `refreshLibrary`()
+    
+    /**
+     * Asks Stremio for the list of profiles. Errors: `Network`, `Auth`.
+     */
+    suspend fun `refreshProfiles`(): List<Profile>
     
     /**
      * The player is done with `url` (from `resolve_stream`). `finished`: the video was watched
@@ -465,6 +500,7 @@ public interface BridgeInterface {
      * `request_id`. The CALLER picks `request_id` (unique per request in this process, e.g. a
      * counter) and starts listening for it BEFORE this call, so no event can be missed.
      * For a movie, `video_id` is `MetaDetail.default_video_id`.
+     * What an addon answered a moment ago is used again if the addon allows it (`forget_answers`).
      */
     fun `requestStreams`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String)
     
@@ -478,6 +514,9 @@ public interface BridgeInterface {
      */
     suspend fun `resolveStream`(`stream`: StreamItem): PlayableStream
     
+    /**
+     * As `pause_all_downloads`.
+     */
     fun `resumeAllDownloads`()
     
     fun `resumeDownload`(`id`: kotlin.String)
@@ -552,6 +591,12 @@ public interface BridgeInterface {
     fun `setOnline`(`online`: kotlin.Boolean)
     
     /**
+     * The player says what plays: downloads and copies make room for a film (`Playing`), and go on
+     * with `Nothing`.
+     */
+    fun `setPlaying`(`playing`: Playing)
+    
+    /**
      * What Settings say about torrents from now on (Android; `BridgeConfig.torrents` at the next
      * start). Turned on: the downloads that failed because torrents were off start. Turned off:
      * the unfinished ones stop, and what is there of them is deleted.
@@ -603,8 +648,19 @@ public interface BridgeInterface {
     suspend fun `subtitles`(`kind`: kotlin.String, `videoId`: kotlin.String): List<SubtitleTrack>
     
     /**
-     * Pulls addons and library from the account (does nothing when logged out). Call at
-     * start-up when online and on pull-to-refresh.
+     * Opens another profile of the account. Everything of the open one that waits is sent first,
+     * and the other one's addons and library are loaded; then it takes the place in one step. With
+     * any error, or when it is cancelled (the coroutine), the open one stays open as it was.
+     * With the id of the open one: its PIN after a start (`pin_needed`), also without a network
+     * when Stremio took it on this device before.
+     * Errors: `WrongPin`, `Locked`, `NotFound` (the profile is gone), `Network`, `Auth` (Stremio
+     * refused).
+     */
+    suspend fun `switchProfile`(`id`: kotlin.String, `pin`: kotlin.String?)
+    
+    /**
+     * Pulls addons and library from the account (does nothing when logged out, or while the PIN is
+     * needed). Call at start-up when online and on pull-to-refresh.
      */
     suspend fun `sync`()
     
@@ -1758,6 +1814,55 @@ data class PlayableStream (
 }
 
 /**
+ * A profile of the signed-in account (`Bridge.profiles`). Its `id` is that of `User`.
+ */
+data class Profile (
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    /**
+     * A web address of its picture.
+     */
+    var `picture`: kotlin.String?
+    , 
+    /**
+     * The number of one of Stremio's own pictures, when it has one of those.
+     */
+    var `avatar`: kotlin.Int?
+    , 
+    /**
+     * The account itself: the profile that cannot be deleted.
+     */
+    var `main`: kotlin.Boolean
+    , 
+    var `needsPin`: kotlin.Boolean
+    , 
+    /**
+     * False: its addons cannot be installed, removed, configured or put in another order.
+     */
+    var `managesAddons`: kotlin.Boolean
+    , 
+    /**
+     * Not in the account's plan (any more): it cannot be opened.
+     */
+    var `locked`: kotlin.Boolean
+    , 
+    /**
+     * This one is open now.
+     */
+    var `open`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
  * Sent by the player. Self-contained, so it also works offline and for a title that is not in
  * the library yet.
  */
@@ -1793,7 +1898,7 @@ data class ProgressReport (
 
 data class StorageStats (
     /**
-     * Bytes used by the app's downloads (finished and partial).
+     * Bytes used by the downloads this profile has (finished and partial).
      */
     var `downloadsBytes`: kotlin.Long
     , 
@@ -1804,7 +1909,8 @@ data class StorageStats (
     , 
     /**
      * The real size of that volume (statvfs: `f_blocks * f_frsize`), not a sum of the two
-     * fields above. "Other" in the storage bar = `total - free - downloads`, floored at 0.
+     * free ones. "Other" in the storage bar = `total - free - downloads` (`- others`, where that has
+     * a part of its own), floored at 0.
      * 0 = the size could not be read: show no bar.
      */
     var `totalBytes`: kotlin.Long
@@ -1815,7 +1921,8 @@ data class StorageStats (
     var `downloadsDir`: kotlin.String
     , 
     /**
-     * Finished downloads that are in another folder than that one (`Bridge.move_library`).
+     * Finished downloads, of all profiles, that are in another folder than that one
+     * (`Bridge.move_library`).
      */
     var `elsewhere`: kotlin.Int
     , 
@@ -1823,6 +1930,11 @@ data class StorageStats (
      * They are being moved there now.
      */
     var `moving`: kotlin.Boolean
+    , 
+    /**
+     * Bytes used by the downloads that only other profiles have. 0 with one profile.
+     */
+    var `othersBytes`: kotlin.Long = 0L 
     
 ){
     
@@ -2368,6 +2480,28 @@ sealed class CoreException: kotlin.Exception() {
         override val message
             get() = "reason=${ `reason` }"
     }
+    
+    /**
+     * `switch_profile`: the PIN is missing or wrong.
+     */
+    class WrongPin(
+        
+        val `reason`: kotlin.String
+        ) : CoreException() {
+        override val message
+            get() = "reason=${ `reason` }"
+    }
+    
+    /**
+     * `switch_profile`: the account's plan does not have this profile (any more).
+     */
+    class Locked(
+        
+        val `reason`: kotlin.String
+        ) : CoreException() {
+        override val message
+            get() = "reason=${ `reason` }"
+    }
     companion object
 
     
@@ -2415,6 +2549,21 @@ sealed class CoreEvent {
      */
     object LibraryChanged : CoreEvent()
     
+    
+    /**
+     * While `meta` waits for a better answer (it takes no more than a second): the details another
+     * addon gave, to be shown until it returns. `kind`, `id`: what `meta` was asked for.
+     */
+    data class MetaEarly(
+        val `kind`: kotlin.String, 
+        val `id`: kotlin.String, 
+        val `meta`: dev.streamdl.app.bridge.MetaDetail) : CoreEvent()
+        
+    {
+        
+
+        companion object
+    }
     
     /**
      * First event of a `request_streams`: the addons that are being asked, in display order.
@@ -2570,6 +2719,14 @@ sealed class CoreEvent {
         companion object
     }
     
+    /**
+     * The list of profiles changed, another one is open, or the PIN of the open one is not needed
+     * any more: ask `profiles()` and `pin_needed()` again. When another one was opened,
+     * `AccountChanged`, `AddonsChanged` and `LibraryChanged` come too.
+     */
+    object ProfilesChanged : CoreEvent()
+    
+    
 
     
 
@@ -2626,6 +2783,28 @@ enum class PlaybackEvent {
      * Played to the end.
      */
     ENDED;
+
+    
+
+
+    companion object
+}
+
+/**
+ * What plays in the app now (`Bridge.set_playing`).
+ */
+
+enum class Playing {
+    
+    NOTHING,
+    /**
+     * A film: no finished file is copied meanwhile.
+     */
+    FILM,
+    /**
+     * A film that needs the whole line: the downloads wait too.
+     */
+    NEEDS_ALL;
 
     
 

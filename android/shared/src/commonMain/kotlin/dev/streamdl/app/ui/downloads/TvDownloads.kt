@@ -198,7 +198,6 @@ internal fun TvOfflineShow(
     TopFade(list, RowsFrom - 30.dp, MenuFoot, RowsWide + 60.dp)
 }
 
-private fun videos(n: Int) = if (n == 1) "1 video" else "$n videos"
 private fun episodes(n: Int) = if (n == 1) "1 episode" else "$n episodes"
 
 /** "S01E03 - Lord Snow" as it is said everywhere else on the screen. */

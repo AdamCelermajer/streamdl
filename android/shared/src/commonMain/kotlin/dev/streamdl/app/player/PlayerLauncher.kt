@@ -33,6 +33,11 @@ data class PlayRequest(
      * It stays in this process (it is not written into the intent).
      */
     val stream: StreamItem? = null,
+    /**
+     * Started with one click where the title's streams are not in sight: when it does not start, no error is
+     * shown, but the title's page with the streams of this video ([PlayerLauncher.otherStreamsRequest]).
+     */
+    val orStreams: Boolean = false,
 ) {
     /** The URL and the headers can be signed links / credentials: never print them. */
     override fun toString(): String = "PlayRequest(title=$title, kind=$kind, metaId=$metaId, videoId=$videoId)"

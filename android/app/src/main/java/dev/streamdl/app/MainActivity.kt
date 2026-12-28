@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import dev.streamdl.app.listen.Listen
+import dev.streamdl.app.platform.still
 import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.ui.StreamDlRoot
 import dev.streamdl.app.work.DownloadWork
@@ -30,7 +31,7 @@ class MainActivity : ComponentActivity() {
         if (!isTaskRoot && intent.action == Intent.ACTION_MAIN && (intent.hasCategory(Intent.CATEGORY_LAUNCHER) || intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER))) return finish()
         // [platform] Opened from a download notification: the Downloads tab. Not for a restored activity.
         if (savedInstanceState == null) onIntent(intent)
-        setContent { StreamDlRoot() }
+        setContent(still()) { StreamDlRoot() }
     }
 
     override fun onNewIntent(intent: Intent) {

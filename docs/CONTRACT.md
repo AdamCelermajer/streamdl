@@ -18,7 +18,8 @@ Kotlin UI (Compose)  ->  ViewModels (StateFlow)  ->  StreamCore (core/)  ->  Bri
 Rust: bridge/src/lib.rs (facade)  ->  stremio/ (stremio-core)   downloads/ (fastdl Manager)   offline/ (SQLite)
 ```
 
-- One Rust cdylib: `libstremio_bridge.so` (crate `bridge`, lib name `stremio_bridge`).
+- One Rust cdylib: `libstremio_bridge.so`, on Windows `stremio_bridge.dll`, on macOS `libstremio_bridge.dylib` (crate
+  `bridge`, lib name `stremio_bridge`).
 - One tokio runtime, owned by the bridge: `crate::ctx::runtime()`. Exported `async fn`s run
   their work on it via `crate::ctx::on_runtime(...)`. UniFFI's own tokio attribute is not used.
 - UniFFI has no cancellation: dropping a Kotlin coroutine does not stop the Rust work. Where
@@ -28,12 +29,12 @@ Rust: bridge/src/lib.rs (facade)  ->  stremio/ (stremio-core)   downloads/ (fast
 - Rust -> Kotlin: one callback interface, `EventListener.onEvent(CoreEvent)`, called from Rust
   runtime threads. `RustCore` turns it into `StreamCore.events: SharedFlow<CoreEvent>`.
 - One `Bridge` per process (stremio-core's `Env` is process-global). Kotlin gets it only through
-  `CoreProvider.get(context)`.
-- TLS/HTTP (decided once, for all Rust code): reqwest 0.13, HTTP/1.1 only, rustls + `ring` +
-  bundled Mozilla roots on Android, built by `fastdl::net::client_builder()`. Always start from
-  that builder (or use `ctx.http`); `reqwest::Client::builder()` directly would pick the
+  `CoreProvider`.
+- TLS/HTTP (decided once, for all Rust code): reqwest 0.13, rustls + `ring` +
+  bundled Mozilla roots (Windows: its own TLS, SChannel, and its roots), built by `fastdl::net::client_builder()` (HTTP/1.1:
+  downloads, players and torrents) or `client_builder_h2()` (HTTP/2 where the server has it: `ctx.http`, for addons and
+  accounts). Always start from these (or use `ctx.http`); `reqwest::Client::builder()` directly would pick the
   platform verifier, which is not initialised on Android and fails at the first request.
-  Do not enable reqwest's `http2` feature.
 
 ### Kotlin side
 
@@ -45,17 +46,18 @@ interface StreamCore : BridgeInterface {          // BridgeInterface = generated
 }
 // core/CoreProvider.kt
 object CoreProvider {
-    fun get(context: Context): StreamCore          // process singleton; blocks on first call (file IO): call off the main thread
-    suspend fun await(context: Context): StreamCore // same, on Dispatchers.IO
-    var storageKeySource: (Context) -> ByteArray?   // set in AppStartup.init to SecureStore::storageKey   (BridgeConfig.storageKey)
-    var onlineSource: (Context) -> Boolean          // ... to Connectivity::isOnline    (BridgeConfig.online)
+    var factory: (() -> StreamCore)?               // makes the core with its BridgeConfig; set at start-up, before the first get():
+                                                   // Android AppStartup.init, iOS IosPlatform.start, desktop DesktopPlatform.start
+    fun get(): StreamCore                          // process singleton; blocks on first call (file IO): call off the main thread
+    suspend fun await(): StreamCore                // same, off the main thread
 }
 ```
 
 - `BuildConfig.FAKE_CORE` (true when built with `-PskipRust`) selects `FakeCore`: in-memory
-  sample catalog, streams, a download that progresses, an offline library. No `.so` needed.
+  sample catalog, streams, a download that progresses, an offline library. No `.so` needed. On the desktop:
+  `-Dstreamdl.fake=true`.
 - Errors: every failing call throws `CoreException` (subclasses `Network`, `Auth`, `NotFound`,
-  `InvalidInput`, `Storage`, `Unsupported`, `Internal`), each with
+  `InvalidInput`, `Storage`, `Unsupported`, `Internal`, `WrongPin`, `Locked`), each with
   `reason: String` (user-presentable). Use `Throwable.userMessage()` from `core/`.
 - Naming in Kotlin: functions and fields are camelCase (`requestStreams`, `metaId`), plain enum
   variants are UPPER_SNAKE (`DownloadState.DOWNLOADING`, `PosterShape.POSTER`), variants with
@@ -75,11 +77,16 @@ object CoreProvider {
 - `streamdl.db`: the `stream` column of a download that is **not finished** holds the picked
   stream (link, request headers, addon URL), because resume and "ask the addon again" need it;
   the `last_streams` table holds the last played stream of a video. Both are sealed. The
-  `stream` column is cleared when the download finishes.
+  `stream` column is cleared when the download finishes. Who has a download, and how far each profile is in
+  it, is the table `download_profiles`; nothing about a person is in the folder with the videos.
 - Plain files and rows of an older version are sealed at the first start. With no storage key
   (3.1) nothing of this is written: it lives in memory until the process ends.
-- All of it is app-private, and backup and device-to-device transfer are switched off
+- On Android all of it is app-private, and backup and device-to-device transfer are switched off
   (`allowBackup=false`, `res/xml/data_extraction_rules.xml`, `res/xml/backup_rules.xml`).
+- On the desktop (`Folders.kt`) it is in the user's own folders, which that user's other programs can read and a backup of
+  the computer contains: `%LOCALAPPDATA%\StreamDL\data` and `\cache`, `~/Library/Application Support/StreamDL` and
+  `~/Library/Caches/StreamDL`. Beside it are Kotlin's settings (`settings/*.properties`, plain, nothing secret), on Windows
+  the locked storage key (`key`, 3.1), and `errors.txt` (`CrashLog.kt`: kind of error and place in the code, no messages).
 
 ## 3. Exported API
 
@@ -91,21 +98,21 @@ images are URLs.
 
 ```
 fn bridge_version() -> String
-fn init_logging(verbose: bool)                         // Rust logs -> logcat tag "streamdl"
+fn init_logging(verbose: bool)                         // Rust logs -> logcat tag "streamdl"; desktop: none
 Bridge::new(config: BridgeConfig, listener: EventListener) -> Bridge   throws CoreError::Storage
 Bridge.with_folders(config, listener, folders: PickedFolders) -> Bridge   // the same, for an app whose user can pick a folder (3.11)
 Bridge.hello(name: String) async -> String             // self-test; also emits CoreEvent::Hello
 
-record BridgeConfig {
+record BridgeConfig {     // the comments: Android; the desktop's values are in DesktopPlatform.kt
   data_dir: String        // Context.filesDir: Stremio storage, SQLite
   cache_dir: String       // Context.cacheDir
   downloads_dir: String   // <getExternalFilesDir(null)>/Downloads: unfinished downloads, always
   app_version: String
   device_name: String
   online: bool            // Connectivity.isOnline when the bridge is created; set_online updates it
-  storage_key: bytes?     // exactly 32 bytes from SecureStore.storageKey; Rust keeps it in memory only
+  storage_key: bytes?     // exactly 32 bytes from SecureStore.storageKey (desktop: StorageKey.get); Rust keeps it in memory only
   external_transfers: bool    // iOS (3.13); default false
-  torrents: TorrentOptions?   // Android: as chosen in Settings (3.12); null (default): no torrents
+  torrents: TorrentOptions?   // Android, desktop: as chosen in Settings (3.12); null (default): no torrents
   metered: bool               // the network is a metered one (mobile data) when the bridge is created; default false
   library_dir: String?        // where finished downloads go: a plain path or a picked folder (content://...); null (default): downloads_dir
   library_roots: [String]     // the folders it was before; default []
@@ -123,7 +130,9 @@ an offline launch burned the downloads' retries).
 and addon URLs, the picked stream of an unfinished download, the last played streams). Rules,
 the same for every module:
 - All encryption goes through `Ctx::seal` / `Ctx::open` (5.1). No module has its own format.
-- No key (`null`, or not 32 bytes: the Keystore failed): `seal` returns None and the module
+- Where the key is: Android wraps it with the Keystore, iOS and macOS keep it in the Keychain, Windows has it in a file
+  locked with DPAPI for this user. One that is there and cannot be read is never replaced by a new one on the desktop.
+- No key (`null`, or not 32 bytes: the Keystore failed, or the user of a Mac did not allow it): `seal` returns None and the module
   does **not** write the secret; it keeps it in memory for this run. Plain text is never the
   fallback.
 - Data that does not open (a new key after a lost Keystore key, a damaged file) counts as
@@ -139,6 +148,7 @@ enum CoreEvent {
   AccountChanged { user: User? }
   AddonsChanged                      // reload addons(), home, discover catalogs
   LibraryChanged                     // reload library(), continue_watching()
+  MetaEarly       { kind, id: String, meta: MetaDetail }       // what meta(kind, id) will replace: another addon was quicker
   StreamsStarted  { request_id: i64, addon_names: [String], addon_urls: [String] }   // first event of a request
   StreamsLoaded   { request_id: i64, group: StreamGroup }      // one per addon
   StreamsFinished { request_id: i64 }                          // always last (also after cancel)
@@ -148,6 +158,7 @@ enum CoreEvent {
   HomeFinished    { request_id: i64, failed: [i32], error: String? }  // always last; failed: places whose addon failed; error: all did
   DownloadsChanged { items: [DownloadItem] }  // the full queue; on every state change, <= ~2/s while downloading
   OfflineLibraryChanged              // reload offline_library(), storage_stats(), download_badges()
+  ProfilesChanged                    // reload profiles(), pin_needed(); another one opened: AccountChanged etc. come too
 }
 ```
 
@@ -155,7 +166,7 @@ enum CoreEvent {
 
 ```
 error CoreError {   // each: { reason: String }
-  Network | Auth | NotFound | InvalidInput | Storage | Unsupported | Internal
+  Network | Auth | NotFound | InvalidInput | Storage | Unsupported | Internal | WrongPin | Locked
 }
 ```
 
@@ -168,9 +179,18 @@ finish_browser_login(code: String) async -> User         // step 2: waits until 
 logout() async
 user() -> User?                                            // memory only
 sync() async                                               // pull addons + library from the account
+profiles() -> [Profile]                                    // the main one first; [] signed out or without profiles. Memory only
+refresh_profiles() async -> [Profile]                      // asks for the list (sync does too). Network, Auth
+switch_profile(id: String, pin: String?) async             // WrongPin, Locked, NotFound (gone), Network, Auth (refused)
+pin_needed() -> Profile?                                   // started in this profile, and its PIN was not entered yet
 
 record User { id: String, email: String, avatar: String? }
 record BrowserLogin { code: String, login_page: String, register_page: String }   // Debug leaves all of it out
+record Profile {
+  id, name: String              // id: as User.id
+  picture: String?; avatar: i32?    // a web address, or the number of one of Stremio's own pictures
+  main, needs_pin, manages_addons, locked, open: bool   // locked: not in the account's plan
+}
 ```
 
 Signing in through the browser (`stremio/browser_login.rs`) is what Stremio's own apps do on a TV:
@@ -181,6 +201,23 @@ browser, and signs in with it (`LoginWithToken`). A lost network or a phone that
 sleep does not end it; if the system ends the app meanwhile, the user begins again. The code is as
 good as the key while it is in use: never log it. "Not yet", "unknown" and "run out" are the same
 answer of Stremio's, so only the 15 min end the waiting.
+
+Profiles (`stremio/profiles.rs`) are Stremio's own: each is a user below the main one, with its own
+session, addons and library. They are made and changed on Stremio's page.
+- `switch_profile` sends what waits in the open profile and waits for the answer, asks Stremio for the
+  other one (with the PIN), loads its addons and library, and only then changes over, in one step. Any
+  error, and a cancelled coroutine, leaves the open one as it was. Stop the players first.
+- What began in one profile stays there: a progress report counts for the profile its video was
+  `STARTED` in and is dropped in another one; marks, library changes and addon answers that are still
+  on their way at a switch are dropped.
+- Home, the calendar and saved titles on the device are kept with the id of their profile and shown to
+  no other; searches are dropped at a switch.
+- `pin_needed` after a start: show nothing of the profile; nothing is pulled either. `switch_profile`
+  with its id and the PIN opens it, without a network too if Stremio took that PIN on this device
+  before; then the pull starts by itself.
+- `manages_addons == false`: every change of the addons is refused (`Unsupported`), and `addons()` says
+  `protected` and no `configure_url`.
+- `logout` ends the session of the profile and that of the main one.
 
 ### 3.5 Addons
 
@@ -220,7 +257,7 @@ the address answers a moment later. The app shows `Addon.host`, never `transport
 ### 3.6 Home, Discover, Search
 
 ```
-request_home(request_id: i64)                             // returns at once; rows come as events; the CALLER picks request_id
+request_home(request_id: i64)                             // (without the catalogs hidden in the account) returns at once; rows come as events; the CALLER picks request_id
 saved_home() async -> [HomeRow]                           // the rows of the last request_home, no network; [] if never loaded
 discover_catalogs() -> [DiscoverCatalog]                   // no network
 discover(query: DiscoverQuery) async -> CatalogPage
@@ -268,7 +305,7 @@ keeps failing is kept for 3 days.
 
 Search is event-based like streams (3.8: pick the id and start collecting first, then
 call), so one slow addon holds back no other. `request_search(id, query)` asks every catalog
-that supports search (at most 10 at once, each with the 12 s catalog timeout). Each catalog with
+that supports search (at most 6 at once at one server and 32 in all, each with the 12 s catalog timeout). Each catalog with
 results comes as one `SearchRowLoaded` as soon as its addon answers; `index` is its place in
 addon order (installed order, then the addon's catalog order), so the UI shows the rows sorted
 by `index` and a late row goes in its place instead of moving the others. Catalogs with no
@@ -288,7 +325,7 @@ while `has_more`.
 ### 3.7 Meta
 
 ```
-meta(kind: String, id: String) async -> MetaDetail          // NotFound, Network
+meta(kind: String, id: String) async -> MetaDetail          // the first addon's, in addon order, that has it. NotFound, Network
 saved_meta(kind: String, id: String) async -> MetaDetail?   // as it was when it was opened last (the last 100, sealed); no network
 
 record MetaDetail {
@@ -313,6 +350,10 @@ record Video {
 }
 ```
 
+Every addon that may have a title is asked at once. When a later one in addon order answers first, its details come as
+`MetaEarly`, and the ones before it get 1 s more: `meta` then returns the better ones. The app also calls `meta` when a
+finger goes down on a poster or the mouse stays on it: the page then joins that request.
+
 `MetaDetail.watched`: the library item of the title has `times_watched > 0` or
 `flagged_watched > 0`, i.e. it was marked watched (`mark_watched(id, default_video_id, true)`)
 or played to the end. The item is read also when the library does not show it: a movie that was
@@ -327,6 +368,7 @@ the field only says that something of it was watched at some time: the episodes'
 
 ```
 request_streams(request_id: i64, kind, meta_id, video_id: String)     // returns at once; the CALLER picks request_id
+forget_answers()                                                       // every addon is asked again, for everything. Otherwise what it answered is kept as long as it allows (max-age): streams at most 3 minutes, catalogs and details 1 hour
 cancel_streams(request_id: i64)
 resolve_stream(stream: StreamItem) async -> PlayableStream   // Unsupported, NotFound, Network
 torrent_status(stream: StreamItem) -> TorrentStatus?         // None: not a torrent the app fetches now. Cheap
@@ -338,7 +380,7 @@ last_stream(meta_id, video_id: String) -> StreamItem?        // the stream last 
 
 enum StreamSource {
   Url { url: String }                                              // direct https: play/download as is
-  Torrent { info_hash: String, file_idx: i32?, trackers: [String] } // fetched by the app itself (Android)
+  Torrent { info_hash: String, file_idx: i32?, trackers: [String] } // fetched by the app itself (not on iOS)
   External { url: String }                                         // open in browser only
   Unsupported { reason: String }
 }
@@ -414,7 +456,7 @@ Resume without the sheet: after `resolveStream` succeeded and the player was ope
 and open the player; `null`, not playable, or `resolveStream` fails:
 open the streams sheet. The sheet must stay reachable from the detail screen (a remembered `Url`
 link can be dead in a way only the player notices). `lastStream` reads memory or a local file,
-no network. Kept as one sealed row per video in `streamdl.db` (the newest 500; memory only when
+no network. Kept as one sealed row per profile and video in `streamdl.db` (the newest 500; memory only when
 there is no storage key), cleared at logout.
 
 ### 3.9 Library, continue watching, progress
@@ -473,6 +515,8 @@ addons cannot be asked it returns what they said last.
 ### 3.10 Downloads
 
 ```
+// Each profile sees and removes only its own downloads. There is one file for a video: a profile that asks for one that
+// another profile has, in whatever quality, gets that download (finished: at once), and it goes when nobody has it any more.
 start_download(stream: StreamItem, meta: MetaSnapshot) async -> String download_id   // Unsupported, Storage, InvalidInput
     // the video is already queued with this same stream, or downloaded: the existing id.
     // queued with ANOTHER stream: InvalidInput (the arrow downloads the stream it is on).
@@ -483,10 +527,12 @@ start_best_download(streams: [StreamItem], meta: MetaSnapshot) async -> String d
     // no use: the download fails, and a retry begins with the first again. A torrent only for a torrent.
 downloaded_group(meta_id) -> String?                  // binge_group of the title's newest finished download
 pause_download(id) / resume_download(id) / retry_download(id) / cancel_download(id)   // id: String; unknown ids ignored
-pause_all_downloads() / resume_all_downloads()        // resume all also retries the failed ones
-downloads() -> [DownloadItem]                         // the queue = everything not finished
+    // pause, resume and retry are for the transfer, whoever has it; cancel is for this profile only
+pause_all_downloads() / resume_all_downloads()        // what this profile has; resume all also retries the failed ones
+downloads() -> [DownloadItem]                         // this profile's queue = everything not finished
+all_downloads() -> [DownloadItem]                     // that of all profiles: to keep the app awake or stop everything, not to be shown
 download_badges(meta_id: String) -> [DownloadBadge]   // for small badges on episode rows
-has_active_downloads() -> bool                        // also true while videos are moved (3.11)
+has_active_downloads() -> bool                        // of any profile; also true while videos are moved (3.11)
 save_subtitles(download_id, language: String) async -> i32   // NotFound, Storage, InvalidInput
     // fetches the files of that language ("en"), those that came with the stream first, then the
     // subtitle addons', at most 3, and keeps them
@@ -530,7 +576,7 @@ record DownloadBadge {
   and show the same arrow (the same episode file in two packs). Such an addon's
   `bingeGroup` holds the info hash and would tell them apart; adding it changes stored keys.
 - The system stops the background work (`onStopJob` with a user stop, `onTimeout` of the
-  foreground service): **platform** calls `pauseAllDownloads()` so Rust stops transferring too.
+  foreground service): **platform** pauses what is active in `allDownloads()` so Rust stops transferring too.
 - `cancelDownload` = remove from the queue and delete the partial file.
  Finished files are
   deleted with `deleteOffline`.
@@ -539,6 +585,8 @@ record DownloadBadge {
   foreground service (older). Keep it alive while `hasActiveDownloads()`; drive the progress
   notification from `DownloadsChanged`; stop when it turns false. The service must make sure the
   process-wide `Bridge` exists (`CoreProvider.get`) because the queue resumes in `Bridge::new`.
+  On the desktop downloads run in the app's own process: it goes on without a window while there are any (`DownloadWatch.kt`,
+  `AppWindow.kt`) and keeps the computer from sleeping (`Awake.kt`).
 
 ### 3.11 Offline library (no network needed)
 
@@ -569,16 +617,17 @@ record OfflineMovie {
   poster_path, description: String?; file_path: String; size_bytes: i64
   position_ms, duration_ms: i64; watched: bool; completed_at: i64
 }
-record StorageStats { downloads_bytes, free_bytes, total_bytes: i64, downloads_dir: String, elsewhere: i32, moving: bool }
-    // downloads_bytes: the app's downloads, finished and partial (.staging included)
+record StorageStats { downloads_bytes, free_bytes, total_bytes: i64, downloads_dir: String, elsewhere: i32, moving: bool, others_bytes: i64 }
+    // downloads_bytes: what this profile has, finished and partial (.staging included)
+    // others_bytes: what only other profiles have; the two together are all of the app's downloads
     // free_bytes: what the app can still write on that volume
     // total_bytes: the volume's real size (statvfs f_blocks * f_frsize); 0 = unknown
     // downloads_dir: the library folder; free and total are those of its volume
-    // elsewhere: finished downloads in another folder; moving: they are being moved now
+    // elsewhere: finished downloads, of all profiles, in another folder; moving: they are being moved now
 ```
 
-Files on disk, in the library folder (`library_dir`; on Android `Download/StreamDL` unless the user
-chose another one):
+Files on disk, in the library folder (`library_dir`; on Android `Download/StreamDL`, on the desktop `StreamDL` in the
+user's Downloads folder, unless the user chose another one):
 
 ```
 Shows/<Show (Year)>/poster.jpg, .streamdl.json
@@ -591,7 +640,10 @@ Movies/<Movie (Year)>/<Movie (Year)>.<ext>
 installation, or this one after they were moved or renamed, finds them again. It holds names,
 descriptions and sizes, never a link. Anybody can write there: it is read as untrusted input.
 
-`PickedFolders` (implemented by Kotlin) reads and writes in folders the user picked with the system's
+On the desktop every folder is a plain path. `downloads_dir` is then `data/Downloads`, or `.unfinished/<id>` in the library
+folder when that is on another drive (`LibraryFolder.unfinished`): a finished video is only renamed.
+
+`PickedFolders` (implemented by Kotlin on Android) reads and writes in folders the user picked with the system's
 picker; `file_path` is then a `content://` address, which the player opens like a path. A finished
 download that the library folder cannot take goes to `downloads_dir`. A copy that is being made, or a
 rename, is written down in `<data_dir>/copies`: if the app ended before the video was recorded, the
@@ -611,6 +663,7 @@ progress as usual with the entry's `meta_id`/`video_id`.
 ```
 set_online(online: bool)                      // from ConnectivityManager; the start value is BridgeConfig.online
 set_metered(metered: bool)                    // the same for "mobile data"; call it before set_online when both change
+set_playing(playing: Playing)                 // from the player: Nothing | Film (no finished file is copied) | NeedsAll (downloads wait too: "Goes on after the film")
 set_torrent_options(options: TorrentOptions)  // from now on; unfinished downloads follow (5.4)
 
 record TorrentOptions {
@@ -626,7 +679,7 @@ in `BridgeConfig.torrents` at the next start.
 
 ### 3.13 iOS: external transfers
 
-Android calls none of it (`external_transfers` defaults to false). With `BridgeConfig.external_transfers = true` (iOS) the queue drives
+Android and the desktop call none of it (`external_transfers` defaults to false). With `BridgeConfig.external_transfers = true` (iOS) the queue drives
 `ExternalEngine` instead: Rust resolves each download (the redirects one hop
 at a time with a 1-byte GET, the same-server header rule) and hands the final URL to the app,
 which moves the bytes in a background `URLSession`.
@@ -645,14 +698,15 @@ active_transfers() -> [Transfer]                 // after a relaunch: what Rust 
 - Resume after a pause emits a new `TransferReady` for the same `download_id`; the newest wins.
 - A 4xx on a direct link fails the item, and the queue asks the addon again (as on Android). 5xx and network errors retry the same link
   with a growing pause (5 s to 80 s), then fail after 5 tries without progress.
-- The HTTP client's user agent says `iOS` on iOS.
+- The HTTP client's user agent names the system: `Android`, `iOS`, `Windows` or `macOS`.
 - Host tests: `external_transfer_end_to_end`,
   `external_transfer_pause_resume_fail_and_cancel`,
   `external_transfer_follows_redirects_and_drops_headers_across_servers`.
 
 ## 4. Kotlin seams between ui and platform
 
-The platform code implements these, the screens call them:
+The screens see the platform through one interface, `AppPlatform` (`android/shared/.../platform/Platform.kt`), which
+`AndroidPlatform`, `IosPlatform` and `DesktopPlatform` implement. Behind it, on Android:
 
 ```kotlin
 // player/PlayerActivity.kt  [platform]
@@ -676,6 +730,9 @@ data class PlayRequest(
     // `remember_stream` with it once the file is loaded (the ui no longer does), and "Try again"
     // on its error screen resolves it anew. Kept in the process, not in the intent.
     val stream: StreamItem? = null,
+    // One click on "Continue watching" on a computer: a stream that does not start leads to
+    // the title's page with its streams (otherStreamsRequest) instead of the error screen.
+    val orStreams: Boolean = false,
 )
 // The player itself (Media3 ExoPlayer, Media3's PlayerView and controller) needs nothing more
 // from the ui: it reads the saved position (`resume_position`), asks for the subtitle addons'
@@ -719,8 +776,12 @@ object Connectivity {
 }
 ```
 
-The screens call `DownloadWork.ensureRunning(context)` right after a successful
+The screens call `AppPlatform.ensureDownloadsRunning()` (Android: `DownloadWork.ensureRunning`) right after a successful
 `startDownload`/`resumeDownload`/`resumeAllDownloads`.
+
+On the desktop: `player/DesktopPlayer.kt` with `Mpv.kt` plays (the same rules for progress, position and headers, in the
+shared `PlaybackSession`), `StorageKey.kt` has the key, `Network.kt` the connectivity. It has no `Listening`, and no network
+counts as metered.
 
 ## 5. Rust-internal seams
 
@@ -746,7 +807,7 @@ pub fn is_sealed(data: &[u8]) -> bool;            // starts with SEAL_MAGIC (pla
 ```
 
 Sealed format 1: `"SDL1" || nonce (12 random bytes) || ChaCha20-Poly1305(key = storage_key,
-aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (the one rustls links on Android; in
+aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (in
 `rust/bridge/Cargo.toml`). Binary: a file is written as these bytes, a SQLite column is a BLOB
 (or base64 in a TEXT column). The rules for a missing key and for data that does not open are in
 3.1. Who seals what: **stremio** every file of `stremio/env.rs` storage; **downloads** the
@@ -759,7 +820,7 @@ aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (the one rustls links
 `runtime().block_on`), need no network, and are called once per process.
 
 - **stremio** (`stremio/mod.rs`, `pub struct Stremio`): `login`, `logout`, `user`, `sync`,
-  `addons`, `install_addon`, `replace_addon`, `arrange_addons`, `remove_addon`, `check_addon`, `addon_collection`, `home`, `discover_catalogs`, `discover`,
+  `profiles`, `refresh_profiles`, `switch_profile`, `pin_needed`, `on_change`, `addons`, `install_addon`, `replace_addon`, `arrange_addons`, `remove_addon`, `check_addon`, `addon_collection`, `home`, `discover_catalogs`, `discover`,
   `request_search(request_id, ..)`, `cancel_search`,
   `meta`, `request_streams(request_id, ..)`, `cancel_streams`, `library`, `continue_watching`,
   `add_to_library`, `remove_from_library`, `report_progress`, `resume_position`, `mark_watched`,
@@ -767,7 +828,8 @@ aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (the one rustls links
   ```rust
   /// A stream's link expired: ask `old.addon_url` again for (old.kind, old.video_id) and return
   /// the matching stream (same binge_group + filename, else same info hash, else same
-  /// name + description). NotFound if it is no longer offered.
+  /// name + description). NotFound if it is no longer offered. With several profiles its addon
+  /// need not be installed in the open one.
   pub async fn refetch_stream(&self, old: &StreamItem) -> CoreResult<StreamItem>;
   ```
 - **downloads** (`downloads/mod.rs`, `pub struct Downloads`): `start`, `pause`, `resume`,
@@ -807,7 +869,7 @@ pub fn parse_magnet(link: &str) -> Option<TorrentRequest>;
 
 ### 5.4 The built-in torrent engine (`rust/bridge/src/torrents`)
 
-Android only: `mod torrents` is `torrents/none.rs` on iOS, and `librqbit` is a dependency only for
+Not on iOS: `mod torrents` is `torrents/none.rs` there, and `librqbit` is a dependency only for
 other targets. It is used when `Ctx::torrents_on()` (on and accepted).
 
 - **Open torrents** (`mod.rs`): one per info hash, opened for its first user (a watch or a download)

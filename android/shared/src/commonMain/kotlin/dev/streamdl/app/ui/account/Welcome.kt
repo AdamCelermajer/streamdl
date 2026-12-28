@@ -61,6 +61,9 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -108,10 +111,18 @@ import dev.streamdl.app.ui.common.rememberRemotePlace
 import dev.streamdl.app.ui.common.remotePlace
 import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.common.takesClearedFocus
+import dev.streamdl.app.ui.desk.DeskButton
+import dev.streamdl.app.ui.desk.DeskText
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.Raised
+import dev.streamdl.app.ui.desk.SquareButton
+import dev.streamdl.app.ui.desk.hasFocusFirst
 import dev.streamdl.app.ui.icons.ArrowBack
 import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.icons.Visibility
 import dev.streamdl.app.ui.icons.VisibilityOff
+import dev.streamdl.app.ui.settings.WordOnly
 import dev.streamdl.app.ui.theme.Palette
 import dev.streamdl.app.ui.tv.Show
 import kotlin.math.roundToInt
@@ -168,7 +179,7 @@ private fun Cat(waiting: Boolean, fade: Brush, modifier: Modifier = Modifier) {
 
 /** The page of the welcome and of signing in: the cat, and [words] below it (beside it on a phone on its side). */
 @Composable
-private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words: @Composable () -> Unit) {
+private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, arrow: FocusRequester, words: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.Ink)) {
         val share = if (maxWidth >= 600.dp) 0.72f else 0.68f
         // Without the keyboard: what it leaves of an upright 16:9 phone is wider than high. The page
@@ -197,7 +208,7 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words:
                     Cat(waiting, Brush.horizontalGradient(0.78f to Color.Transparent, 1f to Palette.Ink), Modifier.weight(1f).fillMaxHeight())
                     Column(
                         Modifier.weight(1f).fillMaxHeight().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center, horizontalAlignment = if (LocalDesk.current == null) Alignment.CenterHorizontally else Alignment.Start,
                     ) { words() }
                 }
             } else {
@@ -226,25 +237,25 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, words:
                 }
             }
         }
-        if (onBack != null && !onTv) IconButton(onClick = onBack, modifier = Modifier.safeDrawingPadding().padding(4.dp).size(48.dp)) {
+        if (onBack != null && LocalDesk.current != null) SquareButton(Ph.Back, "Back", Modifier.padding(18.dp).focusRequester(arrow), onClick = onBack)
+        else if (onBack != null && !onTv) IconButton(onClick = onBack, modifier = Modifier.focusRequester(arrow).safeDrawingPadding().padding(4.dp).size(48.dp)) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Palette.Text)
         }
     }
 }
 
-/** Beside the picture of a television the words begin on one line. */
-private val Middle: TextAlign get() = if (onTv) TextAlign.Start else TextAlign.Center
+/** Beside the picture of a television or a computer the words begin on one line. */
+private val Middle: TextAlign @Composable get() = if (onTv || LocalDesk.current != null) TextAlign.Start else TextAlign.Center
 
-/** What is under the picture: a title, a sentence, then buttons. */
+/** What is under the picture: a title, on a television a sentence, then buttons. */
 @Composable
 private fun Words(title: String, text: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), horizontalAlignment = if (onTv) Alignment.Start else Alignment.CenterHorizontally) {
-        Text(title, style = if (!onTv) MaterialTheme.typography.headlineSmall else if (title.length < 12) MaterialTheme.typography.displayLarge else MaterialTheme.typography.headlineMedium, textAlign = Middle)
-        if (text != null) {
-            Spacer(Modifier.height(10.dp))
-            Text(text, style = if (onTv) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium, color = Palette.TextDim, textAlign = Middle)
-        }
-        Spacer(Modifier.height(if (text != null) 24.dp else 18.dp))
+    val desk = LocalDesk.current != null
+    val style = if (desk) DeskText.Page else if (!onTv) MaterialTheme.typography.headlineSmall else if (title.length < 12) MaterialTheme.typography.displayLarge else MaterialTheme.typography.headlineMedium
+    Column(Modifier.widthIn(max = if (desk) 400.dp else 420.dp).fillMaxWidth(), horizontalAlignment = if (desk || onTv) Alignment.Start else Alignment.CenterHorizontally) {
+        Text(title, style = style, textAlign = Middle)
+        if (text != null) Text(text, style = MaterialTheme.typography.bodyLarge, color = Palette.TextDim, textAlign = Middle, modifier = Modifier.padding(top = 10.dp))
+        Spacer(Modifier.height(if (desk) 26.dp else if (text != null) 24.dp else 18.dp))
         content()
     }
 }
@@ -252,6 +263,10 @@ private fun Words(title: String, text: String? = null, content: @Composable Colu
 /** The one thing to do on a page. [busy]: it is being done. */
 @Composable
 private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = true, busy: Boolean = false, modifier: Modifier = Modifier) {
+    if (LocalDesk.current != null) {
+        DeskButton(text, modifier, main = true, enabled = enabled || busy, busy = busy, onClick = onClick)
+        return
+    }
     Button(
         onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
         // Not grey while it works: the page would seem to go out.
@@ -263,8 +278,9 @@ private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = tru
 }
 
 @Composable
-private fun OtherButton(text: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+private fun OtherButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+    if (LocalDesk.current != null) QuietButton(text, onClick, enabled)
+    else OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
         Text(text, style = MaterialTheme.typography.titleSmall, color = shade(Palette.Text), textAlign = TextAlign.Center)
     }
 }
@@ -275,6 +291,12 @@ private fun Fault(text: String?) {
         text, style = MaterialTheme.typography.bodyMedium, color = Palette.Rose, textAlign = Middle,
         modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
     )
+}
+
+@Composable
+private fun QuietButton(text: String, onClick: () -> Unit, enabled: Boolean = true, color: Color = Color.Unspecified, modifier: Modifier = Modifier) {
+    if (LocalDesk.current != null) WordOnly(text, modifier, enabled, if (color == Color.Unspecified) Palette.Text else color, onClick)
+    else TextButton(onClick = onClick, enabled = enabled, modifier = modifier) { Text(text, color = color, textAlign = TextAlign.Center) }
 }
 
 @Composable
@@ -363,8 +385,12 @@ fun SignInScreen(app: AppViewModel, onBack: () -> Unit, onDone: () -> Unit, onGu
             }
         })
     }
-    if (step != Step.Welcome && (step != Step.Ways || onGuest != null)) MenuBackHandler(onBack = back)
-    Scene(waiting = step is Step.Browser, onBack = if (step == Step.Welcome) null else back) {
+    if (step != Step.Welcome && (step != Step.Ways || onGuest != null)) {
+        MenuBackHandler(onBack = back)
+        LocalDesk.current?.OnBack(back)
+    }
+    val arrow = remember { FocusRequester() }
+    Scene(waiting = step is Step.Browser, onBack = if (step == Step.Welcome) null else back, arrow) {
         // The picture gives way as the words grow, in the same movement.
         AnimatedContent(
             step, contentAlignment = Alignment.TopCenter,
@@ -373,7 +399,7 @@ fun SignInScreen(app: AppViewModel, onBack: () -> Unit, onDone: () -> Unit, onGu
             when (it) {
                 Step.Welcome -> Welcome(onSignIn = { welcome = false }, onGuest = onGuest ?: {})
                 Step.Ways -> Ways(vm, state) { typing = true; vm.clearError() }
-                Step.Password -> EmailAndPassword(vm, state, email, { text -> email = text }, password, { text -> password = text })
+                Step.Password -> EmailAndPassword(vm, state, email, { text -> email = text }, password, { text -> password = text }, arrow)
                 is Step.Browser -> InBrowser(it.page, state.pageError, vm)
             }
         }
@@ -391,13 +417,17 @@ private fun Ways(vm: AccountViewModel, state: AccountState, onPassword: () -> Un
         OtherButton("Use email and password", onPassword, enabled = !state.opening)
         Spacer(Modifier.height(4.dp))
         // The app is signed in with the new account, too.
-        TextButton(onClick = { vm.loginInBrowser(register = true, open) }, enabled = !state.opening) { Text("Create a Stremio account", textAlign = TextAlign.Center) }
+        QuietButton("Create a Stremio account", { vm.loginInBrowser(register = true, open) }, enabled = !state.opening)
     }
 }
 
 @Composable
-private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: String, onEmail: (String) -> Unit, password: String, onPassword: (String) -> Unit) {
+private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: String, onEmail: (String) -> Unit, password: String, onPassword: (String) -> Unit, arrow: FocusRequester) {
     var showPassword by remember { mutableStateOf(false) }
+    val send = remember { FocusRequester() }
+    val eye = remember { FocusRequester() }
+    val secret = remember { FocusRequester() }
+    val desk = LocalDesk.current != null
     val browser = LocalUriHandler.current
     val focus = LocalFocusManager.current
     val submit = {
@@ -408,6 +438,7 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
         AccountField(
             "Email", email, { onEmail(it); vm.clearError() }, wrong = state.error != null, enabled = !state.busy, type = ContentType.EmailAddress + ContentType.Username,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+            modifier = Modifier.hasFocusFirst(),
         )
         Spacer(Modifier.height(10.dp))
         AccountField(
@@ -415,21 +446,23 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             actions = KeyboardActions(onDone = { submit() }),
             look = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            // Tab goes on to the button that signs in; the eye comes after everything below it.
+            modifier = if (desk) Modifier.focusRequester(secret).focusProperties { next = send } else Modifier,
         ) {
-            IconButton(onClick = { showPassword = !showPassword }) {
-                Icon(
-                    if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    contentDescription = if (showPassword) "Hide the password" else "Show the password",
-                    tint = shade(Palette.TextDim),
-                )
+            val name = if (showPassword) "Hide the password" else "Show the password"
+            if (desk) SquareButton(
+                if (showPassword) Ph.EyeOff else Ph.Eye, name, Modifier.padding(end = 6.dp).focusRequester(eye).focusProperties { next = arrow }, tint = Palette.TextDim,
+            ) { showPassword = !showPassword }
+            else IconButton(onClick = { showPassword = !showPassword }) {
+                Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = name, tint = Palette.TextDim)
             }
         }
         Spacer(Modifier.height(16.dp))
         // Under the fields: the first place the eye goes back to.
         Fault(state.error)
-        MainButton("Sign in", submit, enabled = !state.busy, busy = state.busy)
+        MainButton("Sign in", submit, enabled = !state.busy, busy = state.busy, modifier = if (desk) Modifier.focusRequester(send).focusProperties { previous = secret } else Modifier)
         Spacer(Modifier.height(4.dp))
-        TextButton(onClick = { runCatching { browser.openUri(LOGIN_PAGE) }.getOrDefault(Unit) }) { Text("Forgot your password?", textAlign = TextAlign.Center) }
+        QuietButton("Forgot your password?", { runCatching { browser.openUri(LOGIN_PAGE) }.getOrDefault(Unit) }, modifier = if (desk) Modifier.focusProperties { next = eye } else Modifier)
     }
 }
 
@@ -441,15 +474,18 @@ internal fun AccountField(
 ) {
     val touch = remember { MutableInteractionSource() }
     val focused by touch.collectIsFocusedAsState()
-    val shape = if (onTv) MaterialTheme.shapes.small else RoundedCornerShape(16.dp)
+    val shape = if (onTv) MaterialTheme.shapes.small else RoundedCornerShape(if (LocalDesk.current == null) 16.dp else 8.dp)
+    // On a computer the one that is typed in is lighter, as the search is, and has no line around it.
+    val desk = LocalDesk.current != null
+    val quiet = if (desk) Raised else Palette.Slate
     TextField(
         value = value, onValueChange = onValue, label = { Text(label) }, singleLine = true, enabled = enabled, visualTransformation = look,
         trailingIcon = trailing, keyboardOptions = keyboard, keyboardActions = actions, interactionSource = touch, shape = shape,
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = Palette.Slate, unfocusedContainerColor = Palette.Slate, disabledContainerColor = Palette.Slate,
+            focusedContainerColor = if (desk) Palette.Text.copy(alpha = 0.2f) else quiet, unfocusedContainerColor = quiet, disabledContainerColor = quiet,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
         ),
-        modifier = modifier.fillMaxWidth().border(1.5.dp, if (focused) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).leftByArrows().semantics { contentType = type },
+        modifier = modifier.fillMaxWidth().border(1.5.dp, if (focused && !desk) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).leftByArrows().semantics { contentType = type },
     )
 }
 
@@ -471,13 +507,13 @@ private fun InBrowser(page: BrowserPage, error: String?, vm: AccountViewModel) {
         } else {
             // It does not open here: the address can be opened in another way, or on another device.
             Fault(error)
-            SelectionContainer { Text(page.short, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center) }
+            SelectionContainer { Text(page.short, style = if (LocalDesk.current == null) MaterialTheme.typography.titleSmall else DeskText.Strong, textAlign = TextAlign.Center) }
             Spacer(Modifier.height(14.dp))
             MainButton("Copy link", { clipboard.setText(AnnotatedString(page.url)) })
             Spacer(Modifier.height(4.dp))
-            TextButton(onClick = again) { Text("Open the page again") }
+            QuietButton("Open the page again", again)
         }
         Spacer(Modifier.height(4.dp))
-        TextButton(onClick = vm::stopBrowser) { Text("Cancel", color = shade(Palette.TextDim)) }
+        QuietButton("Cancel", vm::stopBrowser, color = Palette.TextDim)
     }
 }

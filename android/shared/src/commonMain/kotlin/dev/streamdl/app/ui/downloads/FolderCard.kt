@@ -23,6 +23,7 @@ import dev.streamdl.app.platform.DownloadFolder
 import dev.streamdl.app.platform.DownloadFolder.Usual
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.desk.Question
 import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.shade
@@ -30,7 +31,9 @@ import dev.streamdl.app.ui.settings.MenuItem
 import dev.streamdl.app.ui.settings.MenuRow
 import dev.streamdl.app.ui.theme.Palette
 
-private fun videos(n: Int) = if (n == 1) "1 video" else "$n videos"
+internal fun videos(n: Int) = if (n == 1) "1 video" else "$n videos"
+
+internal fun moveText(stats: StorageStats): String = if (stats.moving) "Moving ${videos(stats.elsewhere)}" else "${videos(stats.elsewhere)} in another folder"
 
 /** Settings, Downloads: where they go, and what is still somewhere else. */
 @Composable
@@ -39,7 +42,7 @@ internal fun FolderSettings(app: AppViewModel, folder: DownloadFolder, stats: St
     MenuRow(
         "Folder", now.name,
         listOfNotNull(if (now.canOpen) MenuItem("Open folder") { app.changeFolder { it.open() } } else null) +
-            Usual.entries.filter { it != now.usual }.map { usual -> MenuItem(folder.nameOf(usual)) { app.changeFolder { it.use(usual) } } } +
+            folder.usuals.filter { it != now.usual }.map { usual -> MenuItem(folder.nameOf(usual)) { app.changeFolder { it.use(usual) } } } +
             MenuItem("Choose a folder") { app.changeFolder { it.pick() } },
     )
     if (stats != null && (stats.moving || stats.elsewhere > 0)) MoveRow(app, stats, Modifier.padding(start = 16.dp, end = 4.dp))
@@ -51,7 +54,7 @@ internal fun MoveRow(app: AppViewModel, stats: StorageStats, modifier: Modifier)
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (stats.moving) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(end = 10.dp).size(16.dp))
         Text(
-            if (stats.moving) "Moving ${videos(stats.elsewhere)}" else "${videos(stats.elsewhere)} in another folder",
+            moveText(stats),
             style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
         TextButton(onClick = { if (stats.moving) app.stopMoving() else app.moveLibrary() }) { Text(if (stats.moving) "Stop" else "Move") }
@@ -70,14 +73,10 @@ internal fun MoveQuestion(app: AppViewModel, folder: DownloadFolder, stats: Stor
         answered = true
         if (move) app.moveLibrary()
     }
-    AlertDialog(
-        onDismissRequest = { answer(false) },
-        title = { Text("Move ${videos(stats.elsewhere)}?") },
-        text = { Text(if (now.usual == Usual.APP_ONLY) "Downloads are now kept in the app only." else "Downloads now go to ${now.name}.") },
-        confirmButton = { TextButton(onClick = { answer(true) }) { Text("Move") } },
-        dismissButton = { TextButton(onClick = { answer(false) }) { Text("Not now", color = shade(Palette.TextDim)) } },
-        containerColor = Palette.Slate,
-    )
+    Question(
+        "Move ${videos(stats.elsewhere)}?", if (now.usual == Usual.APP_ONLY) "Downloads are now kept in the app only." else "Downloads now go to ${now.name}.",
+        yes = "Move", no = "Not now", danger = false, onClose = { if (!answered) answer(false) },
+    ) { answer(true) }
 }
 
 private const val KEY_ASKED = "asked-to-move"

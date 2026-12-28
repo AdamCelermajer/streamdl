@@ -149,7 +149,7 @@ mod tests {
             Vec::new(),
             addrs,
             None,
-            Arc::new(StreamConnector::new(crate::stream_connect::StreamConnectorArgs { enable_tcp: true, ..Default::default() }).await.unwrap()),
+            Arc::new(StreamConnector::new(Default::default())),
             crate::client_name_and_version().to_owned(),
         );
         let _ = tokio::time::timeout(std::time::Duration::from_secs(1), asking).await;
@@ -182,7 +182,7 @@ mod tests {
             Vec::new(),
             peer_rx,
             None,
-            Arc::new(StreamConnector::new(Default::default()).await.unwrap()),
+            Arc::new(StreamConnector::new(Default::default())),
             crate::client_name_and_version().to_owned(),
         )
         .await

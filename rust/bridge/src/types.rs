@@ -139,6 +139,12 @@ pub enum CoreError {
     /// A bug or an unexpected state.
     #[error("{reason}")]
     Internal { reason: String },
+    /// `switch_profile`: the PIN is missing or wrong.
+    #[error("{reason}")]
+    WrongPin { reason: String },
+    /// `switch_profile`: the account's plan does not have this profile (any more).
+    #[error("{reason}")]
+    Locked { reason: String },
 }
 
 impl CoreError {
@@ -184,6 +190,9 @@ pub enum CoreEvent {
     AddonsChanged,
     /// Library or continue-watching changed (sync, progress, add, remove).
     LibraryChanged,
+    /// While `meta` waits for a better answer (it takes no more than a second): the details another
+    /// addon gave, to be shown until it returns. `kind`, `id`: what `meta` was asked for.
+    MetaEarly { kind: String, id: String, meta: MetaDetail },
     /// First event of a `request_streams`: the addons that are being asked, in display order.
     /// `addon_urls`: the addresses of the same addons, in the same order. Two of them can have the
     /// same name; `StreamGroup::addon_url` says whose answer a group is.
@@ -223,6 +232,10 @@ pub enum CoreEvent {
     /// (a row of `saved_home` can stay there; a place with neither a row nor a failure is empty
     /// now). `error` only when every addon that was asked failed; then no row came.
     HomeFinished { request_id: i64, failed: Vec<i32>, error: Option<String> },
+    /// The list of profiles changed, another one is open, or the PIN of the open one is not needed
+    /// any more: ask `profiles()` and `pin_needed()` again. When another one was opened,
+    /// `AccountChanged`, `AddonsChanged` and `LibraryChanged` come too.
+    ProfilesChanged,
 }
 
 /// A download the app moves itself (external transfers).
@@ -236,6 +249,16 @@ pub struct Transfer {
     /// Where the finished file goes (a file in the download's staging folder).
     pub staging_path: String,
     pub expected_size: Option<i64>,
+}
+
+/// What plays in the app now (`Bridge.set_playing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Playing {
+    Nothing,
+    /// A film: no finished file is copied meanwhile.
+    Film,
+    /// A film that needs the whole line: the downloads wait too.
+    NeedsAll,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -254,6 +277,33 @@ pub struct User {
     pub id: String,
     pub email: String,
     pub avatar: Option<String>,
+}
+
+/// A profile of the signed-in account (`Bridge.profiles`). Its `id` is that of `User`.
+#[derive(Clone, PartialEq, uniffi::Record)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    /// A web address of its picture.
+    pub picture: Option<String>,
+    /// The number of one of Stremio's own pictures, when it has one of those.
+    pub avatar: Option<i32>,
+    /// The account itself: the profile that cannot be deleted.
+    pub main: bool,
+    pub needs_pin: bool,
+    /// False: its addons cannot be installed, removed, configured or put in another order.
+    pub manages_addons: bool,
+    /// Not in the account's plan (any more): it cannot be opened.
+    pub locked: bool,
+    /// This one is open now.
+    pub open: bool,
+}
+
+/// (A name is nobody's business in a log.)
+impl std::fmt::Debug for Profile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Profile").field("main", &self.main).field("open", &self.open).finish_non_exhaustive()
+    }
 }
 
 /// Signing in on Stremio's own page (`start_browser_login`). Whoever has the code while it is in
@@ -1016,18 +1066,23 @@ pub struct OfflineMovie {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct StorageStats {
-    /// Bytes used by the app's downloads (finished and partial).
+    /// Bytes used by the downloads this profile has (finished and partial).
     pub downloads_bytes: i64,
     /// Bytes the app can still write on the volume that holds the downloads folder.
     pub free_bytes: i64,
     /// The real size of that volume (statvfs: `f_blocks * f_frsize`), not a sum of the two
-    /// fields above. "Other" in the storage bar = `total - free - downloads`, floored at 0.
+    /// free ones. "Other" in the storage bar = `total - free - downloads` (`- others`, where that has
+    /// a part of its own), floored at 0.
     /// 0 = the size could not be read: show no bar.
     pub total_bytes: i64,
     /// Where finished downloads go (`BridgeConfig.library_dir`, `Bridge.set_library_dir`).
     pub downloads_dir: String,
-    /// Finished downloads that are in another folder than that one (`Bridge.move_library`).
+    /// Finished downloads, of all profiles, that are in another folder than that one
+    /// (`Bridge.move_library`).
     pub elsewhere: i32,
     /// They are being moved there now.
     pub moving: bool,
+    /// Bytes used by the downloads that only other profiles have. 0 with one profile.
+    #[uniffi(default = 0)]
+    pub others_bytes: i64,
 }

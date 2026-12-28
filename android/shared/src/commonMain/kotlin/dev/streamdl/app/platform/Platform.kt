@@ -32,6 +32,9 @@ interface AppPlatform {
     /** A television, worked with a remote. */
     val isTv: Boolean get() = false
 
+    /** One of little memory or a slow processor. Nothing takes time to move there, and pictures are smaller and fewer. */
+    val weak: Boolean get() = false
+
     /** The typeface of a television's pages; null: the system's. */
     val lettering: FontFamily? get() = null
 
@@ -93,17 +96,21 @@ interface AppPlatform {
      */
     suspend fun playElsewhere(request: PlayRequest, startMs: Long): String? = null
 
-    /** [share] works here. */
+    /** [share] works here. False: a link is copied instead. */
     val canShare: Boolean get() = false
 
     /** Opens the system's sheet to send [text] to somebody. */
     fun share(text: String) = Unit
 
+    /** What a menu calls [shareVideo]. */
+    val shareVideoLabel: String get() = "Share"
+
     /**
-     * Opens the system's sheet to send a downloaded video ([PlayRequest.url] is its file).
+     * Opens the system's sheet to send a downloaded video ([PlayRequest.url] is its file). A computer
+     * shows the file in its folder.
      * Returns what went wrong, in words, or null.
      */
-    fun shareVideo(request: PlayRequest): String? = null
+    suspend fun shareVideo(request: PlayRequest): String? = null
 
     /** True when a download notification asked to open the Downloads tab. */
     val openDownloadsRequest: StateFlow<Boolean>
@@ -123,8 +130,17 @@ interface AppPlatform {
     /** The user can choose where finished downloads go. Null: not on this platform. */
     val downloadFolder: DownloadFolder? get() = null
 
+    /** The app brings itself up to date. Null: not on this platform. */
+    val updates: Updates? get() = null
+
     /** Licence notes of the libraries this platform ships, for Settings -> About. Null: none shown. */
     val licenceNotice: String? get() = null
+
+    /** There is room to have the pictures of a page ready before they are scrolled to. */
+    val picturesAhead: Boolean get() = false
+
+    /** How many bytes of pictures are kept in memory. Null: a quarter of what the app may use. */
+    val pictureMemory: Long? get() = null
 
     /** Adds to the app's image loader what this platform needs (Android: no download of a huge picture). */
     fun setUpPictures(parts: ComponentRegistry.Builder) = Unit

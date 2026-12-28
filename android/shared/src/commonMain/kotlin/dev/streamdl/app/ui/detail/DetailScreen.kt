@@ -1,5 +1,16 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.ui.common.picturesAhead
+import dev.streamdl.app.ui.desk.SideRow
+import dev.streamdl.app.ui.desk.OnDeskKey
+import dev.streamdl.app.ui.desk.DeskKeys
+import dev.streamdl.app.ui.desk.scrolls
+import dev.streamdl.app.ui.desk.rightClick
+import dev.streamdl.app.ui.desk.rowWidth
+import androidx.compose.foundation.lazy.LazyListScope
+import dev.streamdl.app.ui.episodes.EpisodeDate
+import dev.streamdl.app.ui.episodes.episodeDates
+import dev.streamdl.app.ui.desk.LocalDesk
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +34,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +56,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
@@ -153,6 +165,7 @@ import kotlin.coroutines.resume
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -179,6 +192,8 @@ data class DetailState(
     val seasons: List<Int> = emptyList(),
     val season: Int? = null,
     val episodes: List<Video> = emptyList(),
+    /** When the videos of [meta] came or come out, by id. */
+    val dates: Map<String, EpisodeDate> = emptyMap(),
     val inLibrary: Boolean = false,
     val libraryBusy: Boolean = false,
     /** A movie is watched: `MetaDetail.watched`, or what the user marked here since the details were loaded. */
@@ -275,6 +290,12 @@ class DetailViewModel : ViewModel() {
                 if (event is CoreEvent.LibraryChanged) {
                     if (visible) refreshLocal() else stale = true
                 }
+                // Another addon was quicker than the one whose details are to be shown: its own until then.
+                if (event is CoreEvent.MetaEarly && event.kind == kind && event.id == id && _state.value.meta == null) {
+                    seasonIsGuess = true
+                    show(event.meta, fromDevice = false)
+                    refreshLocal()
+                }
             }
         }
     }
@@ -324,7 +345,8 @@ class DetailViewModel : ViewModel() {
     /** [DetailState.backdrop] cannot be loaded. */
     fun backdropFailed() = _state.update { it.copy(backdrop = it.meta?.background) }
 
-    fun load(quiet: Boolean = false) {
+    /** [fresh]: not what the addons answered a while ago. */
+    fun load(quiet: Boolean = false, fresh: Boolean = false) {
         loadJob?.cancel()
         stale = false
         loadJob = viewModelScope.launch {
@@ -332,6 +354,7 @@ class DetailViewModel : ViewModel() {
             try {
                 val marksBefore = marks.snapshot()
                 val core = CoreProvider.await()
+                if (fresh) core.forgetAnswers()
                 val place = withContext(ioDispatcher) { core.titleState(id) }.item
                 placeAtLoad = stopOf(place)
                 val meta = core.meta(kind, id)
@@ -373,6 +396,9 @@ class DetailViewModel : ViewModel() {
     private suspend fun show(meta: MetaDetail, fromDevice: Boolean, newSeason: Boolean = false, place: LibraryItem? = null) {
         val movieId = (meta.defaultVideoId ?: meta.id).takeIf { meta.videos.size <= 1 }
         val channel = isChannel(meta)
+        val datesOf = { episodeDates(meta.videos, Clock.System.now(), DeviceOffset) }
+        // While there is a page to look at, its thread is left alone; the first time nothing is shown before they are there.
+        val dates = if (_state.value.meta == null) datesOf() else withContext(Dispatchers.Default) { datesOf() }
         _state.update { old ->
             val seasons = if (channel) emptyList() else meta.videos.mapNotNull { it.season }.distinct().sortedWith(compareBy({ it == 0 }, { it }))
             val resumeSeason = meta.videos.firstOrNull { it.id == meta.resumeVideoId }?.season
@@ -380,7 +406,7 @@ class DetailViewModel : ViewModel() {
             val season = old.season?.takeIf { it in seasons && !newSeason } ?: (resumeSeason ?: nextSeason)?.takeIf { it in seasons } ?: seasons.firstOrNull()
             old.copy(
                 loading = false, meta = meta, error = null, seasons = seasons, season = season,
-                episodes = episodesOf(meta, seasons, season, channel), inLibrary = meta.inLibrary, channel = channel,
+                episodes = episodesOf(meta, seasons, season, channel), dates = dates, inLibrary = meta.inLibrary, channel = channel,
                 movieWatched = movieId != null && (marks[movieId] ?: meta.watched),
                 fromDevice = fromDevice, backdrop = old.backdrop ?: meta.background,
                 resumeDurationMs = place?.takeIf { it.positionMs > 0 }?.durationMs ?: old.resumeDurationMs,
@@ -549,7 +575,7 @@ private fun snapshotOf(meta: MetaDetail, video: Video?): MetaSnapshot = MetaSnap
     episodeTitle = video?.title, episodeOverview = video?.overview, episodeThumbnail = video?.thumbnail,
 )
 
-private fun targetOf(meta: MetaDetail, video: Video?): StreamsTarget {
+internal fun targetOf(meta: MetaDetail, video: Video?): StreamsTarget {
     val code = episodeCode(video?.season, video?.episode)
     val subtitle = when {
         video == null -> meta.releaseInfo ?: meta.year?.toString()
@@ -560,11 +586,11 @@ private fun targetOf(meta: MetaDetail, video: Video?): StreamsTarget {
 }
 
 /** A channel or a station: its page has one video, whatever the addon lists. */
-private fun channelTargetOf(meta: MetaDetail): StreamsTarget =
+internal fun channelTargetOf(meta: MetaDetail): StreamsTarget =
     StreamsTarget(title = meta.name, subtitle = null, snapshot = snapshotOf(meta, null).copy(videoId = meta.channelVideoId()), channel = true)
 
 /** The downloaded file of [target]'s video, for the player. */
-private fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayRequest {
+internal fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayRequest {
     val m = target.snapshot
     return PlayRequest(
         url = file.filePath, title = target.title, subtitle = target.subtitle,
@@ -672,6 +698,10 @@ fun DetailScreen(
         AppLinks.video.value = null
     }
 
+    if (LocalDesk.current != null) {
+        DeskTitle(app, vm, streams, kind, onOpenDownloads)
+        return
+    }
     when {
         meta == null && state.loading -> if (onTv) Show(null, Plan.Film) else BlankPage(kind, onBack)
         meta == null -> Column(Modifier.fillMaxSize()) {
@@ -717,11 +747,14 @@ fun DetailScreen(
             // A channel that has its programme in the list of videos.
             val onNow = remember(meta, state.channel) { if (state.channel) meta.onNow(Clock.System.now()) else null }
             val list = rememberLazyListState()
+            val marks = remember(vm, app) { MarkMenu({ vm.state.value.meta?.videos.orEmpty() }) { videos, watched -> vm.setWatched(videos, watched, app::say) } }
+            val markIcons = rememberMarkIcons()
+            val arrowIcon = rememberVectorPainter(Icons.Rounded.Download)
             val remote = rememberRemotePlace()
             val light = rememberPulse(moving = !ready)
             // One moment for all rows: what is out does not change while the page is looked at.
             val now = remember(meta.id) { Clock.System.now() }
-            val notOut = remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
+            val notOut = if (!onTv) emptySet() else remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
             val label = if (!isSeries) {
                 val start = if (Kinds.isSoundOnly(meta.kind) || LiveTitles.shared.of(meta.id)?.sound == true) "Listen" else "Watch"
                 when {
@@ -815,8 +848,8 @@ fun DetailScreen(
                     EpisodeState(day, note, !out, listOfNotNull(fetch?.let { RowAction(it, icon = House.download) { fetchEpisode(video) } }) + (if (out || video.watched) marks else emptyList()).map { RowAction(it.label, icon = House.watched) { vm.setWatched(it.videos, it.watched, app::say) } })
                 },
                 onEpisode = openEpisode,
-            ) else
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
+            )
+            val about: LazyListScope.() -> Unit = {
                 item(key = "hero", contentType = "hero") {
                     Hero(meta, state.backdrop, waiting = !ready, onBack, state.channel, vm::backdropFailed) { if (list.firstVisibleItemIndex > 0) 1f else list.firstVisibleItemScrollOffset / it }
                 }
@@ -879,44 +912,54 @@ fun DetailScreen(
                 item(key = "about", contentType = "about") {
                     if (ready || !meta.description.isNullOrBlank()) About(meta) else BlankAbout(Modifier.pulse(light))
                 }
-                if (!ready && kind == "series") item(key = "blank", contentType = "blank") { BlankEpisodes(Modifier.pulse(light)) }
-                if (state.seasons.size > 1 || (state.seasons.size == 1 && state.episodes.isNotEmpty())) {
-                    item(key = "seasons", contentType = "seasons") {
-                        LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                            items(state.seasons, key = { it }) { season ->
-                                FilterChip(
-                                    selected = season == state.season,
-                                    onClick = { vm.selectSeason(season) },
-                                    label = { Text(if (season == 0) "Specials" else "Season $season") },
-                                    colors = amberChip(),
-                                )
-                            }
-                        }
+            }
+            val hasSeasons = state.seasons.size > 1 || (state.seasons.size == 1 && state.episodes.isNotEmpty())
+            val seasons = @Composable { place: Modifier ->
+                SideRow(place, spacing = 8.dp) {
+                    items(state.seasons, key = { it }) { season ->
+                        FilterChip(
+                            selected = season == state.season,
+                            onClick = { vm.selectSeason(season) },
+                            label = { Text(if (season == 0) "Specials" else "Season $season") },
+                            colors = amberChip(),
+                        )
                     }
                 }
+            }
+            val episodes: LazyListScope.() -> Unit = {
+                if (!ready && kind == "series") item(key = "blank", contentType = "blank") { BlankEpisodes(Modifier.pulse(light)) }
+                if (hasSeasons) item(key = "seasons", contentType = "seasons") { seasons(Modifier.padding(top = 8.dp)) }
                 items(state.episodes, key = { it.id }, contentType = { "episode" }) { video ->
                     val file = offlineFiles[offlineKey(meta.id, video.id)]
                     EpisodeRow(
                         video = video,
-                        now = now,
-                        notOut = video.id in notOut,
+                        date = state.dates[video.id],
                         showPicture = meta.background ?: meta.poster,
                         queued = queueByVideo[video.id],
                         offline = file,
                         onClick = { openEpisode(video) },
-                        watchedCheck = if (fromDevice) null else ({ WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, { videos, watched -> vm.setWatched(videos, watched, app::say) }) }),
+                        marks = marks.takeIf { !fromDevice },
+                        markIcons = markIcons,
+                        arrowIcon = arrowIcon,
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({ fetchEpisode(video) }),
                     )
                 }
             }
-            // The page does not run into the clock when it is scrolled.
-            Box(
-                Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).drawBehind {
-                    val scrolled = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / 96.dp.toPx()).coerceAtMost(1f)
-                    drawRect(Palette.Ink, alpha = 0.9f * scrolled)
-                },
-            )
+            if (!onTv) {
+                OnDeskKey(DeskKeys.refresh) { if (streams.state.value.target == null) vm.load(quiet = true, fresh = true) }
+                LazyColumn(Modifier.fillMaxSize().scrolls(list), state = list, contentPadding = PaddingValues(bottom = 32.dp), cacheWindow = picturesAhead(list)) {
+                    about()
+                    episodes()
+                }
+                // The page does not run into the clock when it is scrolled.
+                Box(
+                    Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).drawBehind {
+                        val scrolled = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / 96.dp.toPx()).coerceAtMost(1f)
+                        drawRect(Palette.Ink, alpha = 0.9f * scrolled)
+                    },
+                )
+            }
         }
     }
 
@@ -1012,18 +1055,23 @@ private fun Hero(meta: MetaDetail, backdrop: String?, waiting: Boolean, onBack: 
         if (!onTv) Box(
             Modifier.fillMaxWidth().height(96.dp).background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent))),
         )
-        OverPicture(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.statusBarsPadding().padding(horizontal = ButtonSide, vertical = PageTop - 4.dp), onBack)
-        TitleMenu(meta, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(horizontal = ButtonSide, vertical = PageTop - 4.dp))
-        Column(Modifier.align(Alignment.BottomStart).then(if (onTv) Modifier.fillMaxWidth(0.6f) else Modifier).padding(horizontal = PageSide, vertical = 8.dp)) {
-            Text(meta.name, style = MaterialTheme.typography.headlineMedium, maxLines = if (low) 2 else 3, overflow = TextOverflow.Ellipsis)
-            val facts = if (channel) "" else listOfNotNull(
-                meta.releaseInfo ?: meta.year?.toString(),
-                meta.runtime,
-                meta.imdbRating?.takeIf { it.isNotBlank() }?.let { "IMDb $it" },
-            ).joinToString("  ·  ")
-            if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
+        OverPicture(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.statusBarsPadding().padding(4.dp), onBack)
+        TitleMenu(meta, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(4.dp))
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 8.dp)) {
+            NameAndFacts(meta, channel, lines = if (low) 2 else 3)
         }
     }
+}
+
+@Composable
+private fun NameAndFacts(meta: MetaDetail, channel: Boolean, lines: Int) {
+    Text(meta.name, style = MaterialTheme.typography.headlineMedium, maxLines = lines, overflow = TextOverflow.Ellipsis)
+    val facts = if (channel) "" else listOfNotNull(
+        meta.releaseInfo ?: meta.year?.toString(),
+        meta.runtime,
+        meta.imdbRating?.takeIf { it.isNotBlank() }?.let { "IMDb $it" },
+    ).joinToString("  ·  ")
+    if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
 }
 
 @Composable
@@ -1035,7 +1083,16 @@ private fun About(meta: MetaDetail) {
         }
         val description = meta.description
         if (!description.isNullOrBlank()) {
-            Foldable(description, MaterialTheme.typography.bodyMedium, lines = 4, expanded) { expanded = !expanded }
+            var cut by rememberSaveable(description) { mutableStateOf(false) }
+            Text(
+                description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.TextDim,
+                maxLines = if (expanded) Int.MAX_VALUE else 4,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (!expanded) cut = it.hasVisualOverflow },
+                modifier = Modifier.clickable(enabled = cut) { expanded = !expanded },
+            )
         }
         if (meta.cast.isNotEmpty()) {
             Names(meta.cast.take(5), meta.linksOf("cast"), MaterialTheme.typography.bodySmall, Palette.TextFaint, label = "Cast: ")
@@ -1054,27 +1111,31 @@ private val EpisodeButtons = 100.dp
 /**
  * An episode: tap opens the streams. At the end the arrow downloads it (the app picks the
  * stream) and shows how far that is, and the check marks the episode watched or not. One that is
- * [notOut] has nothing to download or to mark yet.
+ * not out has nothing to download or to mark yet.
  */
 @Composable
 private fun EpisodeRow(
     video: Video,
-    now: Instant,
-    notOut: Boolean,
+    date: EpisodeDate?,
     /** For an episode without a picture of its own. */
     showPicture: String?,
     queued: DownloadItem?,
     offline: OfflineFile?,
     onClick: () -> Unit,
-    watchedCheck: (@Composable () -> Unit)?,
+    /** Null: it cannot be marked. */
+    marks: MarkMenu?,
+    markIcons: MarkIcons,
+    arrowIcon: Painter,
     picking: Boolean,
     onDownload: (() -> Unit)?,
 ) {
+    val notOut = date?.notOut == true
+    val check = marks.takeIf { !notOut || video.watched }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = PageSide, end = PageSide - 14.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).rightClick { check?.ask(video, it) }.padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
+        Box(Modifier.width(rowWidth(128.dp)).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
             val number = video.episode?.toString().orEmpty()
             EpisodeArtwork(video.thumbnail, showPicture, number, Modifier.fillMaxSize(), number = number)
             if (video.progress > 0f && !video.watched) ThinProgress(video.progress, Modifier.align(Alignment.BottomCenter))
@@ -1084,8 +1145,7 @@ private fun EpisodeRow(
                 listOfNotNull(video.episode?.let { "$it." }, video.title).joinToString(" "),
                 style = MaterialTheme.typography.titleSmall, color = if (notOut) Palette.TextDim else Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            val day = remember(video.released, now) { releasedAt(video.released)?.let { (if (it > now) "Out " else "") + releaseDay(it, now, DeviceOffset) } } ?: if (notOut) "Not out yet" else null
-            if (day != null) Text(day, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+            if (date?.day != null) Text(date.day, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
             val overview = video.overview
             if (!overview.isNullOrBlank()) {
                 Text(overview, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1098,10 +1158,10 @@ private fun EpisodeRow(
                 DownloadArrow(
                     arrowState(queued, done = offline != null, starting = picking),
                     spoken = listOfNotNull(episodeCode(video.season, video.episode), video.title).joinToString(" "),
-                    enabled = true, onClick = onDownload, icon = Icons.Rounded.Download, outlined = false,
+                    enabled = true, onClick = onDownload, icon = arrowIcon, outlined = false,
                 )
             }
-            if (!notOut || video.watched) watchedCheck?.invoke()
+            if (check != null) WatchedCheck(video, check, markIcons)
         }
     }
 }

@@ -132,7 +132,7 @@ object DownloadWork {
                 if (AppStartup.isAppVisible) resumeSystemPaused(app, core)
                 core.hasActiveDownloads().also { active ->
                     if (active) {
-                        val items = core.downloads()
+                        val items = core.allDownloads()
                         remaining = DownloadMonitor.remainingBytes(items)
                         waitsForWifi = DownloadNotifications.waitsForWifi(items)
                     }
@@ -163,58 +163,53 @@ object DownloadWork {
 
     /**
      * The system (or the user, through it) has stopped the background work: pause every
-     * download in the Rust core too. Waits a moment for it, because the process can be killed
-     * right after and the pause must be on disk by then; never longer than [waitMs], so a busy
-     * core cannot hold up the main thread.
+     * download in the Rust core too, also those of other profiles.
      */
-    internal fun pauseAllNow(context: Context, waitMs: Long = 1_500) {
-        val app = context.applicationContext
-        val done = CountDownLatch(1)
-        Thread({
-            try {
-                val core = CoreProvider.get()
-                core.stopMovingLibrary()
-                core.pauseAllDownloads()
-            } catch (t: Throwable) {
-                Log.w(TAG, "downloads: could not pause (${t.javaClass.simpleName})")
-            } finally {
-                done.countDown()
-            }
-        }, "streamdl-pause").start()
-        runCatching { done.await(waitMs, TimeUnit.MILLISECONDS) }
+    internal fun pauseAllNow() = pauseNow { core ->
+        core.allDownloads().filter(DownloadNotifications::isActive).forEach { core.pauseDownload(it.id) }
     }
 
     /**
      * The system has stopped the background work for a reason of its own (a time limit, a quota,
      * the state of the device): pauses what is queued, preparing or running in the Rust core and
      * notes which downloads these were. Unlike a pause by the user they go on by themselves, see
-     * [resumeSystemPaused]. Waits like [pauseAllNow].
+     * [resumeSystemPaused].
      */
-    internal fun pauseForSystemStop(context: Context, waitMs: Long = 1_500) {
+    internal fun pauseForSystemStop(context: Context) {
         val app = context.applicationContext
+        pauseNow { core ->
+            val ids = core.allDownloads().filter(DownloadNotifications::isActive).map { it.id }
+            if (ids.isNotEmpty()) {
+                // Noted first, and on disk before the pause: the process can be killed right after.
+                val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                synchronized(systemPausedLock) {
+                    val all = prefs.getStringSet(KEY_SYSTEM_PAUSED, emptySet()).orEmpty() + ids
+                    prefs.edit().putStringSet(KEY_SYSTEM_PAUSED, all).commit()
+                }
+                ids.forEach { id -> runCatching { core.pauseDownload(id) } }
+            }
+        }
+    }
+
+    /**
+     * Stops moving videos (those left are offered on the Downloads page) and runs [pause]. Waits
+     * a moment for it, because the process can be killed right after and the pause must be on disk
+     * by then; never longer, so a busy core cannot hold up the main thread.
+     */
+    private fun pauseNow(pause: (StreamCore) -> Unit) {
         val done = CountDownLatch(1)
         Thread({
             try {
                 val core = CoreProvider.get()
-                // (The videos left are offered on the Downloads page.)
                 core.stopMovingLibrary()
-                val ids = core.downloads().filter(DownloadNotifications::isActive).map { it.id }
-                if (ids.isNotEmpty()) {
-                    // Noted first, and on disk before the pause: the process can be killed right after.
-                    val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    synchronized(systemPausedLock) {
-                        val all = prefs.getStringSet(KEY_SYSTEM_PAUSED, emptySet()).orEmpty() + ids
-                        prefs.edit().putStringSet(KEY_SYSTEM_PAUSED, all).commit()
-                    }
-                    ids.forEach { id -> runCatching { core.pauseDownload(id) } }
-                }
+                pause(core)
             } catch (t: Throwable) {
                 Log.w(TAG, "downloads: could not pause (${t.javaClass.simpleName})")
             } finally {
                 done.countDown()
             }
         }, "streamdl-pause").start()
-        runCatching { done.await(waitMs, TimeUnit.MILLISECONDS) }
+        runCatching { done.await(1_500, TimeUnit.MILLISECONDS) }
     }
 
     private val systemPausedLock = Any()
@@ -233,7 +228,7 @@ object DownloadWork {
         }
         if (ids.isEmpty()) return
         try {
-            core.downloads()
+            core.allDownloads()
                 .filter { it.state == DownloadState.PAUSED && it.id in ids }
                 .forEach { item -> runCatching { core.resumeDownload(item.id) } }
         } catch (t: Throwable) {

@@ -152,8 +152,41 @@ class PlayerRulesTest {
         assertEquals(0, backBufferMs(12 * gb, movie = false, text = ""))
         // No size named: by the format.
         assertTrue(backBufferMs(null, movie = true, text = "Addon 1080p") > 0)
+        assertEquals(0, backBufferMs(null, movie = true, text = "Addon"))
         assertEquals(0, backBufferMs(null, movie = true, text = "Addon 4K"))
         assertEquals(0, backBufferMs(null, movie = true, text = "Movie.1080p.BluRay.REMUX"))
+    }
+
+    @Test
+    fun `what is loaded ahead fits into the memory of the device`() {
+        val mib = 1024 * 1024L
+        // A TV box with 1 GB (its system leaves 960 MB): well below the 96 MB an app may use.
+        assertEquals(40 * mib, playerBufferBytes(96 * mib, 960 * mib).toLong())
+        assertTrue(playerBufferBytes(192 * mib, 1900 * mib) in 100 * mib..136 * mib)
+        assertEquals(160 * mib, playerBufferBytes(256 * mib, 7600 * mib).toLong())
+        assertEquals(24 * mib, playerBufferBytes(64 * mib, 480 * mib).toLong())
+    }
+
+    @Test
+    fun `the core keeps of a film what the device can spare`() {
+        val mib = 1024L * 1024
+        assertEquals(512 * mib, filmRoomBytes(7600 * mib, 3000 * mib))
+        assertEquals(256 * mib, filmRoomBytes(7600 * mib, 3000 * mib, is64Bit = false))
+        assertTrue(filmRoomBytes(1911 * mib, 640 * mib) in 200 * mib..240 * mib)
+        assertTrue(filmRoomBytes(960 * mib, 150 * mib) in 45 * mib..60 * mib)
+        assertEquals(32 * mib, filmRoomBytes(960 * mib, -10 * mib))
+    }
+
+    @Test
+    fun `a small film is not loaded far ahead, and 10 s back are kept where they fit`() {
+        val mib = 1024L * 1024
+        assertEquals(150 * mib to 50 * mib, filmRoom(200 * mib, 0, 0.0))
+        // 2 GB in two hours: not all of it for who looks in for a minute.
+        filmRoom(512 * mib, 2000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead in 45 * mib..55 * mib && behind in 34 * mib..40 * mib) }
+        // 60 GB in two hours: on a phone, and where there is little.
+        filmRoom(512 * mib, 60_000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead + behind == 512 * mib && behind in 150 * mib..165 * mib) }
+        assertEquals(150 * mib to 50 * mib, filmRoom(200 * mib, 60_000 * mib, 7200.0))
+        filmRoom(32 * mib, 700 * mib, 7200.0).let { (ahead, _) -> assertEquals(24 * mib, ahead) }
     }
 
     @Test
@@ -166,5 +199,18 @@ class PlayerRulesTest {
         assertFalse(lateSubtitlesHelp("pl", listOf("en"), preferred))
         assertFalse(lateSubtitlesHelp(null, listOf("de", null), preferred))
         assertFalse(lateSubtitlesHelp(null, emptyList(), preferred))
+    }
+
+    @Test
+    fun `a chip that names 10-bit films takes them in HDR too`() {
+        val hevc = "video/hevc"
+        val main = 1
+        val main10 = 2
+        val main10Hdr = 4096
+        assertTrue(takesProfile(hevc, main10Hdr, listOf(main, main10)))
+        assertTrue(takesProfile(hevc, main10, listOf(main, main10Hdr)))
+        assertFalse(takesProfile(hevc, main10Hdr, listOf(main)))
+        // 10-bit H.264: hardly any chip has it.
+        assertFalse(takesProfile("video/avc", 16, listOf(1, 2, 8)))
     }
 }

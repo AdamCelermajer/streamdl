@@ -28,8 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.streamdl.app.ui.icons.ArrowBack
+import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.R
 import dev.streamdl.app.ui.common.Button
 import dev.streamdl.app.ui.common.IconButton
@@ -255,16 +255,6 @@ private fun BoxScope.TvWaiting(state: PlayerUiState, hasOthers: Boolean, onOther
         }
     }
     if (hasOthers && state.waiting) OthersAfterAWhile(onOtherStreams)
-}
-
-/** How near the first picture is. */
-@Composable
-private fun StartBar(progress: Float) {
-    val shown by animateFloatAsState(progress, tween(900, easing = LinearEasing), label = "start")
-    LinearProgressIndicator(
-        progress = { shown }, color = Palette.Amber, trackColor = Color.White.copy(alpha = 0.2f), drawStopIndicator = {},
-        modifier = if (onTv) Modifier.fillMaxSize() else Modifier.padding(bottom = 14.dp).width(220.dp).height(4.dp),
-    )
 }
 
 /** Back, the title and, in a series, "Next episode" ([onNext]). Lies on the controller's own dark scrim. */

@@ -52,9 +52,6 @@ internal object Keychain : SecretStore {
     private const val SERVICE = "io.github.adamcelermajer.streamdl"
     private const val STORAGE = "storage_key"
 
-    /** Deletes what is kept under [name]. */
-    fun remove(name: String): Boolean = SecretRules.write(this, name, null)
-
     /**
      * The app's data key (32 random bytes), made once ([SecretRules.storageKey]: a new one only
      * when there is no item). Null when the Keychain cannot be used now: then nothing secret is

@@ -1,0 +1,755 @@
+package dev.streamdl.app.player
+
+import dev.streamdl.app.bridge.CoreException
+import dev.streamdl.app.bridge.PlayableStream
+import dev.streamdl.app.bridge.PlaybackEvent
+import dev.streamdl.app.bridge.Playing
+import dev.streamdl.app.bridge.ProgressReport
+import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.StreamSource
+import dev.streamdl.app.bridge.SubtitleTrack
+import dev.streamdl.app.bridge.TorrentStatus
+import dev.streamdl.app.platform.KeyValueStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val MIN = 60_000L
+private const val LINK = "https://a.example/film.mkv"
+private const val TORRENT_LINK = "http://127.0.0.1:4711/0123456789abcdef0123456789abcdef/1/video.mkv"
+
+/** The rules of the player ([PlaybackSession]) on an engine, a core and a clock of its own. */
+class PlaybackSessionTest {
+    private class Engine(override val saysOldState: Boolean = false) : PlaybackEngine {
+        val opened = ArrayList<EngineVideo>()
+        val subtitles = ArrayList<Pair<SubtitleFile, Boolean>>()
+        var position = 0L
+        var duration = 0L
+        var now = EngineState.OPENING
+        var playing = false
+        var picture = true
+        var starved = false
+        var size: Long? = null
+        var speed = 1f
+        var audio: List<PlayerTrack> = emptyList()
+        var texts: List<PlayerTrack> = emptyList()
+        var audioId = 1
+        var textId = -1
+        var stops = 0
+        var disposed = 0
+        var takesStyle = true
+        var refusal: String? = null
+        var found: List<Chapter> = emptyList()
+
+        override fun refuses(headers: List<Pair<String, String>>) = refusal
+        override fun open(video: EngineVideo) {
+            opened += video
+            position = 0
+            now = EngineState.OPENING
+            playing = false
+        }
+
+        /** It got ready. */
+        fun plays(durationMs: Long, atMs: Long = opened.last().startMs) {
+            duration = durationMs
+            position = atMs
+            now = EngineState.PLAYING
+            playing = true
+        }
+
+        fun says(state: EngineState) {
+            now = state
+            playing = false
+        }
+
+        override fun addSubtitle(file: SubtitleFile, select: Boolean) {
+            subtitles += file to select
+        }
+
+        override fun play() {
+            playing = true
+            now = EngineState.PLAYING
+        }
+
+        override fun pause() {
+            playing = false
+            now = EngineState.PAUSED
+        }
+
+        override fun stop() {
+            stops++
+        }
+
+        override fun dispose() {
+            disposed++
+        }
+
+        override fun seekTo(ms: Long) {
+            position = ms
+        }
+
+        override fun positionMs() = position
+        override fun durationMs() = duration
+        override fun state() = now
+        override fun isPlaying() = playing
+        override fun waitsForMore() = starved
+        override fun hasPicture() = picture
+        override fun setRate(rate: Float) {
+            speed = rate
+        }
+
+        override fun audioTracks() = audio
+        override fun currentAudio() = audioId
+        override fun selectAudio(id: Int) {
+            audioId = id
+        }
+
+        override fun subtitleTracks() = texts
+        override fun currentSubtitle() = textId
+        override fun selectSubtitle(id: Int) {
+            textId = id
+        }
+
+        override fun setSubtitleStyle(style: SubtitleStyle) = takesStyle
+        override fun chapters() = found
+        override fun fileSize() = size
+    }
+
+    private class Source : SessionSource {
+        var resume = 0L
+        var online = true
+        var link: suspend (StreamItem) -> PlayableStream = { PlayableStream(LINK, it.headers) }
+        var fresh: suspend (StreamItem) -> StreamItem = { it.copy(id = "fresh") }
+        var saved: List<SubtitleTrack> = emptyList()
+        var addons: CompletableDeferred<List<SubtitleTrack>>? = CompletableDeferred(emptyList())
+        val reports = ArrayList<ProgressReport>()
+        val events get() = reports.map { it.event }
+        val remembered = ArrayList<StreamItem>()
+        val givenBack = ArrayList<Pair<String, Boolean>>()
+        val seen = ArrayList<Pair<Boolean, Boolean>>()
+
+        override suspend fun resumePosition(metaId: String, videoId: String) = resume
+        override suspend fun open(stream: StreamItem) = link(stream)
+        override suspend fun fresh(stream: StreamItem) = this.fresh.invoke(stream)
+        override fun giveBack(url: String, finished: Boolean) {
+            givenBack += url to finished
+        }
+
+        override fun remember(stream: StreamItem) {
+            remembered += stream
+        }
+
+        override suspend fun savedSubtitles(metaId: String, videoId: String) = saved
+        override fun addonSubtitles(kind: String, videoId: String) = addons
+        override fun report(report: ProgressReport) {
+            reports += report
+        }
+
+        override fun saw(metaId: String, live: Boolean, sound: Boolean) {
+            seen += live to sound
+        }
+
+        override fun isOnline() = online
+        override fun fetches(stream: StreamItem) = stream.source is StreamSource.Torrent
+        override suspend fun torrentStatus(stream: StreamItem): TorrentStatus? = null
+    }
+
+    private class Host : PlayerHost {
+        var files = setOf<String>()
+        var seen = true
+        var awake = true
+        override fun languages() = listOf("pl", "de")
+        override fun fileExists(path: String) = path in files
+        override fun onScreen() = seen
+        override fun keepScreenOn(on: Boolean) {
+            awake = on
+        }
+    }
+
+    private class Store : KeyValueStore {
+        val values = HashMap<String, String?>()
+        override fun getString(key: String) = values[key]
+        override fun putString(key: String, value: String?) {
+            values[key] = value
+        }
+
+        override fun getBoolean(key: String, default: Boolean) = values[key]?.toBoolean() ?: default
+        override fun putBoolean(key: String, value: Boolean) = putString(key, value.toString())
+    }
+
+    private fun stream(size: Long? = null, subtitles: List<SubtitleTrack> = emptyList(), source: StreamSource = StreamSource.Url(LINK)) = StreamItem(
+        id = "s", name = null, description = null, source = source, filename = null, sizeBytes = size, headers = emptyMap(), bingeGroup = null,
+        addonUrl = "https://a.example/manifest.json", addonName = "A", kind = "movie", metaId = "m", videoId = "v", playable = true, downloadable = true,
+        subtitles = subtitles,
+    )
+
+    private fun request(url: String = LINK, stream: StreamItem? = stream(), kind: String = "movie", headers: Map<String, String> = emptyMap()) =
+        PlayRequest(url = url, headers = headers, title = "Film", kind = kind, metaId = "m", videoId = "v", stream = stream)
+
+    private fun subtitle(lang: String, url: String = "https://s.example/$lang.srt") = SubtitleTrack(id = url, lang = lang, label = null, url = url, addonName = "S")
+
+    private class Now {
+        var ms = 1_000_000L
+    }
+
+    private inner class Player(
+        request: PlayRequest = request(),
+        val engine: Engine = Engine(),
+        val source: Source = Source(),
+        carried: PlayerChoices = PlayerChoices(),
+        follows: Boolean = false,
+        var staysOpen: Boolean = false,
+        val host: Host = Host(),
+        val store: Store = Store(),
+    ) {
+        val clock = Now()
+        var closes = 0
+        val chapters = ArrayList<Chapter>()
+        val said = ArrayList<Playing>()
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val session = PlaybackSession(
+            request, engine, host, carried, follows, onChapters = { chapters += it }, onOver = { staysOpen }, onClose = { closes++ },
+            source = source, prefs = PlayerPrefs(store), clock = { clock.ms }, film = FilmFirst(false, { clock.ms }) { said += it }, launch = { work -> scope.launch { work() } },
+        )
+        val ui get() = session.ui
+
+        fun run(what: suspend PlaybackSession.() -> Unit) = apply { scope.launch { session.what() } }
+        fun open() = run {
+            load(null)
+            attachSubtitles()
+        }
+
+        fun ticks(count: Int = 1) = apply {
+            repeat(count) {
+                clock.ms += 250
+                session.tick()
+            }
+        }
+
+        /** Opened, and playing at [atMs]. */
+        fun playing(durationMs: Long = 100 * MIN, atMs: Long = 10 * MIN) = apply {
+            open()
+            engine.plays(durationMs, atMs)
+            ticks()
+        }
+    }
+
+    @Test
+    fun theDownloadsHearHowTheFilmGoes() {
+        val p = Player().playing()
+        p.ticks(12)
+        p.engine.starved = true
+        p.ticks(14)
+        p.engine.starved = false
+        p.ticks(4)
+        p.session.close()
+        assertEquals(listOf(Playing.FILM, Playing.NEEDS_ALL, Playing.NOTHING), p.said)
+    }
+
+    // ---- Opening -----------------------------------------------------------------------------
+
+    @Test
+    fun aVideoGoesOnWhereItWasLeft() {
+        val p = Player(source = Source().apply { resume = 12 * MIN }).open()
+        assertEquals(12 * MIN, p.engine.opened.single().startMs)
+        assertTrue(p.ui.waiting)
+        assertTrue(p.source.reports.isEmpty())
+        p.engine.plays(100 * MIN)
+        p.ticks()
+        assertFalse(p.ui.waiting)
+        assertEquals(listOf(PlaybackEvent.STARTED), p.source.events)
+        assertEquals(12 * MIN, p.source.reports.single().positionMs)
+        assertEquals(1, p.source.remembered.size)
+    }
+
+    @Test
+    fun aPlacePastTheEndOfThisFileStartsAtTheBeginning() {
+        val p = Player(source = Source().apply { resume = 99 * MIN }).open()
+        p.engine.plays(80 * MIN, atMs = 80 * MIN)
+        p.ticks()
+        assertEquals(0, p.engine.position)
+        assertFalse(p.session.ended)
+        p.ticks()
+        assertEquals(listOf(PlaybackEvent.STARTED), p.source.events)
+    }
+
+    @Test
+    fun theLinkIsFetchedInThePlayer() {
+        val p = Player(request(url = "")).open()
+        assertEquals(LINK, p.engine.opened.single().url)
+        val failed = Player(request(url = ""), source = Source().apply { link = { throw CoreException.Network("Nobody has it.") } }).open()
+        assertEquals("Nobody has it.", failed.ui.error)
+        assertTrue(failed.engine.opened.isEmpty())
+        val offline = Player(request(url = ""), source = Source().apply { online = false; link = { throw CoreException.Network("x") } }).open()
+        assertEquals("You are offline.", offline.ui.error)
+    }
+
+    @Test
+    fun aLinkThatComesAfterThePlayerWasClosedIsGivenBack() {
+        val link = CompletableDeferred<PlayableStream>()
+        val p = Player(request(url = ""), source = Source().apply { this.link = { link.await() } }).open()
+        p.session.close()
+        link.complete(PlayableStream(TORRENT_LINK, emptyMap()))
+        assertTrue(p.engine.opened.isEmpty())
+        assertTrue(TORRENT_LINK to false in p.source.givenBack)
+    }
+
+    @Test
+    fun anAddonOpensOnlyWebAddresses() {
+        for (url in listOf("/etc/passwd", "file:///etc/passwd", "C:\\Users\\a.mkv", "smb://a/b", "memory://x", "edl://%4%file")) {
+            val p = Player(request(url = url)).open()
+            assertEquals("This stream could not be played.", p.ui.error, url)
+            assertTrue(p.engine.opened.isEmpty(), url)
+        }
+    }
+
+    @Test
+    fun aDownloadThatIsGoneIsSaid() {
+        val p = Player(request(url = "/d/film.mkv", stream = null)).open()
+        assertEquals("This file was moved or deleted.", p.ui.error)
+        assertFalse(p.ui.canRetry)
+        val there = Player(request(url = "/d/film.mkv", stream = null), host = Host().apply { files = setOf("/d/film.mkv") }).open()
+        assertTrue(there.engine.opened.single().local)
+    }
+
+    @Test
+    fun whatTheEngineCannotSendIsNotTried() {
+        val p = Player(request(headers = mapOf("Cookie" to "c")), Engine().apply { refusal = "Not here." }).open()
+        assertEquals("Not here.", p.ui.error)
+        assertFalse(p.ui.canRetry)
+        assertTrue(p.engine.opened.isEmpty())
+    }
+
+    @Test
+    fun aFilmThatGetsReadyWhileNobodySeesItIsPaused() {
+        val p = Player(host = Host().apply { seen = false }).open()
+        p.engine.plays(100 * MIN)
+        p.ticks()
+        assertFalse(p.engine.playing)
+    }
+
+    // ---- Started with one click, away from the title's page ----------------------------------
+
+    private fun quick(url: String = LINK, stream: StreamItem? = stream()) = request(url, stream).copy(orStreams = true)
+
+    @Test
+    fun aLinkThatIsTooOldIsRenewedWithoutAWord() {
+        val p = Player(quick(), source = Source().apply { resume = 12 * MIN; link = { PlayableStream("https://a.example/new.mkv", emptyMap()) } }).open()
+        p.engine.says(EngineState.ERROR)
+        p.ticks()
+        assertNull(p.ui.error)
+        assertTrue(p.ui.waiting)
+        assertEquals(listOf(LINK, "https://a.example/new.mkv"), p.engine.opened.map { it.url })
+        assertEquals(12 * MIN, p.engine.opened.last().startMs)
+        p.engine.plays(100 * MIN)
+        p.ticks()
+        assertEquals(0, p.closes)
+        assertEquals("fresh", p.source.remembered.single().id)
+    }
+
+    @Test
+    fun aStreamThatNoLongerWorksLeadsToTheTitlesStreams() {
+        PlayerLauncher.otherStreamsShown()
+        val p = Player(quick()).open()
+        repeat(2) {
+            assertEquals(0, p.closes)
+            p.engine.says(EngineState.ERROR)
+            p.ticks()
+        }
+        assertNull(p.ui.error)
+        assertEquals(1, p.closes)
+        assertEquals("v", PlayerLauncher.otherStreamsRequest.value?.videoId)
+        // Nor does its addon know it any more, or a torrent brings no link.
+        PlayerLauncher.otherStreamsShown()
+        val gone = Player(quick(), source = Source().apply { fresh = { throw CoreException.NotFound("Gone.") } }).open()
+        gone.engine.says(EngineState.ERROR)
+        gone.ticks()
+        assertNull(gone.ui.error)
+        assertEquals(1, gone.closes)
+        assertEquals("v", PlayerLauncher.otherStreamsRequest.value?.videoId)
+        PlayerLauncher.otherStreamsShown()
+        val nobody = Player(quick(url = ""), source = Source().apply { link = { throw CoreException.Network("Nobody has it.") } }).open()
+        assertNull(nobody.ui.error)
+        assertEquals(1, nobody.closes)
+        assertTrue(nobody.engine.opened.isEmpty())
+        PlayerLauncher.otherStreamsShown()
+    }
+
+    @Test
+    fun whatFailsForAnotherReasonIsSaidAsAlways() {
+        PlayerLauncher.otherStreamsShown()
+        val offline = Player(quick(), source = Source().apply { online = false }).open()
+        offline.engine.says(EngineState.ERROR)
+        offline.ticks()
+        assertEquals("You are offline.", offline.ui.error)
+        val later = Player(quick()).playing()
+        later.engine.says(EngineState.ERROR)
+        later.ticks()
+        assertEquals("Playback stopped: the server no longer answers.", later.ui.error)
+        assertEquals(0, offline.closes + later.closes)
+        assertNull(PlayerLauncher.otherStreamsRequest.value)
+    }
+
+    // ---- The end, and failures ---------------------------------------------------------------
+
+    @Test
+    fun theEndClosesThePlayerUnlessSomethingFollows() {
+        val p = Player().playing(atMs = 99 * MIN + 50_000)
+        p.engine.says(EngineState.ENDED)
+        p.ticks()
+        assertEquals(listOf(PlaybackEvent.STARTED, PlaybackEvent.ENDED), p.source.events)
+        assertEquals(100 * MIN, p.source.reports.last().positionMs)
+        assertEquals(1, p.closes)
+        assertEquals(listOf(LINK to true), p.source.givenBack)
+
+        val stays = Player(staysOpen = true).playing(atMs = 99 * MIN + 50_000)
+        stays.engine.says(EngineState.ENDED)
+        stays.ticks(3)
+        assertEquals(0, stays.closes)
+        assertTrue(stays.ui.over)
+        assertFalse(stays.host.awake)
+        assertEquals(1, stays.source.events.count { it == PlaybackEvent.ENDED })
+    }
+
+    @Test
+    fun anEndInTheMiddleIsAFailure() {
+        val p = Player().playing(atMs = 40 * MIN)
+        p.engine.says(EngineState.ENDED)
+        p.ticks()
+        assertEquals("Playback stopped before the end.", p.ui.error)
+        assertEquals(listOf(PlaybackEvent.STARTED, PlaybackEvent.STOPPED), p.source.events)
+        assertEquals(40 * MIN, p.source.reports.last().positionMs)
+        p.session.close()
+        assertEquals(2, p.source.reports.size)
+    }
+
+    @Test
+    fun aFaultInTheLastSecondsIsTheEnd() {
+        val p = Player().playing(atMs = 100 * MIN - 3000)
+        p.engine.says(EngineState.ERROR)
+        p.ticks()
+        assertNull(p.ui.error)
+        assertEquals(PlaybackEvent.ENDED, p.source.events.last())
+    }
+
+    @Test
+    fun whatWentWrongIsSaid() {
+        fun failing(started: Boolean, change: Player.() -> Unit = {}, url: String = LINK): String? {
+            val p = Player(request(url))
+            if (started) p.playing() else p.open()
+            p.change()
+            p.engine.says(EngineState.ERROR)
+            p.ticks()
+            return p.ui.error
+        }
+        assertEquals("This stream could not be played.", failing(started = false))
+        assertEquals("Playback stopped: the server no longer answers.", failing(started = true))
+        assertEquals("You are offline.", failing(started = true, change = { source.online = false }))
+    }
+
+    @Test
+    fun stoppedAtTheEndIsTheEndForAnEngineThatSaysNoMore() {
+        val p = Player().playing(atMs = 100 * MIN - 1000)
+        p.engine.says(EngineState.STOPPED)
+        p.ticks()
+        assertFalse(p.session.ended)
+        p.ticks()
+        assertTrue(p.session.ended)
+        val middle = Player().playing(atMs = 40 * MIN)
+        middle.engine.says(EngineState.STOPPED)
+        middle.ticks(20)
+        assertFalse(middle.session.ended)
+        assertNull(middle.ui.error)
+    }
+
+    @Test
+    fun tryAgainTakesAFreshLinkFromWhereItStopped() {
+        val p = Player().playing(atMs = 40 * MIN)
+        p.engine.says(EngineState.ERROR)
+        p.ticks()
+        p.source.link = { PlayableStream("https://a.example/fresh.mkv", emptyMap()) }
+        p.run { retry() }
+        assertNull(p.ui.error)
+        assertEquals("https://a.example/fresh.mkv", p.engine.opened.last().url)
+        assertEquals(40 * MIN, p.engine.opened.last().startMs)
+        assertEquals("fresh", p.session.request.stream?.id)
+        assertEquals(listOf(LINK to false), p.source.givenBack)
+        p.engine.plays(100 * MIN)
+        p.ticks()
+        assertFalse(p.ui.waiting)
+    }
+
+    @Test
+    fun tryAgainWithoutALinkSaysWhy() {
+        val p = Player().open()
+        p.engine.says(EngineState.ERROR)
+        p.ticks()
+        p.source.fresh = { throw CoreException.Network("The addon does not answer.") }
+        p.run { retry() }
+        assertEquals("The addon does not answer.", p.ui.error)
+        assertEquals(1, p.engine.opened.size)
+    }
+
+    @Test
+    fun aClipInThePlaceOfTheVideoIsNotPlayed() {
+        val p = Player(request(stream = stream(size = 4_000_000_000))).open()
+        p.engine.size = 3_000_000
+        p.engine.plays(30_000)
+        p.ticks()
+        assertEquals("The video is not ready yet. Try again in a few minutes.", p.ui.error)
+        assertTrue(p.source.reports.isEmpty())
+        assertTrue(p.source.remembered.isEmpty())
+        assertFalse(p.engine.playing)
+        val torrent = Player(request(TORRENT_LINK, stream(size = 4_000_000_000))).open()
+        torrent.engine.size = 3_000_000
+        torrent.engine.plays(30_000)
+        torrent.ticks()
+        assertNull(torrent.ui.error)
+    }
+
+    @Test
+    fun aClipThatComesWithTheFreshLinkIsNotPlayedEither() {
+        val p = Player(request(stream = stream(size = 4_000_000_000)))
+        p.engine.size = 3_900_000_000
+        p.playing()
+        p.engine.says(EngineState.ERROR)
+        p.ticks()
+        p.run { retry() }
+        p.engine.size = 3_000_000
+        p.engine.plays(30_000)
+        p.ticks()
+        assertEquals("The video is not ready yet. Try again in a few minutes.", p.ui.error)
+        // The place in the film stays.
+        assertTrue(p.source.reports.all { it.durationMs == 100 * MIN && it.positionMs == 10 * MIN })
+    }
+
+    // ---- Reports -----------------------------------------------------------------------------
+
+    @Test
+    fun nothingIsReportedBeforeTheLengthIsKnown() {
+        val p = Player().playing(durationMs = 0, atMs = 1000)
+        p.session.close()
+        assertTrue(p.source.reports.isEmpty())
+    }
+
+    @Test
+    fun pausingAndClosingKeepThePlace() {
+        val p = Player().playing()
+        p.session.togglePlay()
+        p.session.seekTo(33 * MIN)
+        p.session.close()
+        p.session.close()
+        assertEquals(listOf(PlaybackEvent.STARTED, PlaybackEvent.PAUSED, PlaybackEvent.STOPPED), p.source.events)
+        assertEquals(33 * MIN, p.source.reports.last().positionMs)
+        assertEquals(1, p.closes)
+        assertEquals(1, p.engine.disposed)
+    }
+
+    @Test
+    fun aStepNeverLeavesTheVideo() {
+        val p = Player().playing(atMs = 5_000)
+        p.session.seekBy(-10_000)
+        assertEquals(0, p.engine.position)
+        p.session.seekTo(100 * MIN - 4000)
+        p.session.seekBy(10_000)
+        assertEquals(100 * MIN - 1000, p.engine.position)
+    }
+
+    // ---- Tracks and subtitles ----------------------------------------------------------------
+
+    @Test
+    fun subtitlesComeInTheWantedLanguagesFirst() {
+        val source = Source().apply {
+            addons = CompletableDeferred(
+                listOf(subtitle("fre"), subtitle("eng"), subtitle("eng", "https://s.example/2"), subtitle("eng", "https://s.example/3"), subtitle("pol"), subtitle("ger", "file:///etc/passwd"), subtitle("ger")),
+            )
+        }
+        val p = Player(source = source, store = Store().apply { values["subtitle_language"] = "en" }).open()
+        assertEquals(listOf("eng", "eng", "pol", "ger", "fre"), p.engine.subtitles.map { it.first.lang })
+        assertEquals(listOf(true, false, false, false, false), p.engine.subtitles.map { it.second })
+    }
+
+    @Test
+    fun savedSubtitlesAndThoseOfTheStreamGoFirst() {
+        val store = Store().apply { values["subtitle_language"] = "en" }
+        val saved = Source().apply {
+            saved = listOf(subtitle("eng", "/d/film.srt"))
+            addons = CompletableDeferred(listOf(subtitle("eng")))
+        }
+        val file = Player(request("/d/film.mkv", stream = null), source = saved, host = Host().apply { files = setOf("/d/film.mkv") }, store = store).open()
+        assertEquals(listOf(true to true, false to false), file.engine.subtitles.map { it.first.local to it.second })
+
+        val both = Source().apply { addons = CompletableDeferred(listOf(subtitle("eng"), subtitle("pol"))) }
+        val stream = Player(request(stream = stream(subtitles = listOf(subtitle("eng")))), source = both, store = store).open()
+        assertEquals(listOf("eng" to true, "pol" to false), stream.engine.subtitles.map { it.first.lang to it.second })
+    }
+
+    @Test
+    fun aChoiceIsNotUndoneByFilesThatComeLate() {
+        val late = CompletableDeferred<List<SubtitleTrack>>()
+        val p = Player(source = Source().apply { addons = late }, store = Store().apply { values["subtitle_language"] = "en" }).open()
+        p.session.chooseSubtitle(-1)
+        late.complete(listOf(subtitle("eng")))
+        assertEquals(listOf(false), p.engine.subtitles.map { it.second })
+        assertEquals("", p.session.prefs.subtitleLanguage)
+    }
+
+    @Test
+    fun theTracksOfTheEpisodeBeforeAreChosenAgain() {
+        fun track(id: Int, language: String, label: String?) = PlayerTrack(id, language, null, SubtitleTrackInfo(language, language, label, null))
+        val engine = Engine().apply {
+            audio = listOf(track(1, "eng", null), track(2, "jpn", "Original"))
+            texts = listOf(track(1, "eng", "Full"), track(2, "eng", "SDH"))
+        }
+        val carried = PlayerChoices(speed = 1.5f, audio = TrackChoice("ja", "Original"), subtitle = TrackChoice("en", "SDH"))
+        val p = Player(engine = engine, carried = carried, follows = true, store = Store().apply { values["subtitle_language"] = "en" }).playing()
+        assertEquals(1.5f, engine.speed)
+        assertEquals(2, engine.audioId)
+        assertEquals(2, engine.textId)
+        assertEquals(carried, p.session.choices())
+    }
+
+    @Test
+    fun subtitlesThatWereTurnedOffStayOffInTheNextEpisode() {
+        val engine = Engine().apply { textId = 3 }
+        Player(engine = engine, follows = true, store = Store().apply { values["subtitle_language"] = "" }).playing()
+        assertEquals(-1, engine.textId)
+    }
+
+    @Test
+    fun aTrackThatIsOnlyANameIsReadForItsLanguage() {
+        val engine = Engine().apply { texts = listOf(PlayerTrack(4, "Track 1"), PlayerTrack(5, "SDH - [English]")) }
+        val p = Player(engine = engine).playing()
+        assertEquals(listOf("Off", "Track 1", "SDH - [English]"), p.session.menuContent(PlayerMenu.SUBTITLES).subtitles.map { it.title })
+        p.session.chooseSubtitle(5)
+        assertEquals("en", p.session.prefs.subtitleLanguage)
+        p.session.chooseSubtitle(4)
+        assertEquals("en", p.session.prefs.subtitleLanguage)
+    }
+
+    @Test
+    fun anEngineThatTakesTheStyleLaterOpensTheVideoAgain() {
+        val p = Player(engine = Engine().apply { takesStyle = false }).playing(atMs = 20 * MIN)
+        p.session.togglePlay()
+        p.run { setSubtitleStyle(SubtitleStyle(SubtitleSize.L)) }
+        assertEquals(2, p.engine.opened.size)
+        assertEquals(20 * MIN, p.engine.opened.last().startMs)
+        assertEquals(SubtitleSize.L, p.engine.opened.last().style.size)
+        assertFalse(p.engine.playing)
+        val now = Player().playing()
+        now.run { setSubtitleStyle(SubtitleStyle(SubtitleSize.L)) }
+        assertEquals(1, now.engine.opened.size)
+    }
+
+    @Test
+    fun chaptersAreToldOnce() {
+        val p = Player(engine = Engine().apply { found = listOf(Chapter(0, "Intro")) }).playing()
+        p.ticks(5)
+        assertEquals(1, p.chapters.size)
+    }
+
+    // ---- Live --------------------------------------------------------------------------------
+
+    private fun live(engine: Engine = Engine(), kind: String = "tv") = Player(request(kind = kind), engine).playing(durationMs = 0, atMs = 1000).ticks(20)
+
+    @Test
+    fun whatHasNoLengthIsLive() {
+        val p = live()
+        assertTrue(p.session.live.live)
+        assertEquals(listOf(true to false), p.source.seen)
+        assertTrue(p.source.remembered.isNotEmpty() || p.source.reports.isEmpty())
+        assertFalse(live(kind = "movie").session.live.live)
+        val radio = live(Engine().apply { picture = false }, kind = "movie")
+        assertTrue(radio.session.live.live && radio.session.live.sound)
+        assertFalse(radio.host.awake)
+    }
+
+    @Test
+    fun aLiveStreamThatBreaksOffIsOpenedAnew() {
+        val p = live()
+        p.engine.says(EngineState.ENDED)
+        p.ticks()
+        assertTrue(p.session.live.reconnecting)
+        assertTrue(p.ui.waiting)
+        p.ticks(3)
+        assertEquals(2, p.engine.opened.size)
+        assertEquals(0, p.engine.opened.last().startMs)
+        p.engine.plays(0, atMs = 500)
+        p.ticks()
+        assertFalse(p.ui.waiting)
+        assertNull(p.ui.error)
+    }
+
+    @Test
+    fun aLiveStreamThatStaysAwayIsGivenUp() {
+        val p = live()
+        repeat(600) {
+            p.engine.says(EngineState.ERROR)
+            p.ticks()
+        }
+        assertEquals("The live stream broke off.", p.ui.error)
+        assertTrue(p.engine.opened.size in 8..20, "${p.engine.opened.size}")
+    }
+
+    @Test
+    fun aFailureRightAfterItWasOpenedAnewCountsUnlessTheEngineIsBehind() {
+        fun opened(old: Boolean): Int {
+            val p = live(Engine(saysOldState = old))
+            repeat(16) {
+                p.engine.says(EngineState.ERROR)
+                p.ticks()
+            }
+            return p.engine.opened.size
+        }
+        assertEquals(2, opened(old = true))
+        assertTrue(opened(old = false) > 2)
+    }
+
+    @Test
+    fun aLiveStreamThatGetsStuckIsOpenedAnew() {
+        val p = live()
+        p.engine.starved = true
+        p.ticks(50)
+        assertEquals(1, p.engine.opened.size)
+        p.ticks(20)
+        assertEquals(2, p.engine.opened.size)
+        val film = Player().playing()
+        film.engine.starved = true
+        film.ticks(400)
+        assertEquals(1, film.engine.opened.size)
+        assertTrue(film.ui.buffering)
+    }
+
+    @Test
+    fun aLiveStreamThatWasPausedForLongIsOpenedAnew() {
+        val p = live()
+        p.session.togglePlay()
+        p.ticks(4)
+        p.session.togglePlay()
+        p.ticks(2)
+        assertEquals(1, p.engine.opened.size)
+        p.session.togglePlay()
+        p.ticks(40)
+        p.session.togglePlay()
+        p.ticks(2)
+        assertEquals(2, p.engine.opened.size)
+    }
+
+    // ---- Torrents ----------------------------------------------------------------------------
+
+    @Test
+    fun aTorrentIsGivenBackWhenItIsOverAndHasWordsOfItsOwn() {
+        val p = Player(request(TORRENT_LINK)).playing()
+        p.session.leave(finished = true)
+        assertEquals(listOf(TORRENT_LINK to true), p.source.givenBack)
+        assertEquals(PlaybackEvent.ENDED, p.source.events.last())
+        assertEquals(0, p.closes)
+    }
+}

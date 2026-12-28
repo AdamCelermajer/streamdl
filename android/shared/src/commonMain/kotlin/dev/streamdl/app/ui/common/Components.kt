@@ -1,5 +1,16 @@
 package dev.streamdl.app.ui.common
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import dev.streamdl.app.ui.desk.DeskButton
+import dev.streamdl.app.ui.desk.rememberPartLight
+import dev.streamdl.app.ui.desk.lightsUp
+import dev.streamdl.app.ui.desk.PartLight
+import dev.streamdl.app.ui.desk.LocalDesk
+import dev.streamdl.app.ui.desk.clickable
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,6 +19,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -57,6 +69,7 @@ import coil3.compose.AsyncImage
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.platform.isPath
 import dev.streamdl.app.ui.icons.ArrowBack
 import dev.streamdl.app.ui.icons.CloudOff
 import dev.streamdl.app.ui.icons.House
@@ -74,7 +87,7 @@ import dev.streamdl.app.ui.tv.front
 /** A remote URL or an absolute local path, as Coil wants it. */
 fun imageModel(source: String?): Any? = when {
     source.isNullOrBlank() -> null
-    source.startsWith("/") -> localImageModel(source)
+    isPath(source) -> localImageModel(source)
     else -> source
 }
 
@@ -83,6 +96,9 @@ fun PosterShape.ratio(): Float = when (this) {
     PosterShape.LANDSCAPE -> 16f / 9f
     PosterShape.SQUARE -> 1f
 }
+
+/** Counts how often the connection came back: a picture that failed before is asked for again. */
+val LocalConnections = compositionLocalOf { 0 }
 
 private val PlaceholderBrush by lazy { Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate)) }
 
@@ -103,13 +119,18 @@ fun Artwork(
     tile: Brush = PlaceholderBrush,
     /** Without a title: something quiet to look at when there is no picture. For large ones. */
     mark: Boolean = false,
+    /** A large one: a small one of it stands in until it is there. */
+    large: Boolean = false,
     onShown: () -> Unit = {},
     onFailed: () -> Unit = {},
+    /** Lies over the picture. */
+    over: @Composable BoxScope.() -> Unit = {},
 ) {
     val model = imageModel(source)
     // Once the picture covers the cell, the title under it is not laid out or drawn any more.
     var loaded by remember(model) { mutableStateOf(false) }
-    var failed by remember(model) { mutableStateOf(false) }
+    val connections = LocalConnections.current
+    var failed by remember(model, connections) { mutableStateOf(false) }
     Box(
         modifier.background(tile),
         contentAlignment = Alignment.Center,
@@ -128,23 +149,39 @@ fun Artwork(
             )
         }
         if (mark && (model == null || failed)) if (onTv) PrintedGround(title, Modifier.fillMaxSize()) else NoPicture(Modifier.fillMaxSize())
-        if (model != null) {
+        if (model != null && !failed) {
+            val context = LocalPlatformContext.current
+            val small = remember(model) { source?.takeIf { large && !isInMemory(context, it) }?.let(::smallOf) }
+            var first by remember(model) { mutableStateOf(small != null) }
+            if (first && source != null) LaunchedEffect(model) { if (isOnDevice(context, source)) first = false }
             AsyncImage(
-                model = model,
+                model = when {
+                    first -> small
+                    small != null -> remember(model) { ImageRequest.Builder(context).data(model).placeholderMemoryCacheKey(small).crossfade(200).build() }
+                    // (The same one that is in memory for a smaller place.)
+                    large -> remember(model) { ImageRequest.Builder(context).data(model).placeholderMemoryCacheKey(source).build() }
+                    else -> model
+                },
                 contentDescription = title,
                 contentScale = contentScale,
                 alignment = keep,
                 modifier = Modifier.fillMaxSize().padding(imagePadding),
                 onSuccess = {
+                    first = false
                     loaded = true
                     onShown()
                 },
                 onError = {
-                    failed = true
-                    onFailed()
+                    if (first) {
+                        first = false
+                    } else {
+                        failed = true
+                        onFailed()
+                    }
                 },
             )
         }
+        over()
     }
 }
 
@@ -157,18 +194,18 @@ fun Artwork(
 fun EpisodeArtwork(
     picture: String?, instead: String?, title: String, modifier: Modifier = Modifier, number: String? = null, showTitle: Boolean = true, onNothing: () -> Unit = {},
 ) {
-    var missing by remember(picture) { mutableStateOf(imageModel(picture) == null) }
+    var missing by remember(picture, LocalConnections.current) { mutableStateOf(imageModel(picture) == null) }
     val quiet = !showTitle || number != null
-    if (!missing) {
-        Artwork(picture, title, modifier, showTitle = !quiet, mark = quiet, onFailed = {
+    // The same parts with and without a picture of its own: in a list they are used again for another row.
+    Artwork(
+        if (missing) instead else picture, title, modifier, showTitle = !quiet, mark = quiet,
+        onFailed = {
+            val nothing = missing || imageModel(instead) == null
             missing = true
-            if (imageModel(instead) == null) onNothing()
-        })
-        return
-    }
-    Box(modifier) {
-        Artwork(instead, title, Modifier.fillMaxSize(), showTitle = !quiet, mark = quiet, onFailed = onNothing)
-        if (!number.isNullOrEmpty()) {
+            if (nothing) onNothing()
+        },
+    ) {
+        if (missing && !number.isNullOrEmpty()) {
             Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = 0.4f)))
             Text(
                 "E$number", style = MaterialTheme.typography.labelSmall, color = Palette.Text, maxLines = 1,
@@ -239,9 +276,9 @@ private fun TileCaption(name: String?, year: Int?, room: Boolean = false) {
 
 /** A title's tile with what is under it. The name is there once: under the picture, or in its place. */
 @Composable
-private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, progress: Float? = null, remote: Boolean = false) {
-    var failed by remember(source) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).remoteFrame(remote, MaterialTheme.shapes.small).clip(MaterialTheme.shapes.small)) {
+private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, light: PartLight, progress: Float? = null) {
+    var failed by remember(source, LocalConnections.current) { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).clip(MaterialTheme.shapes.small).lightsUp(light)) {
         if (asText || failed) TextTile(name, Modifier.fillMaxSize(), backdrop = source.takeIf { !failed }, icon = kindIcon(kind).takeIf { it != Icons.Rounded.Movie })
         else TitlePicture(kind, source, name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
         if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
@@ -252,10 +289,10 @@ private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, sou
 @Composable
 fun PosterCard(item: MetaPreview, width: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (onTv) return TvTile(remember(item) { item.front() }, item.posterShape, onClick, modifier, width = PosterWidth, asText = remember(item) { item.showsAsText() })
-    val touches = remember { MutableInteractionSource() }
-    Column(modifier.width(width).posterClick(touches, onClick)) {
+    val light = rememberPartLight()
+    Column(modifier.width(width).asksAhead(item.kind, item.id).expectPictures(item.poster, item.background).clickable(light, onClick)) {
         val asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }
-        Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText, remote = touches.hasRemote())
+        Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText, light)
     }
 }
 
@@ -268,8 +305,8 @@ fun PosterTile(
     front: Front? = null, fresh: Int = 0, watched: Boolean = false,
 ) {
     if (onTv) return TvTile(front ?: Front(name, kind, name, poster = source), shape, onClick, modifier, progress = progress ?: 0f, fresh = fresh, asText = asFile, watched = watched)
-    val touches = remember { MutableInteractionSource() }
-    Column(modifier.posterClick(touches, onClick)) { Tile(name, year, kind, shape, source, asText = asFile || source.isNullOrBlank(), progress, remote = touches.hasRemote()) }
+    val light = rememberPartLight()
+    Column(modifier.clickable(light, onClick)) { Tile(name, year, kind, shape, source, asText = asFile || source.isNullOrBlank(), light, progress) }
 }
 
 /** On a television the frame around the picture says where the remote is: nothing over the picture and its name. */
@@ -282,7 +319,7 @@ fun MutableInteractionSource.hasRemote(): Boolean = onTv && collectIsFocusedAsSt
 
 /** A flat progress line (no animation, cheap in lists). */
 @Composable
-fun ThinProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Amber, height: Dp = 3.dp) {
+fun ThinProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Lamp, height: Dp = 3.dp) {
     Box(modifier.fillMaxWidth().height(height).background(Color(0x55000000))) {
         // A title only just started still shows that it was: a sliver, never nothing.
         val shown = progress.coerceIn(0f, 1f).let { if (it > 0f) it.coerceAtLeast(0.04f) else 0f }
@@ -328,10 +365,15 @@ fun MessageBox(
             }
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(4.dp))
-                Button(onClick = onAction, modifier = Modifier.remotePlace(rememberRemotePlace(), "action", first = true)) { Text(actionLabel) }
+                MessageButton(actionLabel, onAction, Modifier.remotePlace(rememberRemotePlace(), "action", first = true))
             }
         }
     }
+}
+
+@Composable
+private fun MessageButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    if (LocalDesk.current == null) Button(onClick, modifier) { Text(text) } else DeskButton(text, modifier, main = true, onClick = onClick)
 }
 
 /**
@@ -349,7 +391,7 @@ private fun CompactMessage(icon: ImageVector, title: String, modifier: Modifier,
             Text(title, style = MaterialTheme.typography.titleMedium)
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
             if (actionLabel != null && onAction != null) {
-                Button(onClick = onAction, modifier = Modifier.padding(top = 6.dp)) { Text(actionLabel) }
+                MessageButton(actionLabel, onAction, Modifier.padding(top = 6.dp))
             }
         }
     }
@@ -361,6 +403,7 @@ private fun CompactMessage(icon: ImageVector, title: String, modifier: Modifier,
  */
 @Composable
 fun Modifier.takesClearedFocus(): Modifier {
+    if (LocalDesk.current != null) return this
     val input = LocalInputModeManager.current
     return focusProperties { canFocus = input.inputMode == InputMode.Touch }.focusTarget()
 }

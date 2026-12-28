@@ -58,7 +58,7 @@ pub fn write(dir: &Path, index: &Index) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join("index.json.tmp");
     std::fs::write(&tmp, serde_json::to_vec(index).map_err(std::io::Error::other)?)?;
-    std::fs::rename(&tmp, dir.join(INDEX))
+    fastdl::platform::rename(&tmp, &dir.join(INDEX))
 }
 
 /// The download goes on with another stream: subtitles made for the old one are asked for again

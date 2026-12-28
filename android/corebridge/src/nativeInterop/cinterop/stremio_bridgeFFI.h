@@ -379,6 +379,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_addon_collection(uint64_t ptr, i
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_addons(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_ALL_DOWNLOADS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_ALL_DOWNLOADS
+RustBuffer uniffi_stremio_bridge_fn_method_bridge_all_downloads(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_ARRANGE_ADDONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_ARRANGE_ADDONS
 uint64_t uniffi_stremio_bridge_fn_method_bridge_arrange_addons(uint64_t ptr, RustBuffer transport_urls
@@ -457,6 +462,11 @@ RustBuffer uniffi_stremio_bridge_fn_method_bridge_downloads(uint64_t ptr, RustCa
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_FINISH_BROWSER_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_FINISH_BROWSER_LOGIN
 uint64_t uniffi_stremio_bridge_fn_method_bridge_finish_browser_login(uint64_t ptr, RustBuffer code
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_FORGET_ANSWERS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_FORGET_ANSWERS
+void uniffi_stremio_bridge_fn_method_bridge_forget_answers(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_FORGET_SEARCH
@@ -544,6 +554,16 @@ void uniffi_stremio_bridge_fn_method_bridge_pause_all_downloads(uint64_t ptr, Ru
 void uniffi_stremio_bridge_fn_method_bridge_pause_download(uint64_t ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PIN_NEEDED
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PIN_NEEDED
+RustBuffer uniffi_stremio_bridge_fn_method_bridge_pin_needed(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PROFILES
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PROFILES
+RustBuffer uniffi_stremio_bridge_fn_method_bridge_profiles(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RECENT_SEARCHES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RECENT_SEARCHES
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_recent_searches(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -552,6 +572,11 @@ RustBuffer uniffi_stremio_bridge_fn_method_bridge_recent_searches(uint64_t ptr, 
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REFRESH_LIBRARY
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REFRESH_LIBRARY
 uint64_t uniffi_stremio_bridge_fn_method_bridge_refresh_library(uint64_t ptr
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REFRESH_PROFILES
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REFRESH_PROFILES
+uint64_t uniffi_stremio_bridge_fn_method_bridge_refresh_profiles(uint64_t ptr
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RELEASE_STREAM
@@ -674,6 +699,11 @@ void uniffi_stremio_bridge_fn_method_bridge_set_metered(uint64_t ptr, int8_t met
 void uniffi_stremio_bridge_fn_method_bridge_set_online(uint64_t ptr, int8_t online, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_PLAYING
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_PLAYING
+void uniffi_stremio_bridge_fn_method_bridge_set_playing(uint64_t ptr, RustBuffer playing, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 void uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(uint64_t ptr, RustBuffer options, RustCallStatus *_Nonnull out_status
@@ -712,6 +742,11 @@ RustBuffer uniffi_stremio_bridge_fn_method_bridge_stream_key(uint64_t ptr, RustB
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SUBTITLES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SUBTITLES
 uint64_t uniffi_stremio_bridge_fn_method_bridge_subtitles(uint64_t ptr, RustBuffer kind, RustBuffer video_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SWITCH_PROFILE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SWITCH_PROFILE
+uint64_t uniffi_stremio_bridge_fn_method_bridge_switch_profile(uint64_t ptr, RustBuffer id, RustBuffer pin
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SYNC
@@ -1121,6 +1156,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_addons(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_ALL_DOWNLOADS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_ALL_DOWNLOADS
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_all_downloads(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_ARRANGE_ADDONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_ARRANGE_ADDONS
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_arrange_addons(void
@@ -1214,6 +1255,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_downloads(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_FINISH_BROWSER_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_FINISH_BROWSER_LOGIN
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_finish_browser_login(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_FORGET_ANSWERS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_FORGET_ANSWERS
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_forget_answers(void
     
 );
 #endif
@@ -1319,6 +1366,18 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_pause_download(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_PIN_NEEDED
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_PIN_NEEDED
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_pin_needed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_PROFILES
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_PROFILES
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_profiles(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RECENT_SEARCHES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RECENT_SEARCHES
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_recent_searches(void
@@ -1328,6 +1387,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_recent_searches(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REFRESH_LIBRARY
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REFRESH_LIBRARY
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_refresh_library(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REFRESH_PROFILES
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REFRESH_PROFILES
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_refresh_profiles(void
     
 );
 #endif
@@ -1475,6 +1540,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_online(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_PLAYING
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_PLAYING
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_playing(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_TORRENT_OPTIONS
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options(void
@@ -1520,6 +1591,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_stream_key(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SUBTITLES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SUBTITLES
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_subtitles(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SWITCH_PROFILE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SWITCH_PROFILE
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_switch_profile(void
     
 );
 #endif

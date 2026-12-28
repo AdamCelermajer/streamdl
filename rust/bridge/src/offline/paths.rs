@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use crate::types::MetaSnapshot;
 
 /// Longest name part we create, in bytes (file systems allow 255; the extension, " (2)" and
-/// `.part.meta` need room).
-const MAX_NAME_BYTES: usize = 120;
+/// `.part.meta` need room). Shorter on Windows: many programs, Explorer too, take only paths of up
+/// to 259 characters, and a title's name is in the path twice.
+pub(crate) const MAX_NAME_BYTES: usize = if cfg!(windows) { 80 } else { 120 };
 
 /// Extension used when neither the downloaded file nor the stream names one.
 const DEFAULT_EXT: &str = "mp4";
@@ -51,6 +52,12 @@ pub fn sanitize(name: &str) -> String {
     s
 }
 
+/// `name` (a whole file or folder name) as Windows takes it: "Con", "Nul.mkv" and the like are
+/// devices there, and get a `_` in front.
+pub(crate) fn no_device(name: String, windows: bool) -> String {
+    if windows && fastdl::naming::is_reserved(&name) { format!("_{name}") } else { name }
+}
+
 /// An episode of a show (goes under `Shows/`), as opposed to a single video (`Movies/`).
 pub fn is_episode(meta: &MetaSnapshot) -> bool {
     meta.kind == "series" || (meta.season.is_some() && meta.episode.is_some())
@@ -58,10 +65,11 @@ pub fn is_episode(meta: &MetaSnapshot) -> bool {
 
 /// "Show (2019)", or "Show" when the year is unknown.
 pub fn title_folder_name(name: &str, year: Option<i32>) -> String {
-    match year.filter(|y| *y > 0) {
+    let name = match year.filter(|y| *y > 0) {
         Some(y) => format!("{} ({y})", sanitize(name)),
         None => sanitize(name),
-    }
+    };
+    no_device(name, cfg!(windows))
 }
 
 /// The title's folder: `Shows/<Show (Year)>` or `Movies/<Movie (Year)>`.
@@ -98,13 +106,10 @@ pub fn extension_of(file_name: &str) -> Option<String> {
 }
 
 /// The extension for the final file: the downloaded file's, else the stream's file name hint's,
-/// else "mp4".
+/// else "mp4". Only a video's (or a sound's): nothing else that others say gets into the library.
 pub fn pick_extension(downloaded_name: &str, hint: Option<&str>) -> String {
-    extension_of(downloaded_name)
-        .filter(|e| e != "part" && e != "bin" && e != "html")
-        .or_else(|| hint.and_then(extension_of))
-        .or_else(|| extension_of(downloaded_name))
-        .unwrap_or_else(|| DEFAULT_EXT.to_string())
+    let media = |name: &str| extension_of(name).filter(|e| fastdl::naming::is_media(e));
+    media(downloaded_name).or_else(|| hint.and_then(media)).unwrap_or_else(|| DEFAULT_EXT.to_string())
 }
 
 /// The final file of a download (not created, not checked for collisions):
@@ -161,6 +166,19 @@ pub fn staging_root(downloads_dir: &Path) -> PathBuf {
 
 pub fn staging_dir(downloads_dir: &Path, download_id: &str) -> PathBuf {
     staging_root(downloads_dir).join(download_id)
+}
+
+/// The folder in a library on another drive that has a folder for each installation of the app, which
+/// is its `downloads_dir`. In an older version it was the `downloads_dir` of all of them.
+const SHARED: &str = ".unfinished";
+
+/// Where an older version kept unfinished downloads, of this and maybe of other installations.
+pub fn shared_before(downloads_dir: &Path) -> Option<&Path> {
+    downloads_dir.parent().filter(|p| is_shared(p))
+}
+
+pub fn is_shared(downloads_dir: &Path) -> bool {
+    downloads_dir.file_name().is_some_and(|n| n == SHARED)
 }
 
 /// What the built-in torrent engine has of the torrents it fetches (`crate::torrents`).
@@ -232,6 +250,13 @@ mod tests {
     }
 
     #[test]
+    fn names_of_devices_on_windows() {
+        let on = |windows: bool| ["Con", "NUL.2019", "Com1", "Con (2019)", "Contact", "aux "].map(|n| no_device(n.to_owned(), windows));
+        assert_eq!(on(true), ["_Con", "_NUL.2019", "_Com1", "Con (2019)", "Contact", "_aux "]);
+        assert_eq!(on(false), ["Con", "NUL.2019", "Com1", "Con (2019)", "Contact", "aux "]);
+    }
+
+    #[test]
     fn episode_layout() {
         let mut m = meta("series", "The Show: Reloaded", Some(2019));
         m.season = Some(1);
@@ -287,7 +312,12 @@ mod tests {
         assert_eq!(pick_extension("video.mkv", Some("x.mp4")), "mkv");
         assert_eq!(pick_extension("download", Some("Movie.2008.avi")), "avi");
         assert_eq!(pick_extension("download.bin", Some("Movie.2008.avi")), "avi");
-        assert_eq!(pick_extension("download.bin", None), "bin");
+        assert_eq!(pick_extension("download.bin", None), "mp4");
+        assert_eq!(pick_extension("film.RMVB", None), "rmvb");
+        for name in ["film.exe", "film.exe.bin", "film.lnk", "film.url", "film.html", "film.part"] {
+            assert_eq!(pick_extension(name, Some("film.cmd")), "mp4");
+            assert_eq!(pick_extension(name, Some("film.webm")), "webm");
+        }
         assert_eq!(pick_extension("download", None), "mp4");
     }
 

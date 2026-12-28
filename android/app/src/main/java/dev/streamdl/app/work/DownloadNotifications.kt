@@ -136,13 +136,18 @@ internal object DownloadNotifications {
 
     /**
      * Builds the notification for the current queue (`items` = `DownloadsChanged.items`).
-     * [ongoing]: it belongs to a running job or service and cannot be swiped away while
-     * something is active. [moving]: nothing downloads, finished videos go to another folder.
+     * It belongs to a running job or service and cannot be swiped away while something is active.
+     * [moving]: nothing downloads, finished videos go to another folder. [others]: only what other
+     * profiles have downloads; it is not named, and there is nothing to pause here.
      */
-    fun build(context: Context, items: List<DownloadItem>, ongoing: Boolean = true, moving: Boolean = false): Notification {
-        val look = if (moving) Look("Moving videos", "", null, bar = true, paused = false, cancelLabel = "", moving = true) else lookOf(items)
+    fun build(context: Context, items: List<DownloadItem>, moving: Boolean = false, others: Boolean = false): Notification {
+        val look = when {
+            moving -> Look("Moving videos", "", null, bar = true, paused = false, cancelLabel = "", moving = true)
+            others -> Look("Downloading", "", null, bar = true, paused = false, cancelLabel = "")
+            else -> lookOf(items)
+        }
         // Nothing to show yet (the job or the service has just started and must show something).
-        return build(context, look ?: Look("Downloads", "Preparing", null, bar = true, paused = false, cancelLabel = "Cancel"), ongoing)
+        return build(context, look ?: Look("Downloads", "Preparing", null, bar = true, paused = false, cancelLabel = "Cancel"), ongoing = true)
     }
 
     private fun build(context: Context, look: Look, ongoing: Boolean): Notification {
@@ -163,7 +168,7 @@ internal object DownloadNotifications {
             builder.addAction(0, "Resume", resume(context))
         } else if (look.moving) {
             builder.addAction(0, "Stop", action(context, DownloadActionReceiver.ACTION_STOP_MOVING, 4))
-        } else {
+        } else if (look.cancelLabel.isNotEmpty()) {
             builder.addAction(0, "Pause", action(context, DownloadActionReceiver.ACTION_PAUSE, 1))
             builder.addAction(0, look.cancelLabel, action(context, DownloadActionReceiver.ACTION_CANCEL, 2))
         }

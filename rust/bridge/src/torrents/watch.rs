@@ -40,6 +40,9 @@ pub(super) struct Watch {
     pub silent: AtomicBool,
     /// The start of the video, asked for until the player reads by itself.
     head: Mutex<Option<FileStream>>,
+    /// The video, while the player reads it without the server.
+    #[cfg(not(target_os = "android"))]
+    reader: Mutex<Option<super::read::Open>>,
     /// True: it was given back.
     pub ended: signal::Sender<bool>,
 }
@@ -66,18 +69,29 @@ impl Watch {
         lock(&self.head).take();
     }
 
+    #[cfg(not(target_os = "android"))]
+    pub fn reader(&self) -> MutexGuard<'_, Option<super::read::Open>> {
+        lock(&self.reader)
+    }
+
+    /// Nothing is read of it any more.
+    fn close(&self) {
+        self.started();
+        #[cfg(not(target_os = "android"))]
+        self.reader().take();
+        lock(&self.lease).take();
+    }
+
     /// Its connections end, and the torrent is not needed for it any more.
     pub fn end(&self) {
         self.ended.send_replace(true);
-        lock(&self.head).take();
-        lock(&self.lease).take();
+        self.close();
     }
 
     /// A player that is paused for long needs nobody to be connected meanwhile.
     pub fn rest_if_idle(&self, limit: Duration) {
         if self.open.load(SeqCst) == 0 && lock(&self.used).elapsed() >= limit {
-            lock(&self.head).take();
-            lock(&self.lease).take();
+            self.close();
         }
     }
 }
@@ -110,12 +124,16 @@ impl NotReady {
     }
 }
 
-/// Waits for `work`, which needs bytes of the torrent. None: nothing at all was received for it
-/// for `silence`.
-pub(super) async fn unless_silent<T>(ready: &Ready, silence: Duration, work: impl Future<Output = T>) -> Option<T> {
+/// Waits for `work`, which needs the bytes of `file` from `at` on. None: nothing at all was received
+/// for the torrent for `silence`, or for twice as long nothing of what the player waits for (another
+/// file of the torrent may still arrive).
+pub(super) async fn unless_silent<T>(ready: &Ready, silence: Duration, file: usize, at: u64, work: impl Future<Output = T>) -> Option<T> {
     let mut work = std::pin::pin!(work);
+    let arrived = || ready.handle.arrived_ahead(file, at, start_bytes(ready.files[file].len));
     let mut received = ready.received();
     let mut since = Instant::now();
+    let mut there = arrived();
+    let mut there_since = since;
     loop {
         tokio::select! {
             r = &mut work => return Some(r),
@@ -125,6 +143,13 @@ pub(super) async fn unless_silent<T>(ready: &Ready, silence: Duration, work: imp
                     received = now;
                     since = Instant::now();
                 } else if since.elapsed() >= silence {
+                    return None;
+                }
+                let now = arrived();
+                if now != there {
+                    there = now;
+                    there_since = Instant::now();
+                } else if there_since.elapsed() >= silence * 2 {
                     return None;
                 }
             }
@@ -144,12 +169,17 @@ impl Torrents {
         self.make_room(len.saturating_sub(ready.have(file))).await.map_err(CoreError::storage)?;
         self.folders.mark_watched(&hash);
         let mut head = ready.handle.clone().stream_from(file, 0).await.map_err(|_| internal("the video cannot be opened"))?;
-        match unless_silent(&ready, self.rules.silence, head.read_u8()).await {
+        match unless_silent(&ready, self.rules.silence, file, 0, head.read_u8()).await {
             None => return Err(CoreError::network(NOBODY)),
             Some(Err(_)) => return Err(internal("the video cannot be read")),
             Some(Ok(_)) => {}
         }
-        let server = self.server.get_or_try_init(|| server::start(self.clone())).await.map_err(|_| internal("no local address"))?;
+        let start = || async {
+            #[cfg(not(target_os = "android"))]
+            super::read::serves(self);
+            server::start(self.clone()).await
+        };
+        let server = self.server.get_or_try_init(start).await.map_err(|_| internal("no local address"))?;
         let extension = ready.files[file].extension();
         let watch = Arc::new(Watch {
             hash,
@@ -164,6 +194,8 @@ impl Torrents {
             from: AtomicU64::new(0),
             silent: AtomicBool::new(false),
             head: Mutex::new(Some(head)),
+            #[cfg(not(target_os = "android"))]
+            reader: Mutex::new(None),
             ended: signal::channel(false).0,
         });
         let id = {

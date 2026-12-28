@@ -9,12 +9,15 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use async_trait::async_trait;
 use librqbit::spawn_utils::BlockingSpawner;
-use librqbit::{CreateTorrentOptions, ListenerMode, ListenerOptions};
+use librqbit::{CreateTorrentOptions, ListenerOptions};
 
 use super::*;
 use crate::downloads::{Downloads, Refetch};
 use crate::offline::tests::{snapshot, test_ctx, Events};
 use crate::offline::Offline;
+
+#[cfg(target_os = "linux")]
+mod big;
 
 const PIECE: u32 = 64 * 1024;
 
@@ -82,8 +85,7 @@ impl Seeder {
                 SessionOptions {
                     dht: None,
                     disable_trackers: true,
-                    disable_local_service_discovery: true,
-                    listen: Some(ListenerOptions { mode: ListenerMode::TcpOnly, listen_addr: ([127, 0, 0, 1], 0).into(), ipv4_only: true, ..Default::default() }),
+                    listen: Some(ListenerOptions { listen_addr: ([127, 0, 0, 1], 0).into(), ipv4_only: true, ..Default::default() }),
                     ratelimits: LimitsConfig { upload_bps: bps.and_then(NonZeroU32::new), download_bps: None },
                     http_client: Some(fastdl::net::client_builder().build().unwrap()),
                     ..Default::default()
@@ -361,7 +363,7 @@ fn the_next_episode_of_the_same_torrent() {
     // The first one was watched to its end: only its data goes, the second one plays on.
     app.downloads.release_stream(&first, true);
     // (A piece of both episodes can bring a bit of the first one back.)
-    let left = || std::fs::metadata(data(&one, "Show.S01E01.mkv")).map_or(0, |m| allocated_bytes(&m));
+    let left = || on_disk(&data(&one, "Show.S01E01.mkv"));
     wait_for("the data of the first episode is gone", || left() <= 2 * PIECE as u64);
     assert!(get(&second, "GET", None).2 == content(1, 5_000_003));
     assert!(left() <= 2 * PIECE as u64, "{} bytes of the first episode", left());
@@ -378,16 +380,9 @@ fn the_next_episode_of_the_same_torrent() {
     app.close();
 }
 
-#[cfg(unix)]
-fn allocated_bytes(m: &std::fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    m.blocks() * 512
-}
-
-/// (Windows keeps no holes in these files: their length says nothing about their data.)
-#[cfg(not(unix))]
-fn allocated_bytes(_: &std::fs::Metadata) -> u64 {
-    0
+/// What a file takes on the disk, without its holes.
+fn on_disk(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |m| fastdl::platform::allocated(path, &m))
 }
 
 /// The player that closes late must not end the video of the one that was opened after it.
@@ -439,6 +434,75 @@ fn a_paused_player_needs_nobody() {
     wait_for("the seeder is alone", || seeder.people() == 0);
     let (code, _, body) = get(&url, "GET", Some("bytes=3000000-"));
     assert!(code == 206 && body == content(1, 5_000_003)[3_000_000..]);
+    app.close();
+}
+
+/// The player of a computer takes the bytes without the server on this device.
+#[test]
+#[cfg(not(target_os = "android"))]
+fn a_player_without_the_server() {
+    let seeder = Seeder::new(FILES, None);
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), Rules { idle_player: Duration::from_millis(700), ..rules() });
+    let s = seeder.stream("Show.S01E02.mkv", "tt1:1:2");
+    let url = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+    let want = content(1, 5_000_003);
+    assert!(is_ours(&url) && !is_ours(&url.replace("/video", "9/video").replace("127.0.0.1", "127.0.0.2")));
+    let video = read(&url).unwrap();
+    assert_eq!(video.len(), Some(5_000_003));
+    let check = |from: usize, n: usize| {
+        assert!(video.seek(from as u64));
+        let mut got = Vec::new();
+        let mut buf = vec![0; 100_000];
+        while got.len() < n {
+            let k = video.read(&mut buf);
+            assert!(k > 0, "{k} at {}", from + got.len());
+            got.extend_from_slice(&buf[..k as usize]);
+        }
+        assert!(got[..n] == want[from..from + n], "at {from}");
+    };
+    check(0, 200_000);
+    check(4_900_000, 100_003);
+    assert_eq!(video.read(&mut [0; 10]), 0);
+    check(200_000, 1_000_000);
+    // Paused for long: the torrent is closed, and opened again when it reads on.
+    wait_for("the torrent is closed", || !app.is_open());
+    check(3_000_000, 500_000);
+    assert!(app.is_open());
+    // Given back: it ends, wherever it is.
+    app.downloads.release_stream(&url, false);
+    assert_eq!(video.read(&mut [0; 10]), -1);
+    assert!(read(&url).is_none());
+    wait_for("the torrent is closed", || !app.is_open());
+    app.close();
+}
+
+/// Whoever sends goes away: at the start that is an error, in the middle the player waits until it is closed.
+#[test]
+#[cfg(not(target_os = "android"))]
+fn a_player_without_the_server_waits() {
+    let seeder = Seeder::new(&[("Movie.mkv", 40_000_000)], Some(3_000_000));
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), Rules { silence: Duration::from_millis(500), ..rules() });
+    let url = block_on(app.downloads.resolve_stream(seeder.stream("Movie.mkv", "tt1"))).unwrap().url;
+    let video = read(&url).unwrap();
+    assert!(video.read(&mut [0; 1000]) > 0);
+    seeder.stop();
+    assert!(video.seek(36_000_000));
+    let closes = {
+        let video = video.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            video.cancel();
+        })
+    };
+    let begun = Instant::now();
+    assert_eq!(video.read(&mut [0; 1000]), -1);
+    assert!(begun.elapsed() > Duration::from_millis(2800), "{:?}", begun.elapsed());
+    closes.join().unwrap();
+    let late = read(&url).unwrap();
+    assert!(late.seek(36_000_000));
+    assert_eq!(late.read(&mut [0; 1000]), -1);
     app.close();
 }
 
@@ -505,7 +569,7 @@ fn the_last_port_is_taken() {
         dht.bootstrap_addrs = Some(vec![]);
         dht.persistence.as_mut().unwrap().dump_interval = Some(Duration::from_millis(50));
         let http_client = Some(fastdl::net::client_builder().build().unwrap());
-        let options = SessionOptions { dht: Some(dht), disable_local_service_discovery: true, http_client, ..Default::default() };
+        let options = SessionOptions { dht: Some(dht), http_client, ..Default::default() };
         Session::new_with_opts(tmp.path().to_path_buf(), options).await.map_err(|e| format!("{e:#}"))
     };
     block_on(async {
@@ -660,6 +724,111 @@ fn a_download_goes_on_where_it_was() {
     app.close();
 }
 
+/// The saved list of files is damaged: it is fetched again, what had arrived of the video is not.
+#[test]
+fn damaged_details_do_not_cost_what_has_arrived() {
+    const LEN: usize = 24_000_000;
+    let seeder = Seeder::new(&[("Movie.mkv", LEN)], Some(8_000_000));
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), rules());
+    let s = seeder.stream("Movie.mkv", "tt1:1:1");
+    let id = app.start(&s, 1);
+    wait_for("more than half of it", || app.item(&id).is_some_and(|i| i.downloaded_bytes > 14_000_000));
+    app.downloads.pause(id.clone());
+    wait_for("it is closed", || !app.is_open());
+    std::fs::write(app.folder(&s).join("info.torrent"), b"damaged").unwrap();
+    app.downloads.resume(id.clone());
+    wait_for("the video", || app.finished("tt1:1:1").is_some());
+    assert!(std::fs::read(app.finished("tt1:1:1").unwrap()).unwrap() == content(0, LEN));
+    assert!(seeder.sent() < LEN as u64 * 13 / 10, "sent {} for {LEN}", seeder.sent());
+    app.close();
+}
+
+/// Nobody has the video, but another file of the torrent arrives all the time: the player is told.
+#[test]
+fn a_video_that_nobody_has_is_not_waited_for_without_end() {
+    let seeder = Seeder::new(&[("Show.S01E01.mkv", 40_000_000), ("Show.S01E02.mkv", 5_000_003)], Some(2_000_000));
+    let missing = seeder.index("Show.S01E02.mkv");
+    seeder.handle.forget_files(&HashSet::from([missing])).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), Rules { silence: Duration::from_secs(2), ..rules() });
+    let id = app.start(&seeder.stream("Show.S01E01.mkv", "tt1:1:1"), 1);
+    wait_for("the other one arrives", || app.item(&id).is_some_and(|i| i.downloaded_bytes > 1_000_000));
+    let started = Instant::now();
+    let missing = seeder.stream("Show.S01E02.mkv", "tt1:1:2");
+    let watched = block_on(async { tokio::time::timeout(Duration::from_secs(15), app.downloads.resolve_stream(missing)).await });
+    assert!(watched.expect("an answer").is_err());
+    assert!(started.elapsed() >= Duration::from_secs(3), "{:?}", started.elapsed());
+    assert_eq!(app.item(&id).unwrap().state, DownloadState::Downloading, "the other one goes on");
+    app.close();
+}
+
+/// Two episodes of one torrent, begun on two drives: both get into the library.
+#[cfg(target_os = "linux")]
+#[test]
+fn one_torrent_on_two_drives() {
+    use std::os::unix::fs::MetadataExt;
+    let (near, far) = (tempfile::tempdir().unwrap(), tempfile::tempdir_in("/dev/shm").unwrap());
+    let drive_of = |p: &Path| std::fs::metadata(p).unwrap().dev();
+    if drive_of(near.path()) == drive_of(far.path()) {
+        return;
+    }
+    let seeder = Seeder::new(&[("Show.S01E01.mkv", 12_000_000), ("Show.S01E02.mkv", 12_000_001)], Some(6_000_000));
+    let (drive, away) = (far.path().join("drive"), far.path().join("away"));
+    std::fs::create_dir_all(&drive).unwrap();
+    let open = |plugged: bool| {
+        let (ctx, events) = crate::offline::tests::test_ctx_config(near.path(), |c| {
+            c.library_dir = Some(near.path().join("library").to_string_lossy().into_owned());
+            c.library_roots = vec![drive.to_string_lossy().into_owned(), c.downloads_dir.clone()];
+            if plugged {
+                c.downloads_dir = drive.to_string_lossy().into_owned();
+            }
+        });
+        ctx.set_torrent_options(options());
+        let offline = Offline::open(ctx.clone()).unwrap();
+        let downloads = Downloads::with_rules(ctx.clone(), offline.clone(), Arc::new(NoAddon), rules()).unwrap();
+        App { ctx, downloads, offline, events }
+    };
+    let begin = |app: &App, n: i32| {
+        let id = app.start(&seeder.stream(&format!("Show.S01E0{n}.mkv"), &format!("tt1:1:{n}")), n);
+        wait_for("some of it", || app.item(&id).is_some_and(|i| i.downloaded_bytes > 2_000_000));
+    };
+    let stop = |app: App| block_on(app.downloads.stop());
+    let app = open(true);
+    begin(&app, 1);
+    stop(app);
+    std::fs::rename(&drive, &away).unwrap();
+    let app = open(false);
+    begin(&app, 2);
+    stop(app);
+    std::fs::rename(&away, &drive).unwrap();
+
+    let app = open(true);
+    wait_for("both", || app.downloads.list().is_empty());
+    for (n, len) in [(1, 12_000_000), (2, 12_000_001)] {
+        assert!(std::fs::read(app.finished(&format!("tt1:1:{n}")).unwrap()).unwrap() == content(n - 1, len));
+    }
+    let empty = |root: &Path| std::fs::read_dir(root.join(".torrents")).is_ok_and(|mut d| d.next().is_none());
+    wait_for("nothing is left of the torrent", || empty(&drive) && empty(&near.path().join("Downloads")));
+    app.close();
+}
+
+/// Paused while it is copied to the other drive: nothing is left of the copy.
+#[test]
+fn a_copy_to_another_drive_can_be_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = super::store::Store::new(tmp.path().to_path_buf());
+    std::fs::write(tmp.path().join("3"), content(0, 5_000_000)).unwrap();
+    let to = tmp.path().join("staging/film.mkv");
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    assert!(store.copy_out(3, &to, &stop).is_err());
+    assert!(!to.parent().unwrap().exists());
+    stop.store(false, SeqCst);
+    store.copy_out(3, &to, &stop).unwrap();
+    assert!(std::fs::read(&to).unwrap() == content(0, 5_000_000) && tmp.path().join("3").exists());
+    assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
+}
+
 #[test]
 fn a_cancelled_download_leaves_nothing() {
     let seeder = Seeder::new(&[("Movie.mkv", 30_000_000)], Some(4_000_000));
@@ -668,7 +837,7 @@ fn a_cancelled_download_leaves_nothing() {
     let s = seeder.stream("Movie.mkv", "tt1:1:1");
     let id = app.start(&s, 1);
     wait_for("some of it", || app.item(&id).is_some_and(|i| i.downloaded_bytes > 2_000_000));
-    assert!(app.offline.storage_stats().downloads_bytes > 1_000_000);
+    wait_for("its room is counted", || app.offline.storage_stats().downloads_bytes > 1_000_000);
     app.downloads.cancel(id);
     wait_for("it is gone", || !app.is_open() && !app.folder(&s).exists());
     wait_for("no room is used", || app.offline.storage_stats().downloads_bytes == 0);
@@ -727,6 +896,8 @@ fn a_video_can_be_watched_again_after_a_write_failed() {
     let s = seeder.stream("Show.S01E01.mkv", "tt1:1:1");
     // Nothing can be written there: a folder has the name of the file.
     let in_the_way = app.folder(&s).join(seeder.index("Show.S01E01.mkv").to_string());
+    // (Marked as watched, else the tidying at the start may remove it.)
+    app.torrents().folders.mark_watched(in_the_way.parent().unwrap().file_name().unwrap().to_str().unwrap());
     std::fs::create_dir_all(&in_the_way).unwrap();
     assert!(block_on(app.downloads.resolve_stream(s.clone())).is_err());
     std::fs::remove_dir(&in_the_way).unwrap();
