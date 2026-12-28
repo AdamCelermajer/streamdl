@@ -49,7 +49,8 @@ fun Curtain(waiting: Boolean, words: @Composable () -> Unit) {
     }
     val opening = remember { Opening() }
     Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) {
+        // (In a layer of its own: in every frame only this is drawn anew, and nothing beside it.)
+        Canvas(Modifier.fillMaxSize().graphicsLayer {}) {
             val middle = Offset(MIDDLE_X.dp.toPx(), MIDDLE_Y.dp.toPx())
             val unit = UNIT.dp.toPx()
             val open = now.open.value
