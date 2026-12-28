@@ -32,12 +32,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -275,9 +276,17 @@ fun SceneLayer() {
         },
     ) {
         Pictures(if (plan == Plan.Dark || Scene.left) Shot.None else Scene.card?.shot ?: Shot.None, plan)
-        Shading(shade)
         TitleWords(Scene.card.takeIf { plan != Plan.Dark }, plan)
     }
+}
+
+/** Where a picture stands. Read while drawing only: it changes in every frame when a panel opens. */
+private class Place(private val open: State<Float>, private val aside: State<Float>, private val openTo: Float, private val asideTo: Float) {
+    /** From 1 to 0: the page stands before it, and it makes room for the words. */
+    val beside: Float get() = 1f - open.value
+    val scale: Float get() = 1f + open.value * (960f / 896f - 1f)
+    val left: Dp get() = aside.value.dp
+    val moves: Boolean get() = open.value != openTo || aside.value != asideTo
 }
 
 /** The new picture comes up over the one before, once it is there. */
@@ -293,23 +302,20 @@ private fun Pictures(wanted: Shot, plan: Plan) {
         shots += wanted
     }
     // Beside a panel the picture has all of the screen, with what is in it at the left.
-    val open by animateFloatAsState(if (plan == Plan.Aside || plan == Plan.Quiet) 1f else 0f, spring(1f, 260f))
-    val aside by animateFloatAsState(if (plan == Plan.Aside) (232f - 960f * wanted.subject).coerceIn(-430f, 0f) else 0f, spring(1f, 260f))
-    Box(
-        Modifier.fillMaxSize().graphicsLayer {
-            transformOrigin = TransformOrigin(1f, 0f)
-            scaleX = 1f + open * (960f / 896f - 1f)
-            scaleY = scaleX
-            translationX = aside.dp.toPx()
-        },
-    ) {
-        shots.forEach { shot ->
-            key(shot) {
-                OneShot(shot, still = 1f - open) {
-                    there += shot
-                    shots.removeAll { it !== shot && shots.indexOf(it) < shots.indexOf(shot) }
-                    there.removeAll { it !in shots }
-                }
+    val openTo = if (plan == Plan.Aside || plan == Plan.Quiet) 1f else 0f
+    val asideTo = if (plan == Plan.Aside) (232f - 960f * wanted.subject).coerceIn(-430f, 0f) else 0f
+    val open = animateFloatAsState(openTo, spring(1f, 260f))
+    val aside = animateFloatAsState(asideTo, spring(1f, 260f))
+    val place = remember(openTo, asideTo) { Place(open, aside, openTo, asideTo) }
+    shots.forEach { shot ->
+        key(shot) {
+            // (The same picture can come again, with more found in it.)
+            var bright by remember { mutableStateOf(shot.bright) }
+            if (shot.looksLike(wanted)) bright = wanted.bright
+            OneShot(shot, Shades.of(plan, bright), place) {
+                there += shot
+                shots.removeAll { it !== shot && shots.indexOf(it) < shots.indexOf(shot) }
+                there.removeAll { it !in shots }
             }
         }
     }
@@ -321,8 +327,14 @@ internal fun stillRequest(context: PlatformContext, source: String, density: Den
     ImageRequest.Builder(context).data(imageModel(source)).size(size).scale(Scale.FILL).precision(Precision.INEXACT).build()
 }
 
+/**
+ * A picture with its shade over it. Whatever moves on a page has all of the screen drawn again, and these two are the
+ * largest things on it: so they are drawn into one picture of the size of the screen, and that is laid down in each frame.
+ * Nothing in here may change while the page rests, or it would be made anew each time. While the picture itself moves it
+ * is drawn as it is.
+ */
 @Composable
-private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
+private fun OneShot(shot: Shot, shade: Shade?, place: Place, onThere: () -> Unit) {
     val up = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val show = { atOnce: Boolean ->
@@ -334,10 +346,27 @@ private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
         Unit
     }
     var failed by remember { mutableStateOf(false) }
+    // The room alone: there is nothing to put a shade over, and one colour needs no picture.
+    val bare = !shot.pictured && shot.glow == null
+    val shading = rememberShading(shade)
     Box(
         Modifier.fillMaxSize().graphicsLayer {
             alpha = up.value
-            compositingStrategy = CompositingStrategy.ModulateAlpha
+            compositingStrategy = when {
+                bare -> CompositingStrategy.ModulateAlpha
+                // (Not before it is there, either: it would take the memory of a screen for nothing.)
+                up.value == 0f || (up.value == 1f && (place.moves || shading.turns)) -> CompositingStrategy.Auto
+                else -> CompositingStrategy.Offscreen
+            }
+        }.drawWithContent {
+            drawRect(Stage.Room)
+            drawContent()
+            if (!bare) shading.drawOn(this)
+        }.graphicsLayer {
+            transformOrigin = TransformOrigin(1f, 0f)
+            scaleX = place.scale
+            scaleY = scaleX
+            translationX = place.left.toPx()
         },
     ) {
         if (shot.channel != null) {
@@ -352,14 +381,13 @@ private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
                 shot.coming?.join()
                 asks = true
             } else AsyncImage(
-                remember { stillRequest(context, shot.source, density) }, null, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * still).dp.toPx() },
+                remember { stillRequest(context, shot.source, density) }, null, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * place.beside).dp.toPx() },
                 contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = { show(false) }, onError = { failed = true },
             )
         } else {
             // No still: the sharp poster stands in the room, in the light of its own colour.
             LaunchedEffect(Unit) { if (shot.poster == null) show(true) }
             Canvas(Modifier.fillMaxSize()) {
-                drawRect(Stage.Room)
                 val glow = shot.glow ?: return@Canvas
                 val middle = Offset(720.dp.toPx(), 180.dp.toPx())
                 val across = 430.dp.toPx()
@@ -375,25 +403,36 @@ private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
     }
 }
 
-@Composable
-private fun Shading(wanted: Shade?) {
-    var before by remember { mutableStateOf<Shade?>(null) }
-    var now by remember { mutableStateOf(wanted) }
-    val turn = remember { Animatable(1f) }
-    LaunchedEffect(wanted) {
-        if (wanted === now) return@LaunchedEffect
+/** The shade over a picture. On another page the one turns into the other. */
+private class Shading(first: Shade?) {
+    private var before by mutableStateOf<Shade?>(null)
+    private var now by mutableStateOf(first)
+    private val turn = Animatable(1f)
+    val turns: Boolean get() = before != null
+
+    suspend fun turnTo(wanted: Shade?) {
+        if (wanted === now) return
         before = now
         now = wanted
         turn.snapTo(0f)
         turn.animateTo(1f, tween(PICTURE_MS, easing = LinearEasing))
         before = null
     }
-    Box(
-        Modifier.fillMaxSize().drawBehind {
-            before?.drawOn(this, 1f - turn.value)
-            now?.drawOn(this, if (before == null) 1f else turn.value)
-        },
-    )
+
+    fun drawOn(scope: DrawScope) {
+        before?.drawOn(scope, 1f - turn.value)
+        now?.drawOn(scope, if (before == null) 1f else turn.value)
+    }
+}
+
+/** Where there is no picture none is wanted: the one that goes keeps its last. */
+@Composable
+private fun rememberShading(wanted: Shade?): Shading {
+    var last by remember { mutableStateOf(wanted) }
+    if (wanted != null) last = wanted
+    val shading = remember { Shading(last) }
+    LaunchedEffect(last) { shading.turnTo(last) }
+    return shading
 }
 
 /** The title, in its own lettering or in ours, and what there is to say of it. */
@@ -419,7 +458,6 @@ private fun ChannelWindow(name: String, logo: String?) {
     val letters = remember(name) { channelLetters(name) }
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
-            drawRect(Stage.Room)
             windowLight(Offset(712.dp.toPx(), 192.dp.toPx()), 330.dp.toPx(), 250.dp.toPx())
             translate(586.dp.toPx(), 44.dp.toPx()) { windowPane(6.2f.dp.toPx()) }
             if (lettering == null && looked.done) {
