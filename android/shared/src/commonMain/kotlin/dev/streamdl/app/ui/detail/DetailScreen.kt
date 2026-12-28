@@ -599,6 +599,9 @@ internal fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayReque
     )
 }
 
+/** How long a television's page of a title is looked at before the streams of its big button are asked for. */
+private const val PREPARES_AFTER_MS = 400L
+
 @Composable
 fun DetailScreen(
     app: AppViewModel,
@@ -755,6 +758,17 @@ fun DetailScreen(
             // One moment for all rows: what is out does not change while the page is looked at.
             val now = remember(meta.id) { Clock.System.now() }
             val notOut = if (!onTv) emptySet() else remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
+            // The list of versions opens next, most of the time: its addons are asked while the page is still read.
+            if (onTv) {
+                val listNext = canPlay && !direct && online && !fromDevice && !state.channel
+                LaunchedEffect(primaryId, listNext) {
+                    if (!listNext) return@LaunchedEffect
+                    delay(PREPARES_AFTER_MS)
+                    val target = targetOf(vm.state.value.meta ?: return@LaunchedEffect, primaryEpisode)
+                    if (!target.notOut) streams.prepare(target)
+                }
+                DisposableEffect(streams) { onDispose { streams.dropPrepared() } }
+            }
             val label = if (!isSeries) {
                 val start = if (Kinds.isSoundOnly(meta.kind) || LiveTitles.shared.of(meta.id)?.sound == true) "Listen" else "Watch"
                 when {

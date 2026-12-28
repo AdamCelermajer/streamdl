@@ -1,0 +1,74 @@
+package dev.streamdl.app
+
+import dev.streamdl.app.bridge.CoreEvent
+import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.FakeCore
+import dev.streamdl.app.core.StreamCore
+import dev.streamdl.app.platform.AppPlatform
+import dev.streamdl.app.platform.KeyValueStore
+import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.player.PlayRequest
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+
+/** The core of the tests that open pages: [FakeCore], but its addons answer when the test says so. There is one in a process. */
+object PretendCore : StreamCore by FakeCore() {
+    override val events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
+
+    /** What was asked of it, in this order: "streams 7 tt1", "stop 7", "forget". */
+    val asked = CopyOnWriteArrayList<String>()
+
+    override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) { asked += "streams $requestId $videoId" }
+    override fun cancelStreams(requestId: Long) { asked += "stop $requestId" }
+    override fun forgetAnswers() { asked += "forget" }
+
+    /** For a test's start: the one before asked its own things. */
+    fun begin() {
+        Platform.current = PretendPlatform
+        CoreProvider.factory = { PretendCore }
+        asked.clear()
+    }
+
+    /** The ids of the requests for [videoId]'s streams. */
+    fun requests(videoId: String): List<Long> = asked.map { it.split(' ') }.filter { it[0] == "streams" && it[2] == videoId }.map { it[1].toLong() }
+}
+
+object PretendPlatform : AppPlatform {
+    override val appVersion = "0"
+    override val isDebug = false
+    override val name = "Test"
+    override fun isOnline() = true
+    override fun observeOnline(): Flow<Boolean> = MutableStateFlow(true)
+    override fun ensureDownloadsRunning() = Unit
+    override fun cancelFinishedNotifications(downloadIds: List<String>) = Unit
+    override fun play(request: PlayRequest) = Unit
+    override val openDownloadsRequest: StateFlow<Boolean> = MutableStateFlow(false)
+    override fun downloadsShown() = Unit
+    override val imageCacheDir = ""
+    override val downloadsLocationText: String? = null
+    override fun settings(name: String): KeyValueStore = object : KeyValueStore {
+        override fun getString(key: String): String? = null
+        override fun putString(key: String, value: String?) = Unit
+        override fun getBoolean(key: String, default: Boolean) = default
+        override fun putBoolean(key: String, value: Boolean) = Unit
+    }
+}
+
+/** A test whose steps run where the screens do: on the main thread. */
+fun onMain(steps: suspend () -> Unit) = runBlocking { withTimeout(20_000) { withContext(Dispatchers.Main) { steps() } } }
+
+/** Until [what] holds. */
+suspend fun until(what: () -> Boolean) {
+    while (!what()) delay(5)
+}
+
+/** Long enough for what must not happen to have happened. */
+suspend fun aMoment() = delay(120)
