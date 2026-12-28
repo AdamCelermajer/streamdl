@@ -288,6 +288,7 @@ class PlayerActivity : ComponentActivity() {
 
     private var foreground = false    // between onStart and onStop: the only time anything may play or load
     private var pendingPrepare = false // the video is to be opened as soon as the player is seen again
+    private var wasLetGo = false      // [letGo], and it is not ready again yet
     private var loaded = false        // the video was ready to play at least once
     private var started = false       // STARTED was reported
     private var ended = false         // ENDED was reported
@@ -906,6 +907,26 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /**
+     * A film that was left on a television with the Home button keeps its decoder and its memory for a while: who comes back
+     * soon goes on at once. After that other apps need them more. It is opened again where it was, behind the curtain.
+     */
+    private val letGo = Runnable {
+        val player = player
+        if (player == null || foreground || failed || ended || player.playWhenReady || player.playbackState == Player.STATE_IDLE) return@Runnable
+        Log.i(TAG, "player: nobody came back, the film is closed for now")
+        notePosition()
+        player.stop()
+        wasLetGo = true
+        pendingPrepare = true
+        ui.waiting = true
+        ui.pictured = false
+        playerView?.let { view ->
+            view.hideController()
+            view.useController = false
+        }
+    }
+
+    /**
      * Tells the player to open the video it was given (the link is asked, decoders are taken).
      * Only while the player is on screen: see [pendingPrepare].
      */
@@ -1039,6 +1060,7 @@ class PlayerActivity : ComponentActivity() {
         foreground = true
         tellScreen()
         main.removeCallbacks(stopLoading)
+        main.removeCallbacks(letGo)
         nextUp.setActive(true)
         // After a failure STOPPED was reported for good: nothing plays any more.
         if (!failed) stoppedReported = false
@@ -1083,6 +1105,8 @@ class PlayerActivity : ComponentActivity() {
             stoppedReported = true
             report(PlaybackEvent.STOPPED)
             if (ui.live && !isFinishing) main.postDelayed(stopLoading, LIVE_KEPT_MS)
+            // (A torrent goes by rules of its own.)
+            if (onTv && !ui.live && !torrent && !isFinishing) main.postDelayed(letGo, FILM_KEPT_MS)
         }
         if (ui.inPip && !isFinishing) finish()
         tellScreen()
@@ -1199,6 +1223,7 @@ class PlayerActivity : ComponentActivity() {
         remembered = false
         stoppedReported = false
         pausedByStop = false
+        wasLetGo = false
         noLongerWaits()
         soundRetried = false
         choicesMade = false
@@ -1917,6 +1942,7 @@ class PlayerActivity : ComponentActivity() {
             nextUp.onReplay()
         }
         loaded = true
+        wasLetGo = false
         if (ui.waiting) {
             // The first picture is there: the controls take over from the spinner.
             ui.waiting = false
@@ -2057,6 +2083,12 @@ class PlayerActivity : ComponentActivity() {
         val addressGone = torrent && restored && !started && error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
         if (addressGone && (Torrents.gate.prefs.value.mobileData || !Connectivity.isMetered(this))) {
             restored = false
+            retry(paused)
+        }
+        // It had played until it was let go, and its link has run out since: a new one is asked for, once.
+        val linkGone = wasLetGo && error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+        if (linkGone && Connectivity.isOnline(this)) {
+            wasLetGo = false
             retry(paused)
         }
     }
@@ -2412,6 +2444,9 @@ class PlayerActivity : ComponentActivity() {
 
         /** A live channel that was left goes on loading for this long. */
         private const val LIVE_KEPT_MS = 20_000L
+
+        /** A film that was left on a television keeps all it has for this long. */
+        private const val FILM_KEPT_MS = 90_000L
 
         private const val MOBILE_DATA_MESSAGE =
             "The Wi-Fi is gone. \"Try again\" uses mobile data."
