@@ -176,6 +176,53 @@ class FilmReaderTest {
     }
 
     @Test
+    fun `memory comes back when it was not short for a while`() {
+        val core = FakeFilmCore()
+        core.size = 60_000 * MIB
+        var low = false
+        var now = 0L
+        var free = 200 * MIB
+        val said = ArrayList<String>()
+        val reader = FilmReader("http://here/film", emptyList(), core, { low }, { now }, { said += it }) { free }
+        val film = reader.open()
+        fun looks(atMs: Long, isLow: Boolean = false): Long {
+            now = atMs
+            low = isLow
+            reader.read(film, 0, ByteArray(10), 0, 10)
+            return core.rooms.last() / MIB
+        }
+        assertEquals(200, looks(10_000))
+        assertEquals(100, looks(20_000, isLow = true))
+        assertEquals(50, looks(26_000, isLow = true))
+        // For 30 s after the last time nothing changes.
+        assertEquals(50, looks(55_000))
+        assertEquals(62, looks(61_000))
+        // No more than half of what is free now, and nothing where that is little.
+        free = 34 * MIB
+        assertEquals(78, looks(67_000))
+        free = 32 * MIB
+        assertEquals(78, looks(73_000))
+        free = 200 * MIB
+        // Short again: that was too soon, and it takes twice as long.
+        assertEquals(39, looks(79_000, isLow = true))
+        assertEquals(39, looks(138_000))
+        assertEquals(48, looks(144_000))
+        // Nobody sees the player.
+        reader.hide()
+        assertEquals(32, looks(150_000))
+        reader.plays(5400.0)
+        assertEquals(48, core.rooms.last() / MIB)
+        // Never more than it had, and then it is as if nothing had been.
+        for (i in 1..20) looks(150_000 + i * 6_000L)
+        assertEquals(200 * MIB, core.rooms.last())
+        val rooms = core.rooms.size
+        looks(400_000)
+        assertEquals(rooms, core.rooms.size)
+        assertEquals("the film may keep 100 MB instead of 200", said.first())
+        assertTrue("$said", said.none { "here" in it })
+    }
+
+    @Test
     fun `a film that comes fast starts with less, but only one that was seen to`() {
         val core = FakeFilmCore()
         val reader = reader(core)

@@ -182,9 +182,9 @@ class PlayerRulesTest {
         val mib = 1024L * 1024
         assertEquals(150 * mib to 50 * mib, filmRoom(200 * mib, 0, 0.0))
         // 2 GB in two hours: not all of it for who looks in for a minute.
-        filmRoom(512 * mib, 2000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead in 45 * mib..55 * mib && behind in 34 * mib..40 * mib) }
+        filmRoom(512 * mib, 2000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead in 45 * mib..55 * mib && behind in 18 * mib..24 * mib) }
         // 60 GB in two hours: on a phone, and where there is little.
-        filmRoom(512 * mib, 60_000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead + behind == 512 * mib && behind in 150 * mib..165 * mib) }
+        filmRoom(512 * mib, 60_000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead + behind == 512 * mib && behind in 134 * mib..149 * mib) }
         assertEquals(150 * mib to 50 * mib, filmRoom(200 * mib, 60_000 * mib, 7200.0))
         filmRoom(32 * mib, 700 * mib, 7200.0).let { (ahead, _) -> assertEquals(24 * mib, ahead) }
     }

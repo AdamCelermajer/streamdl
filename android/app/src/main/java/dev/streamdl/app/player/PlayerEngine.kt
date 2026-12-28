@@ -411,7 +411,7 @@ internal fun filmLink(url: String, headers: List<Pair<String, String>>): FilmLin
 
 internal fun newReader(context: Context, link: FilmLink): FilmReader {
     val app = context.applicationContext
-    return FilmReader(link.url, link.headers, isMemoryLow = { FilmMemory.of(app).lowMemory }) {
+    return FilmReader(link.url, link.headers, isMemoryLow = { FilmMemory.of(app).lowMemory }, log = { Log.i(TAG, "player: $it") }) {
         FilmMemory.of(app).let { filmRoomBytes(it.totalMem, it.availMem - it.threshold, Process.is64Bit()) }
     }
 }

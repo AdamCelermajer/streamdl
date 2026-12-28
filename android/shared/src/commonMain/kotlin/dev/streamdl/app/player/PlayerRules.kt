@@ -294,8 +294,8 @@ fun filmRoom(room: Long, length: Long, secs: Double): Pair<Long, Long> {
     return minOf(room - behind, (rate * FILM_AHEAD_SECS).toLong().coerceAtLeast(24 * MIB)) to behind
 }
 
-/** What the player itself holds of a film that the core reads. */
-const val FILM_PLAYER_BYTES = 32L * 1024 * 1024
+/** What the player itself holds of a film that the core reads: 2 s of the largest. What comes after that lies ready in the core. */
+const val FILM_PLAYER_BYTES = 16L * 1024 * 1024
 private const val FILM_AHEAD_SECS = 180
 
 /** Under this the buffer has no room for what was played, or for languages nobody listens to. */
