@@ -35,6 +35,9 @@ interface AppPlatform {
     /** One of little memory or a slow processor. Fewer pictures are kept and made at a time there. It looks and moves like any other. */
     val weak: Boolean get() = false
 
+    /** The device can decode a picture of 8K. False: another version is played in its place. Asks the device the first time. */
+    val plays8K: Boolean get() = true
+
     /** The typeface of a television's pages; null: the system's. */
     val lettering: FontFamily? get() = null
 

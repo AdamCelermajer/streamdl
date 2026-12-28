@@ -83,6 +83,8 @@ data class StreamsState(
 /** A stream's link may be signed for a while only: a list that was prepared is not shown when it is older. */
 private const val PREPARED_FOR_MS = 3 * 60_000L
 
+private val NO_8K get() = "This ${if (Platform.current.isTv) "TV" else "device"} cannot play 8K"
+
 /** So many films of one list are asked for before OK is pressed ([StreamsViewModel.rest]). */
 private const val RESTS_AT_MOST = 3
 
@@ -340,18 +342,24 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         val state = _state.value
         val target = state.target ?: return
         val link = (stream.source as? StreamSource.Url)?.url ?: return
-        if (!stream.playable || !isFilm(target) || state.resolvingId != null || state.doneKeys.isNotEmpty() || factsOf(stream, target.title).cached != true) return
+        if (!stream.playable || !isFilm(target) || state.resolvingId != null || state.doneKeys.isNotEmpty() || factsOf(stream, target.title).cached != true || isTooLarge(target, stream)) return
         if (asked.size < RESTS_AT_MOST && asked.add(link)) Platform.current.warm(link, stream.headers)
     }
 
-    /** Opens the player with the stream. */
+    private fun isTooLarge(target: StreamsTarget, stream: StreamItem) = isLargerThan4K(stream, target.snapshot.name) && !Platform.current.plays8K
+
+    /** Opens the player with the stream, or with another version of an 8K film where the device cannot play that. */
     fun play(stream: StreamItem) = play(stream, elsewhere = false)
 
     /** The row's menu, "Open in another app": the link is got here, and handed over. */
     fun openElsewhere(stream: StreamItem) = play(stream, elsewhere = true)
 
-    private fun play(stream: StreamItem, elsewhere: Boolean) {
+    private fun play(chosen: StreamItem, elsewhere: Boolean) {
         val target = _state.value.target ?: return
+        val tooLarge = !elsewhere && isTooLarge(target, chosen)
+        val stream = if (tooLarge) upTo4K(_state.value.sections.flatMap { it.streams }, target.snapshot) else chosen
+        if (stream == null) return notice("$NO_8K, and there is no other version here")
+        val instead = if (tooLarge) "$NO_8K, so this one plays: ${describePick(stream, target.snapshot.name).ifEmpty { "another version" }}" else null
         // (The remote is still on it when the player is there.)
         (stream.source as? StreamSource.Url)?.let { asked += it.url }
         playJob?.cancel()
@@ -360,7 +368,7 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         playJob = viewModelScope.launch {
             try {
                 if (!Torrents.gate.before(stream, watching = true)) return@launch
-                _state.update { it.copy(resolvingId = stream.id, notice = null) }
+                _state.update { it.copy(resolvingId = stream.id, notice = instead) }
                 val core = ready.await()
                 if (elsewhere) {
                     val playable = core.openStream(stream)
@@ -398,6 +406,8 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
                 val last = withContext(ioDispatcher) { core.lastStream(m.metaId, m.videoId) }
                 if (last == null || !last.playable) {
                     then = if (orPage) page else ({ open(target) })
+                } else if (isTooLarge(target, last)) {
+                    then = if (orPage) page else ({ open(target, notice = "$NO_8K. Choose another version", fresh = false) })
                 } else if (Torrents.gate.before(last, watching = true)) {
                     start(core, target, last, orStreams = orPage)
                 }

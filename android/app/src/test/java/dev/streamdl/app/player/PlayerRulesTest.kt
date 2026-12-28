@@ -31,6 +31,20 @@ class PlayerRulesTest {
     }
 
     @Test
+    fun `the processor has 8K only where there is memory for it`() {
+        // A television of 2 GB: 4K is tried, in the shape of a cinema too, and what does not say how large it is.
+        assertTrue(fitsTheProcessor(3840, 2160, 2 * gb, is64Bit = false))
+        assertTrue(fitsTheProcessor(4096, 2160, 2 * gb, is64Bit = false))
+        assertTrue(fitsTheProcessor(-1, -1, 2 * gb, is64Bit = false))
+        assertFalse(fitsTheProcessor(7680, 4320, 2 * gb, is64Bit = false))
+        assertFalse(fitsTheProcessor(4320, 7680, 2 * gb, is64Bit = false))
+        assertFalse(fitsTheProcessor(7680, 3200, 4 * gb, is64Bit = true))
+        // Much memory is of no use to a process that cannot reach it.
+        assertTrue(fitsTheProcessor(7680, 4320, 12 * gb, is64Bit = true))
+        assertFalse(fitsTheProcessor(7680, 4320, 12 * gb, is64Bit = false))
+    }
+
+    @Test
     fun `a placeholder clip is known by its size or its name`() {
         // Far smaller than the addon said.
         assertTrue(isPlaceholderClip("video.mp4", 3 * mb, 2 * gb))

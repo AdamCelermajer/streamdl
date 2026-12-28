@@ -46,6 +46,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -53,6 +54,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
@@ -1907,7 +1909,8 @@ class PlayerActivity : ComponentActivity() {
             }
             if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && playing) {
                 Log.w(TAG, "player: the picture of this video cannot be decoded on this device")
-                fail("This device cannot show the picture of this video.")
+                val tooLarge = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.getTrackFormat(0).let { film -> !fitsTheProcessor(this@PlayerActivity, film.width, film.height) } }
+                fail(if (tooLarge) tooLargeMessage(onTv) else "This device cannot show the picture of this video.")
             }
         }
 
@@ -2087,7 +2090,7 @@ class PlayerActivity : ComponentActivity() {
         val paused = player?.playWhenReady == false && !pausedByStop && !waitsForScreen
         // A live stream was opened again and again before this.
         val lost = ui.live && started && error.errorCode < PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
-        fail(if (notSent) torrentErrorMessage(started) else if (lost) LIVE_LOST_MESSAGE else streamErrorMessage(error.errorCode, started))
+        fail(if (notSent) torrentErrorMessage(started) else if (lost) LIVE_LOST_MESSAGE else if (isTooLarge(error)) tooLargeMessage(onTv) else streamErrorMessage(error.errorCode, started))
         // The system had closed the app in the background, and the torrent's address went with it:
         // a new one is asked for, once. On mobile data only as "Try again", by hand.
         val addressGone = torrent && restored && !started && error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
@@ -2198,6 +2201,12 @@ class PlayerActivity : ComponentActivity() {
         return true
     }
 
+    /** The chip has failed on a picture that the processor has no memory for: nothing else is left to try. */
+    private fun isTooLarge(error: PlaybackException): Boolean {
+        val film = (error as? ExoPlaybackException)?.takeIf { it.type == ExoPlaybackException.TYPE_RENDERER }?.rendererFormat ?: return false
+        return MimeTypes.isVideo(film.sampleMimeType) && !fitsTheProcessor(this, film.width, film.height)
+    }
+
     /**
      * A device decoder took the video (or the sound) and then failed on it. That says little
      * about the video: hardware decoders refuse streams that a software decoder plays (seen with
@@ -2231,7 +2240,7 @@ class PlayerActivity : ComponentActivity() {
             if (foreground) player.prepare() else pendingPrepare = true
             return true
         }
-        if (taken || name == null || decoderRetries >= MAX_FAILED_DECODERS || !failedDecoders.add(name)) return false
+        if (taken || name == null || isTooLarge(error) || decoderRetries >= MAX_FAILED_DECODERS || !failedDecoders.add(name)) return false
         decoderRetries++
         // Only a decoder that never showed a picture of this video is a candidate for being left
         // out of later videos: one that fails in the middle may have met a damaged piece. And one

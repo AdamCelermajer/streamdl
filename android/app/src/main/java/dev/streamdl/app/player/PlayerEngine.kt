@@ -340,6 +340,9 @@ internal fun buildPlayer(
         .build()
 }
 
+/** The message for a video of 8K where nothing can decode it. */
+internal fun tooLargeMessage(onTv: Boolean): String = "This video is larger than 4K, and this ${if (onTv) "TV" else "device"} cannot play it. Choose another version."
+
 /**
  * The message for a stream that failed with [code] (a [PlaybackException] error code).
  * [started]: it had been playing. A downloaded file and "no connection" have their own texts

@@ -48,6 +48,7 @@ import dev.streamdl.app.player.PlayerIntents
 import dev.streamdl.app.player.WarmFilms
 import dev.streamdl.app.player.filmLink
 import dev.streamdl.app.player.sanitizeHeaders
+import dev.streamdl.app.player.plays8K as devicePlays8K
 import dev.streamdl.app.player.warmPlayer as getPlayerReady
 import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.ui.common.imageModel
@@ -75,6 +76,8 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     override val weak: Boolean = isTv && app.getSystemService(ActivityManager::class.java).let { system ->
         system.isLowRamDevice || ActivityManager.MemoryInfo().also(system::getMemoryInfo).totalMem < 2_200_000_000 || Build.SUPPORTED_64_BIT_ABIS.isEmpty()
     }
+
+    override val plays8K: Boolean by lazy { devicePlays8K(app) }
 
     override suspend fun sample(source: String, width: Int, height: Int): Sample? = withContext(Dispatchers.IO) {
         // Under a name of its own: it must not take the place of the full picture in memory.

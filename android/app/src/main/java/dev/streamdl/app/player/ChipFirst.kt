@@ -1,7 +1,9 @@
 package dev.streamdl.app.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.media.MediaCodecInfo.CodecProfileLevel
+import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -44,6 +46,33 @@ internal fun chipFirst(failed: Set<String>) = MediaCodecSelector { mime, secure,
     left.filter { it.hardwareAccelerated }.takeIf { mime in BOTH && it.isNotEmpty() } ?: left
 }
 
+private const val FOUR_K = 4096L * 2304
+
+/**
+ * Whether there is memory for pictures of this size on the processor. The decoder has some sixteen of them at a time (those that others
+ * are made from, one for each thread, and those that wait), and of 10 bits a point takes three bytes. Of 8K that is 1.6 GB: a television
+ * of 2 GB then closes the app, and most of what else is open. 4K is always tried, and a size that is not known.
+ */
+internal fun fitsTheProcessor(width: Int, height: Int, totalMemory: Long, is64Bit: Boolean): Boolean {
+    val points = width.toLong() * height
+    return points <= FOUR_K || is64Bit && points * 3 * 16 <= totalMemory / 4
+}
+
+internal fun fitsTheProcessor(context: Context, width: Int, height: Int): Boolean {
+    val memory = ActivityManager.MemoryInfo().also(context.getSystemService(ActivityManager::class.java)::getMemoryInfo)
+    return fitsTheProcessor(width, height, memory.totalMem, Process.is64Bit())
+}
+
+/** A chip of the device says that it takes 8K, or the processor can have it. */
+@OptIn(UnstableApi::class)
+internal fun plays8K(context: Context): Boolean = fitsTheProcessor(context, 7680, 4320) || try {
+    listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1, MimeTypes.VIDEO_VP9).any { mime ->
+        MediaCodecSelector.DEFAULT.getDecoderInfos(mime, false, false).any { it.hardwareAccelerated && it.isVideoSizeAndRateSupportedV21(7680, 4320, 24.0) }
+    }
+} catch (_: MediaCodecUtil.DecoderQueryException) {
+    true
+}
+
 @OptIn(UnstableApi::class)
 private fun MediaCodecInfo.isFor(context: Context, format: Format): Boolean {
     if (!hardwareAccelerated || format.codecs?.matches(MORE_COLOURS) == true) return false
@@ -59,6 +88,7 @@ internal class OnTheProcessor(private val context: Context, private val decoders
 
     private val rest = object : RendererCapabilities by all {
         override fun supportsFormat(format: Format): Int {
+            if (!fitsTheProcessor(context, format.width, format.height)) return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
             val support = all.supportsFormat(format)
             // (Of two that say this the first is taken, and that is the one with the chip.)
             return if (RendererCapabilities.getFormatSupport(support) == C.FORMAT_HANDLED && chipTakes(format)) RendererCapabilities.create(C.FORMAT_EXCEEDS_CAPABILITIES) else support
