@@ -1,10 +1,12 @@
 package dev.streamdl.app
 
 import dev.streamdl.app.bridge.CoreEvent
+import dev.streamdl.app.bridge.HomeRow
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
+import dev.streamdl.app.bridge.User
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.FakeCore
 import dev.streamdl.app.core.StreamCore
@@ -36,7 +38,7 @@ object PretendCore : StreamCore by FakeCore() {
 
     override val events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
 
-    /** What was asked of it, in this order: "streams 7 tt1", "stop 7", "forget", "ahead tt1", "left tt1". */
+    /** What was asked of it, in this order: "streams 7 tt1", "stop 7", "forget", "ahead tt1", "left tt1", "saved home". */
     val asked = CopyOnWriteArrayList<String>()
 
     override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) { asked += "streams $requestId $videoId" }
@@ -56,6 +58,16 @@ object PretendCore : StreamCore by FakeCore() {
         }
     }
 
+    /** What Home had the last time, and who is there now. */
+    var savedRows: suspend () -> List<HomeRow> = { emptyList() }
+    var signedIn: User? = null
+
+    override fun user(): User? = signedIn
+    override suspend fun savedHome(): List<HomeRow> {
+        asked += "saved home"
+        return savedRows()
+    }
+
     /** For a test's start: the one before asked its own things. */
     fun begin() {
         Platform.current = PretendPlatform
@@ -63,6 +75,8 @@ object PretendCore : StreamCore by FakeCore() {
         asked.clear()
         played.clear()
         ahead.clear()
+        savedRows = { emptyList() }
+        signedIn = null
         PretendPlatform.isTv = false
         PretendPlatform.online = true
         PretendPlatform.warmed.clear()

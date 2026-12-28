@@ -75,6 +75,9 @@ interface AppPlatform {
     /** The film at [url] is likely to be played in a moment: its server is asked for its beginning now. Only a film, never a broadcast. */
     fun warm(url: String, headers: Map<String, String>) {}
 
+    /** What the first film of all would have to wait for is done now. Only a television does it, and only once. */
+    fun warmPlayer() {}
+
     /** Opens the full-screen player. */
     fun play(request: PlayRequest)
 

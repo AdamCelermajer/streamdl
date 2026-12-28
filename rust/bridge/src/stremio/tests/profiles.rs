@@ -680,6 +680,42 @@ fn what_began_in_one_profile_does_not_land_in_another() {
 }
 
 #[test]
+fn the_rows_of_the_last_time_are_read_as_the_app_starts() {
+    fn names(app: &App) -> Vec<String> {
+        run(app.saved_home()).into_iter().map(|row| row.row.addon_name).collect()
+    }
+    fn load(app: &App, id: i64) {
+        app.request_home(id);
+        wait_until("Home", Duration::from_secs(5), || matches!(home_events(id).last(), Some(CoreEvent::HomeFinished { .. })));
+    }
+    alone("the_rows_of_the_last_time_are_read_as_the_app_starts", &[
+        |app| {
+            app.sign_in();
+            load(app, 1);
+        },
+        |app| {
+            app.start(false);
+            assert_eq!(names(app), ["Addon of alex", "Addon of alex"]);
+            // Read once more, from the file.
+            assert_eq!(names(app).len(), 2);
+        },
+        |app| {
+            app.start(true);
+            // Loaded before anybody asked for the saved ones: these are the ones that are given.
+            app.server.state.lock().unwrap().files.get_mut("/alex/catalog/movie/one.json").unwrap()["metas"][0]["name"] = json!("newer");
+            load(app, 1);
+            assert_eq!(run(app.saved_home())[0].row.items[0].name, "newer");
+        },
+        |app| {
+            app.start(true);
+            // Nobody asked for them, and now somebody else is there.
+            app.switch(KIDS, None).unwrap();
+            assert!(names(app).is_empty());
+        },
+    ]);
+}
+
+#[test]
 fn signing_out_ends_both_sessions() {
     alone("signing_out_ends_both_sessions", &[
         |app| {
