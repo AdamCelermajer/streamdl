@@ -798,7 +798,12 @@ class PlayerActivity : ComponentActivity() {
             startProgress.resumes = resumeMs > 0
             val player = player ?: return@launch
             if (failed) return@launch
+            val waitsSince = SystemClock.elapsedRealtime()
             val subtitles = subtitlesJob.await()
+            if (fromAddons != null) {
+                val said = if (fromAddons.isCompleted) "they have answered" else "they have not answered yet"
+                Log.i(TAG, "player: the video waited ${SystemClock.elapsedRealtime() - waitsSince} ms for the subtitles of the addons, $said")
+            }
             if (this@PlayerActivity.player !== player || failed) return@launch
             val item = mediaItem(request, subtitles, RESUME_BACK_MS)
             resumedAtMs = resumeMs.coerceAtLeast(0)
@@ -1022,6 +1027,7 @@ class PlayerActivity : ComponentActivity() {
         val audio = menuTracks(player.currentTracks, C.TRACK_TYPE_AUDIO)
             .indexOfFirst { (group, i) -> parameters.overrides[group.mediaTrackGroup]?.trackIndices?.contains(i) == true }
         afterReopening = Reopened(subtitleId, audio.takeIf { it >= 0 })
+        Log.i(TAG, "player: opened again for ${lateSubtitles.size} late subtitles (${if (subtitleId != null) "chosen by hand" else "in a better language"})")
         val item = mediaItem(request, subtitleFiles + lateSubtitles)
         lateSubtitles = emptyList()
         // An open menu lists the tracks of before.
