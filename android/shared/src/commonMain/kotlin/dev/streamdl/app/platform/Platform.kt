@@ -32,7 +32,7 @@ interface AppPlatform {
     /** A television, worked with a remote. */
     val isTv: Boolean get() = false
 
-    /** One of little memory or a slow processor. Nothing takes time to move there, and pictures are smaller and fewer. */
+    /** One of little memory or a slow processor. Fewer pictures are kept and made at a time there. It looks and moves like any other. */
     val weak: Boolean get() = false
 
     /** The typeface of a television's pages; null: the system's. */
@@ -71,6 +71,15 @@ interface AppPlatform {
 
     /** These finished downloads were deleted: their "finished" notifications go too. */
     fun cancelFinishedNotifications(downloadIds: List<String>)
+
+    /** The film at [url] is likely to be played in a moment: its server is asked for its beginning now. Only a film, never a broadcast. */
+    fun warm(url: String, headers: Map<String, String>) {}
+
+    /** Something else is played now: the film [warm] asked for gives its connection back. Some servers allow one at a time. */
+    fun cool() {}
+
+    /** What the first film of all would have to wait for is done now. Only a television does it, and only once. */
+    fun warmPlayer() {}
 
     /** Opens the full-screen player. */
     fun play(request: PlayRequest)

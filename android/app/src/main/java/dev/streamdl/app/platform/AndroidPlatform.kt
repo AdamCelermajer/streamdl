@@ -39,17 +39,25 @@ import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.data.AppStartup
 import dev.streamdl.app.data.Connectivity
 import dev.streamdl.app.data.SecureStore
+import dev.streamdl.app.data.traced
 import dev.streamdl.app.listen.Listen
 import dev.streamdl.app.live.Listening
 import dev.streamdl.app.player.OtherPlayerActivity
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerIntents
+import dev.streamdl.app.player.WarmFilms
+import dev.streamdl.app.player.filmLink
+import dev.streamdl.app.player.sanitizeHeaders
+import dev.streamdl.app.player.warmPlayer as getPlayerReady
 import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.work.DownloadNotifications
 import dev.streamdl.app.work.DownloadWork
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
+import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -104,6 +112,22 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         DownloadWork.ensureRunning(app)
     }
     override fun cancelFinishedNotifications(downloadIds: List<String>) = DownloadNotifications.cancelFinished(app, downloadIds)
+
+    override fun warm(url: String, headers: Map<String, String>) {
+        // (Without it the player asks by itself.)
+        if (isTv) runCatching {
+            // One the core does not read: its player does not send away what waits here.
+            if (filmLink(url, sanitizeHeaders(headers)) == null) WarmFilms.cool()
+            // Not beside something that plays, in the small window or as sound: some servers allow one connection at a time.
+            else if (!AppStartup.areTwoVisible && listening.state.value?.playing != true) WarmFilms.warm(app, url, headers)
+        }
+    }
+
+    override fun cool() {
+        if (isTv) WarmFilms.cool()
+    }
+
+    override fun warmPlayer() = getPlayerReady(app)
 
     // An activity when one is in front (the player starts in its task), else the application.
     override fun play(request: PlayRequest) = HomeNetwork.before(request.url) { PlayerIntents.start(AppStartup.resumedActivity ?: app, request) }
@@ -175,15 +199,18 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     /** The core of this process (CoreProvider.factory): FakeCore for -PskipRust builds. */
     fun createCore(): StreamCore {
         if (BuildConfig.FAKE_CORE) return FakeCore().also { it.setTorrentOptions(torrentPrefs().options()) }
-        initLogging(BuildConfig.DEBUG)
-        val config = config()
-        return RustCore.create { listener -> Bridge.withFolders(config, listener, pickedFiles) }
+        // (The Keystore takes its time, and the library is loaded meanwhile.)
+        val key = FutureTask { traced("StreamDL key") { SecureStore.storageKey(app) } }
+        thread(name = "StreamDL:key") { key.run() }
+        traced("StreamDL library") { initLogging(BuildConfig.DEBUG) }
+        val config = config(key)
+        return traced("StreamDL core") { RustCore.create { listener -> Bridge.withFolders(config, listener, pickedFiles) } }
     }
 
     private fun torrentPrefs() = TorrentPrefsStore(settings(TorrentPrefsStore.NAME)).load()
 
     /** The folders and settings passed to Rust at start-up. */
-    private fun config(): BridgeConfig {
+    private fun config(storageKey: Future<ByteArray?>): BridgeConfig {
         return BridgeConfig(
             dataDir = app.filesDir.absolutePath,
             cacheDir = app.cacheDir.absolutePath,
@@ -191,7 +218,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             appVersion = BuildConfig.VERSION_NAME,
             deviceName = listOfNotNull(Build.MANUFACTURER, Build.MODEL).joinToString(" ").ifBlank { "Android" },
             online = runCatching { Connectivity.isOnline(app) }.getOrDefault(true),
-            storageKey = runCatching { SecureStore.storageKey(app) }.getOrNull(),
+            storageKey = runCatching { storageKey.get() }.getOrNull(),
             torrents = torrentPrefs().options(),
             metered = runCatching { Connectivity.isMetered(app) }.getOrDefault(true),
             libraryDir = library.dir(),

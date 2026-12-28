@@ -43,6 +43,31 @@ fn only_what_was_asked_for_counts_as_a_titles_details() {
     assert_eq!(metas.any("tt9").unwrap().addon, addon("b.example"));
 }
 
+#[test]
+fn the_open_title_stays_however_many_others_are_looked_at() {
+    let addon = Url::parse("https://a.example/manifest.json").unwrap();
+    let metas = Metas::default();
+    metas.keep("mine:0", parsed("tt0", &["first"]), addon.clone());
+    metas.opened("mine:0");
+    metas.keep("used", parsed("used", &[]), addon.clone());
+    for i in 0..100 {
+        metas.keep(&format!("a{i}"), parsed(&format!("a{i}"), &[]), addon.clone());
+        assert!(metas.any("used").is_some());
+    }
+    // Under the id it was opened with, and under its own.
+    assert!(metas.asked("mine:0").is_some() && metas.any("tt0").is_some());
+    // The oldest are gone, one for each new one.
+    let there = (0..100).filter(|i| metas.asked(&format!("a{i}")).is_some()).collect::<Vec<_>>();
+    assert_eq!(there, (39..100).collect::<Vec<_>>());
+
+    // Another one is opened: it goes as the others do.
+    metas.opened("a99");
+    for i in 0..100 {
+        metas.keep_saved(&format!("b{i}"), parsed(&format!("b{i}"), &[]), addon.clone());
+    }
+    assert!(metas.any("mine:0").is_none() && metas.any("tt0").is_none() && metas.asked("a99").is_some());
+}
+
 /// An addon's page for one title says it is a series of the user's library, with a list of episodes
 /// of its own. What is marked as watched is decided by the list of the series itself.
 #[test]

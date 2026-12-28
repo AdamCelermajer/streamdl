@@ -127,6 +127,8 @@ pub struct Stremio {
     pin_needed: Mutex<Option<crate::types::Profile>>,
     /// `Ctx::who` when each video that plays (or played last) was started.
     playing: Mutex<HashMap<String, String>>,
+    /// The saved home rows as they were when the app started, for who asks for them first.
+    first_home: Mutex<Option<tokio::task::JoinHandle<Option<SavedHome>>>>,
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -669,6 +671,8 @@ impl Stremio {
     pub fn new(ctx: Arc<Ctx>) -> CoreResult<Arc<Stremio>> {
         env::init(&ctx)
             .map_err(|e| CoreError::storage(format!("Cannot open the app's data folder: {e}")))?;
+        // Home asks for them as soon as it can: read beside the rest.
+        let first_home = Mutex::new(Some(runtime().spawn(saved_home_file())));
         let model = runtime().block_on(load_model());
         let pin_needed = Mutex::new(profiles::open_with_pin(&model));
         let core = Core::new(ctx.clone(), model);
@@ -686,6 +690,7 @@ impl Stremio {
             hook: Hook::default(),
             pin_needed,
             playing: Mutex::default(),
+            first_home,
         });
         stremio.forward_core_events();
         Ok(stremio)
@@ -1121,6 +1126,8 @@ impl Stremio {
             if !outcome.cancelled && error.is_none() && this.uid() == uid {
                 let before = saved_home_file().await.filter(|s| s.uid == uid).map(|s| s.rows).unwrap_or_default();
                 let rows = rows_to_save(&places, loaded, &outcome.failed, before, crate::offline::db::now_secs());
+                // (Those that were read at the start are old now.)
+                this.first_home.lock().unwrap_or_else(|e| e.into_inner()).take();
                 if let Err(e) = AppEnv::set_storage(HOME_STORAGE_KEY, Some(&SavedHome { uid, rows })).await {
                     log::warn!("stremio storage: the home rows were not saved: {}", e.message());
                 }
@@ -1133,7 +1140,12 @@ impl Stremio {
     /// The rows `request_home` loaded last, for this account: those whose catalog is still
     /// installed, with the place each has now. No network.
     pub async fn saved_home(&self) -> Vec<HomeRow> {
-        let Some(saved) = saved_home_file().await.filter(|s| s.uid == self.uid()) else { return Vec::new() };
+        let first = self.first_home.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let saved = match first {
+            Some(read) => read.await.ok().flatten(),
+            None => saved_home_file().await,
+        };
+        let Some(saved) = saved.filter(|s| s.uid == self.uid()) else { return Vec::new() };
         let places: HashMap<String, usize> = self.home_jobs().iter().enumerate().map(|(i, job)| (job.row_id(), i)).collect();
         let mut rows: Vec<HomeRow> =
             saved.rows.into_iter().filter_map(|s| places.get(&s.row.id).map(|i| HomeRow { index: *i as i32, row: s.row })).collect();
@@ -1294,6 +1306,7 @@ impl Stremio {
     pub async fn meta(&self, kind: String, id: String) -> CoreResult<MetaDetail> {
         // Always ask again (new episodes); the cache is the fallback when the addon is down.
         let uid = self.uid();
+        self.metas.opened(&id);
         let early = |(meta, addon): &(MetaItem, Url)| {
             if self.uid() == uid {
                 // (For the streams that came with them.)
@@ -1313,6 +1326,19 @@ impl Stremio {
         };
         let item = self.library_item(&meta.preview.id);
         Ok(map::meta_detail(&meta, item.as_ref()))
+    }
+
+    /// The details of a title that may be opened next: `meta` then has less to wait for, or nothing. It does not count as
+    /// opened: nothing is saved of it, and no MetaEarly comes.
+    pub async fn look_ahead(&self, kind: String, id: String) -> CoreResult<MetaDetail> {
+        let uid = self.uid();
+        let answer = fetch_meta(&self.askable(), &kind, &id, |_| {}).await;
+        if self.uid() != uid {
+            return Err(other_profile());
+        }
+        let (meta, addon) = answer?;
+        let meta = self.metas.keep(&id, meta, addon);
+        Ok(map::meta_detail(&meta, self.library_item(&meta.preview.id).as_ref()))
     }
 
     /// The details as they were when the title was opened last, with the library's state of now.

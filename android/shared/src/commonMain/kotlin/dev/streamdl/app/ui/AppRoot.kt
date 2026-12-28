@@ -81,7 +81,9 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -117,6 +119,7 @@ import dev.streamdl.app.ui.common.pictureLoader
 import dev.streamdl.app.ui.common.takesClearedFocus
 import dev.streamdl.app.ui.common.uriEncode
 import dev.streamdl.app.ui.detail.DetailScreen
+import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.discover.DiscoverScreen
 import dev.streamdl.app.ui.discover.DiscoverViewModel
 import dev.streamdl.app.ui.downloads.DownloadsScreen
@@ -153,6 +156,7 @@ import dev.streamdl.app.ui.tv.TvNote
 import dev.streamdl.app.ui.tv.Watching
 import dev.streamdl.app.ui.tv.givesWay
 import dev.streamdl.app.ui.tv.isTelevision
+import dev.streamdl.app.ui.tv.resting
 import dev.streamdl.app.ui.tv.watched
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -196,6 +200,9 @@ object Routes {
     fun addAddon(provides: String?) = if (provides == null) "addons/add" else "addons/add?provides=$provides"
     fun offlineShow(metaId: String) = "offline/${uriEncode(metaId)}"
 }
+
+/** After so long Home has what it asked for at the start. */
+private const val WARMS_PLAYER_MS = 3_000L
 
 /** The whole app: theme, image cache, adaptive navigation (bottom bar on phones, rail on wide screens). [startRoute]: the
  * tab to open on (a route of [Routes] or "library", "downloads", "settings", or a detail page
@@ -268,6 +275,17 @@ fun StreamDlRoot(startRoute: String? = null) {
             if (onTv) {
                 Watching()
                 SceneLayer()
+                // What the remote rests on may be opened next.
+                LaunchedEffect(Unit) { resting.collect { if (it != null) TitleCache.askSoon(it.kind, it.id) } }
+                // Home stands there, and nobody has opened anything yet: time for what the first film needs.
+                val lifecycle = LocalLifecycleOwner.current.lifecycle
+                LaunchedEffect(lifecycle) {
+                    snapshotFlow { Start.over }.first { it }
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        delay(WARMS_PLAYER_MS)
+                        Platform.current.warmPlayer()
+                    }
+                }
             }
             val sizeClass = WindowSizeClass.calculateFromSize(DpSize(maxWidth, maxHeight))
             val wide = sizeClass.widthSizeClass != WindowWidthSizeClass.Compact

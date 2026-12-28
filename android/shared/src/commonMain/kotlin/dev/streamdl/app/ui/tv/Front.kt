@@ -319,7 +319,12 @@ private fun Follows(spotlight: Spotlight, first: Front?, plan: Plan) {
         if (spotlight.shown != null) delay(SETTLED_MS)
         coroutineScope {
             // The whole picture is on its way while a small one is looked at.
-            val whole = front.still?.takeIf { !front.onAir }?.let { launch { SingletonImageLoader.get(context).execute(stillRequest(context, it, density)) } }
+            val whole = front.still?.takeIf { !front.onAir }?.let {
+                launch {
+                    FirstPictures.coming(it)?.join()
+                    SingletonImageLoader.get(context).execute(stillRequest(context, it, density))
+                }
+            }
             val card = async { cardOf(front).also { it.shot.coming = whole } }
             spotlight.shown = withTimeoutOrNull(PATIENCE_MS) { card.await() } ?: Card(front, Scene.card?.takeIf { it.front.id == front.id }?.shot ?: Shot.None, null).also { spotlight.shown = it }.let {
                 // (Late lettering stays away: it would take the place of words that are being read.)

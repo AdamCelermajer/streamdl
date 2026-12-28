@@ -54,6 +54,7 @@ private const val OPENS_MS = 1_000L
 
 /** The most it waits for the first picture; then the page says itself what is wrong. */
 private const val PATIENCE_MS = 6_000L
+private const val ROW_MS = 300L
 
 /** The window with its cat, lit once and opened once. */
 internal class WindowShow {
@@ -107,6 +108,8 @@ fun StartScene() {
         }
         withTimeoutOrNull(OPENS_MS) { snapshotFlow { Start.hurried && Start.ready }.first { it } }
         withTimeoutOrNull(PATIENCE_MS) { snapshotFlow { Start.ready }.first { it } }
+        // (A moment more for the row under the picture, if that is all it takes: it would come up behind the open window.)
+        if (!Start.hurried) withTimeoutOrNull(ROW_MS) { FirstPictures.row?.join() }
         // (Whoever pressed a key does not wait for the end of it. It must not go on, either, while the window opens.)
         if (Start.hurried) scene.cancelAndJoin() else scene.join()
         word.animateTo(0f, tween(90))

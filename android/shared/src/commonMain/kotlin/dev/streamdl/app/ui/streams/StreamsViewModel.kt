@@ -14,6 +14,9 @@ import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.live.LiveTitles
+import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.player.AddonSubtitles
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
@@ -77,7 +80,16 @@ data class StreamsState(
     val directVideoId: String? = null,
 )
 
-class StreamsViewModel : ViewModel() {
+/** A stream's link may be signed for a while only: a list that was prepared is not shown when it is older. */
+private const val PREPARED_FOR_MS = 3 * 60_000L
+
+/** A list of streams that was asked for before anybody opened it ([StreamsViewModel.prepare]). [state]: what the sheet would show of it by now. */
+private class Prepared(val id: Long, val at: Long, var state: StreamsState) {
+    /** Worth opening: its addons are still being asked, or all have answered and there is something. (One that failed is better asked again.) */
+    val good: Boolean get() = state.loading || (state.sections.any { it.streams.isNotEmpty() } && state.sections.none { it.error != null })
+}
+
+class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : ViewModel() {
     private val _state = MutableStateFlow(StreamsState())
     val state: StateFlow<StreamsState> = _state
 
@@ -93,6 +105,8 @@ class StreamsViewModel : ViewModel() {
 
     @Volatile
     private var currentId = 0L
+    /** Nobody sees it. Once it is opened its id is the [currentId], and this is null. */
+    private var prepared: Prepared? = null
     private var playJob: Job? = null
     /** The run of [play] that set the spinner: only that run takes it away again. */
     private var playRun: Any? = null
@@ -112,10 +126,8 @@ class StreamsViewModel : ViewModel() {
 
     private suspend fun onEvent(core: StreamCore, event: CoreEvent) {
         when (event) {
-            is CoreEvent.StreamsStarted -> if (event.requestId == currentId) {
-                _state.update { it.copy(sections = startSections(event.addonNames, event.addonUrls)) }
-            }
-            is CoreEvent.StreamsLoaded -> if (event.requestId == currentId) {
+            is CoreEvent.StreamsStarted -> change(event.requestId) { it.copy(sections = startSections(event.addonNames, event.addonUrls)) }
+            is CoreEvent.StreamsLoaded -> if (isWanted(event.requestId)) {
                 val all = event.group.streams
                 val group = event.group.copy(streams = all.distinctBy { it.id })
                 val keys = if (event.group.keys.size == all.size) {
@@ -123,15 +135,21 @@ class StreamsViewModel : ViewModel() {
                 } else {
                     withContext(Dispatchers.Default) { group.streams.associate { it.id to runCatching { core.streamKey(it) }.getOrDefault("") } }
                 }
-                if (event.requestId != currentId) return
-                _state.update { it.copy(sections = it.sections.answered(group), keys = it.keys + keys) }
+                change(event.requestId) { it.copy(sections = it.sections.answered(group), keys = it.keys + keys) }
             }
-            is CoreEvent.StreamsFinished -> if (event.requestId == currentId) {
-                _state.update { it.copy(loading = false, sections = it.sections.finished()) }
-            }
+            is CoreEvent.StreamsFinished -> change(event.requestId) { it.copy(loading = false, sections = it.sections.finished()) }
+            // Other addons are asked now, or for somebody else.
+            is CoreEvent.AddonsChanged, is CoreEvent.AccountChanged, is CoreEvent.ProfilesChanged -> dropPrepared()
             is CoreEvent.OfflineLibraryChanged -> _state.value.target?.let { loadDoneKeys(core, it) }
             else -> Unit
         }
+    }
+
+    private fun isWanted(id: Long) = id == currentId || id == prepared?.id
+
+    /** What the request [id] brought: for the list that is open, or for the one that is [prepared]; else for nobody. */
+    private fun change(id: Long, change: (StreamsState) -> StreamsState) {
+        if (id == currentId) _state.update(change) else prepared?.takeIf { it.id == id }?.let { it.state = change(it.state) }
     }
 
     /** Which streams of this video are already downloaded (their rows show the "done" arrow). */
@@ -181,14 +199,48 @@ class StreamsViewModel : ViewModel() {
         if (_state.value.target.sameVideo(target)) _state.update { it.copy(target = target) } else open(target)
     }
 
+    /**
+     * Asks for the streams of [target] now, as its list is likely to be opened next: [open] shows what has come by then.
+     * Only the addons' lists: no link of a stream is got. The screen drops it when it is left ([dropPrepared]).
+     */
+    fun prepare(target: StreamsTarget) {
+        if (_state.value.target.sameVideo(target) || prepared?.isFor(target) == true) return
+        dropPrepared()
+        val id = newRequestId()
+        prepared = Prepared(id, clock(), StreamsState(target = target, loading = true))
+        viewModelScope.launch {
+            try {
+                val core = ready.await()
+                // (Opened meanwhile, it still has to be asked for.)
+                if (!isWanted(id)) return@launch
+                val m = target.snapshot
+                withContext(ioDispatcher) { core.requestStreams(id, m.kind, m.metaId, m.videoId) }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                change(id) { it.copy(loading = false, notice = t.userMessage()) }
+            }
+        }
+    }
+
+    private fun Prepared.isFor(target: StreamsTarget) = state.target.sameVideo(target) && clock() - at < PREPARED_FOR_MS
+
+    /** Nobody is going to open it, or not with these addons. */
+    fun dropPrepared() {
+        prepared?.let { cancel(it.id) }
+        prepared = null
+    }
+
     /** [notice]: a stream did not play, so the addons are asked for new links. */
     fun open(target: StreamsTarget, notice: String? = null, fresh: Boolean = notice != null) {
         stopRequest()
-        val id = newRequestId()
+        val ahead = prepared?.takeIf { !fresh && notice == null && it.good && it.isFor(target) }
+        if (ahead == null) dropPrepared()
+        prepared = null
+        val id = ahead?.id ?: newRequestId()
         currentId = id
         // Asked again for the same video: the addon that was chosen stays.
         val addon = _state.value.takeIf { it.target == target }?.addon
-        _state.value = StreamsState(target = target, loading = true, notice = notice, addon = addon)
+        _state.value = (ahead?.state ?: StreamsState(loading = true, notice = notice)).copy(target = target, addon = addon)
         // By the time a stream is picked the player has them.
         AddonSubtitles.prefetch(target.snapshot.kind, target.snapshot.videoId)
         viewModelScope.launch {
@@ -196,7 +248,7 @@ class StreamsViewModel : ViewModel() {
                 val core = ready.await()
                 if (currentId != id) return@launch
                 val m = target.snapshot
-                withContext(ioDispatcher) {
+                if (ahead == null) withContext(ioDispatcher) {
                     if (fresh) core.forgetAnswers()
                     core.requestStreams(id, m.kind, m.metaId, m.videoId)
                 }
@@ -229,11 +281,14 @@ class StreamsViewModel : ViewModel() {
         directJob = null
         val id = currentId
         currentId = 0
-        if (id != 0L && ready.isCompleted) {
-            // Not on viewModelScope: must also run when the ViewModel is being cleared.
-            CoroutineScope(ioDispatcher).launch {
-                runCatching { ready.await().cancelStreams(id) }
-            }
+        if (id != 0L) cancel(id)
+    }
+
+    private fun cancel(id: Long) {
+        if (!ready.isCompleted) return
+        // Not on viewModelScope: must also run when the ViewModel is being cleared.
+        CoroutineScope(ioDispatcher).launch {
+            runCatching { ready.await().cancelStreams(id) }
         }
     }
 
@@ -262,6 +317,9 @@ class StreamsViewModel : ViewModel() {
         val playable = if (opensAtOnce(stream)) null else core.resolveStream(stream)
         // The screen was left while the link was resolved: nothing may start any more.
         currentCoroutineContext().ensureActive()
+        // Its server answers while the player is still being opened. (A station can be called a movie: LiveTitles knows it.)
+        val film = !target.channel && !Kinds.hasLogo(target.snapshot.kind) && LiveTitles.shared.of(target.snapshot.metaId) == null
+        if (playable != null && film) Platform.current.warm(playable.url, playable.headers) else Platform.current.cool()
         plays.send(playRequest(target, stream, playable, orStreams))
     }
 
@@ -283,6 +341,7 @@ class StreamsViewModel : ViewModel() {
                 val core = ready.await()
                 if (elsewhere) {
                     val playable = core.openStream(stream)
+                    Platform.current.cool()
                     OtherPlayer.open(playRequest(target, stream, playable))?.let(::notice)
                 } else {
                     start(core, target, stream)
@@ -427,5 +486,6 @@ class StreamsViewModel : ViewModel() {
 
     override fun onCleared() {
         stopRequest()
+        dropPrepared()
     }
 }

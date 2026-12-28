@@ -1,8 +1,21 @@
 # Compiled when the app is installed, not while it is used for the first times: the app's own code
-# and what calls the Rust library. (Compose and the player's library bring their own.)
+# and what calls the Rust library. (Compose brings its own.)
 HSPLdev/streamdl/app/**->**(**)**
 Ldev/streamdl/app/**;
 HSPLcom/sun/jna/**->**(**)**
 Lcom/sun/jna/**;
 HSPLcoil3/**->**(**)**
 Lcoil3/**;
+# What both of them stand on, from the first moment on.
+HSPLokhttp3/**->**(**)**
+HSPLokio/**->**(**)**
+HSPLkotlinx/coroutines/**->**(**)**
+HSPLandroidx/datastore/**->**(**)**
+# The player's library brings none. It is used often, but not as the app starts.
+HLandroidx/media3/common/**->**(**)**
+HLandroidx/media3/container/**->**(**)**
+HLandroidx/media3/datasource/**->**(**)**
+HLandroidx/media3/decoder/**->**(**)**
+HLandroidx/media3/exoplayer/**->**(**)**
+HLandroidx/media3/extractor/**->**(**)**
+HLandroidx/media3/session/**->**(**)**

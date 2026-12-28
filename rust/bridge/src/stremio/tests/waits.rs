@@ -92,6 +92,42 @@ fn the_quicker_addons_details_are_there_before_the_better_ones() {
 }
 
 #[test]
+fn a_title_that_is_looked_at_ahead_does_not_count_as_opened() {
+    let (better, quick) = (addon("better", 400, "public, max-age=600"), addon("quick", 0, "public, max-age=600"));
+    with_installed(&[&better, &quick], |s| {
+        let ahead = runtime().block_on(s.look_ahead("movie".to_owned(), "zz_ahead".to_owned())).unwrap();
+        assert_eq!((ahead.name.as_str(), early("zz_ahead").len()), ("better", 0));
+        assert!(s.metas.asked("zz_ahead").is_some());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(runtime().block_on(s.saved_meta("movie".to_owned(), "zz_ahead".to_owned())).is_none(), "nothing is saved");
+
+        // Opened: the addons were asked already.
+        let start = Instant::now();
+        assert_eq!(runtime().block_on(s.meta("movie".to_owned(), "zz_ahead".to_owned())).unwrap().name, "better");
+        assert!(start.elapsed() < Duration::from_millis(200), "{:?}", start.elapsed());
+        assert_eq!((better.asked.load(SeqCst), quick.asked.load(SeqCst)), (1, 1));
+        let saved = || runtime().block_on(s.saved_meta("movie".to_owned(), "zz_ahead".to_owned()));
+        wait_until("the opened title to be saved", Duration::from_secs(5), || saved().is_some());
+    });
+}
+
+#[test]
+fn a_look_ahead_ends_with_who_waits_for_it() {
+    let slow = addon("slow", 500, "public, max-age=600");
+    with_installed(&[&slow], |s| {
+        let ahead = s.clone();
+        let waits = runtime().spawn(crate::ctx::on_runtime_or_stop(async move { ahead.look_ahead("movie".to_owned(), "zz_left".to_owned()).await }));
+        wait_until("the addon to be asked", Duration::from_secs(5), || slow.asked.load(SeqCst) == 1);
+        waits.abort();
+        std::thread::sleep(Duration::from_millis(800));
+        assert!(s.metas.any("zz_left").is_none());
+        // Its request ended too: who opens the title asks anew.
+        assert_eq!(runtime().block_on(s.meta("movie".to_owned(), "zz_left".to_owned())).unwrap().name, "slow");
+        assert_eq!(slow.asked.load(SeqCst), 2);
+    });
+}
+
+#[test]
 fn catalogs_and_details_are_kept_as_long_as_their_addon_allows() {
     let (kept, new) = (addon("kept", 200, "public, max-age=600"), addon("new", 0, "max-age=600, no-store"));
     with_installed(&[&kept, &new], |s| {

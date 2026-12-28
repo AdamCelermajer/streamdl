@@ -51,6 +51,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_library(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_library().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_login(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_login().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_logout(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_logout().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_look_ahead(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_look_ahead().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_mark_videos_watched(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_mark_videos_watched().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_mark_watched(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_mark_watched().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_meta(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_meta().toInt()
@@ -165,6 +166,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_library(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_library(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_login(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_login(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_logout(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_logout(p0.toULong()).toLong()
+    fun uniffi_stremio_bridge_fn_method_bridge_look_ahead(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_look_ahead(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_mark_videos_watched(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: Byte): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_mark_videos_watched(p0.toULong(), p1, p2, p3).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_mark_watched(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: Byte): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_mark_watched(p0.toULong(), p1, p2, p3).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_meta(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_meta(p0.toULong(), p1, p2).toLong()
@@ -399,6 +401,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_logout() and 0xFFFF) != 14456) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_look_ahead() and 0xFFFF) != 4576) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_mark_videos_watched() and 0xFFFF) != 8573) {
@@ -1355,6 +1360,32 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The same for a title the user may open next, so that `meta` has less to wait for. Nothing is saved of it, and no
+     * event comes. It ends when nobody waits for it any more (a cancelled coroutine).
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `lookAhead`(`kind`: kotlin.String, `id`: kotlin.String) : MetaDetail {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_look_ahead(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`kind`),
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeMetaDetail.lift(it) },
         // Error FFI converter
         CoreExceptionErrorHandler,
     )

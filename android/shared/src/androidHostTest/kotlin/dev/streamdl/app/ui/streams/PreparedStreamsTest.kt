@@ -1,0 +1,217 @@
+package dev.streamdl.app.ui.streams
+
+import dev.streamdl.app.PretendCore
+import dev.streamdl.app.aMoment
+import dev.streamdl.app.bridge.CoreEvent
+import dev.streamdl.app.bridge.MetaSnapshot
+import dev.streamdl.app.bridge.StreamGroup
+import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.StreamSource
+import dev.streamdl.app.onMain
+import dev.streamdl.app.until
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The streams a title's page asks for before their list is opened ([StreamsViewModel.prepare]). */
+class PreparedStreamsTest {
+    private var now = 0L
+    private val streams by lazy { StreamsViewModel { now } }
+
+    @BeforeTest
+    fun start() = PretendCore.begin()
+
+    private fun target(id: String, subtitle: String? = null) = StreamsTarget(
+        "Film", subtitle,
+        MetaSnapshot(
+            metaId = id, kind = "movie", name = "Film", year = null, poster = null, background = null, description = null,
+            videoId = id, season = null, episode = null, episodeTitle = null, episodeOverview = null, episodeThumbnail = null,
+        ),
+    )
+
+    private fun stream(id: String) = StreamItem(
+        id = id, name = "1080p", description = null, source = StreamSource.Url("https://a.example/$id.mkv"), filename = null, sizeBytes = null, headers = emptyMap(), bingeGroup = null,
+        addonUrl = "a", addonName = "A", kind = "movie", metaId = "m", videoId = "m", playable = true, downloadable = true,
+    )
+
+    private suspend fun started(id: Long) = PretendCore.events.emit(CoreEvent.StreamsStarted(id, listOf("A", "B"), listOf("a", "b")))
+
+    private suspend fun answers(id: Long, addon: String, vararg found: String, error: String? = null) =
+        PretendCore.events.emit(CoreEvent.StreamsLoaded(id, StreamGroup(addon.uppercase(), addon, found.map(::stream), error, false, found.toList())))
+
+    private suspend fun finished(id: Long) = PretendCore.events.emit(CoreEvent.StreamsFinished(id))
+
+    /** Asks for the streams of [video] ahead; the request's id. */
+    private suspend fun prepared(video: String): Long {
+        streams.prepare(target(video))
+        until { PretendCore.requests(video).isNotEmpty() }
+        return PretendCore.requests(video).last()
+    }
+
+    /** What the list shows, by addon. */
+    private val shown get() = streams.state.value.sections.associate { s -> s.addonUrl to s.streams.map { it.id } }
+
+    @Test
+    fun one_request_serves_the_page_and_the_list() = onMain {
+        val id = prepared("a1")
+        started(id)
+        answers(id, "a", "one", "two")
+        aMoment()
+        assertNull(streams.state.value.target, "nobody opened it")
+        assertTrue(streams.state.value.sections.isEmpty())
+
+        val asked = target("a1", subtitle = "2008")
+        streams.open(asked)
+        // At once, not after a request of its own.
+        assertEquals(mapOf("a" to listOf("one", "two"), "b" to emptyList()), shown)
+        assertEquals(asked, streams.state.value.target)
+        assertTrue(streams.state.value.loading, "one addon is still asked")
+
+        answers(id, "b", "three")
+        finished(id)
+        until { !streams.state.value.loading }
+        assertEquals(listOf("three"), shown["b"])
+        assertEquals("three", streams.state.value.keys["three"])
+        aMoment()
+        // (The test before may only now be stopping its own.)
+        assertEquals(listOf("streams $id a1"), PretendCore.asked.filter { it.split(' ').getOrNull(1) == "$id" })
+        assertEquals(1, PretendCore.requests("a1").size)
+    }
+
+    @Test
+    fun the_whole_list_is_there_when_all_have_answered() = onMain {
+        val id = prepared("b1")
+        started(id)
+        answers(id, "a", "one")
+        answers(id, "b")
+        finished(id)
+        aMoment()
+        streams.open(target("b1"))
+        assertEquals(listOf("one"), shown["a"])
+        assertTrue(!streams.state.value.loading)
+        assertEquals(1, PretendCore.requests("b1").size)
+    }
+
+    @Test
+    fun opened_before_the_request_was_sent_it_is_sent_once() = onMain {
+        streams.prepare(target("c1"))
+        streams.open(target("c1"))
+        until { PretendCore.requests("c1").isNotEmpty() }
+        aMoment()
+        assertEquals(1, PretendCore.requests("c1").size)
+        assertTrue(streams.state.value.loading)
+    }
+
+    @Test
+    fun new_links_are_asked_for_anew() = onMain {
+        val id = prepared("d1")
+        started(id)
+        answers(id, "a", "one")
+        streams.open(target("d1"), fresh = true)
+        until { PretendCore.requests("d1").size == 2 && "stop $id" in PretendCore.asked }
+        assertTrue("forget" in PretendCore.asked)
+        assertTrue(shown.isEmpty())
+        // The old one is nobody's any more.
+        answers(id, "b", "late")
+        aMoment()
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test
+    fun with_something_to_say_it_is_asked_for_anew_too() = onMain {
+        val id = prepared("e1")
+        started(id)
+        answers(id, "a", "one")
+        streams.open(target("e1"), notice = "It does not play", fresh = false)
+        until { PretendCore.requests("e1").size == 2 }
+        assertEquals("It does not play", streams.state.value.notice)
+    }
+
+    @Test
+    fun another_video_ends_the_first() = onMain {
+        val id = prepared("f1")
+        val other = prepared("f2")
+        until { "stop $id" in PretendCore.asked }
+        // Asked for twice, it is asked for once.
+        streams.prepare(target("f2"))
+        aMoment()
+        assertEquals(listOf(other), PretendCore.requests("f2"))
+        assertTrue("stop $other" !in PretendCore.asked)
+    }
+
+    @Test
+    fun a_closed_list_ends_what_it_took_over() = onMain {
+        val id = prepared("g1")
+        streams.open(target("g1"))
+        aMoment()
+        assertTrue("stop $id" !in PretendCore.asked)
+        streams.close()
+        until { "stop $id" in PretendCore.asked }
+        answers(id, "a", "late")
+        aMoment()
+        assertNull(streams.state.value.target)
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test
+    fun other_addons_or_another_account_end_it() = onMain {
+        for ((i, event) in listOf(CoreEvent.AccountChanged(null), CoreEvent.AddonsChanged, CoreEvent.ProfilesChanged).withIndex()) {
+            val id = prepared("h$i")
+            started(id)
+            answers(id, "a", "one")
+            PretendCore.events.emit(event)
+            until { "stop $id" in PretendCore.asked }
+            streams.open(target("h$i"))
+            assertTrue(shown.isEmpty())
+            until { PretendCore.requests("h$i").size == 2 }
+        }
+    }
+
+    @Test
+    fun what_found_nothing_or_failed_is_not_shown() = onMain {
+        val none = prepared("i1")
+        started(none)
+        answers(none, "a")
+        answers(none, "b")
+        finished(none)
+        aMoment()
+        streams.open(target("i1"))
+        assertTrue(streams.state.value.loading)
+        until { PretendCore.requests("i1").size == 2 }
+
+        val failed = prepared("i2")
+        started(failed)
+        answers(failed, "a", "one")
+        answers(failed, "b", error = "It did not answer")
+        finished(failed)
+        aMoment()
+        streams.open(target("i2"))
+        assertTrue(shown.isEmpty())
+        until { PretendCore.requests("i2").size == 2 }
+    }
+
+    @Test
+    fun an_old_one_is_not_shown() = onMain {
+        val id = prepared("j1")
+        started(id)
+        answers(id, "a", "one")
+        finished(id)
+        aMoment()
+        now = 3 * 60_000L
+        streams.open(target("j1"))
+        assertTrue(shown.isEmpty())
+        until { PretendCore.requests("j1").size == 2 }
+    }
+
+    @Test
+    fun a_page_that_is_left_ends_it() = onMain {
+        val id = prepared("k1")
+        streams.dropPrepared()
+        until { "stop $id" in PretendCore.asked }
+        // The page is there again.
+        streams.prepare(target("k1"))
+        until { PretendCore.requests("k1").size == 2 }
+    }
+}
