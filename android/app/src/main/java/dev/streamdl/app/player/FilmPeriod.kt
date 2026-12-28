@@ -110,6 +110,16 @@ internal class FilmPeriod(val period: MediaPeriod, private val backUs: Long = 0)
         return if (positionUs - key in 0..backUs) key else positionUs
     }
 
+    /**
+     * Where a jump ends: at a key frame close by. If there is none, Media3 goes to the earliest place that is still allowed, and
+     * nothing is won by that: the pictures before it are decoded all the same. Then it is the exact place.
+     */
+    override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters): Long {
+        val at = period.getAdjustedSeekPositionUs(positionUs, seekParameters)
+        val none = at == positionUs - seekParameters.toleranceBeforeUs && period.getAdjustedSeekPositionUs(at, SeekParameters.PREVIOUS_SYNC) != at
+        return if (none) positionUs else at
+    }
+
     override fun getNextLoadPositionUs(): Long = period.bufferedPositionUs
 
     override fun continueLoading(loadingInfo: LoadingInfo): Boolean =

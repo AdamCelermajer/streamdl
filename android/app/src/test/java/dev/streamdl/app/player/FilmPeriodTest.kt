@@ -257,6 +257,21 @@ class FilmPeriodTest {
     }
 
     @Test
+    fun `a jump ends at a key frame close by, or at the exact place`() {
+        val period = FilmPeriod(merged(film, subtitle()))
+        val near = SeekParameters(2 * SEC, 2 * SEC)
+        fun jump(toSec: Long, by: SeekParameters = near) = period.getAdjustedSeekPositionUs(toSec * SEC, by) / SEC
+        assertEquals(1_230, jump(1_231))
+        assertEquals(1_230, jump(1_229))
+        assertEquals(1_230, jump(1_232)) // the earliest place that is allowed, and a key frame
+        assertEquals(1_235, jump(1_235))
+        assertEquals(1_237, jump(1_237))
+        assertEquals(1_230, jump(1_237, SeekParameters.PREVIOUS_SYNC))
+        assertEquals(1_237, jump(1_237, SeekParameters.EXACT))
+        assertEquals(0, jump(1))
+    }
+
+    @Test
     fun `playlists are left to Media3`() {
         assertFalse(isOneFile(null, MimeTypes.APPLICATION_M3U8))
         assertFalse(isOneFile(null, MimeTypes.APPLICATION_MPD))
