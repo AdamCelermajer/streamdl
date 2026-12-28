@@ -42,11 +42,13 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
+import dev.streamdl.app.BuildConfig
 import dev.streamdl.app.bridge.SubtitleTrack
 import dev.streamdl.app.live.OpenedAs
 import dev.streamdl.app.live.PLAYLIST_TEXT_BYTES
 import dev.streamdl.app.live.openedAs
 import dev.streamdl.app.platform.HomeNetwork
+import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.torrents.isTorrentAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,6 +57,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -169,6 +172,29 @@ private fun ffmpegAvailable(): Boolean =
         // UnsatisfiedLinkError etc.: play with the device's decoders only.
         false
     }
+
+private val warmed = AtomicBoolean()
+
+/**
+ * What the first film of a process has to wait for is done before anybody asks for one: the system is asked what its decoders
+ * can do, the libraries and the settings are loaded. Once, on televisions only, beside whatever else there is to do.
+ */
+@OptIn(UnstableApi::class)
+internal fun warmPlayer(context: Context) {
+    if (!BuildConfig.TV || warmed.getAndSet(true)) return
+    val app = context.applicationContext
+    thread(name = "StreamDL:warm") {
+        // (Just above the background, which has one slow core to share: a film that is opened meanwhile can have to wait for this.)
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE)
+        runCatching {
+            SharedPrefsStore(app, "player").getString("")
+            listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_H264).forEach { MediaCodecSelector.DEFAULT.getDecoderInfos(it, false, false) }
+            takesBothLayers()
+        }
+        ffmpegAvailable()
+        FilmBytes.isAvailable
+    }
+}
 
 /**
  * Language codes for the track selector, best first: every language of the device, then

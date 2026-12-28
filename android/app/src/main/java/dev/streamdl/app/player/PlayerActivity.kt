@@ -81,7 +81,6 @@ import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.live.continuesAsSound
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.Platform
-import dev.streamdl.app.platform.still
 import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.platform.fileAddress
@@ -270,6 +269,7 @@ class PlayerActivity : ComponentActivity() {
     private var hiccups = 0            // how often a decoder that had played well was started again
     private var hiccupAtMs: Long? = null
     private var openedAtMs = 0L       // when the player was told to open the video
+    private var resumesAt: Deferred<Long>? = null // the saved position, asked for early ([askAhead])
     private var resumedAtMs = 0L      // the saved position the video was opened at
     private var resumeChecked = false // [resumedAtMs] was compared with the length of the video
 
@@ -325,6 +325,7 @@ class PlayerActivity : ComponentActivity() {
         }
         this.request = request
         current = WeakReference(this)
+        askAhead(request)
         Scene.leaveTo(this)
         ui.title = request.title
         ui.subtitle = request.subtitle
@@ -358,7 +359,18 @@ class PlayerActivity : ComponentActivity() {
             null
         }
 
-        setContent(still()) {
+        // The film is on its way before the screen around it is drawn for the first time: that takes a weak television a while.
+        if (view != null) {
+            followTorrent(request)
+            if (request.unresolved) {
+                getLink(request)
+            } else {
+                load(request)
+                nextUp.start(request)
+            }
+        }
+
+        setContent {
             PlayerScreen(
                 state = ui,
                 videoView = view,
@@ -385,16 +397,15 @@ class PlayerActivity : ComponentActivity() {
         }
 
         if (view != null) {
-            followTorrent(request)
-            if (request.unresolved) {
-                getLink(request)
-            } else {
-                load(request)
-                nextUp.start(request)
-            }
             watchProgress()
             if (!localFile) lifecycleScope.launch { askWhenWifiIsGone() }
         }
+    }
+
+    /** What [load] needs is asked for while the player is still being built. */
+    private fun askAhead(request: PlayRequest) {
+        AddonSubtitles.prefetch(request.kind, request.videoId)
+        resumesAt = lifecycleScope.async(Dispatchers.IO) { runCatching { CoreProvider.get().resumePosition(request.metaId, request.videoId) }.getOrDefault(0L) }
     }
 
     /**
@@ -679,13 +690,10 @@ class PlayerActivity : ComponentActivity() {
         // "Try again" after a failure in the middle: go on where it stopped, not at the saved position.
         val startMs = intent?.getLongExtra(PlayerIntents.EXTRA_START_MS, -1L) ?: -1L
         loading = lifecycleScope.launch {
-            // Asked for while the saved position is read (most often it is there already: the
-            // streams sheet and the title's page ask early).
+            // (Most often it is there already: the streams sheet and the title's page ask early.)
             val fromAddons = AddonSubtitles.request(request.kind, request.videoId)
             val subtitlesJob = async { subtitlesAtStart(request, fromAddons) }
-            val resumeMs = if (startMs >= 0) startMs else runCatching {
-                withContext(Dispatchers.IO) { CoreProvider.get().resumePosition(request.metaId, request.videoId) }
-            }.getOrDefault(0L)
+            val resumeMs = if (startMs >= 0) startMs else resumesAt?.await() ?: 0L
             startProgress.resumes = resumeMs > 0
             val player = player ?: return@launch
             if (failed) return@launch
@@ -1054,6 +1062,7 @@ class PlayerActivity : ComponentActivity() {
         old.removeListener(listener)
         loading?.cancel()
         main.removeCallbacks(showSpinner)
+        askAhead(next)
 
         // As in a new activity.
         subtitleLinks.clear()
