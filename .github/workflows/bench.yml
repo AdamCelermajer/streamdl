@@ -2,26 +2,18 @@ name: Bench
 on: { push: { branches: [decoder-bench] } }
 permissions: { contents: read }
 jobs:
-  arm:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 25
+  functions:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-24.04-arm, macos-15] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: |
-          sudo apt-get update -qq && sudo apt-get install -yqq ffmpeg libdav1d-dev pkg-config >/dev/null
-          curl -fsSL https://ffmpeg.org/releases/ffmpeg-9.0.1.tar.xz | tar xJ
-          cd ffmpeg-9.0.1 && ./configure --prefix=$HOME/ff --disable-programs --disable-doc --disable-everything --enable-decoder=h264,hevc,vp9,mpeg4,mpeg2video,libdav1d --enable-parser=h264,hevc,vp9,av1 --enable-demuxer=matroska --enable-protocol=file --enable-libdav1d --extra-cflags=-O3 >/dev/null && make -j4 >/dev/null 2>&1 && make install >/dev/null
-      - run: |
-          lscpu | grep -E "Model name|^CPU\(s\)"
-          mkdir clips; curl -fsSL -o s.zip https://download.blender.org/demo/movies/ToS/ToS-4k-1920.mov.zip; unzip -l s.zip; unzip -p s.zip '*.mov' > src.mov
-          E="ffmpeg -v error -ss 60 -i src.mov -t 15 -an -sn"
-          $E -c:v libx264 -preset medium -b:v 8M -pix_fmt yuv420p clips/h264-1080.mkv
-          $E -c:v libx264 -preset medium -b:v 8M -pix_fmt yuv420p10le clips/h264-10b-1080.mkv
-          $E -vf scale=1280:-2 -c:v libx264 -preset medium -b:v 4M -pix_fmt yuv420p10le clips/h264-10b-720.mkv
-          $E -c:v libx265 -preset medium -x265-params log-level=error -b:v 5M -pix_fmt yuv420p10le clips/hevc-10b-1080.mkv
-          $E -c:v libsvtav1 -preset 7 -b:v 3M -pix_fmt yuv420p10le clips/av1-10b-1080.mkv 2>/dev/null
-          ls -l clips
-          export PKG_CONFIG_PATH=$HOME/ff/lib/pkgconfig
-          gcc -O2 bench/bench.c -o b $(pkg-config --static --cflags --libs libavformat libavcodec libswscale libavutil)
-          for c in clips/*; do for o in "0 0 0 0" "0 0 0 1" "0 0 0 2" "1 0 0 0" "2 0 0 0" "2 0 1 0" "2 1 1 0"; do ./b $PWD/$c 4 $o; done; echo; done
-          for c in clips/h264-10b-1080.mkv clips/hevc-10b-1080.mkv; do for t in 1 2 4; do ./b $PWD/$c $t 0 0 0 1; ./b $PWD/$c $t 2 0 0 2; done; done
+      - run: bench/functions.sh
+  decoder:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: bench/decoder.sh
