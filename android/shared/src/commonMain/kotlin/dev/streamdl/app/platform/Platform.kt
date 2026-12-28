@@ -32,7 +32,7 @@ interface AppPlatform {
     /** A television, worked with a remote. */
     val isTv: Boolean get() = false
 
-    /** One of little memory or a slow processor. Nothing takes time to move there, and pictures are smaller and fewer. */
+    /** One of little memory or a slow processor. Fewer pictures are kept and made at a time there. It looks and moves like any other. */
     val weak: Boolean get() = false
 
     /** The typeface of a television's pages; null: the system's. */
