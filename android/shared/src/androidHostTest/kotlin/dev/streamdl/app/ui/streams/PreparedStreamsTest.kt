@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.streams
 
 import dev.streamdl.app.PretendCore
+import dev.streamdl.app.PretendPlatform
 import dev.streamdl.app.aMoment
 import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.bridge.MetaSnapshot
@@ -14,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.first
 
 /** The streams a title's page asks for before their list is opened ([StreamsViewModel.prepare]). */
 class PreparedStreamsTest {
@@ -48,6 +50,44 @@ class PreparedStreamsTest {
         streams.prepare(target(video))
         until { PretendCore.requests(video).isNotEmpty() }
         return PretendCore.requests(video).last()
+    }
+
+    /** What a remote that rests on [on] in the list of [target] has asked for. */
+    private suspend fun rested(target: StreamsTarget, vararg on: StreamItem): List<String> {
+        PretendPlatform.warmed.clear()
+        streams.open(target)
+        until { PretendCore.requests(target.snapshot.videoId).isNotEmpty() }
+        on.forEach(streams::rest)
+        return PretendPlatform.warmed.map { it.substringAfterLast('/') }
+    }
+
+    @Test
+    fun a_film_that_is_ready_is_asked_for_when_the_remote_rests_on_it() = onMain {
+        fun named(id: String, name: String) = stream(id).copy(name = name)
+        val ready = named("ready", "[RD+] Torrentio\n4k")
+        // Asked for one of the others the service would begin to fetch it, or a server that allows one connection would be busy.
+        assertEquals(
+            listOf("ready.mkv", "bolt.mkv"),
+            rested(target("r1"), named("fetch", "[RD download] Torrentio\n4k"), named("plain", "IPTV\n4K"), ready, ready, named("bolt", "[RD⚡] Comet 1080p"), named("wait", "[TB⏳] Comet 1080p")),
+        )
+        assertEquals(listOf("ready.mkv"), rested(target("r2"), ready), "another list")
+        assertEquals(3, rested(target("r3"), *Array(6) { named("n$it", "[RD+] Torrentio") }).size)
+        assertTrue(rested(target("r4").copy(channel = true), ready).isEmpty())
+        val torrent = ready.copy(source = StreamSource.Torrent("0123456789abcdef0123456789abcdef01234567", 0, emptyList()))
+        assertTrue(rested(target("r5"), torrent, ready.copy(playable = false)).isEmpty())
+    }
+
+    @Test
+    fun not_once_more_when_it_was_pressed() = onMain {
+        val ready = stream("pressed").copy(name = "[RD+] Torrentio")
+        streams.open(target("p1"))
+        until { PretendCore.requests("p1").isNotEmpty() }
+        streams.play(ready)
+        streams.playRequests.first()
+        aMoment()
+        assertEquals(1, PretendPlatform.warmed.size)
+        streams.rest(ready)
+        assertEquals(1, PretendPlatform.warmed.size)
     }
 
     /** What the list shows, by addon. */

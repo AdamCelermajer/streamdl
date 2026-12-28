@@ -83,6 +83,9 @@ data class StreamsState(
 /** A stream's link may be signed for a while only: a list that was prepared is not shown when it is older. */
 private const val PREPARED_FOR_MS = 3 * 60_000L
 
+/** So many films of one list are asked for before OK is pressed ([StreamsViewModel.rest]). */
+private const val RESTS_AT_MOST = 3
+
 /** A list of streams that was asked for before anybody opened it ([StreamsViewModel.prepare]). [state]: what the sheet would show of it by now. */
 private class Prepared(val id: Long, val at: Long, var state: StreamsState) {
     /** Worth opening: its addons are still being asked, or all have answered and there is something. (One that failed is better asked again.) */
@@ -111,6 +114,9 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
     /** The run of [play] that set the spinner: only that run takes it away again. */
     private var playRun: Any? = null
     private var directJob: Job? = null
+
+    /** The links that were asked for since the list was opened, because the remote rested on them or OK was pressed. */
+    private val asked = HashSet<String>()
 
     init {
         viewModelScope.launch {
@@ -240,6 +246,7 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         currentId = id
         // Asked again for the same video: the addon that was chosen stays.
         val addon = _state.value.takeIf { it.target == target }?.addon
+        asked.clear()
         _state.value = (ahead?.state ?: StreamsState(loading = true, notice = notice)).copy(target = target, addon = addon)
         // By the time a stream is picked the player has them.
         AddonSubtitles.prefetch(target.snapshot.kind, target.snapshot.videoId)
@@ -318,9 +325,23 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         // The screen was left while the link was resolved: nothing may start any more.
         currentCoroutineContext().ensureActive()
         // Its server answers while the player is still being opened. (A station can be called a movie: LiveTitles knows it.)
-        val film = !target.channel && !Kinds.hasLogo(target.snapshot.kind) && LiveTitles.shared.of(target.snapshot.metaId) == null
-        if (playable != null && film) Platform.current.warm(playable.url, playable.headers) else Platform.current.cool()
+        if (playable != null && isFilm(target)) Platform.current.warm(playable.url, playable.headers) else Platform.current.cool()
         plays.send(playRequest(target, stream, playable, orStreams))
+    }
+
+    private fun isFilm(target: StreamsTarget) = !target.channel && !Kinds.hasLogo(target.snapshot.kind) && LiveTitles.shared.of(target.snapshot.metaId) == null
+
+    /**
+     * A television: the remote has rested on [stream] for a moment, so it is likely to be played. The link of a debrid service leads to
+     * the film only after a second or two: it is asked now. Only for a film the service has ready, as its addon says: asked for another
+     * one it would begin to fetch it. And only for a few of a list: each can leave an entry in the account there.
+     */
+    fun rest(stream: StreamItem) {
+        val state = _state.value
+        val target = state.target ?: return
+        val link = (stream.source as? StreamSource.Url)?.url ?: return
+        if (!stream.playable || !isFilm(target) || state.resolvingId != null || state.doneKeys.isNotEmpty() || factsOf(stream, target.title).cached != true) return
+        if (asked.size < RESTS_AT_MOST && asked.add(link)) Platform.current.warm(link, stream.headers)
     }
 
     /** Opens the player with the stream. */
@@ -331,6 +352,8 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
 
     private fun play(stream: StreamItem, elsewhere: Boolean) {
         val target = _state.value.target ?: return
+        // (The remote is still on it when the player is there.)
+        (stream.source as? StreamSource.Url)?.let { asked += it.url }
         playJob?.cancel()
         val run = Any()
         playRun = run
