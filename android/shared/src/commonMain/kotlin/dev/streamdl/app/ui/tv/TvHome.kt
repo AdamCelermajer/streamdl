@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -130,7 +131,7 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
                         RowHeading("Continue watching", 21.dp)
                         val across = rememberRowPlace()
                         LazyRow(Modifier.focusRequester(top).focusRestorer(), across, contentPadding = PaddingValues(start = TvSide, end = TvSide, bottom = 30.dp), horizontalArrangement = Arrangement.spacedBy(TileGap)) {
-                            items(going, key = { it.first.id }, contentType = { "going" }) { (item, front) ->
+                            itemsIndexed(going, key = { _, it -> it.first.id }, contentType = { _, _ -> "going" }) { at, (item, front) ->
                                 val open = {
                                     TitleCache.tapped(item)
                                     onOpen(item.kind, item.id)
@@ -138,7 +139,7 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
                                 val menu = rememberRowMenu(remember(item) { listOf(RowAction("Open details", icon = House.info, run = open), RowAction("Remove from Continue watching", icon = House.close) { onRemove(item) }) }, item.name, front.facts)
                                 val place = Modifier.passedIn(across, item.id).remotePlace(remote, "continue:${item.id}", first = item === going.first().first)
                                 if (front.onAir) TvTile(front, item.posterShape, open, place, width = PosterWidth, menu = menu)
-                                else GoingTile(front, remember(item) { item.episodeStill() }, item.progress, item.newEpisodes, menu, open, place)
+                                else GoingTile(front, remember(item) { item.episodeStill() }, item.progress, item.newEpisodes, menu, open, place, near = { going.around(at).map { it.second } })
                             }
                         }
                     }
@@ -167,6 +168,9 @@ internal fun Modifier.passedIn(row: LazyListState, key: Any): Modifier = graphic
     alpha = (1f + 0.6f * at / 60.dp.toPx()).coerceIn(0.4f, 1f)
 }
 
+/** The one [at] a place with the two on each side of it: where the remote goes next. */
+internal fun <T> List<T>.around(at: Int): List<T> = subList((at - 2).coerceIn(0, size), (at + 3).coerceIn(0, size))
+
 /** A row of titles. [top]: it is the first of the page. */
 @Composable
 internal fun TitleRow(row: CatalogRow, list: LazyListState, remote: RemotePlace, top: FocusRequester?, onOpen: (kind: String, id: String) -> Unit, onSeeAll: ((DiscoverQuery) -> Unit)? = null, takesRemote: Boolean = true) {
@@ -178,7 +182,7 @@ internal fun TitleRow(row: CatalogRow, list: LazyListState, remote: RemotePlace,
             (if (top != null) Modifier.focusRequester(top) else Modifier).focusRestorer(), across, contentPadding = PaddingValues(start = TvSide, end = TvSide, bottom = if (channels) 30.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(if (channels) TileGap else 14.dp),
         ) {
-            items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
+            itemsIndexed(row.items, key = { _, it -> it.id }, contentType = { _, _ -> "poster" }) { at, item ->
                 TvTile(
                     remember(item) { item.front() }, item.posterShape, width = PosterWidth, asText = remember(item) { item.showsAsText() },
                     onClick = {
@@ -186,6 +190,7 @@ internal fun TitleRow(row: CatalogRow, list: LazyListState, remote: RemotePlace,
                         onOpen(item.kind, item.id)
                     },
                     modifier = Modifier.passedIn(across, item.id).remotePlace(remote, "${row.id}:${item.id}", first = takesRemote && top != null && item === row.items.first()),
+                    near = { row.items.around(at).map { it.front() } },
                 )
             }
             val query = row.discover

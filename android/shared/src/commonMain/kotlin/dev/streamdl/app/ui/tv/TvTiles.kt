@@ -116,6 +116,8 @@ internal fun BoxScope.Foot(height: Dp) = Box(Modifier.align(Alignment.BottomCent
 fun TvTile(
     front: Front, shape: PosterShape, onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp? = null,
     progress: Float = 0f, fresh: Int = 0, asText: Boolean = false, menu: RowMenu? = null, watched: Boolean = false,
+    /** Those beside it in its row ([spotlit]). */
+    near: () -> List<Front> = { emptyList() },
 ) {
     if (front.onAir && !Kinds.isForListening(front.kind)) return ChannelTile(front, onClick, modifier, width != null, menu)
     val touches = remember { MutableInteractionSource() }
@@ -127,7 +129,7 @@ fun TvTile(
         drawn == PosterShape.SQUARE -> Modifier.width(ChannelWidth)
         else -> Modifier.width(width)
     }
-    LitPicture(touches, menu, onClick, modifier.spotlit(front).then(across).aspectRatio(drawn.ratio()), grows = if (drawn == PosterShape.LANDSCAPE) 0.06f else 0.08f) {
+    LitPicture(touches, menu, onClick, modifier.spotlit(front, near).then(across).aspectRatio(drawn.ratio()), grows = if (drawn == PosterShape.LANDSCAPE) 0.06f else 0.08f) {
         if (asText || failed || front.poster.isNullOrBlank()) PrintedPoster(front.name)
         else TitlePicture(front.kind, front.poster, front.name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
         // (One mark at the foot, never two.)
@@ -144,12 +146,12 @@ fun TvTile(
 
 /** What was begun: the picture of where it was left, with the title's lettering on it. */
 @Composable
-internal fun GoingTile(front: Front, picture: String?, progress: Float, fresh: Int, menu: RowMenu?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun GoingTile(front: Front, picture: String?, progress: Float, fresh: Int, menu: RowMenu?, onClick: () -> Unit, modifier: Modifier = Modifier, near: () -> List<Front> = { emptyList() }) {
     val touches = remember { MutableInteractionSource() }
     val sources = remember(front, picture) { listOfNotNull(picture, front.still, front.poster).distinct() }
     var at by remember(sources, LocalConnections.current) { mutableStateOf(0) }
     val lettering = rememberLettering(front.logo)
-    LitPicture(touches, menu, onClick, modifier.spotlit(front).size(WideWidth, 126.dp)) {
+    LitPicture(touches, menu, onClick, modifier.spotlit(front, near).size(WideWidth, 126.dp)) {
         if (at < sources.size) AsyncImage(imageModel(sources[at]), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { at++ })
         Foot(98.dp)
         if (lettering.lettering != null) LetteringPicture(lettering.lettering, front.name, 3_400f, 124.dp, 46.dp, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 23.dp))
