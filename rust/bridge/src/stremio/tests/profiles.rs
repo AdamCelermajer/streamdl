@@ -644,10 +644,12 @@ fn what_began_in_one_profile_does_not_land_in_another() {
         std::thread::scope(|s| {
             let mark = s.spawn(|| run(app.mark_watched("tt-alex".to_owned(), "tt-alex".to_owned(), true)));
             let page = s.spawn(|| run(app.meta("movie".to_owned(), "tt-alex".to_owned())));
+            let ahead = s.spawn(|| run(app.look_ahead("movie".to_owned(), "tt-alex".to_owned())));
             std::thread::sleep(Duration::from_millis(200));
             app.switch(KIDS, None).unwrap();
-            assert!(mark.join().unwrap().is_err() && page.join().unwrap().is_err());
+            assert!(mark.join().unwrap().is_err() && page.join().unwrap().is_err() && ahead.join().unwrap().is_err());
         });
+        assert!(app.stremio.metas.any("tt-alex").is_none());
         app.is(KIDS);
         wait_until("the end of Home", Duration::from_secs(5), || matches!(home_events(1).last(), Some(CoreEvent::HomeFinished { .. })));
         assert_eq!(home_events(1).len(), 2);

@@ -117,6 +117,7 @@ import dev.streamdl.app.ui.common.pictureLoader
 import dev.streamdl.app.ui.common.takesClearedFocus
 import dev.streamdl.app.ui.common.uriEncode
 import dev.streamdl.app.ui.detail.DetailScreen
+import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.discover.DiscoverScreen
 import dev.streamdl.app.ui.discover.DiscoverViewModel
 import dev.streamdl.app.ui.downloads.DownloadsScreen
@@ -153,6 +154,7 @@ import dev.streamdl.app.ui.tv.TvNote
 import dev.streamdl.app.ui.tv.Watching
 import dev.streamdl.app.ui.tv.givesWay
 import dev.streamdl.app.ui.tv.isTelevision
+import dev.streamdl.app.ui.tv.resting
 import dev.streamdl.app.ui.tv.watched
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -268,6 +270,8 @@ fun StreamDlRoot(startRoute: String? = null) {
             if (onTv) {
                 Watching()
                 SceneLayer()
+                // What the remote rests on may be opened next.
+                LaunchedEffect(Unit) { resting.collect { if (it != null) TitleCache.askSoon(it.kind, it.id) } }
             }
             val sizeClass = WindowSizeClass.calculateFromSize(DpSize(maxWidth, maxHeight))
             val wide = sizeClass.widthSizeClass != WindowWidthSizeClass.Compact

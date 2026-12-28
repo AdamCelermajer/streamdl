@@ -320,6 +320,8 @@ class DetailViewModel : ViewModel() {
         } else {
             // Opened a while ago: shown as it was then, and brought up to date behind it.
             seasonIsGuess = true
+            // (The picture of the title in its row stands behind a television's page already.)
+            if (onTv) _state.update { it.copy(backdrop = TitleCache.hint(kind, id)?.background) }
             viewModelScope.launch {
                 show(known, fromDevice = false)
                 refreshLocal()

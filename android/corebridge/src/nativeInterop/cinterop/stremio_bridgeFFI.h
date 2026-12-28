@@ -514,6 +514,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_login(uint64_t ptr, RustBuffer e
 uint64_t uniffi_stremio_bridge_fn_method_bridge_logout(uint64_t ptr
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_LOOK_AHEAD
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_LOOK_AHEAD
+uint64_t uniffi_stremio_bridge_fn_method_bridge_look_ahead(uint64_t ptr, RustBuffer kind, RustBuffer id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_MARK_VIDEOS_WATCHED
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_MARK_VIDEOS_WATCHED
 uint64_t uniffi_stremio_bridge_fn_method_bridge_mark_videos_watched(uint64_t ptr, RustBuffer meta_id, RustBuffer video_ids, int8_t watched
@@ -1315,6 +1320,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_login(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_LOGOUT
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_LOGOUT
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_logout(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_LOOK_AHEAD
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_LOOK_AHEAD
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_look_ahead(void
     
 );
 #endif

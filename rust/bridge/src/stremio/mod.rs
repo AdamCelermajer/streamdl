@@ -1294,6 +1294,7 @@ impl Stremio {
     pub async fn meta(&self, kind: String, id: String) -> CoreResult<MetaDetail> {
         // Always ask again (new episodes); the cache is the fallback when the addon is down.
         let uid = self.uid();
+        self.metas.opened(&id);
         let early = |(meta, addon): &(MetaItem, Url)| {
             if self.uid() == uid {
                 // (For the streams that came with them.)
@@ -1313,6 +1314,19 @@ impl Stremio {
         };
         let item = self.library_item(&meta.preview.id);
         Ok(map::meta_detail(&meta, item.as_ref()))
+    }
+
+    /// The details of a title that may be opened next: `meta` then has less to wait for, or nothing. It does not count as
+    /// opened: nothing is saved of it, and no MetaEarly comes.
+    pub async fn look_ahead(&self, kind: String, id: String) -> CoreResult<MetaDetail> {
+        let uid = self.uid();
+        let answer = fetch_meta(&self.askable(), &kind, &id, |_| {}).await;
+        if self.uid() != uid {
+            return Err(other_profile());
+        }
+        let (meta, addon) = answer?;
+        let meta = self.metas.keep(&id, meta, addon);
+        Ok(map::meta_detail(&meta, self.library_item(&meta.preview.id).as_ref()))
     }
 
     /// The details as they were when the title was opened last, with the library's state of now.

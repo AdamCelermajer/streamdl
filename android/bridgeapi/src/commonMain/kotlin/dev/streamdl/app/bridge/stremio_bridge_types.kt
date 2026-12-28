@@ -369,6 +369,12 @@ public interface BridgeInterface {
     suspend fun `logout`()
     
     /**
+     * The same for a title the user may open next, so that `meta` has less to wait for. Nothing is saved of it, and no
+     * event comes. It ends when nobody waits for it any more (a cancelled coroutine).
+     */
+    suspend fun `lookAhead`(`kind`: kotlin.String, `id`: kotlin.String): MetaDetail
+    
+    /**
      * `mark_watched` for several episodes of a series at once (a season, all up to one). If the
      * episode in progress becomes watched, the next one takes its place, as in Stremio.
      */

@@ -1,6 +1,7 @@
 package dev.streamdl.app
 
 import dev.streamdl.app.bridge.CoreEvent
+import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
@@ -13,6 +14,8 @@ import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayRequest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -33,12 +36,25 @@ object PretendCore : StreamCore by FakeCore() {
 
     override val events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
 
-    /** What was asked of it, in this order: "streams 7 tt1", "stop 7", "forget". */
+    /** What was asked of it, in this order: "streams 7 tt1", "stop 7", "forget", "ahead tt1", "left tt1". */
     val asked = CopyOnWriteArrayList<String>()
 
     override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) { asked += "streams $requestId $videoId" }
     override fun cancelStreams(requestId: Long) { asked += "stop $requestId" }
     override fun forgetAnswers() { asked += "forget" }
+
+    /** What a look ahead at a title brings, once it is there. */
+    val ahead = ConcurrentHashMap<String, CompletableDeferred<MetaDetail>>()
+
+    override suspend fun lookAhead(kind: String, id: String): MetaDetail {
+        asked += "ahead $id"
+        return try {
+            ahead.getOrPut(id) { CompletableDeferred() }.await()
+        } catch (e: CancellationException) {
+            asked += "left $id"
+            throw e
+        }
+    }
 
     /** For a test's start: the one before asked its own things. */
     fun begin() {
@@ -46,7 +62,9 @@ object PretendCore : StreamCore by FakeCore() {
         CoreProvider.factory = { PretendCore }
         asked.clear()
         played.clear()
+        ahead.clear()
         PretendPlatform.isTv = false
+        PretendPlatform.online = true
         PretendPlatform.warmed.clear()
     }
 
@@ -63,7 +81,8 @@ object PretendPlatform : AppPlatform {
     /** The films asked for ahead. */
     val warmed = CopyOnWriteArrayList<String>()
     override fun warm(url: String, headers: Map<String, String>) { warmed += url }
-    override fun isOnline() = true
+    var online = true
+    override fun isOnline() = online
     override fun observeOnline(): Flow<Boolean> = MutableStateFlow(true)
     override fun ensureDownloadsRunning() = Unit
     override fun cancelFinishedNotifications(downloadIds: List<String>) = Unit
