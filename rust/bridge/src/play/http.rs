@@ -60,6 +60,10 @@ const GATHER: Duration = Duration::from_millis(4);
 const ENOUGH: u64 = 2 * MB;
 /// And not before the film can play: a fast line brings half as much while this sleeps, and of a very large film [ENOUGH] is not even a third of a second.
 const ENOUGH_S: f64 = 1.5;
+/// A connection can get stuck at a small part of what the line brings, for seconds (packets were lost at its start), while another one
+/// is as fast as ever. Where the player waits, one that has brought less than this part for so long, and for ten trips, is left.
+const STUCK: f64 = 0.25;
+const STUCK_FOR: Duration = Duration::from_millis(400);
 /// Who has read nothing for so long is paused.
 const UNUSED: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 10;
@@ -687,6 +691,9 @@ impl Film {
                             self.lock().warm[line] = false;
                             return self.stops_here(id);
                         }
+                        if from < end && self.is_stuck(id, from - first, begun) {
+                            return self.leave(id, line, (from - first) as f64 / begun.elapsed().as_secs_f64());
+                        }
                     }
                     let took = begun.elapsed().as_secs_f64();
                     if self.ends_here(id, from) {
@@ -1071,6 +1078,32 @@ impl Film {
     fn is_late(&self, id: u64) -> bool {
         let s = self.lock();
         !s.places.last().is_some_and(|p| p.pieces.iter().any(|p| p.id == id)) && Instant::now() > s.patience
+    }
+
+    /// `got`: what has come since the answer `begun`.
+    fn is_stuck(&self, id: u64, got: u64, begun: Instant) -> bool {
+        let s = self.lock();
+        let took = begun.elapsed();
+        if !s.room.is_large() || s.calm || s.alone || s.closes || !s.ranges || took < STUCK_FOR.max(Duration::from_secs_f64(s.delay * 10.)) {
+            return false;
+        }
+        let Some(place) = s.places.last() else { return false };
+        let Some(piece) = place.pieces.back().filter(|p| p.id == id && p.left() > LET_END) else { return false };
+        // (Twice as fast as the film is fast enough, whatever the line can do.)
+        let slow = if s.rate > 0. { (s.measured * STUCK).min(s.rate * 2.) } else { s.measured * STUCK };
+        let little = ENOUGH.max((s.rate * 2.) as u64);
+        (got as f64) < slow * took.as_secs_f64() && piece.speed.is_some_and(|now| now < slow) && place.ahead(s.pos) < little
+    }
+
+    /// Another connection is asked for the rest of this piece.
+    fn leave(&self, id: u64, line: usize, speed: f64) {
+        self.stops_here(id);
+        let mut s = self.lock();
+        s.warm[line] = false;
+        // (If it is the whole line that has become slow, that is known after two or three.)
+        s.speed = (s.speed + speed) / 2.;
+        s.measured = (s.measured + speed) / 2.;
+        self.load_on(&mut s);
     }
 
     /// Where a piece ends now: it can be cut while it comes ([State::cut]).

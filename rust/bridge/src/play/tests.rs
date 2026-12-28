@@ -110,10 +110,11 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         (from, to) => (from.parse().ok()?, (to.parse::<usize>().ok()? + 1).min(len)),
     };
     let is_index = head.contains("range: bytes=-");
-    let nth = {
+    let (nth, stuck) = {
         let mut seen = seen.lock().unwrap();
+        let stuck = path.contains("stuck") && seen.iter().any(|r| r.connection == connection && r.head.contains("range: bytes=-"));
         seen.push(Request { path: path.clone(), head, connection });
-        seen.iter().filter(|r| r.path == path).count()
+        (seen.iter().filter(|r| r.path == path).count(), stuck)
     };
     let write = |bytes: &[u8]| (&*socket).write_all(bytes).ok();
     let say = |text: String| write(text.as_bytes());
@@ -167,6 +168,10 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
             }
             if what == "drip" && from == 0 && i == 2 {
                 std::thread::sleep(Duration::from_secs(30));
+            }
+            // 1 MB/s for the connection that has brought the index, however fast the others are.
+            if stuck {
+                std::thread::sleep(Duration::from_millis(50));
             }
             // 5 MB/s for each connection, or for all of them together. (Or one.)
             if what == "slow" || what == "line" || what == "narrow" || what == "narrowindex" || what == "lazy" || what == "later" && at > 90_000_000 {
@@ -635,6 +640,20 @@ fn how_fast_the_film_comes_is_told_when_it_was_measured() {
     assert!((1.0..2.6).contains(&film.pace()), "{}", film.pace());
     film.lasts(0.);
     assert_eq!(film.pace(), 0.);
+}
+
+/// One connection gets stuck, the line is as fast as ever: the rest of its piece comes over another one.
+#[test]
+fn a_connection_that_is_stuck_is_left() {
+    let server = Server::new();
+    let film = server.large("/stuck/big/film.mkv", 64, 8);
+    film.lasts(20.);
+    let begun = Instant::now();
+    check_at(&film, 0, 50_000_000);
+    assert!(begun.elapsed() < Duration::from_secs(4), "{:?}", begun.elapsed());
+    let seen = server.seen.lock().unwrap();
+    let index = seen.iter().find(|r| r.head.contains("range: bytes=-")).unwrap().connection;
+    assert_eq!(seen.iter().filter(|r| r.connection == index).count(), 2, "it was asked for one piece, and left");
 }
 
 #[test]
