@@ -2,14 +2,8 @@ package dev.streamdl.app.platform
 
 import android.content.Context
 import android.content.res.Configuration
-import androidx.activity.ComponentActivity
-import androidx.compose.runtime.CompositionContext
 import dev.streamdl.app.BuildConfig
 import kotlin.math.roundToInt
-
-/** Everything moves on every device, as the system says. (Still named by the player's page; it goes with that.) */
-@Suppress("UnusedReceiverParameter")
-internal fun ComponentActivity.still(): CompositionContext? = null
 
 /** How wide the pages of a television are drawn, in dp. */
 private const val DRAWN_DP = 960

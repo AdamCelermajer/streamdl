@@ -122,7 +122,7 @@ private val FootShade = Brush.verticalGradient(0f to Stage.Room.copy(alpha = 0f)
 @Composable
 internal fun BoxScope.Foot(height: Dp) = Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height).background(FootShade))
 
-private fun tileWidth(drawn: PosterShape, poster: Dp): Dp = when (drawn) {
+internal fun tileWidth(drawn: PosterShape, poster: Dp): Dp = when (drawn) {
     PosterShape.LANDSCAPE -> WideWidth
     PosterShape.SQUARE -> ChannelWidth
     PosterShape.POSTER -> poster

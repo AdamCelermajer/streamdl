@@ -5,16 +5,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
 import coil3.request.SuccessResult
-import coil3.size.Precision
-import coil3.size.Scale
 import dev.streamdl.app.bridge.CatalogRow
 import dev.streamdl.app.bridge.HomeRow
 import dev.streamdl.app.bridge.LibraryItem
-import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.live.Kinds
-import dev.streamdl.app.ui.common.imageModel
+import dev.streamdl.app.ui.common.pictureFor
 import dev.streamdl.app.ui.common.ratio
 import dev.streamdl.app.ui.common.showsAsText
 import dev.streamdl.app.ui.home.HomeBoard
@@ -50,12 +46,7 @@ internal fun firstPage(going: List<LibraryItem>, rows: List<CatalogRow>): FirstP
     }
     val items = rows.firstOrNull()?.items.orEmpty()
     val row = items.take(seen(PosterWidth, 14.dp)).filter { !Kinds.hasLogo(it.kind) && !it.showsAsText() }.map { item ->
-        val width = when (item.posterShape) {
-            PosterShape.LANDSCAPE -> WideWidth
-            PosterShape.SQUARE -> ChannelWidth
-            PosterShape.POSTER -> PosterWidth
-        }
-        TilePicture(listOfNotNull(item.poster), width, item.posterShape.ratio())
+        TilePicture(listOfNotNull(item.poster), tileWidth(item.posterShape, PosterWidth), item.posterShape.ratio())
     }
     return FirstPage(items.firstOrNull()?.front(), row)
 }
@@ -90,7 +81,7 @@ object FirstPictures {
                     // (The small one of the same picture would take the place of the large one.)
                     if (front?.still in tile.sources) still?.join()
                     val (width, height) = tile.size(density)
-                    tile.sources.firstOrNull { loader.execute(ImageRequest.Builder(context).data(imageModel(it)).size(width, height).scale(Scale.FILL).precision(Precision.INEXACT).build()) is SuccessResult }
+                    tile.sources.firstOrNull { loader.execute(pictureFor(context, it, width, height)) is SuccessResult }
                 }
             }.joinAll()
         }
