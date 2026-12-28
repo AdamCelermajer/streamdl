@@ -178,7 +178,8 @@ stored uncompressed. Since version 0.2.4 a release contains arm64-v8a only: 26.3
 To compare sizes, delete `android/app/build/outputs/apk` first: an incremental build rewrites
 the APK in place, and the file does not shrink when libraries are removed.
 
-No baseline profile is generated. The final APKs are copied by hand to `dist/` (gitignored).
+No baseline profile is recorded: `android/app/src/main/baseline-prof.txt` is written by hand, and names whole packages. (How it
+gets onto a television: "StreamDL TV" below.) The final APKs are copied by hand to `dist/` (gitignored).
 
 ## StreamDL TV
 
@@ -203,6 +204,19 @@ cd android
 `-PtvBuild` adds a product flavor, so its tasks have `Tv` in their names (`:app:testTvDebugUnitTest`). Without it there
 is no flavor, and the phone's tasks and files are called what they always were. The pages of the two are in
 `android/shared`, where `onTv` tells them apart.
+
+An app that is installed from its APK alone is interpreted at first, and compiled some night later, which a slow TV shows.
+With the profile next to the APK (Android 12 and newer) the system compiles what the profile names while it installs:
+
+```bash
+cd android/app/build/outputs/apk/tv/release
+cp baselineProfiles/0/app-tv-release.dm .                                 # (of the same build as the APK, or it is ignored)
+adb install-multiple -r app-tv-release.apk app-tv-release.dm
+adb shell dumpsys package dexopt | grep -A 4 streamdl.tv                   # is to say speed-profile, and install-dm
+```
+
+`adb shell cmd package compile -m speed -f io.github.adamcelermajer.streamdl.tv` compiles all of the app instead, and takes more
+memory. Which of the two is better has not been measured: a TV that was compiled that way stays so until it has.
 
 `-PrustAbis=armeabi-v7a` makes a smaller file for 32-bit TVs alone. `-PdebugSigned` signs with the debug key,
 `-PndkVersion=<version>` takes another NDK.
