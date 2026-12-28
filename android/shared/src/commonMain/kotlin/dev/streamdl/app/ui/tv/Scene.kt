@@ -147,14 +147,12 @@ object Scene {
     internal var signs by mutableIntStateOf(0)
     internal var swallowed = false
 
-    /** The player has the screen, and the memory: there is no picture until the pages are seen again. */
-    internal var left by mutableStateOf(false)
-
-    /** Called while the pages still compose: once they are out of sight, they no longer do. */
+    /**
+     * The player has the screen, and needs the memory. What the pages show stays theirs, and the cache still finds it: they
+     * are whole in the first moment they are seen again. All other pictures go.
+     */
     fun leaveTo(player: PlatformContext) {
-        if (!Platform.current.weak) return
-        left = true
-        SingletonImageLoader.get(player).memoryCache?.clear()
+        if (Platform.current.weak) SingletonImageLoader.get(player).memoryCache?.trimToSize(0)
     }
 
     /** Things over the page that must not go dark: a menu, a question. */
@@ -268,10 +266,6 @@ private object Shades {
 
 @Composable
 fun SceneLayer() {
-    LifecycleResumeEffect(Unit) {
-        Scene.left = false
-        onPauseOrDispose { }
-    }
     val plan = Scene.now
     val shade = Shades.of(plan, Scene.card?.shot?.bright == true)
     // The one that is needed first, the others when there is time.
@@ -284,7 +278,7 @@ fun SceneLayer() {
             alpha = if (Start.open) 1f else 0f
         },
     ) {
-        Pictures(if (plan == Plan.Dark || Scene.left) Shot.None else Scene.card?.shot ?: Shot.None, plan)
+        Pictures(if (plan == Plan.Dark) Shot.None else Scene.card?.shot ?: Shot.None, plan)
         TitleWords(Scene.card.takeIf { plan != Plan.Dark }, plan)
     }
 }
