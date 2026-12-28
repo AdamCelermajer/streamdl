@@ -65,7 +65,7 @@ private fun cacheOf(megabytes: Int): MemoryCache = MemoryCache.Builder().maxSize
 fun pictureLoader(context: PlatformContext): ImageLoader =
     ImageLoader.Builder(context)
         // Short: a picture that is there is not to be waited for.
-        .apply { if (Platform.current.weak) crossfade(false) else crossfade(80) }
+        .crossfade(80)
         // (Coil's own four at a time would be all of a slow processor.)
         .apply { if (Platform.current.weak) decoderCoroutineContext(ioDispatcher.limitedParallelism(2)) }
         .memoryCache {
