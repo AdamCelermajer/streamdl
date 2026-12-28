@@ -258,7 +258,7 @@ internal fun buildPlayer(
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
     return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders))
-        .setMediaSourceFactory(mediaSources)
+        .setMediaSourceFactory(if (radio) mediaSources else FilmSources(mediaSources))
         .setTrackSelector(selector)
         .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }))
         .setAudioAttributes(
