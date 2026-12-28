@@ -16,14 +16,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.theme.Stage
 import dev.streamdl.app.ui.theme.poster
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -100,17 +101,19 @@ fun StartScene() {
     val show = remember { WindowShow() }
     val word = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        val weak = Platform.current.weak
-        val scene = launch { with(show) { light() } }
-        launch { delay(380); word.animateTo(1f, tween(480, easing = LinearEasing)) }
-        if (!weak) withTimeoutOrNull(OPENS_MS) { snapshotFlow { Start.hurried && Start.ready }.first { it } }
+        val scene = launch {
+            with(show) { light() }
+            launch { delay(380); word.animateTo(1f, tween(480, easing = LinearEasing)) }
+        }
+        withTimeoutOrNull(OPENS_MS) { snapshotFlow { Start.hurried && Start.ready }.first { it } }
         withTimeoutOrNull(PATIENCE_MS) { snapshotFlow { Start.ready }.first { it } }
-        if (!weak) scene.join()
+        // (Whoever pressed a key does not wait for the end of it. It must not go on, either, while the window opens.)
+        if (Start.hurried) scene.cancelAndJoin() else scene.join()
         word.animateTo(0f, tween(90))
         Start.open = true
         // (Both to their end: with [Start.over] this scene goes, and a page that has not quite arrived would stay so.)
         coroutineScope {
-            launch { if (!weak) delay(260); Start.arrival.animateTo(1f, tween(420, easing = Arrive)) }
+            launch { delay(260); Start.arrival.animateTo(1f, tween(420, easing = Arrive)) }
             show.openUp()
         }
         Start.over = true
@@ -118,7 +121,7 @@ fun StartScene() {
     // (It has 16 texts to keep, or each is laid out anew in every frame.)
     val measurer = rememberTextMeasurer(2 * WORD.length)
     val opening = remember { Opening() }
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(Modifier.fillMaxSize().graphicsLayer {}) {
         val unit = 5.dp.toPx()
         val middle = Offset(261.dp.toPx(), 232.dp.toPx())
         val open = show.open.value
