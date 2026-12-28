@@ -1,7 +1,7 @@
 #!/bin/bash
 # Decoding of 10-bit HEVC with one thread, before and after
 . bench/get.sh
-with asm bench/asm5.patch
+with asm bench/asm9.patch
 sudo apt-get update -qq && sudo apt-get install -yqq ffmpeg >/dev/null &
 (curl -fsSL -o s.zip https://download.blender.org/demo/movies/ToS/ToS-4k-1920.mov.zip && unzip -p s.zip '*.mov' > src.mov) &
 for v in base asm; do (cd $v && ./configure --disable-doc --disable-everything --disable-autodetect --enable-decoder=hevc,wrapped_avframe,rawvideo --enable-parser=hevc --enable-demuxer=hevc --enable-muxer=null,md5 --enable-encoder=wrapped_avframe,rawvideo --enable-protocol=file,pipe --enable-filter=scale,format,null >/dev/null && make -s -j$J ffmpeg >/dev/null 2>&1) & done
