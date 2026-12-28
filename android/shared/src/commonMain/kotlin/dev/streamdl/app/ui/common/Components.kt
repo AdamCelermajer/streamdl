@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Brush
@@ -121,6 +122,8 @@ fun Artwork(
     mark: Boolean = false,
     /** A large one: a small one of it stands in until it is there. */
     large: Boolean = false,
+    /** Learns whether the picture hides the [tile], which is not painted then. Not for a [large] one, nor for one that leaves some of its cell free. */
+    cover: Cover? = null,
     onShown: () -> Unit = {},
     onFailed: () -> Unit = {},
     /** Lies over the picture. */
@@ -132,7 +135,7 @@ fun Artwork(
     val connections = LocalConnections.current
     var failed by remember(model, connections) { mutableStateOf(false) }
     Box(
-        modifier.background(tile),
+        if (cover == null) modifier.background(tile) else modifier.drawBehind { if (cover.showsGround()) drawRect(tile) },
         contentAlignment = Alignment.Center,
     ) {
         if (showTitle && !loaded) {
@@ -166,12 +169,15 @@ fun Artwork(
                 contentScale = contentScale,
                 alignment = keep,
                 modifier = Modifier.fillMaxSize().padding(imagePadding),
+                onLoading = { cover?.follow(it) },
                 onSuccess = {
+                    cover?.follow(it)
                     first = false
                     loaded = true
                     onShown()
                 },
                 onError = {
+                    cover?.follow(it)
                     if (first) {
                         first = false
                     } else {

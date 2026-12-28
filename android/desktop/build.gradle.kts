@@ -48,7 +48,7 @@ kotlin {
             kotlin.srcDir("../shared/src/androidMain/kotlin")
             // And on iOS and here.
             kotlin.srcDir("../shared/src/skikoMain/kotlin")
-            kotlin.exclude("**/PlayerMenus.android.kt", "**/Window.android.kt")
+            kotlin.exclude("**/PlayerMenus.android.kt", "**/Window.android.kt", "**/Opaque.android.kt")
             resources.srcDir("../app/src/main/assets")
             resources.srcDir("src/main/resources")
             dependencies {

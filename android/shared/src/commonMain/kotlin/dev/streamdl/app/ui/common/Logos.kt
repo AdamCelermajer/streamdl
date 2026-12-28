@@ -51,10 +51,13 @@ fun kindIcon(kind: String): ImageVector = when {
 /** A title's picture in its cell ([Kinds.shape]): a poster cut to fill it, a logo or a cover whole. */
 @Composable
 fun TitlePicture(
-    kind: String, source: String?, name: String, shape: PosterShape, modifier: Modifier = Modifier, showTitle: Boolean = true, onFailed: () -> Unit = {},
+    kind: String, source: String?, name: String, shape: PosterShape, modifier: Modifier = Modifier, showTitle: Boolean = true,
+    /** Of a poster only: around the others the ground is seen. */
+    cover: Cover? = null,
+    onFailed: () -> Unit = {},
 ) {
     when {
-        !Kinds.hasLogo(kind) -> Artwork(source, name, modifier, showTitle, onFailed = onFailed)
+        !Kinds.hasLogo(kind) -> Artwork(source, name, modifier, showTitle, cover = cover, onFailed = onFailed)
         Kinds.isForListening(kind) && !Kinds.isOnAir(kind) -> Artwork(source, name, modifier, showTitle, contentScale = ContentScale.Fit, onFailed = onFailed)
         // No shape was named: it can be any logo, and gets some room around it.
         else -> Artwork(
@@ -65,7 +68,7 @@ fun TitlePicture(
 }
 
 /** Longer than a picture takes to fade in. */
-private const val COVERED_MS = 400L
+internal const val COVERED_MS = 400L
 
 internal fun softRequest(context: PlatformContext, source: String): ImageRequest =
     ImageRequest.Builder(context).data(imageModel(source)).size(16, 24).precision(Precision.EXACT).crossfade(false)
