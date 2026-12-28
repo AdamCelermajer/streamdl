@@ -8,6 +8,7 @@ import androidx.media3.common.StreamKey
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.LoadingInfo
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.MediaPeriod
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.SampleStream
@@ -23,8 +24,13 @@ internal class FilmSources(private val all: MediaSource.Factory) : MediaSource.F
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val source = all.createMediaSource(mediaItem)
         val opened = mediaItem.localConfiguration ?: return source
-        return if (isOneFile(opened.uri, opened.mimeType)) FilmMediaSource(source) else source
+        return if (isOneFile(opened.uri, opened.mimeType)) FilmMediaSource(source, (opened.tag as? StartsBefore)?.us ?: 0) else source
     }
+}
+
+/** The tag of a video that may be opened at the key frame before its place, if that is no more than so far back. */
+internal class StartsBefore(ms: Long) {
+    val us = ms * 1000
 }
 
 /** Not a playlist, as far as its address and its type tell: by the same rule Media3 chooses what reads it. */
@@ -33,11 +39,18 @@ internal fun isOneFile(uri: Uri?, mimeType: String?): Boolean =
     (uri != null || mimeType != null) && Util.inferContentTypeForUriAndMimeType(uri ?: Uri.EMPTY, mimeType) == C.CONTENT_TYPE_OTHER
 
 @OptIn(UnstableApi::class)
-private class FilmMediaSource(source: MediaSource) : WrappingMediaSource(source) {
+private class FilmMediaSource(source: MediaSource, private var backUs: Long) : WrappingMediaSource(source) {
     override fun createPeriod(id: MediaSource.MediaPeriodId, allocator: Allocator, startPositionUs: Long): MediaPeriod =
-        FilmPeriod(super.createPeriod(id, allocator, startPositionUs))
+        FilmPeriod(super.createPeriod(id, allocator, startPositionUs), backUs).also {
+            // Opened once more (another decoder takes over): somebody is watching, and it goes on where it was.
+            backUs = minOf(backUs, AGAIN_US)
+        }
 
     override fun releasePeriod(mediaPeriod: MediaPeriod) = super.releasePeriod((mediaPeriod as FilmPeriod).period)
+
+    private companion object {
+        const val AGAIN_US = 2_000_000L
+    }
 }
 
 /**
@@ -45,9 +58,12 @@ private class FilmMediaSource(source: MediaSource) : WrappingMediaSource(source)
  *
  * Media3 loads whatever has come least far, and nothing else: while the server of a subtitle does not answer, not one more
  * byte of the film is read, and it stops. Here all of them are loaded at once, and how far it is loaded is how far the film is.
+ *
+ * It is opened at the key frame before its place, if that is not more than [backUs] back: the first picture is there without
+ * all those between the two being decoded for nobody.
  */
 @OptIn(UnstableApi::class)
-internal class FilmPeriod(val period: MediaPeriod) : MediaPeriod by period, MediaPeriod.Callback {
+internal class FilmPeriod(val period: MediaPeriod, private val backUs: Long = 0) : MediaPeriod by period, MediaPeriod.Callback {
     private var callback: MediaPeriod.Callback? = null
 
     /** The tracks were chosen once: before that nobody may ask how far it is loaded. */
@@ -80,11 +96,18 @@ internal class FilmPeriod(val period: MediaPeriod) : MediaPeriod by period, Medi
         streamResetFlags: BooleanArray,
         positionUs: Long,
     ): Long {
-        val at = period.selectTracks(selections, mayRetainStreamFlags, streams, streamResetFlags, positionUs)
+        val from = if (chosen || selections.all { it == null }) positionUs else startFrom(positionUs)
+        val at = period.selectTracks(selections, mayRetainStreamFlags, streams, streamResetFlags, from)
         // The language of the subtitles was changed: the player asks for more only when the film needs some.
         if (chosen) loadLowest()
         chosen = true
         return at
+    }
+
+    private fun startFrom(positionUs: Long): Long {
+        if (positionUs <= 0 || backUs <= 0) return positionUs
+        val key = period.getAdjustedSeekPositionUs(positionUs, SeekParameters.PREVIOUS_SYNC)
+        return if (positionUs - key in 0..backUs) key else positionUs
     }
 
     override fun getNextLoadPositionUs(): Long = period.bufferedPositionUs

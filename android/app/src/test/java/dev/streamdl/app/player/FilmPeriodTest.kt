@@ -21,9 +21,9 @@ private const val SEC = 1_000_000L
 
 /**
  * One file as Media3's ProgressiveMediaPeriod loads it: a piece at a time, and each needs a yes. [pieceUs]: how much is played
- * in one. While [silent] its server sends nothing.
+ * in one. While [silent] its server sends nothing. It has a key frame each [keysUs].
  */
-private class Part(mimeType: String, private val lengthUs: Long, private val pieceUs: Long) : MediaPeriod {
+private class Part(mimeType: String, private val lengthUs: Long, private val pieceUs: Long, private val keysUs: Long = 10 * SEC) : MediaPeriod {
     private val group = TrackGroup(Format.Builder().setSampleMimeType(mimeType).build())
     private var callback: MediaPeriod.Callback? = null
     private var gate = false
@@ -76,7 +76,8 @@ private class Part(mimeType: String, private val lengthUs: Long, private val pie
         return positionUs
     }
 
-    override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters) = positionUs
+    override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters): Long =
+        (positionUs / keysUs * keysUs).let { seekParameters.resolveSeekPositionUs(positionUs, it, it + keysUs) }
     override fun getTrackGroups() = TrackGroupArray(group)
     override fun maybeThrowPrepareError() = Unit
     override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) = Unit
@@ -95,9 +96,9 @@ class FilmPeriodTest {
     private val film = Part(MimeTypes.VIDEO_H264, 6_000 * SEC, 2 * SEC)
 
     /** What the player does with [parts]: it asks for more while less than 50 s of the film lie ahead of [atUs]. */
-    private inner class Player(vararg parts: Part, wrapped: Boolean = true, fromUs: Long = 0) : MediaPeriod.Callback {
+    private inner class Player(vararg parts: Part, wrapped: Boolean = true, fromUs: Long = 0, backUs: Long = 0) : MediaPeriod.Callback {
         private val all = parts.toList()
-        val period = merged(*parts).let { if (wrapped) FilmPeriod(it) else it }
+        val period = merged(*parts).let { if (wrapped) FilmPeriod(it, backUs) else it }
         private val streams = arrayOfNulls<SampleStream>(parts.size)
         private var prepared = false
         var atUs = fromUs
@@ -235,6 +236,24 @@ class FilmPeriodTest {
         assertEquals(C.TIME_END_OF_SOURCE, player.period.bufferedPositionUs)
         assertEquals(C.TIME_END_OF_SOURCE, player.period.nextLoadPositionUs)
         assertFalse(player.period.isLoading)
+    }
+
+    @Test
+    fun `it is opened at the key frame before its place, if that is near`() {
+        val player = Player(film, subtitle(), fromUs = 1_237 * SEC, backUs = 10 * SEC)
+        assertEquals(1_230 * SEC, player.choose(true, true))
+        assertEquals(1_230 * SEC, film.loadedUs)
+        // Only the first time: a change of the language does not go back.
+        player.atUs = 1_239 * SEC
+        assertEquals(1_239 * SEC, player.choose(true, false))
+
+        fun opened(fromSec: Long, backSec: Long, keysSec: Long) =
+            Player(Part(MimeTypes.VIDEO_H264, 6_000 * SEC, SEC, keysSec * SEC), fromUs = fromSec * SEC, backUs = backSec * SEC).choose(true) / SEC
+        assertEquals(1_237, opened(1_237, backSec = 2, keysSec = 10))
+        assertEquals(1_237, opened(1_237, backSec = 0, keysSec = 10))
+        assertEquals(1_230, opened(1_231, backSec = 2, keysSec = 10))
+        assertEquals(1_237, opened(1_237, backSec = 10, keysSec = 100))
+        assertEquals(0, opened(0, backSec = 10, keysSec = 10))
     }
 
     @Test

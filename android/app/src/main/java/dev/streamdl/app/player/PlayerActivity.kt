@@ -691,7 +691,7 @@ class PlayerActivity : ComponentActivity() {
             if (failed) return@launch
             val subtitles = subtitlesJob.await()
             if (this@PlayerActivity.player !== player || failed) return@launch
-            val item = mediaItem(request, subtitles)
+            val item = mediaItem(request, subtitles, RESUME_BACK_MS)
             resumedAtMs = resumeMs.coerceAtLeast(0)
             if (resumeMs > 0) player.setMediaItem(item, resumeMs) else player.setMediaItem(item)
             // Left while it was still loading (Home during the spinner): nothing is opened and
@@ -807,13 +807,14 @@ class PlayerActivity : ComponentActivity() {
         // reachable meanwhile.
     }
 
-    /** [request]'s video with [subtitles] as extra tracks. */
-    private fun mediaItem(request: PlayRequest, subtitles: List<MediaItem.SubtitleConfiguration>): MediaItem {
+    /** [request]'s video with [subtitles] as extra tracks. It may begin up to [backMs] before the place it is opened at: see [FilmPeriod]. */
+    private fun mediaItem(request: PlayRequest, subtitles: List<MediaItem.SubtitleConfiguration>, backMs: Long = REOPEN_BACK_MS): MediaItem {
         subtitleFiles = subtitles
         subtitles.forEach { subtitleLinks += it.uri.toString() }
         return MediaItem.Builder()
             .setUri(if (localFile) fileAddress(request.url) else reopening?.uri ?: Uri.parse(request.url))
             .setMimeType(reopening?.mimeType)
+            .setTag(StartsBefore(backMs))
             // For the media session (a headset's display, the system's media controls): names only.
             .setMediaMetadata(MediaMetadata.Builder().setTitle(request.title).setSubtitle(request.subtitle).build())
             .setSubtitleConfigurations(subtitles)
@@ -2206,6 +2207,10 @@ class PlayerActivity : ComponentActivity() {
          * the player opens). A stream takes a moment to open anyway; a downloaded file does not.
          */
         private const val STREAM_SUBTITLES_WAIT_MS = 700L
+
+        /** So much of what was seen before is shown again when a film is opened where it was left, and when it is only opened anew. */
+        private const val RESUME_BACK_MS = 10_000L
+        private const val REOPEN_BACK_MS = 2_000L
 
         /** The speeds of the settings menu (the controller's own list). */
         private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
