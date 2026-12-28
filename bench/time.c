@@ -29,7 +29,7 @@ int main(int argc, char **argv)
         if (!luma && (mx > 1 || my > 1)) continue;
         for (int w = 0; w < 2; w++) {
             HEVCDSPContext *d = w ? &a : &c; double best = 1e18; int reps = 20000 / (n * n) + 4; const uint8_t *s = (uint8_t *)(src + 200 * 8 + 8);
-            if (w == 0 && strcmp(name, "asm9")) { t[0] = 0; continue; }
+            if (w == 0 && strcmp(name, "asm")) { t[0] = 0; continue; }
             for (int r = 0; r < 60; r++) {
                 double b = now();
                 for (int q = 0; q < reps; q++)

@@ -18,3 +18,5 @@ for r in 1 2 3; do for v in $V; do
   [ $r = 1 ] && $S $v/tests/checkasm/checkasm --bench --duration=100 --test=hevc_pel '--function=put_hevc_pel*h4_10' 1 2>&1 | grep -E 'Timing|CPU|nsecs|cycles' | sed 's/^/# /'
   $S $v/tests/checkasm/checkasm --bench --csv --duration=5000 --test=hevc_pel '--function=*_10' 1 2>/dev/null | grep , | sed "s/^/BENCH,$v,$r,/"
 done; done
+# as checkasm prints it
+$S asm/tests/checkasm/checkasm --bench --duration=5000 --test=hevc_pel '--function=*_10' 1 2>/dev/null | grep -E "_(c|neon):" | sed "s/^/RAW /" || true
