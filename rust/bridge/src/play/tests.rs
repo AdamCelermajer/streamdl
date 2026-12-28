@@ -11,6 +11,8 @@ use super::{streamdl_film, streamdl_is_playlist, streamdl_open, streamdl_stop, B
 const LEN: usize = 40_000_000;
 /// Of a film with "big" in its path.
 const BIG: usize = 200_000_000;
+/// And with "little".
+const LITTLE: usize = 1_500_000;
 
 fn byte(at: usize) -> u8 {
     (at * 7 + (at >> 8) * 3 + (at >> 16)) as u8
@@ -75,6 +77,13 @@ impl Server {
     fn asked(&self, path: &str) -> usize {
         self.seen.lock().unwrap().iter().filter(|r| r.path == path).count()
     }
+
+    /// How often it was asked for the index: as the last part of the film, and by its place.
+    fn asked_index(&self) -> (usize, usize) {
+        let seen = self.seen.lock().unwrap();
+        let asked = |range: String| seen.iter().filter(|r| r.head.contains(&format!("range: bytes={range}\r\n"))).count();
+        (asked("-524288".into()), asked(format!("{}-{}", LEN - 524_288, LEN - 1)))
+    }
 }
 
 fn large(ahead: u64, behind: u64) -> Room {
@@ -93,7 +102,7 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         return None;
     }
     let path = head.split(' ').nth(1)?.to_string();
-    let len = if path.contains("big") { BIG } else { LEN };
+    let len = if path.contains("big") { BIG } else if path.contains("little") { LITTLE } else { LEN };
     let head = head.to_ascii_lowercase();
     let range = head.lines().find_map(|l| l.strip_prefix("range: bytes=")).and_then(|r| r.split_once('-')).unwrap();
     let (from, end) = match range {
@@ -117,6 +126,7 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         "latejump" if from > 0 => std::thread::sleep(Duration::from_secs(4)),
         "list" => return say("HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n#EXTM3U\n".into()),
         "silent" => std::thread::sleep(Duration::from_secs(60)),
+        "strictindex" if is_index => return say("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\n\r\n".into()),
         "radio" => {
             say("ICY 200 OK\r\nicy-name: Station\r\n\r\n".into())?;
             return write(&[0xff; 5000]).and(None);
@@ -126,22 +136,25 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         "around" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {path}\r\nContent-Length: 0\r\n\r\n")),
         // To another server, or to an address here that is good for two requests.
         "away" => return say(format!("HTTP/1.1 302 Found\r\nLocation: http://{}\r\nContent-Length: 0\r\n\r\n", path.strip_prefix("/away/")?)),
+        // The same, but there the address does not say that it is an mkv.
+        "nameless" => return say(format!("HTTP/1.1 302 Found\r\nLocation: http://{}\r\nContent-Length: 0\r\n\r\n", path.strip_prefix("/nameless/")?.strip_suffix("/film.mkv")?)),
         // To the server that is named there now.
         "moves" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {}/film/big\r\nContent-Length: 0\r\n\r\n", MOVES.lock().unwrap())),
         "link" => return say(format!("HTTP/1.1 302 Found\r\nLocation: /short/{nth}\r\nContent-Length: 0\r\n\r\n")),
         "short" if nth > 2 => return say("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".into()),
         _ => {}
     }
-    let (from, end) = if what == "whole" || what == "liar" || what == "allindex" && is_index { (0, len) } else { (from, end) };
+    let plain = what == "whole" || (what == "plainindex" || what == "narrowindex") && is_index;
+    let (from, end) = if plain || what == "liar" || what == "allindex" && is_index { (0, len) } else { (from, end) };
     let total = if what == "endless" { "*".to_string() } else { len.to_string() };
     static LINE: OnceLock<Mutex<Instant>> = OnceLock::new();
     let (line, own) = (LINE.get_or_init(|| Mutex::new(Instant::now())), Mutex::new(Instant::now()));
     let others = busy.fetch_add(1, SeqCst);
     let sent = (|| {
-        if (what == "single" || what == "narrow") && others > 0 {
+        if (what == "single" || what == "narrow" || what == "narrowindex") && others > 0 {
             return say("HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n".into());
         }
-        let status = if what == "whole" { "200 OK".into() } else if what == "liar" { "200 OK\r\nAccept-Ranges: bytes".into() } else { format!("206 Partial Content\r\nContent-Range: bytes {from}-{}/{total}", end - 1) };
+        let status = if plain { "200 OK".into() } else if what == "liar" { "200 OK\r\nAccept-Ranges: bytes".into() } else { format!("206 Partial Content\r\nContent-Range: bytes {from}-{}/{total}", end - 1) };
         let more = if what == "close" { "Connection: close\r\n" } else { "" };
         say(format!("HTTP/1.1 {status}\r\nContent-Type: video/x-matroska\r\n{more}Content-Length: {}\r\n\r\n", end - from))?;
         for (i, at) in (from..end).step_by(50_000).enumerate() {
@@ -155,16 +168,16 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
             if what == "drip" && from == 0 && i == 2 {
                 std::thread::sleep(Duration::from_secs(30));
             }
-            // 5 MB/s for each connection, or for all of them together.
-            if what == "slow" || what == "line" || what == "narrow" || what == "later" && at > 90_000_000 {
+            // 5 MB/s for each connection, or for all of them together. (Or one.)
+            if what == "slow" || what == "line" || what == "narrow" || what == "narrowindex" || what == "lazy" || what == "later" && at > 90_000_000 {
                 let mut next = if what == "line" { line.lock().unwrap() } else { own.lock().unwrap() };
                 // (What a busy computer made late is made up for.)
-                *next = (*next).max(Instant::now() - Duration::from_millis(50)) + Duration::from_millis(10);
+                *next = (*next).max(Instant::now() - Duration::from_millis(50)) + Duration::from_millis(if what == "lazy" { 50 } else { 10 });
                 let at = *next;
                 drop(next);
                 std::thread::sleep(at.saturating_duration_since(Instant::now()));
             }
-            let part: Vec<u8> = (at..end.min(at + 50_000)).map(|at| if what == "mkv" && at < 4 { MKV[at] } else { byte(at) }).collect();
+            let part: Vec<u8> = (at..end.min(at + 50_000)).map(|at| if path.ends_with("/mkv") && at < 4 { MKV[at] } else { byte(at) }).collect();
             write(&part)?;
         }
         Some(())
@@ -273,15 +286,123 @@ fn unusual_servers_are_left_to_mpv() {
     }
 }
 
-/// Asked for the end of the film it sends all of it: that is not kept in memory.
+/// Asked for the end of the film it sends all of it, or says no: that is not kept in memory, and it is asked once more, by the place.
 #[test]
 fn a_server_that_sends_all_for_the_index() {
-    let film = Server::new().film("/allindex/film.mkv", "");
+    for path in ["/allindex/film.mkv", "/plainindex/film.mkv", "/strictindex/film.mkv"] {
+        let server = Server::new();
+        let film = server.film(path, "");
+        assert!(film.is_film());
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(film.kept() < 3_000_000, "{}", film.kept());
+        assert!(until(|| server.asked_index() == (1, 1)), "{path}: {:?}", server.asked_index());
+        let asked = server.count().0;
+        check(&film, LEN - 400_000, 400_000);
+        assert_eq!(server.count().0, asked, "{path}");
+        check(&film, 0, 9_000_000);
+        check(&film, LEN - 400_000, 400_000);
+        assert_eq!(server.asked_index(), (1, 1), "{path}");
+    }
+}
+
+/// Its address does not say that it is an mkv: that is seen only when the length is known, too.
+#[test]
+fn it_is_asked_by_the_place_whatever_the_address() {
+    let server = Server::new();
+    let film = server.large("/plainindex/mkv", 36, 8);
+    check_at(&film, LEN - 400_000, 400_000);
+    assert_eq!(server.asked_index(), (1, 1));
+}
+
+/// Whichever of the two comes first: the start is what is needed, and nothing is asked for beside it again.
+#[test]
+fn one_connection_and_all_for_the_index() {
+    for _ in 0..4 {
+        let server = Server::new();
+        let film = server.film("/narrowindex/film.mkv", "");
+        assert!(film.is_film());
+        check(&film, 0, 3_000_000);
+        assert_eq!(server.asked_index(), (1, 0));
+        check(&film, LEN - 400_000, 400_000);
+    }
+}
+
+/// From the second film on, a server that only leads to another one is not asked for the index, but the other one at once.
+#[test]
+fn the_index_is_asked_for_where_the_link_leads_to() {
+    let other = Server::new();
+    let address = other.url.strip_prefix("http://").unwrap();
+    let mut there = 0;
+    for path in [format!("/away/{address}/film.mkv"), format!("/nameless/{address}/mkv/film.mkv")] {
+        let home = Server::new();
+        for n in 1..=3 {
+            let film = home.film(&path, "");
+            assert!(film.is_film());
+            check(&film, LEN - 400_000, 400_000);
+            check(&film, 1000, 2_000_000);
+            there += 1;
+            assert!(until(|| home.asked(&path) == n + 1), "{path}: {} for {n}", home.asked(&path));
+            let (last, placed) = other.asked_index();
+            assert_eq!(last + placed, there, "{path}");
+            // (Only the first may have to wait for the length.)
+            assert!(n == 1 || placed <= 1, "{path}");
+            film.cancel();
+        }
+    }
+    // Where the film is, it is asked for at once each time: before anything has come of the start.
+    for n in 1..=2 {
+        let film = other.film("/silent/film.mkv", "");
+        assert!(until(|| other.asked("/silent/film.mkv") == 2 * n));
+        film.cancel();
+    }
+}
+
+/// The third film goes straight to where it is, and the one between is not asked for the index either.
+#[test]
+fn a_link_that_leads_on_twice() {
+    let (home, between, other) = (Server::new(), Server::new(), Server::new());
+    let address = |s: &Server| s.url.strip_prefix("http://").unwrap().to_owned();
+    let path = format!("/nameless/{}/away/{}/mkv/film.mkv", address(&between), address(&other));
+    let open = || {
+        let film = home.film(&path, "");
+        assert!(film.is_film());
+        check(&film, LEN - 400_000, 400_000);
+        std::thread::sleep(Duration::from_millis(200));
+        let (last, placed) = other.asked_index();
+        ((home.count().0, between.count().0), last, last + placed)
+    };
+    let (_, second, third) = (open(), open(), open());
+    assert_eq!((third.2, third.1), (3, second.1 + 1));
+    assert_eq!(third.0, (second.0 .0 + 1, second.0 .1 + 1));
+}
+
+/// One that has led to another server and has this film itself: the index comes with its start all the same.
+#[test]
+fn a_server_that_has_only_some_films_elsewhere() {
+    let (home, other) = (Server::new(), Server::new());
+    let path = format!("/away/{}/film.mkv", other.url.strip_prefix("http://").unwrap());
+    let away = home.film(&path, "");
+    assert!(away.is_film() && until(|| home.asked(&path) == 2));
+    let mut asked = home.asked_index();
+    for by_place in [1, 0] {
+        let film = home.film("/film.mkv", "");
+        assert!(film.is_film());
+        check(&film, LEN - 400_000, 400_000);
+        asked = (asked.0 + 1 - by_place, asked.1 + by_place);
+        assert_eq!(home.asked_index(), asked);
+    }
+}
+
+/// A film that is not much longer than its first piece comes with that.
+#[test]
+fn a_short_film_is_not_asked_for_its_index_again() {
+    let server = Server::new();
+    let film = server.film("/plainindex/little.mkv", "");
     assert!(film.is_film());
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(film.kept() < 3_000_000, "{}", film.kept());
-    check(&film, 0, 9_000_000);
-    check(&film, LEN - 400_000, 400_000);
+    std::thread::sleep(Duration::from_millis(300));
+    let asked = server.count().0;
+    check(&film, 0, LITTLE);
+    assert!(asked == 2 && server.count().0 <= 3, "{asked}, {}", server.count().0);
 }
 
 #[test]
@@ -496,6 +617,24 @@ fn a_server_that_gives_each_connection_little_gets_more_of_them() {
     let (_, connections) = server.count();
     assert!((2..=4).contains(&connections), "{connections}");
     assert!(until(|| film.holds(1.)));
+}
+
+/// Before that it is not known: what the core guesses is its own business.
+#[test]
+fn how_fast_the_film_comes_is_told_when_it_was_measured() {
+    // (No piece is ever complete.)
+    let film = Server::new().large("/drip", 36, 8);
+    film.lasts(LEN as f64 / 1e6);
+    check_at(&film, 0, 50_000);
+    assert_eq!(film.pace(), 0.);
+    // 1 MB/s, for a film that needs half of it.
+    let film = Server::new().large("/lazy", 36, 8);
+    check_at(&film, 0, 1_300_000);
+    assert_eq!(film.pace(), 0.);
+    film.lasts(LEN as f64 / 0.5e6);
+    assert!((1.0..2.6).contains(&film.pace()), "{}", film.pace());
+    film.lasts(0.);
+    assert_eq!(film.pace(), 0.);
 }
 
 #[test]
