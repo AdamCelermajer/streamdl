@@ -69,6 +69,9 @@ object AppStartup {
     /** True while one of the app's activities is visible. */
     val isAppVisible: Boolean get() = startedCount > 0
 
+    /** Beside the activity in front there is another one: the player in its small window, or on its way out. */
+    val areTwoVisible: Boolean get() = startedCount > 1
+
     private var firstPictures = false
 
     /** Home begins with the rows of the last time: their pictures come along, and the servers of the next ones are connected to. */

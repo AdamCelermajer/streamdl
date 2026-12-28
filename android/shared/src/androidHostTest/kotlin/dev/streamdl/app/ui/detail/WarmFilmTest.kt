@@ -7,6 +7,7 @@ import dev.streamdl.app.bridge.DiscoverQuery
 import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
+import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.onMain
 import dev.streamdl.app.ui.streams.StreamsTarget
 import dev.streamdl.app.ui.streams.StreamsViewModel
@@ -44,17 +45,40 @@ class WarmFilmTest {
         streams.resume(target("a"))
         assertEquals("https://a.example/a.mkv", streams.playRequests.first().url)
         assertEquals(listOf("https://a.example/a.mkv"), PretendPlatform.warmed.toList())
+        assertEquals(0, PretendPlatform.cooled)
     }
 
     @Test
-    fun a_channel_is_not() = onMain {
+    fun a_channel_is_not_and_gets_the_connection_of_the_film_that_waits() = onMain {
         val streams = StreamsViewModel()
-        for (channel in listOf(target("b", kind = "tv"), target("b", channel = true))) {
+        val channels = listOf(target("b", kind = "tv"), target("b", channel = true))
+        for (channel in channels) {
             PretendCore.played["b"] = stream("b")
             streams.resume(channel)
             streams.playRequests.first()
         }
         assertTrue(PretendPlatform.warmed.isEmpty())
+        assertEquals(channels.size, PretendPlatform.cooled)
+    }
+
+    @Test
+    fun a_station_that_its_addon_calls_a_movie_is_a_station() = onMain {
+        PretendPlatform.isTv = true
+        val film = "https://a.example/film.mkv"
+        val page = page(StreamSource.Url(film))
+        val id = page.state.value.meta!!.id
+        LiveTitles.shared.saw(id, live = false, sound = true)
+        try {
+            page.setVisible(true)
+            delay(1_000)
+            val streams = StreamsViewModel()
+            streams.resume(target(id))
+            assertEquals(film, streams.playRequests.first().url)
+            assertTrue(PretendPlatform.warmed.isEmpty())
+            assertEquals(1, PretendPlatform.cooled)
+        } finally {
+            LiveTitles.shared.saw(id, live = false, sound = false)
+        }
     }
 
     /** The page of a sample film, which was played with [last] before. */

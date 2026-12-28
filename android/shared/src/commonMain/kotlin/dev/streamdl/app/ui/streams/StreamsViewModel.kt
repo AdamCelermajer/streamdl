@@ -14,6 +14,7 @@ import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.player.AddonSubtitles
@@ -316,8 +317,9 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         val playable = if (opensAtOnce(stream)) null else core.resolveStream(stream)
         // The screen was left while the link was resolved: nothing may start any more.
         currentCoroutineContext().ensureActive()
-        // Its server answers while the player is still being opened.
-        if (playable != null && !target.channel && !Kinds.hasLogo(target.snapshot.kind)) Platform.current.warm(playable.url, playable.headers)
+        // Its server answers while the player is still being opened. (A station can be called a movie: LiveTitles knows it.)
+        val film = !target.channel && !Kinds.hasLogo(target.snapshot.kind) && LiveTitles.shared.of(target.snapshot.metaId) == null
+        if (playable != null && film) Platform.current.warm(playable.url, playable.headers) else Platform.current.cool()
         plays.send(playRequest(target, stream, playable, orStreams))
     }
 
@@ -339,6 +341,7 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
                 val core = ready.await()
                 if (elsewhere) {
                     val playable = core.openStream(stream)
+                    Platform.current.cool()
                     OtherPlayer.open(playRequest(target, stream, playable))?.let(::notice)
                 } else {
                     start(core, target, stream)

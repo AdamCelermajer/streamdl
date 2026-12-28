@@ -80,6 +80,7 @@ object PretendCore : StreamCore by FakeCore() {
         PretendPlatform.isTv = false
         PretendPlatform.online = true
         PretendPlatform.warmed.clear()
+        PretendPlatform.cooled = 0
     }
 
     /** The ids of the requests for [videoId]'s streams. */
@@ -95,6 +96,10 @@ object PretendPlatform : AppPlatform {
     /** The films asked for ahead. */
     val warmed = CopyOnWriteArrayList<String>()
     override fun warm(url: String, headers: Map<String, String>) { warmed += url }
+
+    /** How often they were given up for something else. */
+    var cooled = 0
+    override fun cool() { cooled++ }
     var online = true
     override fun isOnline() = online
     override fun observeOnline(): Flow<Boolean> = MutableStateFlow(true)

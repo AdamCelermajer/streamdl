@@ -46,6 +46,8 @@ import dev.streamdl.app.player.OtherPlayerActivity
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerIntents
 import dev.streamdl.app.player.WarmFilms
+import dev.streamdl.app.player.filmLink
+import dev.streamdl.app.player.sanitizeHeaders
 import dev.streamdl.app.player.warmPlayer as getPlayerReady
 import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.ui.common.imageModel
@@ -113,7 +115,16 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
 
     override fun warm(url: String, headers: Map<String, String>) {
         // (Without it the player asks by itself.)
-        if (isTv) runCatching { WarmFilms.warm(app, url, headers) }
+        if (isTv) runCatching {
+            // One the core does not read: its player does not send away what waits here.
+            if (filmLink(url, sanitizeHeaders(headers)) == null) WarmFilms.cool()
+            // Not beside something that plays, in the small window or as sound: some servers allow one connection at a time.
+            else if (!AppStartup.areTwoVisible && listening.state.value?.playing != true) WarmFilms.warm(app, url, headers)
+        }
+    }
+
+    override fun cool() {
+        if (isTv) WarmFilms.cool()
     }
 
     override fun warmPlayer() = getPlayerReady(app)
