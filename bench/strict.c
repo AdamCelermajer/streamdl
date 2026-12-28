@@ -65,8 +65,9 @@ int main(int argc, char **argv)
             newfn++;
             const int8_t *fx = mx ? luma ? ff_hevc_qpel_filters[mx] : ff_hevc_epel_filters[mx] : NULL;
             const int8_t *fy = my ? luma ? ff_hevc_qpel_filters[my] : ff_hevc_epel_filters[my] : NULL;
-            // exactly what the C code reads: w + taps - 1 pixels in h + taps - 1 rows (only the block where a direction has no filter)
-            int l = mx ? before : 0, r = mx ? taps - 1 - before : 0, t = my ? before : 0, b = my ? taps - 1 - before : 0;
+            // exactly what the C code reads: w + taps - 1 pixels in h + taps - 1 rows (only the block where a direction has no filter);
+            // 4 and 6 wide chroma may read one more to the right, like the 8-bit code
+            int l = mx ? before : 0, r = mx ? taps - 1 - before + (taps == 4 && w < 8) : 0, t = my ? before : 0, b = my ? taps - 1 - before : 0;
             int cols = l + w + r + slack, rows = t + h + b;
             for (int side = 0; side < 2; side++) {                    // memory ends right after, or begins right before
                 int stride = cols + (side ? 0 : rnd() % 8);

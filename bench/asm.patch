@@ -1,21 +1,122 @@
 diff --git a/libavcodec/aarch64/Makefile b/libavcodec/aarch64/Makefile
-index 6ecd17ae9a..4529384450 100644
+index 6ecd17ae9a..d71ffc9dbb 100644
 --- a/libavcodec/aarch64/Makefile
 +++ b/libavcodec/aarch64/Makefile
-@@ -92,6 +92,7 @@ NEON-OBJS-$(CONFIG_HEVC_DECODER)        += aarch64/hevcdsp_deblock_neon.o      \
+@@ -90,6 +90,7 @@ NEON-OBJS-$(CONFIG_HEVC_DECODER)        += aarch64/hevcdsp_deblock_neon.o      \
+                                            aarch64/hevcdsp_dequant_neon.o      \
+                                            aarch64/hevcdsp_idct_neon.o         \
                                             aarch64/hevcdsp_init_aarch64.o      \
++                                           aarch64/hevcdsp_inter_neon.o        \
                                             aarch64/hevcpred_neon.o             \
                                             aarch64/hevcpred_init_aarch64.o     \
-+                                           aarch64/hevc/inter.o                \
                                             aarch64/h26x/epel_neon.o            \
-                                            aarch64/h26x/qpel_neon.o            \
-                                            aarch64/h26x/sao_neon.o
-diff --git a/libavcodec/aarch64/hevc/inter.S b/libavcodec/aarch64/hevc/inter.S
+diff --git a/libavcodec/aarch64/hevcdsp_init_aarch64.c b/libavcodec/aarch64/hevcdsp_init_aarch64.c
+index 12f8d93803..d01a8765b8 100644
+--- a/libavcodec/aarch64/hevcdsp_init_aarch64.c
++++ b/libavcodec/aarch64/hevcdsp_init_aarch64.c
+@@ -24,6 +24,7 @@
+ #include "libavutil/attributes.h"
+ #include "libavutil/avassert.h"
+ #include "libavutil/cpu.h"
++#include "libavutil/mem_internal.h"
+ #include "libavutil/aarch64/cpu.h"
+ #include "libavcodec/aarch64/h26x/dsp.h"
+ #include "libavcodec/hevc/dsp.h"
+@@ -212,6 +213,66 @@ static void hevc_dequant_12_neon(int16_t *coeffs, int16_t log2_size)
+         member[8][0][1] =                                        \
+         member[9][0][1] = ff_hevc_put_hevc_##fn##_h32_8_neon;
+ 
++void ff_hevc_put_pel_uni_w_10_neon(uint8_t *dst, ptrdiff_t dst_stride,
++                                   const uint8_t *src, ptrdiff_t src_stride,
++                                   int height, int denom, int wx, int ox,
++                                   intptr_t mx, intptr_t my, int width);
++void ff_hevc_put_bi_10_neon(uint8_t *dst, ptrdiff_t dst_stride,
++                            const int16_t *src0, const int16_t *src1,
++                            int height, int width);
++
++#define NEON10_PUT(type, dir)                                                                      \
++void ff_hevc_put_##type##dir##_10_neon(int16_t *dst, ptrdiff_t dst_stride,                         \
++                                       const uint8_t *src, ptrdiff_t src_stride,                   \
++                                       int height, intptr_t mx, intptr_t my, int width);           \
++static void hevc_put_##type##dir##_10_neon(int16_t *dst, const uint8_t *src, ptrdiff_t src_stride, \
++                                           int height, intptr_t mx, intptr_t my, int width)        \
++{                                                                                                  \
++    ff_hevc_put_##type##dir##_10_neon(dst, MAX_PB_SIZE * sizeof(*dst), src, src_stride,            \
++                                      height, mx, my, width);                                      \
++}                                                                                                  \
++static void hevc_put_##type##_bi##dir##_10_neon(uint8_t *dst, ptrdiff_t dst_stride,                \
++                                                const uint8_t *src, ptrdiff_t src_stride,          \
++                                                const int16_t *src2, int height,                   \
++                                                intptr_t mx, intptr_t my, int width)               \
++{                                                                                                  \
++    LOCAL_ALIGNED_16(int16_t, tmp, [MAX_PB_SIZE * MAX_PB_SIZE]);                                   \
++    hevc_put_##type##dir##_10_neon(tmp, src, src_stride, height, mx, my, width);                   \
++    ff_hevc_put_bi_10_neon(dst, dst_stride, tmp, src2, height, width);                             \
++}
++
++#define NEON10_FILTER(type, dir)                                                                \
++NEON10_PUT(type, _##dir)                                                                        \
++void ff_hevc_put_##type##_uni_##dir##_10_neon(uint8_t *dst, ptrdiff_t dst_stride,               \
++                                              const uint8_t *src, ptrdiff_t src_stride,         \
++                                              int height, intptr_t mx, intptr_t my, int width); \
++static void hevc_put_##type##_uni_w_##dir##_10_neon(uint8_t *dst, ptrdiff_t dst_stride,         \
++                                                    const uint8_t *src, ptrdiff_t src_stride,   \
++                                                    int height, int denom, int wx, int ox,      \
++                                                    intptr_t mx, intptr_t my, int width)        \
++{                                                                                               \
++    LOCAL_ALIGNED_16(int16_t, tmp, [MAX_PB_SIZE * MAX_PB_SIZE]);                                \
++    hevc_put_##type##_##dir##_10_neon(tmp, src, src_stride, height, mx, my, width);             \
++    /* tmp holds pixels with 4 more fractional bits */                                          \
++    ff_hevc_put_pel_uni_w_10_neon(dst, dst_stride, (const uint8_t *)tmp,                        \
++                                  MAX_PB_SIZE * sizeof(*tmp), height, denom + 4,                \
++                                  wx, ox, mx, my, width);                                       \
++}
++
++NEON10_PUT(pel,)
++NEON10_FILTER(epel, h)
++NEON10_FILTER(epel, v)
++NEON10_FILTER(epel, hv)
++NEON10_FILTER(qpel, h)
++NEON10_FILTER(qpel, v)
++NEON10_FILTER(qpel, hv)
++
++#define NEON10_FNASSIGN(type, v, h, dir)                                                \
++        c->put_hevc_##type[i][v][h]         = hevc_put_##type##_##dir##_10_neon;        \
++        c->put_hevc_##type##_uni[i][v][h]   = ff_hevc_put_##type##_uni_##dir##_10_neon; \
++        c->put_hevc_##type##_uni_w[i][v][h] = hevc_put_##type##_uni_w_##dir##_10_neon;  \
++        c->put_hevc_##type##_bi[i][v][h]    = hevc_put_##type##_bi_##dir##_10_neon
++
+ av_cold void ff_hevc_dsp_init_aarch64(HEVCDSPContext *c, const int bit_depth)
+ {
+     int cpu_flags = av_get_cpu_flags();
+@@ -343,6 +404,21 @@ av_cold void ff_hevc_dsp_init_aarch64(HEVCDSPContext *c, const int bit_depth)
+         c->sao_edge_filter[2]          =
+         c->sao_edge_filter[3]          =
+         c->sao_edge_filter[4]          = ff_hevc_sao_edge_filter_16x16_10_neon;
++
++        for (int i = 1; i < FF_ARRAY_ELEMS(c->put_hevc_qpel); i++) {
++            c->put_hevc_epel[i][0][0]       =
++            c->put_hevc_qpel[i][0][0]       = hevc_put_pel_10_neon;
++            c->put_hevc_epel_uni_w[i][0][0] =
++            c->put_hevc_qpel_uni_w[i][0][0] = ff_hevc_put_pel_uni_w_10_neon;
++            c->put_hevc_epel_bi[i][0][0]    =
++            c->put_hevc_qpel_bi[i][0][0]    = hevc_put_pel_bi_10_neon;
++            NEON10_FNASSIGN(epel, 0, 1, h);
++            NEON10_FNASSIGN(epel, 1, 0, v);
++            NEON10_FNASSIGN(epel, 1, 1, hv);
++            NEON10_FNASSIGN(qpel, 0, 1, h);
++            NEON10_FNASSIGN(qpel, 1, 0, v);
++            NEON10_FNASSIGN(qpel, 1, 1, hv);
++        }
+     }
+     if (bit_depth == 12) {
+         c->hevc_h_loop_filter_luma     = ff_hevc_h_loop_filter_luma_12_neon;
+diff --git a/libavcodec/aarch64/hevcdsp_inter_neon.S b/libavcodec/aarch64/hevcdsp_inter_neon.S
 new file mode 100644
-index 0000000000..7b8f7aa9d9
+index 0000000000..8dba5c707e
 --- /dev/null
-+++ b/libavcodec/aarch64/hevc/inter.S
-@@ -0,0 +1,389 @@
++++ b/libavcodec/aarch64/hevcdsp_inter_neon.S
+@@ -0,0 +1,395 @@
 +/*
 + * HEVC inter prediction for 10-bit video, NEON optimized
 + *
@@ -45,8 +146,10 @@ index 0000000000..7b8f7aa9d9
 +// overlaps the second one if the width is not a multiple of \w. \rows gets the
 +// column's dst in x9, its src in x10 and the height in w11.
 +.macro columns w, rows:vararg
++.if \w > 4
 +        cmp             w7, #\w
 +        b.lt            4f
++.endif
 +        sub             w7, w7, #\w
 +1:
 +        add             x9,  x0, x7, lsl #1
@@ -93,7 +196,8 @@ index 0000000000..7b8f7aa9d9
 +        sxtl            v\dst\().8h, v\dst\().8b
 +.endm
 +
-+// Filter pixels minus 512. \a and \b, two halves of the sum, fit in 16 bits.
++// Filter pixels minus 512. \a and \b, two halves of the sum, fit in 16 bits, as
++// each has only one of the two largest taps.
 +.macro filter_4 a, b, filter, s0, s1, s2, s3
 +        mul             \a\().8h, \s0\().8h, \filter\().h[0]
 +        mla             \a\().8h, \s1\().8h, \filter\().h[1]
@@ -112,27 +216,26 @@ index 0000000000..7b8f7aa9d9
 +        mla             \b\().8h, \s7\().8h, \filter\().h[7]
 +.endm
 +
-+// Load \w + \taps - 1 pixels of the next row and filter them. v27 gets the pixels
-+// for the last tap, the end of v26 the \taps - 1 pixels before them.
++// Load \w + \taps - 1 pixels of the next row, but at least 8, and filter them.
++// The decoder guarantees one pixel more than C reads. v2 gets the first 8, v26
++// those after them and v27 those for the last tap.
 +.macro filter_h a, b, w, taps
 +        add             x12, x10, #(2 * \taps - 2)
-+        ld1             {v2.\taps\()h}, [x10], x3
 +        ld1             {v27.\w\()h}, [x12]
-+        sub             v2.8h, v2.8h, v30.8h
++        ld1             {v2.8h}, [x10], x3
 +        sub             v27.8h, v27.8h, v30.8h
-+        ext             v26.16b, v2.16b, v2.16b, #(2 * \taps - 2)
++        ext             v26.16b, v27.16b, v27.16b, #(18 - 2 * \taps)
++        sub             v2.8h, v2.8h, v30.8h
++        ext             v3.16b, v2.16b, v26.16b, #2
++        ext             v4.16b, v2.16b, v26.16b, #4
 +.if \taps == 8
-+        ext             v3.16b, v26.16b, v27.16b, #4
-+        ext             v4.16b, v26.16b, v27.16b, #6
-+        ext             v5.16b, v26.16b, v27.16b, #8
-+.endif
-+        ext             v6.16b, v26.16b, v27.16b, #10
-+        ext             v7.16b, v26.16b, v27.16b, #12
-+        ext             v26.16b, v26.16b, v27.16b, #14
-+.if \taps == 8
++        ext             v5.16b, v2.16b, v26.16b, #6
++        ext             v6.16b, v2.16b, v26.16b, #8
++        ext             v7.16b, v2.16b, v26.16b, #10
++        ext             v26.16b, v2.16b, v26.16b, #12
 +        filter_8        \a, \b, v0, v2, v3, v4, v5, v6, v7, v26, v27
 +.else
-+        filter_4        \a, \b, v0, v6, v7, v26, v27
++        filter_4        \a, \b, v0, v2, v3, v4, v27
 +.endif
 +.endm
 +
@@ -189,14 +292,14 @@ index 0000000000..7b8f7aa9d9
 +.endm
 +
 +// The second pass of hv, in 32 bits.
-+.macro second_4 sum, t, s0, s1, s2, s3, p
++.macro second_4 sum, t, s0, s1, s2, s3, p=
 +        smull\p         \sum\().4s, \s0\().\t, v1.h[0]
 +        smlal\p         \sum\().4s, \s1\().\t, v1.h[1]
 +        smlal\p         \sum\().4s, \s2\().\t, v1.h[2]
 +        smlal\p         \sum\().4s, \s3\().\t, v1.h[3]
 +.endm
 +
-+.macro second_8 sum, t, s0, s1, s2, s3, s4, s5, s6, s7, p
++.macro second_8 sum, t, s0, s1, s2, s3, s4, s5, s6, s7, p=
 +        second_4        \sum, \t, \s0, \s1, \s2, \s3, \p
 +        smlal\p         \sum\().4s, \s4\().\t, v1.h[4]
 +        smlal\p         \sum\().4s, \s5\().\t, v1.h[5]
@@ -206,7 +309,7 @@ index 0000000000..7b8f7aa9d9
 +
 +.macro rows_hv w, taps, type, new, s0, s:vararg
 +        filter_h        v24, v25, \w, \taps
-+        filter_h        v2, v5, \w, \taps
++        filter_h        v2, v5, \w, \taps       // read before written
 +        shadd           v24.8h, v24.8h, v25.8h
 +        srhadd          \new\().8h, v24.8h, v31.8h
 +        second_\taps    v3, 4h, \s0, \s, \new
@@ -222,13 +325,17 @@ index 0000000000..7b8f7aa9d9
 +.ifc \type, put
 +        shrn            v24.4h, v3.4s, #6
 +        shrn            v25.4h, v6.4s, #6
++.if \w == 8
 +        shrn2           v24.8h, v4.4s, #6
 +        shrn2           v25.8h, v7.4s, #6
++.endif
 +.else
 +        sqrshrun        v24.4h, v3.4s, #10
 +        sqrshrun        v25.4h, v6.4s, #10
++.if \w == 8
 +        sqrshrun2       v24.8h, v4.4s, #10
 +        sqrshrun2       v25.8h, v7.4s, #10
++.endif
 +        umin            v24.8h, v24.8h, v29.8h
 +        umin            v25.8h, v25.8h, v29.8h
 +.endif
@@ -405,107 +512,6 @@ index 0000000000..7b8f7aa9d9
 +        columns         8, rows_bi 8
 +        columns         4, rows_bi 4
 +endfunc
-diff --git a/libavcodec/aarch64/hevcdsp_init_aarch64.c b/libavcodec/aarch64/hevcdsp_init_aarch64.c
-index 12f8d93803..d01a8765b8 100644
---- a/libavcodec/aarch64/hevcdsp_init_aarch64.c
-+++ b/libavcodec/aarch64/hevcdsp_init_aarch64.c
-@@ -24,6 +24,7 @@
- #include "libavutil/attributes.h"
- #include "libavutil/avassert.h"
- #include "libavutil/cpu.h"
-+#include "libavutil/mem_internal.h"
- #include "libavutil/aarch64/cpu.h"
- #include "libavcodec/aarch64/h26x/dsp.h"
- #include "libavcodec/hevc/dsp.h"
-@@ -212,6 +213,66 @@ static void hevc_dequant_12_neon(int16_t *coeffs, int16_t log2_size)
-         member[8][0][1] =                                        \
-         member[9][0][1] = ff_hevc_put_hevc_##fn##_h32_8_neon;
- 
-+void ff_hevc_put_pel_uni_w_10_neon(uint8_t *dst, ptrdiff_t dst_stride,
-+                                   const uint8_t *src, ptrdiff_t src_stride,
-+                                   int height, int denom, int wx, int ox,
-+                                   intptr_t mx, intptr_t my, int width);
-+void ff_hevc_put_bi_10_neon(uint8_t *dst, ptrdiff_t dst_stride,
-+                            const int16_t *src0, const int16_t *src1,
-+                            int height, int width);
-+
-+#define NEON10_PUT(type, dir)                                                                      \
-+void ff_hevc_put_##type##dir##_10_neon(int16_t *dst, ptrdiff_t dst_stride,                         \
-+                                       const uint8_t *src, ptrdiff_t src_stride,                   \
-+                                       int height, intptr_t mx, intptr_t my, int width);           \
-+static void hevc_put_##type##dir##_10_neon(int16_t *dst, const uint8_t *src, ptrdiff_t src_stride, \
-+                                           int height, intptr_t mx, intptr_t my, int width)        \
-+{                                                                                                  \
-+    ff_hevc_put_##type##dir##_10_neon(dst, MAX_PB_SIZE * sizeof(*dst), src, src_stride,            \
-+                                      height, mx, my, width);                                      \
-+}                                                                                                  \
-+static void hevc_put_##type##_bi##dir##_10_neon(uint8_t *dst, ptrdiff_t dst_stride,                \
-+                                                const uint8_t *src, ptrdiff_t src_stride,          \
-+                                                const int16_t *src2, int height,                   \
-+                                                intptr_t mx, intptr_t my, int width)               \
-+{                                                                                                  \
-+    LOCAL_ALIGNED_16(int16_t, tmp, [MAX_PB_SIZE * MAX_PB_SIZE]);                                   \
-+    hevc_put_##type##dir##_10_neon(tmp, src, src_stride, height, mx, my, width);                   \
-+    ff_hevc_put_bi_10_neon(dst, dst_stride, tmp, src2, height, width);                             \
-+}
-+
-+#define NEON10_FILTER(type, dir)                                                                \
-+NEON10_PUT(type, _##dir)                                                                        \
-+void ff_hevc_put_##type##_uni_##dir##_10_neon(uint8_t *dst, ptrdiff_t dst_stride,               \
-+                                              const uint8_t *src, ptrdiff_t src_stride,         \
-+                                              int height, intptr_t mx, intptr_t my, int width); \
-+static void hevc_put_##type##_uni_w_##dir##_10_neon(uint8_t *dst, ptrdiff_t dst_stride,         \
-+                                                    const uint8_t *src, ptrdiff_t src_stride,   \
-+                                                    int height, int denom, int wx, int ox,      \
-+                                                    intptr_t mx, intptr_t my, int width)        \
-+{                                                                                               \
-+    LOCAL_ALIGNED_16(int16_t, tmp, [MAX_PB_SIZE * MAX_PB_SIZE]);                                \
-+    hevc_put_##type##_##dir##_10_neon(tmp, src, src_stride, height, mx, my, width);             \
-+    /* tmp holds pixels with 4 more fractional bits */                                          \
-+    ff_hevc_put_pel_uni_w_10_neon(dst, dst_stride, (const uint8_t *)tmp,                        \
-+                                  MAX_PB_SIZE * sizeof(*tmp), height, denom + 4,                \
-+                                  wx, ox, mx, my, width);                                       \
-+}
-+
-+NEON10_PUT(pel,)
-+NEON10_FILTER(epel, h)
-+NEON10_FILTER(epel, v)
-+NEON10_FILTER(epel, hv)
-+NEON10_FILTER(qpel, h)
-+NEON10_FILTER(qpel, v)
-+NEON10_FILTER(qpel, hv)
-+
-+#define NEON10_FNASSIGN(type, v, h, dir)                                                \
-+        c->put_hevc_##type[i][v][h]         = hevc_put_##type##_##dir##_10_neon;        \
-+        c->put_hevc_##type##_uni[i][v][h]   = ff_hevc_put_##type##_uni_##dir##_10_neon; \
-+        c->put_hevc_##type##_uni_w[i][v][h] = hevc_put_##type##_uni_w_##dir##_10_neon;  \
-+        c->put_hevc_##type##_bi[i][v][h]    = hevc_put_##type##_bi_##dir##_10_neon
-+
- av_cold void ff_hevc_dsp_init_aarch64(HEVCDSPContext *c, const int bit_depth)
- {
-     int cpu_flags = av_get_cpu_flags();
-@@ -343,6 +404,21 @@ av_cold void ff_hevc_dsp_init_aarch64(HEVCDSPContext *c, const int bit_depth)
-         c->sao_edge_filter[2]          =
-         c->sao_edge_filter[3]          =
-         c->sao_edge_filter[4]          = ff_hevc_sao_edge_filter_16x16_10_neon;
-+
-+        for (int i = 1; i < FF_ARRAY_ELEMS(c->put_hevc_qpel); i++) {
-+            c->put_hevc_epel[i][0][0]       =
-+            c->put_hevc_qpel[i][0][0]       = hevc_put_pel_10_neon;
-+            c->put_hevc_epel_uni_w[i][0][0] =
-+            c->put_hevc_qpel_uni_w[i][0][0] = ff_hevc_put_pel_uni_w_10_neon;
-+            c->put_hevc_epel_bi[i][0][0]    =
-+            c->put_hevc_qpel_bi[i][0][0]    = hevc_put_pel_bi_10_neon;
-+            NEON10_FNASSIGN(epel, 0, 1, h);
-+            NEON10_FNASSIGN(epel, 1, 0, v);
-+            NEON10_FNASSIGN(epel, 1, 1, hv);
-+            NEON10_FNASSIGN(qpel, 0, 1, h);
-+            NEON10_FNASSIGN(qpel, 1, 0, v);
-+            NEON10_FNASSIGN(qpel, 1, 1, hv);
-+        }
-     }
-     if (bit_depth == 12) {
-         c->hevc_h_loop_filter_luma     = ff_hevc_h_loop_filter_luma_12_neon;
 diff --git a/tests/checkasm/hevc_pel.c b/tests/checkasm/hevc_pel.c
 index 12d28eaccb..9f6e29ab96 100644
 --- a/tests/checkasm/hevc_pel.c
