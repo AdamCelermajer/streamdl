@@ -120,6 +120,7 @@ import dev.streamdl.app.ui.common.takesClearedFocus
 import dev.streamdl.app.ui.common.uriEncode
 import dev.streamdl.app.ui.detail.DetailScreen
 import dev.streamdl.app.ui.detail.TitleCache
+import dev.streamdl.app.ui.discover.ChosenList
 import dev.streamdl.app.ui.discover.DiscoverScreen
 import dev.streamdl.app.ui.discover.DiscoverViewModel
 import dev.streamdl.app.ui.downloads.DownloadsScreen
@@ -291,7 +292,7 @@ fun StreamDlRoot(startRoute: String? = null) {
             val wide = sizeClass.widthSizeClass != WindowWidthSizeClass.Compact
             val topLevel = Tab.entries.any { it.route == route }
             // The channels have a page of their own there, when an addon brings some.
-            val channels = if (onTv) viewModel(key = "live") { DiscoverViewModel(::isTelevision, waits = true) } else null
+            val channels = if (onTv) viewModel(key = "live") { DiscoverViewModel(::isTelevision, waits = true, chosen = ChosenList(Platform.current.settings("live"))) } else null
             // The tab a pushed page (a title, Search) was opened from: it stays marked in the
             // rail, and a tap on it goes back to it.
             var parentTab by rememberSaveable { mutableStateOf(start) }

@@ -58,6 +58,7 @@ import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.platform.KeyValueStore
 import dev.streamdl.app.player.amberChip
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.Routes
@@ -159,8 +160,23 @@ data class DiscoverState(
 /** So long the titles of before stay while others are asked for: most lists are there by then. */
 private const val OLD_MS = 150L
 
-/** [takes]: the kinds it is about. [waits]: it asks for no titles until it is [open]ed. */
-class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true }, private var waits: Boolean = false) : ViewModel() {
+/** The list that was chosen last, remembered on the device. */
+class ChosenList(private val store: KeyValueStore) {
+    fun save(catalog: DiscoverCatalog, genre: String?) {
+        store.putString("list", catalog.key())
+        store.putString("group", genre)
+    }
+
+    /** The list and the group in it, where they are still there. */
+    fun of(catalogs: List<DiscoverCatalog>): Pair<DiscoverCatalog, String?>? {
+        val key = store.getString("list") ?: return null
+        val catalog = catalogs.firstOrNull { it.key() == key } ?: return null
+        return catalog to store.getString("group")?.takeIf { it in catalog.genres }
+    }
+}
+
+/** [takes]: the kinds it is about. [waits]: it asks for no titles until it is [open]ed. [chosen]: it starts with the list of last time. */
+class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true }, private var waits: Boolean = false, private val chosen: ChosenList? = null) : ViewModel() {
     private val _state = MutableStateFlow(DiscoverState())
     val state: StateFlow<DiscoverState> = _state
     private var pageJob: Job? = null
@@ -192,10 +208,16 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
                 _state.update { it.copy(ready = true, catalogs = catalogs, kinds = kinds, error = null) }
                 val wanted = pending
                 pending = null
+                val same = old.catalog?.let { o -> catalogs.firstOrNull { it.key() == o.key() } }
                 when {
                     wanted != null -> apply(wanted)
-                    old.catalog != null && catalogs.any { it.key() == old.catalog.key() } -> if (old.items.isEmpty()) loadPage(reset = true)
-                    catalogs.isNotEmpty() -> selectCatalog(catalogs.first())
+                    same != null -> {
+                        // (Its addon can have other groups by now.)
+                        val genre = same.groupFor(old.genre)
+                        _state.update { it.copy(catalog = same, genre = genre) }
+                        if (old.items.isEmpty() || genre != old.genre) loadPage(reset = true)
+                    }
+                    catalogs.isNotEmpty() -> chosen?.of(catalogs).let { last -> show(last?.first ?: catalogs.first(), last?.second) }
                     else -> {
                         // (Also what is on its way from one that is gone.)
                         pageJob?.cancel()
@@ -233,9 +255,15 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
 
     fun selectCatalog(catalog: DiscoverCatalog) = selectCatalog(catalog, null)
 
+    private fun DiscoverCatalog.groupFor(genre: String?): String? = genre?.takeIf { it in genres } ?: if (genreRequired) genres.firstOrNull() else null
+
     private fun selectCatalog(catalog: DiscoverCatalog, genre: String?) {
-        val chosen = genre?.takeIf { it in catalog.genres } ?: if (catalog.genreRequired) catalog.genres.firstOrNull() else null
-        _state.update { it.copy(kind = catalog.kind, catalog = catalog, genre = chosen) }
+        show(catalog, genre)
+        chosen?.save(catalog, _state.value.genre)
+    }
+
+    private fun show(catalog: DiscoverCatalog, genre: String?) {
+        _state.update { it.copy(kind = catalog.kind, catalog = catalog, genre = catalog.groupFor(genre)) }
         loadPage(reset = true)
     }
 
@@ -249,6 +277,7 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
         val s = _state.value
         if (s.catalog == null || genre == s.genre) return
         _state.update { it.copy(genre = genre) }
+        chosen?.save(s.catalog, genre)
         loadPage(reset = true)
     }
 

@@ -1108,6 +1108,7 @@ impl Stremio {
         let this = self.clone();
         // The home screen is what the app starts with and what a pull refreshes.
         self.look_for_new_episodes();
+        self.renew_addons_of_the_device();
         // One task emits every event of the request, so their order is fixed.
         runtime().spawn(async move {
             let uid = this.uid();

@@ -130,18 +130,27 @@ fun TvLive(vm: DiscoverViewModel, onOpen: (kind: String, id: String) -> Unit) {
                 }
             }
             val catalogs = state.catalogs
+            val name = remember(catalogs) { listNames(catalogs) }
             Row(Modifier.graphicsLayer { translationY = low.dp.toPx() * 222f / 228f }.padding(top = 68.dp).height(36.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // First, not behind the groups: an addon can have a list for every country.
+                if (catalogs.size > 1) TvPick("Channels from", state.catalog?.let(name).orEmpty(), catalogs, name, { it == state.catalog }, vm::selectCatalog, Modifier.padding(start = TvSide))
                 if (groups.isNotEmpty()) Box(Modifier.weight(1f)) {
                     val all = if (state.catalog?.genreRequired == true) groups else listOf<String?>(null) + groups
-                    TvStrip(all, { it ?: "All" }, { it == state.genre }, { group -> if (group != state.genre) vm.selectGenre(group ?: state.genre!!) }, side = TvSide - 12.dp)
-                } else Spacer(Modifier.weight(1f))
-                if (catalogs.size > 1) TvPick("Channels from", state.catalog?.let(::listName).orEmpty(), catalogs, ::listName, { it == state.catalog }, vm::selectCatalog, Modifier.padding(start = 10.dp, end = TvSide))
+                    TvStrip(all, { it ?: "All" }, { it == state.genre }, { group -> if (group != state.genre) vm.selectGenre(group ?: state.genre!!) }, side = if (catalogs.size > 1) 10.dp else TvSide - 12.dp)
+                }
             }
         }
     }
 }
 
-private fun listName(catalog: DiscoverCatalog): String = listOf(catalog.addonName, catalog.name).filter { it.isNotBlank() && it != catalog.catalogId }.distinct().joinToString(", ").ifBlank { catalog.catalogId }
+/** What a list is called: "France", and where the lists are of several addons "France, IPTV". */
+internal fun listNames(catalogs: List<DiscoverCatalog>): (DiscoverCatalog) -> String {
+    val oneAddon = catalogs.distinctBy { it.addonUrl }.size < 2
+    return { catalog ->
+        val own = catalog.name.takeIf { it.isNotBlank() && it != catalog.catalogId }
+        listOfNotNull(own, catalog.addonName.takeIf { it.isNotBlank() && (own == null || !oneAddon) }).distinct().joinToString(", ").ifBlank { catalog.catalogId }
+    }
+}
 
 @Composable
 private fun BlankChannels(waiting: Boolean) {
