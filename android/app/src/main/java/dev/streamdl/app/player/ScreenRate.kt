@@ -183,8 +183,10 @@ internal class ScreenRate(private val screen: RateScreen?, private val prefs: Pl
     }
 
     private fun say() {
+        // ([found] can have said it before: who has seen that waits, and must hear that it was for nothing.)
+        val told = said || holds
         holds = since != null
-        if (said == holds) return
+        if (said == holds && told == holds) return
         said = holds
         changed()
     }

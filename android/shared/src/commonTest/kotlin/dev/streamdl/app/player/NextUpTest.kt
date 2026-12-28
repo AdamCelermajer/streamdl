@@ -93,6 +93,17 @@ class NextUpTest {
         override fun closePlayer() {
             closed++
         }
+
+        /** The links that were asked for ahead, and "" where that was taken back. */
+        val warmed = ArrayList<String>()
+
+        override fun warm(request: PlayRequest) {
+            warmed += request.url
+        }
+
+        override fun cool() {
+            warmed += ""
+        }
     }
 
     private val source = Source()
@@ -650,6 +661,76 @@ class NextUpTest {
         assertEquals(1, player.played.size)
         nextUp.next()
         assertEquals("tt1:1:3", player.played.last().first.videoId)
+    }
+
+    @Test
+    fun theNextOneIsAskedForAheadOnce() {
+        val second = "https://cdn.example/tt1:1:2"
+        fun loaded(ms: Long) = nextUp.onPosition(ms, length, 1f, isLoaded = true)
+        nextUp.start(request())
+        // The film that plays still needs its server.
+        at(offered - 60_000)
+        assertTrue(player.warmed.isEmpty())
+        loaded(offered - 50_000)
+        loaded(offered)
+        assertEquals(listOf(second), player.warmed)
+        // It is the player's when it is played.
+        nextUp.onEnded()
+        assertEquals(second, player.played.single().first.url)
+        assertEquals(listOf(second), player.warmed)
+        nextUp.stop()
+        assertEquals(listOf(second), player.warmed)
+    }
+
+    @Test
+    fun whatWasAskedForAheadIsTakenBack() {
+        val second = "https://cdn.example/tt1:1:2"
+        fun loaded(ms: Long) = nextUp.onPosition(ms, length, 1f, isLoaded = true)
+        nextUp.start(request())
+        loaded(offered)
+        nextUp.cancel()
+        loaded(offered + 1_000)
+        assertEquals(listOf(second, ""), player.warmed)
+
+        // The player is closed; or it goes back to a place that has to be loaded.
+        player.warmed.clear()
+        nextUp.start(request())
+        loaded(offered)
+        nextUp.stop()
+        assertEquals(listOf(second, ""), player.warmed)
+        nextUp.start(request())
+        loaded(offered)
+        at(300_000)
+        at(301_000)
+        assertEquals(listOf(second, "", second, ""), player.warmed)
+        loaded(offered)
+        assertEquals(second, player.warmed.last())
+
+        // The download was finished in the meantime.
+        player.warmed.clear()
+        source.downloads["tt1:1:2"] = "/files/2.mkv"
+        nextUp.next()
+        assertEquals("/files/2.mkv", player.played.single().first.url)
+        assertEquals(listOf(""), player.warmed)
+    }
+
+    @Test
+    fun whatIsNotAskedForAhead() {
+        fun loaded(ms: Long) = nextUp.onPosition(ms, length, 1f, isLoaded = true)
+        // A link that is no longer young.
+        nextUp.start(request())
+        at(offered)
+        clock.pass(11 * 60_000)
+        loaded(offered)
+        // A file, and what costs money.
+        source.downloads["tt1:1:2"] = "/files/2.mkv"
+        nextUp.start(request())
+        loaded(offered)
+        source.downloads.clear()
+        source.mobileData = true
+        nextUp.start(request())
+        loaded(offered)
+        assertTrue(player.warmed.isEmpty())
     }
 
     /** The button long before the end: also there nothing is fetched before the yes. */

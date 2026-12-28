@@ -26,6 +26,9 @@ internal interface FilmCore {
 
     /** There is as much as is played in [secs], or as much as can be. */
     fun holds(film: Long, secs: Double): Boolean
+
+    /** How many times faster than it plays it comes in, as it was measured last. 0: not known (yet). */
+    fun pace(film: Long): Double
     fun room(film: Long, ahead: Long, behind: Long)
 
     /** A read that waits ends at once, and all memory is given back. */
@@ -63,6 +66,7 @@ internal object FilmBytes : FilmCore {
     external override fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int, ms: Int): Int
     external override fun lasts(film: Long, secs: Double)
     external override fun holds(film: Long, secs: Double): Boolean
+    external override fun pace(film: Long): Double
     external override fun room(film: Long, ahead: Long, behind: Long)
     external override fun close(film: Long)
 }
@@ -74,10 +78,10 @@ internal class FilmLostException(val silent: Boolean) : IOException("no answer")
 internal class FilmRefusedException(val status: Int) : IOException("status $status")
 
 /**
- * The film of one player, read by the core. The server is asked for it with [ask], before the player opens it; [close] gives
- * everything back, and it is asked again if the player opens it once more.
+ * The film of one player, read by the core. The server is asked for it with [ask], before the player opens it, or long before
+ * that with [warm]; [close] gives everything back, and it is asked again if the player opens it once more.
  *
- * [room]: how much memory it may have now, in bytes. [isMemoryLow]: asked now and then.
+ * [room]: how much memory it may have now, in bytes, beside what it has already. [isMemoryLow]: asked now and then.
  */
 internal class FilmReader(
     private val url: String,
@@ -85,13 +89,23 @@ internal class FilmReader(
     private val core: FilmCore = FilmBytes,
     private val isMemoryLow: () -> Boolean = { false },
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val log: (String) -> Unit = {},
     private val room: () -> Long,
 ) {
     private var film = 0L
+    private var isWarm = false
     private var leaves = false
     private var over = false
     private var limit = Long.MAX_VALUE
+
+    /** The most it was ever allowed. */
+    private var full = 0L
+
+    /** Memory was short; when that was last, how long it has to be over, and whether [limit] has grown since. */
     private var shrunk = false
+    private var shortAt = 0L
+    private var calmMs = CALM_MS
+    private var grew = false
     private var hidden = false
     private var secs = 0.0
     private var lookedAt = clock()
@@ -102,11 +116,41 @@ internal class FilmReader(
 
     /** Any thread. */
     @Synchronized fun ask() {
+        if (isWarm) {
+            isWarm = false
+            val answer = core.answer(film, 0)
+            if (answer == FilmCore.WAITS || answer == FilmCore.FILM) {
+                allow(minOf(limit, room()))
+                return setRoom()
+            }
+            // It went wrong when nobody was waiting for it: that is as if it had not been asked for.
+            core.close(film)
+            film = 0
+        }
         if (film != 0L || leaves || over) return
-        limit = minOf(limit, room())
+        allow(minOf(limit, room()))
+        send(limit)
+    }
+
+    private fun allow(bytes: Long) {
+        limit = bytes
+        full = maxOf(full, bytes)
+    }
+
+    /**
+     * It may be played soon: the server is asked now, and the core gets its first part and its index. That is all it loads, and
+     * all the memory it takes, until somebody reads it.
+     */
+    @Synchronized fun warm() {
+        if (film != 0L || leaves || over) return
+        send(minOf(room(), LITTLE))
+        isWarm = film != 0L
+    }
+
+    private fun send(room: Long) {
         val lines = headers.joinToString("") { (name, value) -> "$name: $value\n" }
         secs = 0.0
-        val (ahead, behind) = parts(limit)
+        val (ahead, behind) = parts(room)
         film = core.open(url.toByteArray(), lines.toByteArray(), ahead, behind)
         leaves = film == 0L
     }
@@ -138,7 +182,7 @@ internal class FilmReader(
     fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int): Int {
         if (clock() - lookedAt > LOOK_MS) {
             lookedAt = clock()
-            if (isMemoryLow()) shrink()
+            if (isMemoryLow()) shrink() else grow()
         }
         while (true) {
             val n = core.read(film, at, into, offset, max, WAIT_MS)
@@ -162,7 +206,7 @@ internal class FilmReader(
         if (film == 0L || !hidden && secs == this.secs) return
         hidden = false
         // (When it was asked for, the film before it may still have had its memory.)
-        if (this.secs == 0.0 && !shrunk) limit = maxOf(limit, room())
+        if (this.secs == 0.0 && !shrunk) allow(maxOf(limit, room()))
         this.secs = secs
         core.lasts(film, secs)
         setRoom()
@@ -170,11 +214,34 @@ internal class FilmReader(
 
     @Synchronized fun holds(secs: Double): Boolean = film == 0L || core.holds(film, secs)
 
+    @Synchronized fun pace(): Double = if (film == 0L) 0.0 else core.pace(film)
+
     /** Memory is short: from now on half as much. */
     @Synchronized fun shrink() {
         if (film == 0L) return
-        limit = maxOf(limit / 2, LITTLE)
+        // (It was given back too soon.)
+        if (grew) calmMs = minOf(calmMs * 2, LONGEST_CALM_MS)
+        grew = false
         shrunk = true
+        shortAt = clock()
+        change(maxOf(limit / 2, LITTLE))
+    }
+
+    /** Memory was short, and has not been for a while: it comes back little by little, as long as there is some to spare. */
+    @Synchronized private fun grow() {
+        if (film == 0L || !shrunk || hidden || clock() - shortAt < calmMs) return
+        val spare = room()
+        // (It is never told less than that.)
+        if (spare <= LITTLE) return
+        grew = true
+        change(minOf(full, limit + limit / 4, limit + spare / 2))
+        shrunk = limit < full
+    }
+
+    private fun change(to: Long) {
+        if (to == limit) return
+        log("the film may keep ${to / MIB} MB instead of ${limit / MIB}")
+        limit = to
         setRoom()
     }
 
@@ -194,6 +261,7 @@ internal class FilmReader(
     @Synchronized fun close(forGood: Boolean = false) {
         over = over || forGood
         isRead = false
+        isWarm = false
         if (film != 0L) core.close(film)
         film = 0
     }
@@ -215,6 +283,9 @@ internal class FilmReader(
     private companion object {
         const val WAIT_MS = 25
         const val LOOK_MS = 5_000
-        const val LITTLE = 32L * 1024 * 1024
+        const val MIB = 1024 * 1024L
+        const val LITTLE = 32 * MIB
+        const val CALM_MS = 30_000L
+        const val LONGEST_CALM_MS = 5 * 60_000L
     }
 }
