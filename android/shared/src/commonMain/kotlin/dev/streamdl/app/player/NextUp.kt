@@ -60,6 +60,12 @@ interface NextUpPlayer {
 
     /** The video is over and nothing comes after it: close. */
     fun closePlayer()
+
+    /** [request] is likely to be played soon: what takes a while there can begin now. */
+    fun warm(request: PlayRequest) {}
+
+    /** It is not, after all. */
+    fun cool() {}
 }
 
 /** The next episode as the button and the card name it. [picture], and [showPicture] where it has none: a link or a file, for `imageModel`. */
@@ -129,6 +135,9 @@ class NextUp(
     private var search: Deferred<Found>? = null
     private var found: Found? = null
     private var foundAt = 0L
+
+    /** What the player was told to [NextUpPlayer.warm]. */
+    private var warmed: Found? = null
 
     /** The switch to the next episode is under way. */
     private var switching: Job? = null
@@ -208,7 +217,22 @@ class NextUp(
     private fun keep(new: Found?) {
         val old = found
         found = new
+        if (new !== warmed) cool()
         if (old is Found.Ready && old !== new) source.giveBack(old.request.url)
+    }
+
+    /** The server has nothing more to do for the episode that plays: it can begin with the next one. Once for each link. */
+    private fun warm() {
+        val found = found
+        if (found !is Found.Ready || found === warmed || cancelled || isFile(found.request) || mustAskFirst(found) || clock() - foundAt >= WARM_GOOD_MS) return
+        warmed = found
+        player.warm(found.request)
+    }
+
+    private fun cool() {
+        if (warmed == null) return
+        warmed = null
+        player.cool()
     }
 
     /** The chapters of the file, once they are known. */
@@ -216,8 +240,8 @@ class NextUp(
         this.chapters = chapters
     }
 
-    /** Where the video is; called about twice a second, and also while it is paused. */
-    fun onPosition(positionMs: Long, durationMs: Long, speed: Float) {
+    /** Where the video is; called about twice a second, and also while it is paused. [isLoaded]: from there to its end. */
+    fun onPosition(positionMs: Long, durationMs: Long, speed: Float, isLoaded: Boolean = false) {
         if (request == null || over) return
         this.positionMs = positionMs
         this.durationMs = durationMs
@@ -226,6 +250,8 @@ class NextUp(
         if (_state.value.card == NextUpCard.StillThere && positionMs < timing.showAtMs) waitsForAnswer = false
         if (busy || waitsForAnswer) return
         if (positionMs >= timing.showAtMs - SEARCH_AHEAD_MS && !cancelled) prepare()
+        // (Not beside a film that still needs its server: some allow one connection.)
+        if (isLoaded) warm() else cool()
         val next = next
         if (positionMs < timing.showAtMs || cancelled || next == null || !isOffered(next)) {
             offeredAtMs = null
@@ -347,7 +373,10 @@ class NextUp(
             return
         }
         // Before the card's time only the button was pressed: the card still comes near the end.
-        if (isNearEnd()) cancelled = true
+        if (isNearEnd()) {
+            cancelled = true
+            cool()
+        }
         show(null)
     }
 
@@ -520,6 +549,7 @@ class NextUp(
                     acceptedAt = clock()
                     // It is the player's now.
                     if (this@NextUp.found === found) this@NextUp.found = null
+                    if (warmed === found) warmed = null
                     player.playNext(found.request, finished)
                 }
                 found == Found.Offline -> ask(NextUpCard.Offline)
@@ -561,6 +591,9 @@ class NextUp(
         /** A link older than this is asked for again: it can have expired. */
         const val LINK_GOOD_MS = 20 * 60_000L
         const val SEARCH_AGAIN_MS = 15_000L
+
+        /** Only one much younger is asked for ahead: the server is to have it still when the episode is over. */
+        const val WARM_GOOD_MS = 10 * 60_000L
 
         /** How long the user waits for a stream that is not there yet before they get the list. */
         const val PATIENCE_MS = 25_000L

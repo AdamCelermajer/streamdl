@@ -721,7 +721,9 @@ class PlayerActivity : ComponentActivity() {
                 val player = player ?: continue
                 if (!foreground || !loaded || ended || failed || ui.live) continue
                 skipIntro.onPosition(player.currentPosition, player.duration)
-                nextUp.onPosition(player.currentPosition, player.duration, player.playbackParameters.speed)
+                val length = player.duration
+                val isLoaded = length != C.TIME_UNSET && player.bufferedPosition >= length - LOADED_MS
+                nextUp.onPosition(player.currentPosition, length, player.playbackParameters.speed, isLoaded)
             }
         }
         // While it says how loading goes, the subtitle that stands still would be behind the text.
@@ -1044,6 +1046,12 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun closePlayer() = finish()
+
+        override fun warm(request: PlayRequest) {
+            if (!Kinds.hasLogo(request.kind)) WarmFilms.warm(this@PlayerActivity, request.url, request.headers, NEXT_KEPT_MS)
+        }
+
+        override fun cool() = WarmFilms.cool()
     }
 
     /**
@@ -2209,6 +2217,12 @@ class PlayerActivity : ComponentActivity() {
 
         /** How often [nextUp] hears where the video is. */
         private const val NEXT_UP_TICK_MS = 500L
+
+        /** So near its end it is loaded to its end. */
+        private const val LOADED_MS = 1_000L
+
+        /** The next episode, asked for ahead, waits so long for the end of this one, or for somebody who paused it there. */
+        private const val NEXT_KEPT_MS = 10 * 60_000L
 
         /**
          * The video does not wait longer than this for the subtitle addons (they get 4 s from
