@@ -66,8 +66,11 @@ data class Front(
     val still: String? get() = background?.takeIf { it.isNotBlank() }
 }
 
+private val ImdbId = Regex("tt\\d+")
+private val PosterPart = Regex("/poster/[a-z]+/")
+
 /** Catalogs of other addons have a poster and no still. The one on Stremio's own server goes by the title's IMDb number. */
-internal fun stillOf(id: String, kind: String) = if (!Kinds.isOnAir(kind) && Regex("tt\\d+").matches(id)) "https://images.metahub.space/background/medium/$id/img" else null
+internal fun stillOf(id: String, kind: String) = if (!Kinds.isOnAir(kind) && ImdbId.matches(id)) "https://images.metahub.space/background/medium/$id/img" else null
 
 internal fun logoOf(id: String, kind: String) = stillOf(id, kind)?.replace("/background/", "/logo/")
 
@@ -81,7 +84,7 @@ fun LibraryItem.front(known: MetaPreview? = null): Front {
     val left = if (durationMs > positionMs && positionMs > 0) formatEta((durationMs - positionMs) / 1000) else null
     // The server that has the poster has the still and the lettering beside it.
     val beside = poster?.takeIf { "/poster/" in it && it.endsWith("/img") }
-    fun next(what: String) = beside?.replace(Regex("/poster/[a-z]+/"), "/$what/medium/")
+    fun next(what: String) = beside?.replace(PosterPart, "/$what/medium/")
     return Front(
         id, kind, name, known?.background ?: next("background"), poster, known?.logo?.takeIf { it.isNotBlank() } ?: next("logo") ?: logoOf(id, kind),
         listOfNotNull(episodeWords(season, episode), left, newEpisodesText(newEpisodes).takeIf { newEpisodes > 0 && left == null }, "Watched".takeIf { timesWatched > 0 && left == null && newEpisodes == 0 }).ifEmpty { listOfNotNull(known?.releaseInfo) }, rating = known?.imdbRating?.takeIf { it.isNotBlank() }, description = known?.description?.words(),
@@ -92,7 +95,7 @@ fun LibraryItem.front(known: MetaPreview? = null): Front {
 fun LibraryItem.episodeStill(): String? {
     val season = season ?: return null
     val episode = episode ?: return null
-    return if (Regex("tt\\d+").matches(id)) "https://episodes.metahub.space/$id/$season/$episode/w780.jpg" else null
+    return if (ImdbId.matches(id)) "https://episodes.metahub.space/$id/$season/$episode/w780.jpg" else null
 }
 
 /** A title's own lettering. [ratio]: its width by its height; what is empty around it, in parts of the whole, is left out. */
@@ -267,6 +270,13 @@ private const val PATIENCE_MS = 400L
 @Composable
 fun rememberSpotlight(first: Front? = null, plan: Plan = Plan.Home): Spotlight {
     val spotlight = viewModel { Spotlight() }
+    Follows(spotlight, first, plan)
+    return spotlight
+}
+
+/** By itself: only this is composed again with every title, and not the page. */
+@Composable
+private fun Follows(spotlight: Spotlight, first: Front?, plan: Plan) {
     val front = spotlight.wanted ?: first
     val context = LocalPlatformContext.current
     val density = LocalDensity.current
@@ -284,7 +294,6 @@ fun rememberSpotlight(first: Front? = null, plan: Plan = Plan.Home): Spotlight {
         }
     }
     Show(spotlight.shown, if (spotlight.shown == null && front == null) Plan.Dark else plan)
-    return spotlight
 }
 
 val LocalSpotlight = staticCompositionLocalOf<Spotlight?> { null }
