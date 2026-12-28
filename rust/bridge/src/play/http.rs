@@ -58,6 +58,8 @@ const REST: Duration = Duration::from_millis(25);
 /// cost a slow processor a third of a core. The system keeps what comes meanwhile. Not for the first of a place: the picture waits for that.
 const GATHER: Duration = Duration::from_millis(4);
 const ENOUGH: u64 = 2 * MB;
+/// And not before the film can play: a fast line brings half as much while this sleeps, and of a very large film [ENOUGH] is not even a third of a second.
+const ENOUGH_S: f64 = 1.5;
 /// Who has read nothing for so long is paused.
 const UNUSED: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 10;
@@ -945,7 +947,8 @@ impl Film {
     /// There is a large reserve to fill, and the player has more than the first of what it jumped to: the rest can come in larger parts.
     fn can_gather(&self) -> bool {
         let s = self.lock();
-        s.room.is_large() && s.places.last().is_some_and(|p| s.pos + p.ahead(s.pos) >= p.start + ENOUGH)
+        let enough = ENOUGH.max((s.rate * ENOUGH_S) as u64);
+        s.room.is_large() && s.places.last().is_some_and(|p| s.pos + p.ahead(s.pos) >= p.start + enough)
     }
 
     /// The whole thread sleeps, unless the player needs something: asleep in the runtime, each packet would wake it up.
