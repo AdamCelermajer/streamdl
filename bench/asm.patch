@@ -12,10 +12,10 @@ index 6ecd17ae9a..4529384450 100644
                                             aarch64/h26x/sao_neon.o
 diff --git a/libavcodec/aarch64/hevc/inter.S b/libavcodec/aarch64/hevc/inter.S
 new file mode 100644
-index 0000000000..bd5a0d914d
+index 0000000000..7631edcf5c
 --- /dev/null
 +++ b/libavcodec/aarch64/hevc/inter.S
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,384 @@
 +/*
 + * HEVC inter prediction for 10-bit video, NEON optimized
 + *
@@ -40,10 +40,10 @@ index 0000000000..bd5a0d914d
 +
 +#define MAX_PB_SIZE 64
 +
-+// Unless the block is narrower, run \rows for columns of \w pixels, from right to
-+// left, and return. The first column ends where the block ends, so it overlaps
-+// the second one if the width is not a multiple of \w. \rows gets the column's
-+// dst in x9, its src in x10 and the height in w11.
++// Unless the block is narrower, run \rows for columns of \w pixels, from right
++// to left, and return. The first column ends where the block ends, so it
++// overlaps the second one if the width is not a multiple of \w. \rows gets the
++// column's dst in x9, its src in x10 and the height in w11.
 +.macro columns w, rows:vararg
 +        cmp             w7, #\w
 +        b.lt            4f
@@ -76,8 +76,8 @@ index 0000000000..bd5a0d914d
 +        subs            w11, w11, #1
 +        st1             {v24.8h, v25.8h}, [x9], x1
 +.else
-+        subs            w11, w11, #2
 +        st1             {v24.\w\()h}, [x9], x1
++        subs            w11, w11, #2
 +        st1             {v25.\w\()h}, [x9], x1
 +.endif
 +.endm
@@ -94,22 +94,22 @@ index 0000000000..bd5a0d914d
 +.endm
 +
 +// Filter pixels minus 512. \a and \b, two halves of the sum, fit in 16 bits.
-+.macro filter_4 a, b, taps, s0, s1, s2, s3
-+        mul             \a\().8h, \s0\().8h, \taps\().h[0]
-+        mla             \a\().8h, \s1\().8h, \taps\().h[1]
-+        mul             \b\().8h, \s2\().8h, \taps\().h[2]
-+        mla             \b\().8h, \s3\().8h, \taps\().h[3]
++.macro filter_4 a, b, filter, s0, s1, s2, s3
++        mul             \a\().8h, \s0\().8h, \filter\().h[0]
++        mla             \a\().8h, \s1\().8h, \filter\().h[1]
++        mul             \b\().8h, \s2\().8h, \filter\().h[2]
++        mla             \b\().8h, \s3\().8h, \filter\().h[3]
 +.endm
 +
-+.macro filter_8 a, b, taps, s0, s1, s2, s3, s4, s5, s6, s7
-+        mul             \a\().8h, \s0\().8h, \taps\().h[0]
-+        mla             \a\().8h, \s1\().8h, \taps\().h[1]
-+        mla             \a\().8h, \s2\().8h, \taps\().h[2]
-+        mla             \a\().8h, \s4\().8h, \taps\().h[4]
-+        mul             \b\().8h, \s3\().8h, \taps\().h[3]
-+        mla             \b\().8h, \s5\().8h, \taps\().h[5]
-+        mla             \b\().8h, \s6\().8h, \taps\().h[6]
-+        mla             \b\().8h, \s7\().8h, \taps\().h[7]
++.macro filter_8 a, b, filter, s0, s1, s2, s3, s4, s5, s6, s7
++        mul             \a\().8h, \s0\().8h, \filter\().h[0]
++        mla             \a\().8h, \s1\().8h, \filter\().h[1]
++        mla             \a\().8h, \s2\().8h, \filter\().h[2]
++        mla             \a\().8h, \s4\().8h, \filter\().h[4]
++        mul             \b\().8h, \s3\().8h, \filter\().h[3]
++        mla             \b\().8h, \s5\().8h, \filter\().h[5]
++        mla             \b\().8h, \s6\().8h, \filter\().h[6]
++        mla             \b\().8h, \s7\().8h, \filter\().h[7]
 +.endm
 +
 +// Load \w + \taps pixels of the next row and filter them.
@@ -136,7 +136,8 @@ index 0000000000..bd5a0d914d
 +.endif
 +.endm
 +
-+// The taps add up to 64, so half the sum for pixels minus 512 is 16384 too small.
++// The taps add up to 64, so half the sum for pixels minus 512 is 16384 too
++// small.
 +.macro round_init type
 +        movi            v30.8h, #2, lsl #8              // 512
 +.ifc \type, put
@@ -187,49 +188,31 @@ index 0000000000..bd5a0d914d
 +        srhadd          \dst\().8h, v24.8h, v31.8h
 +.endm
 +
-+// The second pass of hv, in 32 bits. On the way it finishes the newest row of the
-+// first pass, \s3 or \s7, from v24 and v25.
-+.macro second_4 w, s0, s1, s2, s3
-+        smull           v26.4s, \s0\().4h, v1.h[0]
-+        smlal           v26.4s, \s1\().4h, v1.h[1]
-+        smlal           v26.4s, \s2\().4h, v1.h[2]
-+        shadd           v24.8h, v24.8h, v25.8h
-+        srhadd          \s3\().8h, v24.8h, v31.8h
-+        smlal           v26.4s, \s3\().4h, v1.h[3]
-+.if \w == 8
-+        smull2          v27.4s, \s0\().8h, v1.h[0]
-+        smlal2          v27.4s, \s1\().8h, v1.h[1]
-+        smlal2          v27.4s, \s2\().8h, v1.h[2]
-+        smlal2          v27.4s, \s3\().8h, v1.h[3]
-+.endif
++// The second pass of hv, in 32 bits, for all rows but the newest.
++.macro second_4 sum, t, s0, s1, s2, p
++        smull\p         \sum\().4s, \s0\().\t, v1.h[0]
++        smlal\p         \sum\().4s, \s1\().\t, v1.h[1]
++        smlal\p         \sum\().4s, \s2\().\t, v1.h[2]
 +.endm
 +
-+.macro second_8 w, s0, s1, s2, s3, s4, s5, s6, s7
-+        smull           v26.4s, \s0\().4h, v1.h[0]
-+        smlal           v26.4s, \s1\().4h, v1.h[1]
-+        smlal           v26.4s, \s2\().4h, v1.h[2]
-+        shadd           v24.8h, v24.8h, v25.8h
-+        smlal           v26.4s, \s3\().4h, v1.h[3]
-+        srhadd          \s7\().8h, v24.8h, v31.8h
-+        smlal           v26.4s, \s4\().4h, v1.h[4]
-+        smlal           v26.4s, \s5\().4h, v1.h[5]
-+        smlal           v26.4s, \s6\().4h, v1.h[6]
-+        smlal           v26.4s, \s7\().4h, v1.h[7]
-+.if \w == 8
-+        smull2          v27.4s, \s0\().8h, v1.h[0]
-+        smlal2          v27.4s, \s1\().8h, v1.h[1]
-+        smlal2          v27.4s, \s2\().8h, v1.h[2]
-+        smlal2          v27.4s, \s3\().8h, v1.h[3]
-+        smlal2          v27.4s, \s4\().8h, v1.h[4]
-+        smlal2          v27.4s, \s5\().8h, v1.h[5]
-+        smlal2          v27.4s, \s6\().8h, v1.h[6]
-+        smlal2          v27.4s, \s7\().8h, v1.h[7]
-+.endif
++.macro second_8 sum, t, s0, s1, s2, s3, s4, s5, s6, p
++        second_4        \sum, \t, \s0, \s1, \s2, \p
++        smlal\p         \sum\().4s, \s3\().\t, v1.h[3]
++        smlal\p         \sum\().4s, \s4\().\t, v1.h[4]
++        smlal\p         \sum\().4s, \s5\().\t, v1.h[5]
++        smlal\p         \sum\().4s, \s6\().\t, v1.h[6]
 +.endm
 +
-+.macro row_hv w, taps, type, s:vararg
++.macro row_hv w, taps, type, new, s:vararg
 +        filter_h        v24, v25, \w, \taps
-+        second_\taps    \w, \s
++        second_\taps    v26, 4h, \s
++        shadd           v24.8h, v24.8h, v25.8h
++        srhadd          \new\().8h, v24.8h, v31.8h
++        smlal           v26.4s, \new\().4h, v1.h[\taps - 1]
++.if \w == 8
++        second_\taps    v27, 8h, \s, 2
++        smlal2          v27.4s, \new\().8h, v1.h[\taps - 1]
++.endif
 +.ifc \type, put
 +        shrn            v24.4h, v26.4s, #6
 +        shrn2           v24.8h, v27.4s, #6
@@ -243,8 +226,8 @@ index 0000000000..bd5a0d914d
 +.endm
 +
 +.macro rows_hv w, taps, type, new, s0, s:vararg
++        row_hv          \w, \taps, \type, \new, \s0, \s
 +        row_hv          \w, \taps, \type, \s0, \s, \new
-+        row_hv          \w, \taps, \type, \s, \new, \s0
 +.endm
 +
 +.macro rows_4 w, dir, type
@@ -288,7 +271,8 @@ index 0000000000..bd5a0d914d
 +
 +// void ff_hevc_put_qpel_h_10_neon(int16_t *dst, ptrdiff_t dst_stride,
 +//                                 const uint8_t *src, ptrdiff_t src_stride,
-+//                                 int height, intptr_t mx, intptr_t my, int width)
++//                                 int height, intptr_t mx, intptr_t my,
++//                                 int width)
 +.macro put_functions name, taps, type
 +function ff_hevc_put_\name\()_h_10_neon, export=1
 +        load_filter     0, \taps, x5
@@ -375,9 +359,9 @@ index 0000000000..bd5a0d914d
 +function ff_hevc_put_pel_uni_w_10_neon, export=1
 +        add             w8, w5, #2
 +        neg             w5, w5
-+        lsl             w8, w7, w8
-+        ldr             w7, [sp, #16]
-+        add             w8, w8, w6, lsl #13             // weight * 8192
++        lsl             w8, w7, w8                      // ox * 4 << denom
++        ldr             w7, [sp, #16]                   // width
++        add             w8, w8, w6, lsl #13             // wx * 8192
 +        dup             v0.4h, w6
 +        dup             v1.4s, w5
 +        mvni            v29.8h, #0xfc, lsl #8           // 1023
