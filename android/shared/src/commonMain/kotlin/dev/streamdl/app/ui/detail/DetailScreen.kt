@@ -77,6 +77,8 @@ import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.MetaSnapshot
+import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.bridge.Video
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.SyncMap
@@ -230,6 +232,9 @@ class DetailViewModel : ViewModel() {
     private var id = ""
     private var loadJob: Job? = null
     private var localJob: Job? = null
+    private var warmJob: Job? = null
+    /** The address [warmSoon] asked last. */
+    private var warmed: String? = null
 
     /** Watched marks set here that the loaded details do not show yet: video id -> watched. */
     private val marks = SyncMap<String, Boolean>()
@@ -476,15 +481,35 @@ class DetailViewModel : ViewModel() {
         val s = _state.value
         val metaId = s.meta?.id ?: return
         val videoId = s.primaryVideoId
-        val known = videoId != null && try {
-            withContext(ioDispatcher) { CoreProvider.await().lastStream(metaId, videoId)?.playable == true }
+        val last = if (videoId == null) null else try {
+            withContext(ioDispatcher) { CoreProvider.await().lastStream(metaId, videoId)?.takeIf { it.playable } }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
-            false
+            null
         }
-        _state.update { if (it.meta?.id == metaId) it.copy(directVideoId = videoId.takeIf { known }) else it }
+        _state.update { if (it.meta?.id == metaId) it.copy(directVideoId = videoId.takeIf { last != null }) else it }
         // One tap starts this video: the player finds its subtitles ready.
-        if (known) AddonSubtitles.prefetch(kind, videoId)
+        if (last != null && videoId != null) AddonSubtitles.prefetch(kind, videoId)
+        warmSoon(last.takeIf { !s.fromDevice && !s.channel && !Kinds.hasLogo(s.meta.kind) })
+    }
+
+    /**
+     * A television: who stays on the page presses the big button next, which plays [last]. Its server is asked for the
+     * beginning, once for each link. Not while the player is in front: some servers let one film at a time be read.
+     */
+    private fun warmSoon(last: StreamItem?) {
+        warmJob?.cancel()
+        val link = (last?.source as? StreamSource.Url)?.url ?: return
+        if (!onTv || link == warmed) return
+        warmJob = viewModelScope.launch {
+            delay(WARMS_AFTER_MS)
+            if (!visible) return@launch
+            // (A downloaded one plays from the device.)
+            val here = withContext(ioDispatcher) { runCatching { CoreProvider.await().downloadBadges(last.metaId).any { it.videoId == last.videoId && it.state == DownloadState.COMPLETED } }.getOrDefault(false) }
+            if (here || !visible) return@launch
+            warmed = link
+            Platform.current.warm(link, last.headers)
+        }
     }
 
     private fun episodesOf(meta: MetaDetail, seasons: List<Int>, season: Int?, channel: Boolean = _state.value.channel): List<Video> {
@@ -599,7 +624,10 @@ internal fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayReque
     )
 }
 
-/** How long a television's page of a title is looked at before the streams of its big button are asked for. */
+/** How long a television's page of a title is looked at before the film its big button starts is asked for. */
+private const val WARMS_AFTER_MS = 600L
+
+/** ... and before the streams are, where there is none to start. */
 private const val PREPARES_AFTER_MS = 400L
 
 @Composable

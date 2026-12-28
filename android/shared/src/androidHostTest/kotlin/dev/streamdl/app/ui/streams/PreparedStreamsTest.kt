@@ -75,7 +75,9 @@ class PreparedStreamsTest {
         assertEquals(listOf("three"), shown["b"])
         assertEquals("three", streams.state.value.keys["three"])
         aMoment()
-        assertEquals(listOf("streams $id a1"), PretendCore.asked.toList())
+        // (The test before may only now be stopping its own.)
+        assertEquals(listOf("streams $id a1"), PretendCore.asked.filter { it.split(' ').getOrNull(1) == "$id" })
+        assertEquals(1, PretendCore.requests("a1").size)
     }
 
     @Test

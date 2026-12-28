@@ -1,6 +1,9 @@
 package dev.streamdl.app
 
 import dev.streamdl.app.bridge.CoreEvent
+import dev.streamdl.app.bridge.PlayableStream
+import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.FakeCore
 import dev.streamdl.app.core.StreamCore
@@ -8,6 +11,7 @@ import dev.streamdl.app.platform.AppPlatform
 import dev.streamdl.app.platform.KeyValueStore
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayRequest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -21,6 +25,12 @@ import kotlinx.coroutines.withTimeout
 
 /** The core of the tests that open pages: [FakeCore], but its addons answer when the test says so. There is one in a process. */
 object PretendCore : StreamCore by FakeCore() {
+    /** The streams last played, by video. */
+    val played = ConcurrentHashMap<String, StreamItem>()
+
+    override fun lastStream(metaId: String, videoId: String): StreamItem? = played[videoId]
+    override suspend fun resolveStream(stream: StreamItem) = PlayableStream((stream.source as StreamSource.Url).url, stream.headers)
+
     override val events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
 
     /** What was asked of it, in this order: "streams 7 tt1", "stop 7", "forget". */
@@ -35,16 +45,24 @@ object PretendCore : StreamCore by FakeCore() {
         Platform.current = PretendPlatform
         CoreProvider.factory = { PretendCore }
         asked.clear()
+        played.clear()
+        PretendPlatform.isTv = false
+        PretendPlatform.warmed.clear()
     }
 
     /** The ids of the requests for [videoId]'s streams. */
-    fun requests(videoId: String): List<Long> = asked.map { it.split(' ') }.filter { it[0] == "streams" && it[2] == videoId }.map { it[1].toLong() }
+    fun requests(videoId: String): List<Long> = asked.map { it.split(' ') }.filter { it.size == 3 && it[2] == videoId }.map { it[1].toLong() }
 }
 
 object PretendPlatform : AppPlatform {
     override val appVersion = "0"
     override val isDebug = false
     override val name = "Test"
+    override var isTv = false
+
+    /** The films asked for ahead. */
+    val warmed = CopyOnWriteArrayList<String>()
+    override fun warm(url: String, headers: Map<String, String>) { warmed += url }
     override fun isOnline() = true
     override fun observeOnline(): Flow<Boolean> = MutableStateFlow(true)
     override fun ensureDownloadsRunning() = Unit

@@ -14,6 +14,7 @@ import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.player.AddonSubtitles
 import dev.streamdl.app.player.OtherPlayer
@@ -315,6 +316,8 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         val playable = if (opensAtOnce(stream)) null else core.resolveStream(stream)
         // The screen was left while the link was resolved: nothing may start any more.
         currentCoroutineContext().ensureActive()
+        // Its server answers while the player is still being opened.
+        if (playable != null && !target.channel && !Kinds.hasLogo(target.snapshot.kind)) Platform.current.warm(playable.url, playable.headers)
         plays.send(playRequest(target, stream, playable, orStreams))
     }
 

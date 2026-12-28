@@ -44,6 +44,7 @@ import dev.streamdl.app.live.Listening
 import dev.streamdl.app.player.OtherPlayerActivity
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerIntents
+import dev.streamdl.app.player.WarmFilms
 import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.work.DownloadNotifications
@@ -104,6 +105,11 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         DownloadWork.ensureRunning(app)
     }
     override fun cancelFinishedNotifications(downloadIds: List<String>) = DownloadNotifications.cancelFinished(app, downloadIds)
+
+    override fun warm(url: String, headers: Map<String, String>) {
+        // (Without it the player asks by itself.)
+        if (isTv) runCatching { WarmFilms.warm(app, url, headers) }
+    }
 
     // An activity when one is in front (the player starts in its task), else the application.
     override fun play(request: PlayRequest) = HomeNetwork.before(request.url) { PlayerIntents.start(AppStartup.resumedActivity ?: app, request) }

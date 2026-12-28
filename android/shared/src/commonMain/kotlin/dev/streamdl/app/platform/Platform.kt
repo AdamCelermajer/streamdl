@@ -72,6 +72,9 @@ interface AppPlatform {
     /** These finished downloads were deleted: their "finished" notifications go too. */
     fun cancelFinishedNotifications(downloadIds: List<String>)
 
+    /** The film at [url] is likely to be played in a moment: its server is asked for its beginning now. Only a film, never a broadcast. */
+    fun warm(url: String, headers: Map<String, String>) {}
+
     /** Opens the full-screen player. */
     fun play(request: PlayRequest)
 
