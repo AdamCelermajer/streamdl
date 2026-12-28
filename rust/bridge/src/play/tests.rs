@@ -19,6 +19,8 @@ fn byte(at: usize) -> u8 {
 }
 
 static MOVES: Mutex<String> = Mutex::new(String::new());
+/// The same for "movesto".
+static MOVES_TO: Mutex<String> = Mutex::new(String::new());
 
 struct Request {
     path: String,
@@ -35,6 +37,8 @@ struct Server {
     away: Arc<AtomicBool>,
     /// It breaks off what it sends, and refuses everything.
     expired: Arc<AtomicBool>,
+    /// What it sends now is shorter.
+    shorter: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -45,16 +49,18 @@ impl Server {
         let (known, busy, away) = (seen.clone(), Arc::new(AtomicUsize::new(0)), Arc::<AtomicBool>::default());
         let (gone, expired) = (away.clone(), Arc::<AtomicBool>::default());
         let refuses = expired.clone();
+        let shorter = Arc::<AtomicBool>::default();
+        let shrinks = shorter.clone();
         std::thread::spawn(move || {
             for (n, socket) in listener.incoming().flatten().enumerate() {
-                let (known, busy, gone, refuses) = (known.clone(), busy.clone(), gone.clone(), refuses.clone());
+                let (known, busy, gone, refuses, shrinks) = (known.clone(), busy.clone(), gone.clone(), refuses.clone(), shrinks.clone());
                 std::thread::spawn(move || {
-                    while answer(&socket, n, &known, &busy, &gone, &refuses).is_some() {}
+                    while answer(&socket, n, &known, &busy, &gone, &refuses, &shrinks).is_some() {}
                     socket.shutdown(std::net::Shutdown::Both).ok();
                 });
             }
         });
-        Server { url, seen, away, expired }
+        Server { url, seen, away, expired, shorter }
     }
 
     fn film(&self, path: &str, headers: &str) -> Arc<Film> {
@@ -90,7 +96,7 @@ fn large(ahead: u64, behind: u64) -> Room {
     Room { ahead: ahead << 20, behind: behind << 20, trial: Duration::from_millis(800) }
 }
 
-fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, busy: &AtomicUsize, away: &AtomicBool, expired: &AtomicBool) -> Option<()> {
+fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, busy: &AtomicUsize, away: &AtomicBool, expired: &AtomicBool, shorter: &AtomicBool) -> Option<()> {
     let mut head = String::new();
     let mut lines = BufReader::new(socket);
     while !head.ends_with("\r\n\r\n") {
@@ -102,7 +108,7 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         return None;
     }
     let path = head.split(' ').nth(1)?.to_string();
-    let len = if path.contains("big") { BIG } else if path.contains("little") { LITTLE } else { LEN };
+    let len = if path.contains("big") && !shorter.load(SeqCst) { BIG } else if path.contains("little") { LITTLE } else { LEN };
     let head = head.to_ascii_lowercase();
     let range = head.lines().find_map(|l| l.strip_prefix("range: bytes=")).and_then(|r| r.split_once('-')).unwrap();
     let (from, end) = match range {
@@ -141,6 +147,7 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         "nameless" => return say(format!("HTTP/1.1 302 Found\r\nLocation: http://{}\r\nContent-Length: 0\r\n\r\n", path.strip_prefix("/nameless/")?.strip_suffix("/film.mkv")?)),
         // To the server that is named there now.
         "moves" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {}/film/big\r\nContent-Length: 0\r\n\r\n", MOVES.lock().unwrap())),
+        "movesto" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {}/film/big\r\nContent-Length: 0\r\n\r\n", MOVES_TO.lock().unwrap())),
         "link" => return say(format!("HTTP/1.1 302 Found\r\nLocation: /short/{nth}\r\nContent-Length: 0\r\n\r\n")),
         "short" if nth > 2 => return say("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".into()),
         _ => {}
@@ -976,4 +983,72 @@ fn a_long_answer_is_shared_when_it_becomes_slow() {
     // (One, and another for the index or the next piece, are usual.)
     let lines = server.seen.lock().unwrap().iter().filter(|r| r.head.contains("bytes=1") && r.head.contains("-1")).map(|r| r.connection).collect::<std::collections::HashSet<_>>().len();
     assert!(lines >= 2, "{lines}");
+}
+
+fn led_to(link: &Server, film: &Server, path: &str) -> String {
+    format!("{}/away/{}{path}", link.url, film.url.strip_prefix("http://").unwrap())
+}
+
+fn open_large(url: &str) -> (Arc<Film>, Answer) {
+    let film = Film::new(url, "", large(36, 8)).unwrap();
+    let answer = film.answer(Instant::now() + Duration::from_secs(20)).0;
+    (film, answer)
+}
+
+/// Who comes back to a film does not wait for its link again.
+#[test]
+fn where_a_link_led_is_known_the_next_time() {
+    let (link, server) = (Server::new(), Server::new());
+    let url = led_to(&link, &server, "/film/big");
+    let (first, answer) = open_large(&url);
+    assert_eq!(answer, Answer::Film);
+    assert!(first.tale().starts_with("link ") && first.tale().contains("(1 on)"), "{}", first.tale());
+    first.cancel();
+    let asked = link.count().0;
+    let (again, answer) = open_large(&url);
+    assert_eq!(answer, Answer::Film);
+    check_at(&again, 0, 3_000_000);
+    check_at(&again, 150_000_000, 1_000_000);
+    assert_eq!(link.count().0, asked);
+    assert!(again.tale().starts_with("link known from before, server "), "{}", again.tale());
+}
+
+/// It has run out, or that server is gone, or sends another film: then the link is asked, and what it says now is known.
+#[test]
+fn an_address_that_is_gone_costs_little() {
+    for what in ["expired", "away", "other"] {
+        let link = Server::new();
+        let (first, second) = (Server::new(), Server::new());
+        *MOVES_TO.lock().unwrap() = first.url.clone();
+        let url = format!("{}/movesto/big", link.url);
+        open_large(&url).0.cancel();
+        *MOVES_TO.lock().unwrap() = second.url.clone();
+        match what {
+            "expired" => first.expired.store(true, SeqCst),
+            "away" => first.away.store(true, SeqCst),
+            _ => first.shorter.store(true, SeqCst),
+        }
+        let begun = Instant::now();
+        let (film, answer) = open_large(&url);
+        assert_eq!(answer, Answer::Film, "{what}");
+        assert_eq!(film.len(), Some(BIG as u64), "{what}");
+        check_at(&film, 0, 2_000_000);
+        assert!(begun.elapsed() < Duration::from_secs(8), "{what}: {:?}", begun.elapsed());
+        assert!(film.tale().starts_with("link ") && film.tale().contains("(1 on), what was known of it was old, server "), "{what}: {}", film.tale());
+        film.cancel();
+        let asked = link.count().0;
+        assert_eq!(open_large(&url).1, Answer::Film);
+        assert_eq!(link.count().0, asked, "{what}");
+    }
+}
+
+/// A clip that says the film is still being fetched is not where the link leads.
+#[test]
+fn a_short_film_is_not_remembered() {
+    let (link, server) = (Server::new(), Server::new());
+    let url = led_to(&link, &server, "/film");
+    open_large(&url).0.cancel();
+    let asked = link.count().0;
+    assert_eq!(open_large(&url).1, Answer::Film);
+    assert!(link.count().0 > asked);
 }

@@ -150,6 +150,17 @@ pub extern "system" fn Java_dev_streamdl_app_player_FilmBytes_pace(_: *mut JNIEn
     film(number).map_or(0., |film| film.pace())
 }
 
+/// How it went so far, in one line for the log.
+///
+/// # Safety
+/// As above.
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_streamdl_app_player_FilmBytes_tale(env: *mut JNIEnv, _: jobject, number: jlong) -> jstring {
+    // (It is ASCII.)
+    let tale = std::ffi::CString::new(film(number).map(|film| film.tale()).unwrap_or_default()).unwrap_or_default();
+    ((**env).v1_1.NewStringUTF)(env, tale.as_ptr())
+}
+
 #[no_mangle]
 pub extern "system" fn Java_dev_streamdl_app_player_FilmBytes_room(_: *mut JNIEnv, _: jobject, number: jlong, ahead: jlong, behind: jlong) {
     if let Some(film) = film(number) {

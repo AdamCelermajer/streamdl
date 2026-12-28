@@ -282,6 +282,8 @@ class PlayerActivity : ComponentActivity() {
     private var hiccups = 0            // how often a decoder that had played well was started again
     private var hiccupAtMs: Long? = null
     private var openedAtMs = 0L       // when the player was told to open the video
+    private var waitsSinceMs = 0L     // it plays no more since then, because nothing is loaded (0: it does)
+    private var hasJumped = false     // to somewhere else in the video, since it played last
     private var resumesAt: Deferred<Long>? = null // the saved position, asked for early ([askAhead])
     private var resumedAtMs = 0L      // the saved position the video was opened at
     private var resumeChecked = false // [resumedAtMs] was compared with the length of the video
@@ -938,6 +940,7 @@ class PlayerActivity : ComponentActivity() {
     private fun openVideo(player: ExoPlayer) {
         pendingPrepare = false
         openedAtMs = SystemClock.elapsedRealtime()
+        waitsSinceMs = 0
         if (live?.wake() != true) player.prepare()
         // [ui.waiting] stays set until the video is ready ([onReady]): Back and the title stay
         // reachable meanwhile.
@@ -2265,6 +2268,21 @@ class PlayerActivity : ComponentActivity() {
         /** (With much loaded ahead the decoder or the screen was late, with nothing the source.) */
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
             Log.i(TAG, "player: $droppedFrames pictures left out in $elapsedMs ms, ${eventTime.totalBufferedDurationMs} ms loaded ahead")
+        }
+
+        override fun onPositionDiscontinuity(eventTime: AnalyticsListener.EventTime, oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) hasJumped = true
+        }
+
+        override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
+            // (Until its first picture is there that one is waited for.)
+            if (state == Player.STATE_BUFFERING && openedAtMs == 0L) {
+                waitsSinceMs = SystemClock.elapsedRealtime()
+            } else if (state != Player.STATE_BUFFERING) {
+                if (waitsSinceMs > 0) Log.i(TAG, "player: ${if (hasJumped) "after a jump" else "nothing was loaded, and"} the film waited ${SystemClock.elapsedRealtime() - waitsSinceMs} ms")
+                waitsSinceMs = 0
+                hasJumped = false
+            }
         }
 
         override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {

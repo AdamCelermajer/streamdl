@@ -56,6 +56,7 @@ internal open class FakeFilmCore(var answers: List<Int> = listOf(FilmCore.FILM),
     override fun holds(film: Long, secs: Double) = false
     var pace = 0.0
     override fun pace(film: Long) = pace
+    override fun tale(film: Long) = "film $film"
     override fun room(film: Long, ahead: Long, behind: Long) { rooms += ahead + behind }
     override fun close(film: Long) { closed += film }
 }
@@ -74,6 +75,29 @@ private object Hour : Timeline() {
 class FilmReaderTest {
     private fun reader(core: FilmCore, isMemoryLow: () -> Boolean = { false }, clock: () -> Long = { 0 }) =
         FilmReader("http://here/film", listOf("Referer" to "http://a/", "Cookie" to "b"), core, isMemoryLow, clock) { 200 * MIB }
+
+    @Test
+    fun `the log says how it goes when it is opened, twice later, and at its end`() {
+        val said = ArrayList<String>()
+        var now = 1_000L
+        val reader = FilmReader("http://here/film", emptyList(), FakeFilmCore(bytes = ByteArray(100_000)), clock = { now }, log = { said += it }) { 200 * MIB }
+        reader.warm()
+        now += 700
+        reader.ask()
+        assertEquals(listOf("the film was asked for 700 ms ahead"), said)
+        reader.open()
+        reader.open()
+        assertEquals("the film: film 1", said.drop(1).single())
+        repeat(30) {
+            now += 6_000
+            reader.read(1, it * 10L, ByteArray(10), 0, 10)
+        }
+        assertEquals(4, said.size)
+        reader.close(forGood = true)
+        reader.close(forGood = true)
+        assertEquals(5, said.size)
+        assertTrue(said.none { "here" in it })
+    }
 
     @Test
     fun `it is asked for once, before it is opened`() {
@@ -219,7 +243,7 @@ class FilmReaderTest {
         val rooms = core.rooms.size
         looks(400_000)
         assertEquals(rooms, core.rooms.size)
-        assertEquals("the film may keep 100 MB instead of 200", said.first())
+        assertEquals("the film may keep 100 MB instead of 200", said.first { "may keep" in it })
         assertTrue("$said", said.none { "here" in it })
     }
 

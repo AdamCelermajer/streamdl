@@ -29,6 +29,9 @@ internal interface FilmCore {
 
     /** How many times faster than it plays it comes in, as it was measured last. 0: not known (yet). */
     fun pace(film: Long): Double
+
+    /** How long the link and the server took, how fast it comes, and what went wrong: one line for the log, without any address. */
+    fun tale(film: Long): String
     fun room(film: Long, ahead: Long, behind: Long)
 
     /** A read that waits ends at once, and all memory is given back. */
@@ -67,6 +70,7 @@ internal object FilmBytes : FilmCore {
     external override fun lasts(film: Long, secs: Double)
     external override fun holds(film: Long, secs: Double): Boolean
     external override fun pace(film: Long): Double
+    external override fun tale(film: Long): String
     external override fun room(film: Long, ahead: Long, behind: Long)
     external override fun close(film: Long)
 }
@@ -110,6 +114,11 @@ internal class FilmReader(
     private var secs = 0.0
     private var lookedAt = clock()
 
+    /** For the log: when it was asked for ahead, when it was opened, and how often it was told how it goes. */
+    private var warmedAt = 0L
+    private var openedAt = 0L
+    private var told = 0
+
     /** The core reads it: what is loaded ahead lies there. */
     @Volatile var isRead = false
         private set
@@ -120,6 +129,7 @@ internal class FilmReader(
             isWarm = false
             val answer = core.answer(film, 0)
             if (answer == FilmCore.WAITS || answer == FilmCore.FILM) {
+                log("the film was asked for ${clock() - warmedAt} ms ahead")
                 allow(minOf(limit, room()))
                 return setRoom()
             }
@@ -144,6 +154,7 @@ internal class FilmReader(
     @Synchronized fun warm() {
         if (film != 0L || leaves || over) return
         send(minOf(room(), LITTLE))
+        warmedAt = clock()
         isWarm = film != 0L
     }
 
@@ -164,6 +175,10 @@ internal class FilmReader(
             when (val answer = core.answer(film, WAIT_MS)) {
                 FilmCore.FILM -> {
                     isRead = true
+                    if (openedAt == 0L) {
+                        openedAt = clock()
+                        tell(film)
+                    }
                     return film
                 }
                 FilmCore.WAITS -> checkInterrupted()
@@ -182,6 +197,10 @@ internal class FilmReader(
     fun read(film: Long, at: Long, into: ByteArray, offset: Int, max: Int): Int {
         if (clock() - lookedAt > LOOK_MS) {
             lookedAt = clock()
+            if (told < TOLD_MS.size && clock() - openedAt >= TOLD_MS[told]) {
+                told++
+                tell(film)
+            }
             if (isMemoryLow()) shrink() else grow()
         }
         while (true) {
@@ -195,6 +214,8 @@ internal class FilmReader(
             }
         }
     }
+
+    private fun tell(film: Long) = log("the film: ${core.tale(film)}")
 
     fun length(film: Long): Long = core.length(film)
 
@@ -260,6 +281,7 @@ internal class FilmReader(
     /** The player has stopped. [forGood]: it will not open anything any more. */
     @Synchronized fun close(forGood: Boolean = false) {
         over = over || forGood
+        if (isRead && film != 0L) tell(film)
         isRead = false
         isWarm = false
         if (film != 0L) core.close(film)
@@ -283,6 +305,9 @@ internal class FilmReader(
     private companion object {
         const val WAIT_MS = 25
         const val LOOK_MS = 5_000
+
+        /** So long after it was opened the log says how it goes. */
+        val TOLD_MS = longArrayOf(10_000, 60_000)
         const val MIB = 1024 * 1024L
         const val LITTLE = 32 * MIB
         const val CALM_MS = 30_000L
