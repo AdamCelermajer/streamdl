@@ -1167,7 +1167,8 @@ class PlayerActivity : ComponentActivity() {
 
     private val nextUpPlayer = object : NextUpPlayer {
         override fun playNext(request: PlayRequest, finished: Boolean) {
-            if (!isFinishing) switchTo(request, finished)
+            // (It waits for this player, see [warm], and nobody else lets go of it.)
+            if (isFinishing) WarmFilms.cool() else switchTo(request, finished)
         }
 
         override fun chooseNext(request: PlayRequest, finished: Boolean) {
