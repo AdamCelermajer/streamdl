@@ -1,7 +1,9 @@
 package dev.streamdl.app.player
 
 import android.content.Context
+import android.media.AudioTrack
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -29,6 +31,7 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.DefaultMediaCodecAdapterFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -127,6 +130,14 @@ private class PlayerRenderers(
         if (ffmpeg) out += FfmpegAudioRenderer(eventHandler, eventListener, audioSink)
     }
 
+    /** As Media3 builds it, but for [SoonHeard]. */
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
+        DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .setAudioTrackProvider(SoonHeard)
+            .build()
+
     override fun buildVideoRenderers(
         context: Context,
         extensionRendererMode: Int,
@@ -162,6 +173,30 @@ private class PlayerRenderers(
         { HandlerThread("StreamDL:decoded", Process.THREAD_PRIORITY_AUDIO) },
         { HandlerThread("StreamDL:decode", Process.THREAD_PRIORITY_AUDIO) },
     )
+}
+
+/**
+ * Sound that goes out as it is in the file (AC-3, DTS and their like, to a television or an amplifier) is heard as soon as some
+ * of it is there. Android waits until the whole buffer of the track is full, and Media3 makes that large enough for the most a
+ * format can ever have: 192 KB of E-AC-3, which is 2.4 s of a usual film. The film stands still that long at each start and after
+ * each jump, and for ever if the player's own part is full before.
+ * (What there must be to start with is the business of [FilmLoadControl]. Before Android 12 the system cannot be told.)
+ */
+@OptIn(UnstableApi::class)
+private object SoonHeard : DefaultAudioSink.AudioTrackProvider {
+    private const val BYTES = 4096
+
+    override fun getAudioTrack(
+        config: AudioSink.AudioTrackConfig,
+        audioAttributes: AudioAttributes,
+        audioSessionId: Int,
+        context: Context?,
+    ): AudioTrack = DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, audioAttributes, audioSessionId, context).also {
+        // (A frame of such a format is one byte.)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !Util.isEncodingLinearPcm(config.encoding) && !config.offload && !config.tunneling) {
+            it.startThresholdInFrames = minOf(BYTES, it.bufferSizeInFrames)
+        }
+    }
 }
 
 /** True if the FFmpeg decoder libraries of this build load on this device. */

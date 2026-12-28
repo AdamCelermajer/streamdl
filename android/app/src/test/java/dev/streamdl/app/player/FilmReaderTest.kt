@@ -6,6 +6,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -259,6 +260,44 @@ class FilmReaderTest {
     }
 
     @Test
+    fun `a film that stands still gets more room, or its sound may never start`() {
+        val reader = reader(FakeFilmCore())
+        reader.open()
+        var held = false
+        var now = 0L
+        val loads = FilmLoadControl(64 * MIB.toInt(), 0, reader, memory = null, pool = DefaultAllocator(true, MIB.toInt()), held = { held }, clock = { now })
+        val id = PlayerId("")
+        loads.onPrepared(id)
+        // The small part is full from the start: only what is said here lets it go on.
+        val pool = loads.getAllocator(id)
+        repeat(20) { pool.allocate() }
+        fun loads(atMs: Long, plays: Boolean = true) = loads.shouldContinueLoading(
+            LoadControl.Parameters(id, Hour, MediaSource.MediaPeriodId(Hour), atMs * 1000, 1_600_000, 1f, plays, false, C.TIME_UNSET, C.TIME_UNSET),
+        )
+        assertFalse(loads(0))
+        now = 699
+        assertFalse(loads(0))
+        now = 700
+        assertTrue(loads(0))
+        // It moves.
+        assertFalse(loads(40))
+        // It is paused, or waits for the screen.
+        now = 5_000
+        assertFalse(loads(40, plays = false))
+        held = true
+        now = 9_000
+        assertFalse(loads(40))
+        held = false
+        now = 9_699
+        assertFalse(loads(40))
+        now = 9_700
+        assertTrue(loads(40))
+        // Not more than the whole buffer.
+        repeat(44) { pool.allocate() }
+        assertFalse(loads(40))
+    }
+
+    @Test
     fun `a film that is closed while it is opened goes no other way`() {
         val core = object : FakeFilmCore(listOf(FilmCore.WAITS)) {
             override fun answer(film: Long, ms: Int): Int = if (film in closed) FilmCore.CLOSED else FilmCore.WAITS
@@ -266,9 +305,9 @@ class FilmReaderTest {
         val reader = reader(core)
         var ended: Throwable? = null
         val opens = thread { ended = runCatching { reader.open() }.exceptionOrNull() }
-        Thread.sleep(50)
+        while (core.opened.isEmpty()) Thread.sleep(1)
         reader.close()
-        opens.join(1000)
+        opens.join(5000)
         assertTrue("$ended", ended is InterruptedIOException)
         core.answers = listOf(FilmCore.FILM)
         assertFalse(reader.isRead)

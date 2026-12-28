@@ -5,6 +5,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
@@ -137,6 +138,7 @@ internal class FilmLoadControl(
     private val memory: FilmMemory?,
     private val pool: DefaultAllocator = DefaultAllocator(/* trimOnReset = */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
     private val held: () -> Boolean = { false },
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) : DefaultLoadControl(
     pool,
     // (The second of each pair is for a file on this device: Media3 would read on only when a second is left.)
@@ -157,7 +159,20 @@ internal class FilmLoadControl(
         if (film.isRead && parameters.playWhenReady) film.plays(parameters.timeline.getPeriodByUid(parameters.mediaPeriodId.periodUid, period).durationUs.coerceAtLeast(0) / 1e6)
         // (Picture and sound can lie so far apart in the file that both do not fit. And once nothing loads, it plays with whatever is there.)
         val needed = if (parameters.rebuffering) START_AGAIN_MS else START_MS
-        return goesOn || parameters.bufferedDurationUs < needed * 1000L && pool.totalBytesAllocated < bytes
+        return goesOn || (stands(parameters) || parameters.bufferedDurationUs < needed * 1000L) && pool.totalBytesAllocated < bytes
+    }
+
+    private var place = C.TIME_UNSET
+    private var placeSince = 0L
+
+    /** It should play and does not move: the sound can want more of the film than the small part holds before it starts. */
+    private fun stands(parameters: LoadControl.Parameters): Boolean {
+        val now = clock()
+        if (parameters.playbackPositionUs != place || !parameters.playWhenReady || held()) {
+            place = parameters.playbackPositionUs
+            placeSince = now
+        }
+        return now - placeSince >= STANDS_MS
     }
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
@@ -193,6 +208,8 @@ internal class FilmLoadControl(
         /** How much there must be to start, and to go on after it ran out: more, or a line that is just too slow stops it every few seconds. */
         const val START_MS = 1_000
         const val START_AGAIN_MS = 4_000
+
+        const val STANDS_MS = 700L
 
         /** To start with if it was seen to come so many times faster than it plays. */
         const val START_FAST_MS = 300
