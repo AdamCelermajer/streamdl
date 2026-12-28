@@ -228,6 +228,13 @@ class PlayerActivity : ComponentActivity() {
     private var sessionPlayer: SessionPlayer? = null
     private var prefs: PlayerPrefs? = null
 
+    /** Puts the screen of a television into the rate of the film; what plays has to wait while it does ([screenChanges]). */
+    private var screen: ScreenRate? = null
+    private var waitsForScreen = false // it was playing, and does again when the screen is there
+    private var autoShows = true       // what [PlayerView.getControllerAutoShow] was before that
+    private var screenAtMs = 0L        // when the screen was there last
+    private var soundRetried = false   // the sound had failed while the screen changed
+
     /** The next episode: which one, when and from what. This activity only does what it says ([nextUpPlayer]). */
     private val filmWatch by lazy { FilmWatch(lifecycleScope) }
     private val nextUp by lazy { NextUp(lifecycleScope, CoreNextUpSource, nextUpPlayer, autoplay = { prefs?.autoplayNext != false }) }
@@ -344,6 +351,9 @@ class PlayerActivity : ComponentActivity() {
 
         val prefs = PlayerPrefs(SharedPrefsStore(this, "player")).also { this.prefs = it }
         ui.subtitleStyle = prefs.subtitleStyle
+        // Before the player: what the title had the last time is asked for at once.
+        screen = ScreenRate(this, prefs, ::screenChanges)
+        beginOnScreen(request)
         localFile = isDownloadedFile(request.url)
         torrent = isTorrentAddress(request.url) || (request.unresolved && request.stream?.let(Torrents.gate::fetches) == true)
         ui.otherPlayer = OtherPlayer.labelFor(request)
@@ -473,7 +483,12 @@ class PlayerActivity : ComponentActivity() {
             request.stream?.sizeBytes, movie = request.season == null && request.episode == null,
             text = listOfNotNull(request.stream?.name, request.stream?.description, request.stream?.filename).joinToString(" "),
         )
-        val player = buildPlayer(this, headers, prefs.subtitleLanguage, subtitleLinks, failedDecoders, stream, keepMs)
+        val screen = screen
+        val player = buildPlayer(
+            this, headers, prefs.subtitleLanguage, subtitleLinks, failedDecoders, stream, keepMs,
+            held = { screen?.holds == true }, onRate = if (onTv && prefs.matchRate) screen?.let { it::found } else null,
+        )
+        if (screen?.holds == true) player.setHandleAudioBecomingNoisy(false)
         this.player = player
         live?.release()
         live = LiveKeeper(player, request.kind, LIVE_RETRY_MS, liveOwner).also(player::addListener)
@@ -482,6 +497,85 @@ class PlayerActivity : ComponentActivity() {
         if (choices.speed != 1f) player.setPlaybackSpeed(choices.speed)
         filmWatch.start(player, localFile)
         return player
+    }
+
+    // -- the rate of the screen
+
+    private fun beginOnScreen(request: PlayRequest) {
+        screen?.begins(request.metaId.takeIf { it.isNotBlank() }, isFilm = !Kinds.hasLogo(request.kind))
+    }
+
+    private fun tellScreen() {
+        screen?.shows(foreground && !failed && !ui.inPip)
+    }
+
+    /** [ScreenRate.holds] is another: the screen begins to go to the rate of the film, or is there. */
+    private fun screenChanges() {
+        val player = player ?: return
+        val holds = screen?.holds == true
+        // Where the sound goes over the same cable, that is gone for a moment, too. Nobody has pulled anything out.
+        player.setHandleAudioBecomingNoisy(!holds)
+        if (holds) return waitForScreen(player)
+        screenAtMs = SystemClock.elapsedRealtime()
+        if (noLongerWaits()) player.playWhenReady = true
+    }
+
+    /** What plays already stops. (What is still loading does not begin: [FilmLoadControl].) */
+    private fun waitForScreen(player: ExoPlayer) {
+        if (waitsForScreen || !player.playWhenReady || player.playbackState != Player.STATE_READY) return
+        startWaiting()
+        player.playWhenReady = false
+    }
+
+    private fun startWaiting() {
+        waitsForScreen = true
+        // (They would come up as in a film that somebody has paused.)
+        playerView?.let { view ->
+            autoShows = view.controllerAutoShow
+            view.controllerAutoShow = false
+        }
+    }
+
+    /** True: it did wait, and would play now. */
+    private fun noLongerWaits(): Boolean {
+        if (!waitsForScreen) return false
+        waitsForScreen = false
+        playerView?.controllerAutoShow = autoShows && !ui.live
+        return true
+    }
+
+    /** HLS and DASH: what they are made of does not pass [FilmExtractors]. Their rate is in the list, or in the pictures as they are shown. */
+    private fun watchPictures(player: ExoPlayer) {
+        val screen = screen ?: return
+        if (!onTv || prefs?.matchRate != true || player.currentManifest == null) return
+        val length = player.duration
+        if (!player.isCurrentMediaItemLive && length != C.TIME_UNSET && length < SHORT_MS) return
+        var told = false
+        player.setVideoFrameMetadataListener { timeUs, _, format, _ ->
+            when {
+                told -> Unit
+                knownRate(format.frameRate.toDouble()) == null -> screen.picture(timeUs)
+                else -> {
+                    told = true
+                    screen.found(format.frameRate)
+                }
+            }
+        }
+    }
+
+    /**
+     * The sound could not be opened, or broke off, while the screen changed: with it the way to the receiver was gone for a
+     * moment. That is over by now. Once for each video. True: it is opened again.
+     */
+    private fun retryAfterScreen(error: PlaybackException): Boolean {
+        val player = player ?: return false
+        val sound = error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED || error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+        val changes = screen?.holds == true || screenAtMs > 0 && SystemClock.elapsedRealtime() - screenAtMs < SCREEN_SOUND_MS
+        if (!sound || !changes || soundRetried) return false
+        soundRetried = true
+        Log.w(TAG, "player: the sound failed while the screen changed, it is started again")
+        if (foreground) player.prepare() else pendingPrepare = true
+        return true
     }
 
     /** The player for [request], in the view that is there. */
@@ -937,6 +1031,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         foreground = true
+        tellScreen()
         main.removeCallbacks(stopLoading)
         nextUp.setActive(true)
         // After a failure STOPPED was reported for good: nothing plays any more.
@@ -944,7 +1039,7 @@ class PlayerActivity : ComponentActivity() {
         if (pausedByStop) {
             pausedByStop = false
             // Never behind an error message: what failed stays paused.
-            if (!failed) player?.playWhenReady = true
+            if (!failed) player?.let { if (screen?.holds == true && it.playbackState == Player.STATE_READY) startWaiting() else it.playWhenReady = true }
         }
         val player = player ?: return
         if (failed) return
@@ -960,10 +1055,11 @@ class PlayerActivity : ComponentActivity() {
         foreground = false
         nextUp.setActive(false)
         val player = player
+        val waited = noLongerWaits()
         if (player != null && !started && !ended && !failed && !isFinishing) {
             // Still loading: without this the file would start playing once it is open, with
             // sound, from an activity nobody sees.
-            if (player.playWhenReady) pausedByStop = true
+            if (player.playWhenReady || waited) pausedByStop = true
             player.playWhenReady = false
             // And it does not go on loading there: the link and the decoders are given back.
             // The player keeps the video and where to start it; onStart opens it again.
@@ -973,7 +1069,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         if (player != null && started && !ended && !failed) {
-            if (player.playWhenReady) {
+            if (player.playWhenReady || waited) {
                 pausedByStop = !isFinishing && !ui.inPip
                 stoppedReported = true // the pause below must not be reported as PAUSED
                 player.playWhenReady = false
@@ -983,11 +1079,13 @@ class PlayerActivity : ComponentActivity() {
             if (ui.live && !isFinishing) main.postDelayed(stopLoading, LIVE_KEPT_MS)
         }
         if (ui.inPip && !isFinishing) finish()
+        tellScreen()
         super.onStop()
     }
 
     override fun onDestroy() {
         release()
+        screen?.close()
         if (isFinishing) giveBackTorrent()
         if (current?.get() === this) current = null
         super.onDestroy()
@@ -1095,6 +1193,8 @@ class PlayerActivity : ComponentActivity() {
         remembered = false
         stoppedReported = false
         pausedByStop = false
+        noLongerWaits()
+        soundRetried = false
         choicesMade = false
         lastPositionMs = 0
         lastDurationMs = 0
@@ -1140,6 +1240,9 @@ class PlayerActivity : ComponentActivity() {
             showError(NO_PLAYER_MESSAGE, canRetry = false)
             return
         }
+        // (Not before: until then [player] was the old one.)
+        beginOnScreen(next)
+        tellScreen()
         skipIntro.reset()
         nextUp.start(next)
         followTorrent(next)
@@ -1323,7 +1426,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putParcelable(STATE_INTENT, intent)
-        val paused = loaded && !failed && !ended && !pausedByStop && player?.playWhenReady == false
+        val paused = loaded && !failed && !ended && !pausedByStop && !waitsForScreen && player?.playWhenReady == false
         outState.putBoolean(STATE_PAUSED, paused || staysPaused)
         outState.putBoolean(STATE_OVER, ended)
         screenAndSound.chosen?.let { outState.putFloat(STATE_BRIGHTNESS, it) }
@@ -1344,7 +1447,7 @@ class PlayerActivity : ComponentActivity() {
     /** The screen stays on while something plays or loads, not while it is paused, over or failed. */
     private fun updateKeepScreenOn() {
         val player = player
-        val on = player != null && !failed && player.playWhenReady &&
+        val on = player != null && !failed && (player.playWhenReady || waitsForScreen) &&
             (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
         if (on) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1379,6 +1482,7 @@ class PlayerActivity : ComponentActivity() {
         ui.inPip = isInPictureInPictureMode
         screenAndSound.small(isInPictureInPictureMode)
         nextUp.small = isInPictureInPictureMode
+        tellScreen()
         if (isInPictureInPictureMode) {
             ui.menu = null
             ui.film.episodesOpen = false
@@ -1688,6 +1792,7 @@ class PlayerActivity : ComponentActivity() {
         val request = request ?: return
         notePosition()
         val startMs = if (ui.live) 0 else lastPositionMs.takeIf { started }
+        noLongerWaits()
         player?.pause()
         closePanels()
         lifecycleScope.launch {
@@ -1708,7 +1813,11 @@ class PlayerActivity : ComponentActivity() {
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
-                Player.STATE_READY -> onReady()
+                Player.STATE_READY -> {
+                    // (It had all there is already, or the screen was just about to change.)
+                    if (screen?.holds == true) player?.let(::waitForScreen)
+                    onReady()
+                }
                 Player.STATE_ENDED -> onEnded()
             }
             updateSpinner()
@@ -1716,15 +1825,20 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            ui.film.playing = playWhenReady
+            ui.film.playing = playWhenReady || waitsForScreen
             val player = player ?: return
             if (playWhenReady && (failed || !foreground)) {
                 // A media button while nobody sees the player: nothing plays behind the scenes.
                 player.playWhenReady = false
                 return
             }
+            if (playWhenReady && screen?.holds == true && player.playbackState == Player.STATE_READY) {
+                // A key, while the screen changes. For who pressed it the film was playing if it only waits: then it is to stop.
+                if (noLongerWaits()) player.playWhenReady = false else waitForScreen(player)
+                return
+            }
             updateKeepScreenOn()
-            if (playWhenReady || !started || ended || failed || stoppedReported) return
+            if (playWhenReady || waitsForScreen || !started || ended || failed || stoppedReported) return
             // At the end the player stops on the last frame: that is ENDED, not PAUSED.
             if (player.playbackState == Player.STATE_ENDED) return
             report(PlaybackEvent.PAUSED)
@@ -1787,6 +1901,7 @@ class PlayerActivity : ComponentActivity() {
         if (!foreground && !started) return
         if (restartIfResumedAtTheEnd()) return
         if (goesOnAsSound()) return
+        if (!started) player?.let(::watchPictures)
         if (ended) {
             // Played again after its end (a headset's play button) while a question was on screen.
             ended = false
@@ -1922,10 +2037,10 @@ class PlayerActivity : ComponentActivity() {
             goOnOrClose()
             return
         }
-        if (retryWithAnotherDecoder(error)) return
+        if (retryAfterScreen(error) || retryWithAnotherDecoder(error)) return
         // The codes of a network error say "server" and "link": a torrent has neither.
         val notSent = torrent && error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
-        val paused = player?.playWhenReady == false && !pausedByStop
+        val paused = player?.playWhenReady == false && !pausedByStop && !waitsForScreen
         // A live stream was opened again and again before this.
         val lost = ui.live && started && error.errorCode < PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
         fail(if (notSent) torrentErrorMessage(started) else if (lost) LIVE_LOST_MESSAGE else streamErrorMessage(error.errorCode, started))
@@ -2145,6 +2260,7 @@ class PlayerActivity : ComponentActivity() {
         }
         // Nothing may go on (or start) behind the message: no loading, no sound, no media button.
         pausedByStop = false
+        noLongerWaits()
         closeSession()
         player?.let { player ->
             runCatching {
@@ -2152,6 +2268,7 @@ class PlayerActivity : ComponentActivity() {
                 player.stop()
             }
         }
+        tellScreen()
         playerView?.let { view ->
             view.hideController()
             view.useController = false
@@ -2270,6 +2387,12 @@ class PlayerActivity : ComponentActivity() {
         /** After this many decoders failed on one video, the next failure is shown. */
         private const val MAX_FAILED_DECODERS = 4
         private const val MAX_HICCUPS = 10
+
+        /** For a shorter video the screen stays as it is ([FilmExtractors] has the same rule). */
+        private const val SHORT_MS = 10 * 60_000L
+
+        /** So long after the screen has changed a fault of the sound still counts as one of the change. */
+        private const val SCREEN_SOUND_MS = 5_000L
         private const val SAME_PLACE_MS = 10_000L
 
         private const val PLACEHOLDER_MESSAGE =

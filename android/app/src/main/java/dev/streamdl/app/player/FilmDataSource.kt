@@ -127,7 +127,7 @@ internal class FilmMemory(context: Context, private val reader: FilmReader) : Co
 /**
  * How much Media3 loads ahead: [bytes] on the Java heap, or [FILM_PLAYER_BYTES] of them (and what was played, [backBufferMs]) where
  * the core has the reserve ([film]).
- * When the player stops, that is given back.
+ * When the player stops, that is given back. While it is [held] nothing starts to play.
  */
 @OptIn(UnstableApi::class)
 internal class FilmLoadControl(
@@ -136,6 +136,7 @@ internal class FilmLoadControl(
     private val film: FilmReader?,
     private val memory: FilmMemory?,
     private val pool: DefaultAllocator = DefaultAllocator(/* trimOnReset = */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
+    private val held: () -> Boolean = { false },
 ) : DefaultLoadControl(
     pool,
     // (The second of each pair is for a file on this device: Media3 would read on only when a second is left.)
@@ -160,6 +161,7 @@ internal class FilmLoadControl(
     }
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+        if (held()) return false
         if (!super.shouldStartPlayback(parameters)) return startsSooner(parameters)
         // After it ran out: Media3's own part may be full before there is enough of a large film.
         val missing = START_AGAIN_MS / 1e3 - parameters.bufferedDurationUs / 1e6

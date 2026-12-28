@@ -229,6 +229,8 @@ internal fun deviceLanguages(context: Context): List<String> {
  * - [backBufferMs]: how much of what was played stays in memory (the rule of that name).
  * - Audio focus and "headphones unplugged" are handled by the player itself: it pauses.
  * - [radio]: for sound only. Always the HTTP stack that also takes the "ICY 200 OK" of old radio servers.
+ * - [held]: asked by the player's threads; as long as it is true, nothing starts to play (what plays already goes on).
+ * - [onRate]: who puts the screen into the rate of the film ([ScreenRate.found]); null: nobody, or Android itself.
  */
 @OptIn(UnstableApi::class)
 internal fun buildPlayer(
@@ -240,6 +242,8 @@ internal fun buildPlayer(
     stream: OpenedStream?,
     backBufferMs: Int,
     radio: Boolean = false,
+    held: () -> Boolean = { false },
+    onRate: ((Float) -> Unit)? = null,
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
     // the text of a network error: none of them are printed. What failed is logged by the
@@ -261,7 +265,7 @@ internal fun buildPlayer(
             val video = media.createDataSource().let { if (stream != null && film != null) FilmDataSource(stream.uri, film, it) else it }
             SubtitleAwareDataSource(if (stream == null || film != null) ReadAhead(video) else video, plain.createDataSource(), subtitleLinks, silent, stream)
         },
-        FilmExtractors(oneLayer = !takesBothLayers()),
+        FilmExtractors(oneLayer = !takesBothLayers(), onRate),
     )
         .setSubtitleParserFactory(TextSubtitles())
         // The other languages of a film take a part of the buffer. Where that is large it is worth it: a change of the language needs no new request.
@@ -284,9 +288,11 @@ internal fun buildPlayer(
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
     return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders))
-        .setMediaSourceFactory(if (radio) mediaSources else FilmSources(mediaSources))
+        .setMediaSourceFactory(if (radio) mediaSources else FilmSources(mediaSources, held))
         .setTrackSelector(selector)
-        .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }))
+        .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }, held = held))
+        // (One of the two asks for the rate of the screen.)
+        .setVideoChangeFrameRateStrategy(if (onRate != null) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,

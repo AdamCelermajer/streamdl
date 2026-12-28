@@ -226,7 +226,8 @@ class FilmReaderTest {
     fun `a film that comes fast starts with less, but only one that was seen to`() {
         val core = FakeFilmCore()
         val reader = reader(core)
-        val loads = FilmLoadControl(64 * MIB.toInt(), 0, reader, memory = null)
+        var held = false
+        val loads = FilmLoadControl(64 * MIB.toInt(), 0, reader, memory = null, held = { held })
         val id = PlayerId("")
         loads.onPrepared(id)
         fun starts(aheadMs: Long, rebuffering: Boolean = false, speed: Float = 1f) = loads.shouldStartPlayback(
@@ -252,6 +253,9 @@ class FilmReaderTest {
         core.pace = 5.0
         assertFalse(starts(3_900, rebuffering = true))
         assertTrue(starts(4_000, rebuffering = true))
+        // The screen is dark.
+        held = true
+        assertFalse(starts(50_000))
     }
 
     @Test
