@@ -38,11 +38,16 @@ object PretendCore : StreamCore by FakeCore() {
 
     override val events = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
 
-    /** What was asked of it, in this order: "streams 7 tt1", "stop 7", "forget", "ahead tt1", "left tt1", "saved home". */
+    /** What was asked of it, in this order: "streams 7 tt1", "again 8 tt1 [address]", "stop 7", "forget", "ahead tt1", "left tt1", "saved home". */
     val asked = CopyOnWriteArrayList<String>()
 
     override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) {
         asked += "streams $requestId $videoId"
+        if (noAnswer) error("no connection")
+    }
+
+    override fun requestStreamsOf(requestId: Long, kind: String, metaId: String, videoId: String, addonUrls: List<String>) {
+        asked += "again $requestId $videoId $addonUrls"
         if (noAnswer) error("no connection")
     }
 

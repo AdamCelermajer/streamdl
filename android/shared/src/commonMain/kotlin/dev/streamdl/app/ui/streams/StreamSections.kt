@@ -66,8 +66,11 @@ val StreamItem.playsHere: Boolean get() = playable && source !is StreamSource.Ex
 /** The addons that only have pages for the browser come last: a television has none, or none for a remote. */
 fun List<StreamSection>.pagesLast(): List<StreamSection> = sortedBy { s -> s.streams.isNotEmpty() && s.streams.all { it.source is StreamSource.External } }
 
-/** No more answers come. */
-fun List<StreamSection>.finished(): List<StreamSection> = map { it.copy(waiting = 0) }
+/** No more answers come, of these addons. */
+fun List<StreamSection>.finished(which: (StreamSection) -> Boolean = { true }): List<StreamSection> = map { if (which(it)) it.copy(waiting = 0) else it }
+
+/** Those at [urls] are asked once more: they are loading, in their places. */
+fun List<StreamSection>.askedAgain(urls: Set<String>): List<StreamSection> = map { if (it.addonUrl in urls) it.copy(group = null, waiting = 1) else it }
 
 /** Why there is nothing, when not one addon could be asked: the reason if it is the same for all. */
 fun commonFailure(sections: List<StreamSection>): String? {

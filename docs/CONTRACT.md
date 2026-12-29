@@ -385,6 +385,7 @@ the field only says that something of it was watched at some time: the episodes'
 
 ```
 request_streams(request_id: i64, kind, meta_id, video_id: String)     // returns at once; the CALLER picks request_id
+request_streams_of(request_id: i64, kind, meta_id, video_id: String, addon_urls: [String])   // the same events, of the addons at these addresses alone (StreamGroup.addon_url): those that failed are asked again, no other gets a request
 forget_answers()                                                       // every addon is asked again, for everything. Otherwise what it answered is kept as long as it allows (max-age): streams at most 3 minutes, catalogs and details 1 hour
 cancel_streams(request_id: i64)
 resolve_stream(stream: StreamItem) async -> PlayableStream   // Unsupported, NotFound, Network

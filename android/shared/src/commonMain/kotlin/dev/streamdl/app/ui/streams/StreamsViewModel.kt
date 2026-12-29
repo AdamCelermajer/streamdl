@@ -93,9 +93,16 @@ private class Prepared(val id: Long, val at: Long, var state: StreamsState) {
     /** What was asked over a network that is gone may never be answered. */
     private val network = Platform.current.network()
 
-    /** Worth opening: its addons are still being asked, or there is something. (Where one has failed, all are better asked again.) */
-    val good: Boolean get() = state.sections.none { it.error != null } && (state.loading || state.sections.any { it.streams.isNotEmpty() }) && network == Platform.current.network()
+    /** The addons that could not answer, by address. */
+    val failed: Set<String> get() = state.sections.filter { !it.pending && it.error != null }.mapTo(HashSet()) { it.addonUrl }
+
+    /** Worth opening: its addons are still being asked, there is something, or some have answered and only [failed] have to be asked again. */
+    val good: Boolean get() = network == Platform.current.network() &&
+        (state.loading || state.sections.any { it.streams.isNotEmpty() } || failed.size in 1..<state.sections.size)
 }
+
+/** The request [id] for the addons at [urls] alone, which had failed when the list was opened. */
+private class Again(val id: Long, val urls: Set<String>)
 
 class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : ViewModel() {
     private val _state = MutableStateFlow(StreamsState())
@@ -115,6 +122,8 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
     private var currentId = 0L
     /** Nobody sees it. Once it is opened its id is the [currentId], and this is null. */
     private var prepared: Prepared? = null
+    /** Belongs to the list that is open, beside [currentId]. */
+    private var again: Again? = null
     private var playJob: Job? = null
     /** The run of [play] that set the spinner: only that run takes it away again. */
     private var playRun: Any? = null
@@ -137,7 +146,9 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
 
     private suspend fun onEvent(core: StreamCore, event: CoreEvent) {
         when (event) {
-            is CoreEvent.StreamsStarted -> change(event.requestId) { it.copy(sections = startSections(event.addonNames, event.addonUrls)) }
+            is CoreEvent.StreamsStarted -> if (event.requestId != again?.id) {
+                change(event.requestId) { it.copy(sections = startSections(event.addonNames, event.addonUrls)) }
+            }
             is CoreEvent.StreamsLoaded -> if (isWanted(event.requestId)) {
                 val all = event.group.streams
                 val group = event.group.copy(streams = all.distinctBy { it.id })
@@ -148,7 +159,15 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
                 }
                 change(event.requestId) { it.copy(sections = it.sections.answered(group), keys = it.keys + keys) }
             }
-            is CoreEvent.StreamsFinished -> change(event.requestId) { it.copy(loading = false, sections = it.sections.finished()) }
+            is CoreEvent.StreamsFinished -> {
+                // Each of the two requests of a list ends for its own addons.
+                val two = again?.takeIf { event.requestId == currentId || event.requestId == it.id }
+                change(event.requestId) { state ->
+                    val sections = state.sections.finished { two == null || (it.addonUrl in two.urls) == (event.requestId == two.id) }
+                    state.copy(loading = sections.any { it.pending }, sections = sections)
+                }
+                if (event.requestId == two?.id) again = null
+            }
             // Other addons are asked now, or for somebody else.
             is CoreEvent.AddonsChanged, is CoreEvent.AccountChanged, is CoreEvent.ProfilesChanged -> dropPrepared()
             is CoreEvent.OfflineLibraryChanged -> _state.value.target?.let { loadDoneKeys(core, it) }
@@ -156,11 +175,11 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         }
     }
 
-    private fun isWanted(id: Long) = id == currentId || id == prepared?.id
+    private fun isWanted(id: Long) = id == currentId || id == again?.id || id == prepared?.id
 
     /** What the request [id] brought: for the list that is open, or for the one that is [prepared]; else for nobody. */
     private fun change(id: Long, change: (StreamsState) -> StreamsState) {
-        if (id == currentId) _state.update(change) else prepared?.takeIf { it.id == id }?.let { it.state = change(it.state) }
+        if (id == currentId || id == again?.id) _state.update(change) else prepared?.takeIf { it.id == id }?.let { it.state = change(it.state) }
     }
 
     /** Which streams of this video are already downloaded (their rows show the "done" arrow). */
@@ -252,7 +271,11 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         // Asked again for the same video: the addon that was chosen stays.
         val addon = _state.value.takeIf { it.target == target }?.addon
         asked.clear()
-        _state.value = (ahead?.state ?: StreamsState(loading = true, notice = notice)).copy(target = target, addon = addon)
+        // What has come is shown at once; who failed is asked again, and nobody else.
+        val more = ahead?.failed?.takeIf { it.isNotEmpty() }?.let { Again(newRequestId(), it) }
+        again = more
+        val start = ahead?.state?.let { if (more == null) it else it.copy(loading = true, sections = it.sections.askedAgain(more.urls)) }
+        _state.value = (start ?: StreamsState(loading = true, notice = notice)).copy(target = target, addon = addon)
         // By the time a stream is picked the player has them.
         AddonSubtitles.prefetch(target.snapshot.kind, target.snapshot.videoId)
         viewModelScope.launch {
@@ -264,11 +287,12 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
                     if (fresh) core.forgetAnswers()
                     core.requestStreams(id, m.kind, m.metaId, m.videoId)
                 }
+                if (more != null) withContext(ioDispatcher) { core.requestStreamsOf(more.id, m.kind, m.metaId, m.videoId, more.urls.toList()) }
                 loadDoneKeys(core, target)
                 loadLastKey(core, target)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                if (currentId == id) _state.update { it.copy(loading = false, notice = t.userMessage()) }
+                if (currentId == id) _state.update { it.copy(loading = false, sections = it.sections.finished(), notice = t.userMessage()) }
             }
         }
     }
@@ -291,9 +315,10 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         playJob = null
         directJob?.cancel()
         directJob = null
-        val id = currentId
+        val ids = listOfNotNull(currentId.takeIf { it != 0L }, again?.id)
         currentId = 0
-        if (id != 0L) cancel(id)
+        again = null
+        ids.forEach(::cancel)
     }
 
     private fun cancel(id: Long) {

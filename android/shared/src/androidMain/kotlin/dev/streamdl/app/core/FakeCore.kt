@@ -544,7 +544,17 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
 
     override fun forgetAnswers() = Unit
 
-    override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) {
+    override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) = askForStreams(requestId, kind, metaId, videoId, null)
+
+    override fun requestStreamsOf(requestId: Long, kind: String, metaId: String, videoId: String, addonUrls: List<String>) = askForStreams(requestId, kind, metaId, videoId, addonUrls)
+
+    private fun askForStreams(requestId: Long, kind: String, metaId: String, videoId: String, only: List<String>?) {
+        /** What comes from an addon that was asked. */
+        suspend fun tell(event: CoreEvent) = when (event) {
+            is CoreEvent.StreamsStarted -> flow.emit(event.addonNames.zip(event.addonUrls).filter { only == null || it.second in only }.let { some -> CoreEvent.StreamsStarted(requestId, some.map { it.first }, some.map { it.second }) })
+            is CoreEvent.StreamsLoaded -> if (only == null || event.group.addonUrl in only) flow.emit(event) else Unit
+            else -> flow.emit(event)
+        }
         val hasKey = torrentsUsable
         fun item(i: Int, addonName: String, addonUrl: String, name: String, desc: String, source: StreamSource, size: Long, ok: Boolean) = StreamItem(
             id = "$requestId:$addonName:$i", name = name, description = desc, source = source,
@@ -554,13 +564,13 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
         )
         streamJobs[requestId] = scope.launch {
             if (sample != null) {
-                sample.streams(requestId, kind, metaId, videoId).forEach { flow.emit(it) }
+                sample.streams(requestId, kind, metaId, videoId).forEach { tell(it) }
                 return@launch
             }
-            flow.emit(CoreEvent.StreamsStarted(requestId, listOf("Direct Links", "Torrents", "Slow Addon"), listOf("direct", "torrents", "slow").map { "https://$it.example/manifest.json" }))
+            tell(CoreEvent.StreamsStarted(requestId, listOf("Direct Links", "Torrents", "Slow Addon"), listOf("direct", "torrents", "slow").map { "https://$it.example/manifest.json" }))
             try {
                 delay(500)
-                flow.emit(
+                tell(
                     CoreEvent.StreamsLoaded(
                         requestId,
                         StreamGroup(
@@ -576,7 +586,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
                     ),
                 )
                 delay(900)
-                flow.emit(
+                tell(
                     CoreEvent.StreamsLoaded(
                         requestId,
                         StreamGroup(
@@ -594,7 +604,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
                     ),
                 )
                 delay(1500)
-                flow.emit(CoreEvent.StreamsLoaded(requestId, StreamGroup("Slow Addon", "https://slow.example/manifest.json", emptyList(), "The addon did not answer in time")))
+                tell(CoreEvent.StreamsLoaded(requestId, StreamGroup("Slow Addon", "https://slow.example/manifest.json", emptyList(), "The addon did not answer in time")))
             } finally {
                 streamJobs.remove(requestId)
                 flow.tryEmit(CoreEvent.StreamsFinished(requestId))
