@@ -3,7 +3,8 @@
 
     sources.py notices                  writes licenses/NOTICES.txt, after a change of sources.txt
     sources.py rust <target> <file>     the licence texts of the Rust libraries (pack.py calls it)
-    sources.py collect <folder>         the exact sources of all parts under a GPL, LGPL or MPL licence, to go with a release
+    sources.py collect <folder>         the exact sources of all parts under a GPL, LGPL or MPL licence, to go with a release. For Linux
+                                        of all parts: libmpv is one library under the GPL there. With the scripts that build them
 """
 import hashlib, io, json, re, subprocess, sys, tarfile, tempfile, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -111,9 +112,14 @@ def rust(target, file):
 def collect(folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    for system, name, licence, address, version in parts():
+    listed = list(parts())
+    # (Also what the Linux build only takes headers or generated code from.)
+    lines = [line.split() for line in (packaging / "linux/parts.txt").read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
+    known = {part[4] for part in listed if part[0] == "linux"}
+    listed += [["linux", address.rsplit("/", 1)[1].removesuffix(".git"), "", address, commit] for _, address, commit in lines if commit not in known]
+    for system, name, licence, address, version in listed:
         # (With what they are built by. JNA is taken under the Apache licence.)
-        if not re.search("GPL|MPL", licence) and not re.search("-build$|-cmake$", name) or name == "JNA":
+        if system != "linux" and not re.search("GPL|MPL", licence) and not re.search("-build$|-cmake$", name) or name == "JNA":
             continue
         file = folder / (re.sub(r"[^A-Za-z0-9.]+", "-", f"{name}-{version.split(':')[-1][:40]}") + ".tar.gz")
         if address.endswith(".tar.gz"):
@@ -128,11 +134,16 @@ def collect(folder):
                 source = Path(temp) / file.name.removesuffix(".tar.gz")
                 source.mkdir()
                 git(source, "checkout", "-q", fetch(address, version, source))
-                git(source, "-c", "url.https://github.com/.insteadOf=git://github.com/", "submodule", "update", "-q", "--init", "--recursive", "--depth", "1")
+                if name != "OpenSSL":  # (Its submodules are for its tests only.)
+                    git(source, "-c", "url.https://github.com/.insteadOf=git://github.com/", "submodule", "update", "-q", "--init", "--recursive", "--depth", "1")
                 with tarfile.open(new, "w:gz") as out:
                     out.add(source, source.name, filter=lambda entry: None if entry.name.endswith("/.git") else entry)
         new.rename(file)
         print(f"{file.stat().st_size / 1e6:8.1f} MB  {file.name}", flush=True)
+    recipe = git(root, "log", "-1", "--format=%H", "--", "android/desktop/packaging/linux", "android/desktop/packaging/natives.sh").decode().strip()
+    file = folder / f"libmpv-linux-build-{recipe}.tar.gz"
+    git(root, "archive", f"--prefix={file.name.removesuffix('.tar.gz')}/", "-o", str(file.resolve()), recipe, "LICENSE", "android/desktop/packaging")
+    print(f"{file.stat().st_size / 1e6:8.1f} MB  {file.name}", flush=True)
 
 
 {"notices": notices, "rust": rust, "collect": collect}[sys.argv[1]](*sys.argv[2:])
