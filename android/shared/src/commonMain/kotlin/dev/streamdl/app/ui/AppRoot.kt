@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui
 
+import dev.streamdl.app.ui.account.ProfileSheet
 import dev.streamdl.app.ui.account.WhoPage
 import androidx.compose.ui.Alignment
 import dev.streamdl.app.ui.desk.DeskFrame
@@ -59,6 +60,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +83,10 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -163,6 +168,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.minutes
 
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     Home(Routes.HOME, "Home", Icons.Rounded.Home),
@@ -196,6 +202,26 @@ object Routes {
     fun addAddon(provides: String?) = if (provides == null) "addons/add" else "addons/add?provides=$provides"
     fun offlineShow(metaId: String) = "offline/${uriEncode(metaId)}"
 }
+
+/** What was watched on another device shows up here without a restart: when the user comes back, and also while the app only stands there. */
+@Composable
+private fun KeepUp(app: AppViewModel) {
+    LifecycleResumeEffect(app) {
+        app.catchUp()
+        onPauseOrDispose { }
+    }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(app, owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(CATCH_UP_EVERY)
+                app.catchUp()
+            }
+        }
+    }
+}
+
+private val CATCH_UP_EVERY = 3.minutes
 
 /** The whole app: theme, image cache, adaptive navigation (bottom bar on phones, rail on wide screens). [startRoute]: the
  * tab to open on (a route of [Routes] or "library", "downloads", "settings", or a detail page
@@ -249,6 +275,7 @@ fun StreamDlRoot(startRoute: String? = null) {
             return@StreamDlTheme
         }
         TorrentQuestions()
+        KeepUp(app)
         var connections by remember { mutableIntStateOf(0) }
         LaunchedEffect(Unit) {
             app.online.drop(1).filter { it }.collect {
@@ -512,6 +539,8 @@ private fun Pages(app: AppViewModel, addons: AddonsViewModel, nav: NavHostContro
         asked?.let { nav.navigate(Routes.who(it)) { launchSingleTop = true } }
         app.profiles.asked.value = null
     }
+    val edited by app.profiles.edited.collectAsStateWithLifecycle()
+    edited?.let { edit -> key(edit) { ProfileSheet(app, edit.profile, onClose = { app.profiles.edited.value = null }) } }
     // Another profile: every page is of the one before.
     LaunchedEffect(nav) {
         var before: String? = null

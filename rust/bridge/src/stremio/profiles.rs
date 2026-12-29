@@ -23,7 +23,7 @@ use stremio_core::types::profile::{Auth, AuthKey, ProfileData, User as CoreUser,
 
 use super::core::changes;
 use super::*;
-use crate::types::Profile;
+use crate::types::{Profile, ProfileDraft};
 
 /// One small question to Stremio.
 const ASK_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15 });
@@ -33,6 +33,9 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30
 const NO_SESSION: u64 = 1;
 const WRONG_PIN: u64 = 54;
 const NAME_MAX: usize = 40;
+const PIN_LENGTH: usize = 4;
+/// Stremio's own pictures for profiles.
+const PICTURES: std::ops::Range<i32> = 0..12;
 
 /// What the rest of the bridge has to know about the account (`Stremio::on_change`).
 pub enum AccountChange {
@@ -63,7 +66,7 @@ fn pin_hash(uid: &str, pin: &str) -> String {
     hex::encode(Sha256::digest(format!("{uid}:{pin}")))
 }
 
-async fn ask<B, Q, R>(question: Q, limit: Duration) -> Result<R, CtxError>
+pub(super) async fn ask<B, Q, R>(question: Q, limit: Duration) -> Result<R, CtxError>
 where
     B: serde::Serialize + Send + 'static,
     Q: FetchRequestParams<B> + Clone + serde::Serialize,
@@ -77,7 +80,7 @@ where
     }
 }
 
-fn library_request(key: &AuthKey, command: DatastoreCommand) -> DatastoreRequest {
+pub(super) fn library_request(key: &AuthKey, command: DatastoreCommand) -> DatastoreRequest {
     DatastoreRequest { auth_key: key.clone(), collection: LIBRARY_COLLECTION_NAME.to_owned(), command }
 }
 
@@ -400,6 +403,85 @@ impl Stremio {
             Err(e) => return Err(e),
         }
         self.unlock();
+        Ok(())
+    }
+
+    pub fn profile_limit(&self) -> u32 {
+        let model = self.core.model();
+        let Some(user) = model.profile.auth.as_ref().map(|auth| &auth.user) else { return 0 };
+        // By stremio-core's own rule, for a record of before there was this field.
+        user.features.as_ref().map_or(if user.has_premium::<AppEnv>() { 6 } else { 1 }, |features| features.profiles)
+    }
+
+    /// Only the main one makes, changes and deletes profiles.
+    fn as_main(&self) -> CoreResult<Open> {
+        self.open_profile().and_then(|open| match open.user.parent_id {
+            None if self.pin_needed().is_none() => Ok(open),
+            _ => Err(CoreError::unsupported("Open the main profile to change profiles")),
+        })
+    }
+
+    pub async fn save_profile(&self, id: Option<String>, draft: ProfileDraft) -> CoreResult<()> {
+        let open = self.as_main()?;
+        let name = addons::clean_line(&draft.name, NAME_MAX);
+        if name.is_empty() {
+            return Err(CoreError::invalid("A profile needs a name"));
+        }
+        if draft.pin.as_ref().is_some_and(|pin| !pin.is_empty() && (pin.len() != PIN_LENGTH || !pin.bytes().all(|b| b.is_ascii_digit()))) {
+            return Err(CoreError::invalid("A PIN has four digits"));
+        }
+        let avatar = draft.avatar.filter(|n| PICTURES.contains(n));
+        let auth_key = open.key.clone();
+        let Some(id) = id else {
+            let pin = draft.pin.filter(|pin| !pin.is_empty());
+            return self.change_profiles(APIRequest::CreateProfile {
+                auth_key,
+                name: Some(name),
+                clone_addons: draft.copy_addons,
+                pin,
+                can_manage_addons: Some(draft.manages_addons),
+                avatar,
+                gravatar_hash: None,
+            })
+            .await;
+        };
+        // (An account that never had more than one is not in the list.)
+        let known = self.profiles().into_iter().find(|p| p.id == id);
+        if known.is_none() && id != open.id {
+            return Err(CoreError::not_found("This profile is not there any more"));
+        }
+        let has_picture = known.as_ref().is_some_and(|p| p.picture.is_some());
+        self.change_profiles(APIRequest::UpdateProfile {
+            auth_key,
+            profile_id: UserId(id.clone()),
+            name: Some(name),
+            pin: draft.pin.clone(),
+            can_manage_addons: (id != open.id).then_some(draft.manages_addons),
+            avatar,
+            // It would be shown instead of the one that was chosen.
+            gravatar_hash: (avatar.is_some() && has_picture).then(String::new),
+        })
+        .await?;
+        if let Some(pin) = draft.pin.filter(|_| id == open.id) {
+            self.keep_pin(&id, Some(pin).filter(|pin| !pin.is_empty())).await;
+        }
+        Ok(())
+    }
+
+    pub async fn delete_profile(&self, id: String) -> CoreResult<()> {
+        let open = self.as_main()?;
+        if id == open.id {
+            return Err(CoreError::invalid("The main profile cannot be deleted"));
+        }
+        self.change_profiles(APIRequest::DeleteProfile { auth_key: open.key, profile_id: UserId(id) }).await
+    }
+
+    async fn change_profiles(&self, request: APIRequest) -> CoreResult<()> {
+        ask::<_, _, SuccessResponse>(request, LOAD_TIMEOUT).await.map_err(|e| ctx_error(&e))?;
+        // It is done. Without an answer now the list is asked for again when it is shown.
+        if let Err(e) = self.refresh_profiles().await {
+            log::warn!("the changed list of profiles did not come: {e}");
+        }
         Ok(())
     }
 

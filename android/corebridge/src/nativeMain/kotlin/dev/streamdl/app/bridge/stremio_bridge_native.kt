@@ -34,6 +34,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_continue_watching(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_continue_watching().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_delete_offline(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_delete_offline().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_delete_offline_title(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_delete_offline_title().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_delete_profile(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_delete_profile().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_discover(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_discover().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_discover_catalogs(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_discover_catalogs().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_dismiss_continue_watching(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_dismiss_continue_watching().toInt()
@@ -60,6 +61,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_pause_all_downloads(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_pause_all_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_pause_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_pause_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_pin_needed(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_pin_needed().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_profile_limit(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_profile_limit().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_profiles(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_profiles().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_recent_searches(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_recent_searches().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_refresh_library(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_refresh_library().toInt()
@@ -79,6 +81,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_resume_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_resume_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_resume_position(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_resume_position().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_retry_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_retry_download().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_save_profile(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_save_profile().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_save_subtitles(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_save_subtitles().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_saved_calendar(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_saved_calendar().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_saved_home(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_saved_home().toInt()
@@ -148,6 +151,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_continue_watching(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_continue_watching(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_delete_offline(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_delete_offline(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_delete_offline_title(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_delete_offline_title(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_delete_profile(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_delete_profile(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_discover(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_discover(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_discover_catalogs(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_discover_catalogs(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_dismiss_continue_watching(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_dismiss_continue_watching(p0.toULong(), p1).toLong()
@@ -174,6 +178,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_pause_all_downloads(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_pause_all_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_pause_download(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_pause_download(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_pin_needed(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_pin_needed(p0.toULong(), p1)
+    fun uniffi_stremio_bridge_fn_method_bridge_profile_limit(p0: Long, p1: UniffiStatus): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_profile_limit(p0.toULong(), p1).toInt()
     fun uniffi_stremio_bridge_fn_method_bridge_profiles(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_profiles(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_recent_searches(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_recent_searches(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_refresh_library(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_refresh_library(p0.toULong()).toLong()
@@ -193,6 +198,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_resume_download(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_resume_download(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_resume_position(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_resume_position(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_bridge_retry_download(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_retry_download(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_save_profile(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_save_profile(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_save_subtitles(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_save_subtitles(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_saved_calendar(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_saved_calendar(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_saved_home(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_saved_home(p0.toULong()).toLong()
@@ -350,6 +356,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_delete_offline_title() and 0xFFFF) != 50043) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_delete_profile() and 0xFFFF) != 18055) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_discover() and 0xFFFF) != 47758) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -428,6 +437,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_pin_needed() and 0xFFFF) != 56803) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_profile_limit() and 0xFFFF) != 30159) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_profiles() and 0xFFFF) != 32441) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -483,6 +495,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_retry_download() and 0xFFFF) != 62799) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_save_profile() and 0xFFFF) != 2132) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_save_subtitles() and 0xFFFF) != 6750) {
@@ -1004,6 +1019,32 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     }
     
     
+
+    
+    /**
+     * Deletes a profile of the account with its library and addons, on all devices. Its downloads
+     * go to the main one. Not the main one. Otherwise as `save_profile`.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteProfile`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_delete_profile(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**
@@ -1542,6 +1583,22 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * How many profiles the account may have, the main one too. No network.
+     */override fun `profileLimit`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_profile_limit(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The profiles of the signed-in account, the main one first. No network. Empty: logged out, or
      * an account without profiles. `sync` and `refresh_profiles` ask Stremio for the list again.
      */override fun `profiles`(): List<Profile> {
@@ -1933,6 +1990,34 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     }
     
     
+
+    
+    /**
+     * Changes a profile of the account, or makes a new one (`id` None). Only while the main one is
+     * open. Emits ProfilesChanged. Errors: `Unsupported` (another one is open), `InvalidInput`,
+     * `NotFound`, `Network`, `Auth` (Stremio refused).
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `saveProfile`(`id`: kotlin.String?, `draft`: ProfileDraft) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_save_profile(
+                uniffiHandle,
+                
+        FfiConverterOptionalString.lower(`id`),
+        FfiConverterTypeProfileDraft.lower(`draft`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**
@@ -3903,6 +3988,37 @@ public object FfiConverterTypeProfile: FfiConverterRustBuffer<Profile> {
             FfiConverterBoolean.write(value.`managesAddons`, buf)
             FfiConverterBoolean.write(value.`locked`, buf)
             FfiConverterBoolean.write(value.`open`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProfileDraft: FfiConverterRustBuffer<ProfileDraft> {
+    override fun read(buf: ByteBuffer): ProfileDraft {
+        return ProfileDraft(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalInt.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProfileDraft) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalInt.allocationSize(value.`avatar`) +
+            FfiConverterOptionalString.allocationSize(value.`pin`) +
+            FfiConverterBoolean.allocationSize(value.`managesAddons`) +
+            FfiConverterBoolean.allocationSize(value.`copyAddons`)
+    )
+
+    override fun write(value: ProfileDraft, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalInt.write(value.`avatar`, buf)
+            FfiConverterOptionalString.write(value.`pin`, buf)
+            FfiConverterBoolean.write(value.`managesAddons`, buf)
+            FfiConverterBoolean.write(value.`copyAddons`, buf)
     }
 }
 

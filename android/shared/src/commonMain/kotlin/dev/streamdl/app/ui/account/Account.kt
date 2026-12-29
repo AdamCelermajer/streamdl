@@ -3,8 +3,8 @@ package dev.streamdl.app.ui.account
 import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.icons.Check
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -52,7 +53,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -231,12 +231,14 @@ fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
         // The first moment of the app: neither is said before it is known.
         !known -> Spacer(Modifier.size(48.dp))
         current != null -> {
+            val profiles by app.profiles.state.collectAsStateWithLifecycle()
+            val profile = profiles.open?.takeIf { profiles.several }
             Box(
                 Modifier.size(48.dp).clip(CircleShape)
                     .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Open your account") { open = true }
-                    .semantics { contentDescription = "Signed in as ${current.email}" },
+                    .semantics { contentDescription = "Signed in as ${profile?.name ?: current.email}" },
                 contentAlignment = Alignment.Center,
-            ) { Avatar(current, 36.dp) }
+            ) { if (profile != null) ProfileFace(profile, profiles.all, 36.dp) else Avatar(current, 36.dp) }
             if (open) AccountSheet(app, current, onDismiss = { open = false })
         }
         else -> Box(
@@ -270,6 +272,8 @@ fun Avatar(user: User, size: Dp, back: Color = Palette.Amber, letter: Color = Ma
     }
 }
 
+internal fun fullText(most: Int) = "Your account can have $most profiles"
+
 internal fun initialOf(email: String): String = email.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?"
 
 /** Who is signed in, what that does, "Sync now" and "Sign out". */
@@ -293,16 +297,14 @@ fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
     }
 }
 
-/** The profiles of the account on a phone. A tap opens one. With only one there is just the way to make more. */
+/** The profiles of the account on a phone. A tap opens one. With only one there is just the way to make more. (Not on a television, where typing is slow.) */
 @Composable
 private fun ProfileRows(app: AppViewModel, profiles: ProfilesState, onDismiss: () -> Unit) {
-    val browser = LocalUriHandler.current
-    // Also when the user comes back from Stremio's page.
-    LifecycleResumeEffect(Unit) {
+    LaunchedEffect(Unit) {
         app.profiles.clearProblem()
         app.profiles.refresh()
-        onPauseOrDispose { }
     }
+    val edits = profiles.mayEdit && !Platform.current.isTv
     Column {
         if (profiles.several) profiles.all.forEach { profile ->
             Row(
@@ -319,10 +321,22 @@ private fun ProfileRows(app: AppViewModel, profiles: ProfilesState, onDismiss: (
                     profile.`open` -> Icon(Icons.Rounded.Check, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(20.dp))
                     profile.needsPin -> Icon(Ph.Lock, contentDescription = "Has a PIN", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                 }
+                if (edits) IconButton(onClick = { onDismiss(); app.profiles.edit(profile) }) {
+                    Icon(Ph.Edit, contentDescription = "Change ${profile.name}", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                }
             }
         }
         profiles.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose, modifier = Modifier.padding(vertical = 6.dp)) }
-        if (!Platform.current.isTv) TextButton(onClick = { runCatching { browser.openUri(PROFILES_PAGE) } }) { Text("Manage profiles") }
+        if (edits) Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.medium).clickable(role = Role.Button) {
+                onDismiss()
+                app.profiles.add { app.say(fullText(it)) }
+            },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(Palette.Text.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) { Icon(Ph.Add, contentDescription = null, modifier = Modifier.size(20.dp)) }
+            Text("Add profile", style = MaterialTheme.typography.titleMedium)
+        }
     }
 }
 

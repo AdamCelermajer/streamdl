@@ -71,6 +71,27 @@ impl State {
         user
     }
 
+    /// What is not in the question stays as it is. An empty PIN takes it away.
+    fn change(&mut self, id: &str, body: &Value) -> Answer {
+        let profile = &mut self.users.get_mut(ALEX).unwrap()["premiumPrefs"]["userProfiles"][id];
+        for name in ["name", "avatar", "canManageAddons"] {
+            if !body[name].is_null() {
+                profile[name] = body[name].clone();
+            }
+        }
+        if body["gravatarHash"] == json!("") {
+            profile.as_object_mut().unwrap().remove("gravatar");
+        }
+        if let Some(pin) = body["pin"].as_str() {
+            profile["hasPin"] = json!(!pin.is_empty());
+            self.pins.remove(id);
+            if !pin.is_empty() {
+                self.pins.insert(id.to_owned(), pin.to_owned());
+            }
+        }
+        Ok(json!({"success": true}))
+    }
+
     fn api(&mut self, path: &str, body: &Value) -> Answer {
         let text = |name: &str| body[name].as_str().unwrap_or_default().to_owned();
         if path == "login" {
@@ -100,6 +121,24 @@ impl State {
                     Some(pin) if *pin != text("pin") => Err((54, "Incorrect PIN.")),
                     _ => Ok(self.session(&id)),
                 }
+            }
+            "premiumPrefs/createProfile" => {
+                if self.users.len() >= 4 {
+                    return Err((60, "No more profiles"));
+                }
+                let id = format!("new{}", self.users.len());
+                self.users.insert(id.clone(), person(&id, Some(ALEX)));
+                self.addons.insert(id.clone(), if body["cloneAddons"] == json!(true) { self.addons[&user].clone() } else { vec![] });
+                self.library.insert(id.clone(), BTreeMap::new());
+                self.change(&id, body)
+            }
+            "premiumPrefs/updateProfile" => self.change(&text("profileId"), body),
+            "premiumPrefs/deleteProfile" => {
+                let id = text("profileId");
+                self.users.remove(&id);
+                self.users.get_mut(ALEX).unwrap()["premiumPrefs"]["userProfiles"].as_object_mut().unwrap().remove(&id);
+                self.sessions.retain(|_, of| *of != id);
+                Ok(json!({"success": true}))
             }
             "addonCollectionGet" => Ok(json!({"addons": self.addons[&user], "lastModified": "2026-01-01T00:00:00Z"})),
             "addonCollectionSet" => {
@@ -467,6 +506,8 @@ fn what_waits_is_sent_first_or_there_is_no_switch() {
         // Also what waits since an earlier start.
         |app| {
             app.start(false);
+            // (Nothing gets through as soon as the network is back.)
+            app.server.trouble("datastoreMeta", Trouble::Error(9));
             app.set_online(true);
             for path in ["datastoreMeta", "datastorePut"] {
                 for trouble in [Trouble::Error(9), Trouble::Status(500), Trouble::Never] {
@@ -859,5 +900,120 @@ fn addons_that_do_not_come_are_asked_for_again() {
         app.server.trouble("addonCollectionGet", None);
         app.set_online(true);
         wait_until("the addons", Duration::from_secs(5), || app.addons().len() == 1);
+    }]);
+}
+
+fn draft(name: &str, pin: Option<&str>) -> ProfileDraft {
+    ProfileDraft { name: name.to_owned(), avatar: None, pin: pin.map(str::to_owned), manages_addons: true, copy_addons: true }
+}
+
+#[test]
+fn a_profile_is_made_changed_and_deleted() {
+    alone("a_profile_is_made_changed_and_deleted", &[
+        |app| {
+            app.sign_in();
+            for bad in [draft("  ", None), draft("Mia", Some("12")), draft("Mia", Some("12a4"))] {
+                assert!(matches!(run(app.save_profile(None, bad)), Err(CoreError::InvalidInput { .. })));
+            }
+            assert_eq!(app.server.asked(), [] as [&str; 0]);
+
+            run(app.save_profile(None, ProfileDraft { avatar: Some(7), manages_addons: false, ..draft(" Mia ", Some("2468")) })).unwrap();
+            let mia = app.profiles().into_iter().find(|p| p.name == "Mia").expect("in the list at once");
+            assert_eq!((mia.avatar, mia.needs_pin, mia.manages_addons, mia.main, mia.open), (Some(7), true, false, false, false));
+            assert!(events().iter().any(|e| matches!(e, CoreEvent::ProfilesChanged)));
+            // Stremio's own reason, when it does not want to.
+            assert!(run(app.save_profile(None, draft("One more", None))).unwrap_err().to_string().contains("No more profiles"));
+
+            // With another name; the PIN stays, and goes when that is asked for.
+            run(app.save_profile(Some(mia.id.clone()), draft("Mila", None))).unwrap();
+            let now = || app.profiles().into_iter().find(|p| p.id == mia.id).unwrap();
+            assert_eq!((now().name.as_str(), now().avatar, now().needs_pin, now().manages_addons), ("Mila", Some(7), true, true));
+            run(app.save_profile(Some(mia.id.clone()), draft("Mila", Some("")))).unwrap();
+            assert!(!now().needs_pin);
+
+            // Another profile cannot do any of it.
+            app.switch(&mia.id, None).unwrap();
+            assert_eq!(app.addons()[0].transport_url, app.server.addon(ALEX));
+            assert!(matches!(run(app.save_profile(None, draft("X", None))), Err(CoreError::Unsupported { .. })));
+            assert!(matches!(run(app.delete_profile(KIDS.to_owned())), Err(CoreError::Unsupported { .. })));
+            app.switch(ALEX, None).unwrap();
+
+            assert!(matches!(run(app.delete_profile(ALEX.to_owned())), Err(CoreError::InvalidInput { .. })));
+            run(app.delete_profile(mia.id.clone())).unwrap();
+            assert!(app.profiles().iter().all(|p| p.id != mia.id));
+
+            // The main one: a picture instead of the one it has, and a PIN.
+            run(app.save_profile(Some(ALEX.to_owned()), ProfileDraft { avatar: Some(2), ..draft("Alex", Some(PIN)) })).unwrap();
+            let alex = &app.profiles()[0];
+            assert_eq!((alex.picture.as_deref(), alex.avatar, alex.needs_pin, alex.manages_addons), (None, Some(2), true, true));
+            assert_eq!(app.pin_needed(), None);
+        },
+        // The new PIN is asked for at the next start, and is known without a network.
+        |app| {
+            app.start(false);
+            assert_eq!(app.pin_needed().unwrap().id, ALEX);
+            assert!(matches!(app.switch(ALEX, Some("0000")), Err(CoreError::WrongPin { .. })));
+            app.switch(ALEX, Some(PIN)).unwrap();
+            app.is(ALEX);
+        },
+    ]);
+}
+
+#[test]
+fn the_first_profile_of_an_account_that_had_none() {
+    alone("the_first_profile_of_an_account_that_had_none", &[|app| {
+        let mut alex = person(ALEX, None);
+        alex["features"] = json!({"profiles": 3, "catalogWeights": false, "streamPresets": false, "downloads": false});
+        app.server.state.lock().unwrap().users = BTreeMap::from([(ALEX.to_owned(), alex)]);
+        app.start(true);
+        assert_eq!(app.profile_limit(), 0);
+        app.sign_in_again();
+        assert_eq!((app.profiles().len(), app.profile_limit()), (0, 3));
+        run(app.save_profile(None, draft("Mia", None))).unwrap();
+        let names: Vec<_> = app.profiles().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["Main profile", "Mia"]);
+    }]);
+}
+
+#[test]
+fn what_was_watched_without_a_network_is_sent_when_it_is_back() {
+    alone("what_was_watched_without_a_network_is_sent_when_it_is_back", &[|app| {
+        app.sign_in();
+        app.set_online(false);
+        watch(app, "tt-alex", 20, PlaybackEvent::Started);
+        watch(app, "tt-alex", 40, PlaybackEvent::Stopped);
+        assert_eq!(app.server.place(ALEX, "tt-alex"), Some(60_000));
+        app.set_online(true);
+        wait_until("the place", Duration::from_secs(5), || app.server.place(ALEX, "tt-alex") == Some(40 * 60_000));
+        // Said again while it is there: nothing is asked.
+        app.server.asked();
+        app.set_online(true);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(app.server.asked(), [] as [&str; 0]);
+    }]);
+}
+
+#[test]
+fn what_another_device_wrote_is_not_lost_when_a_film_starts() {
+    alone("what_another_device_wrote_is_not_lost_when_a_film_starts", &[|app| {
+        app.sign_in();
+        let elsewhere = |times: u32| {
+            let mut state = app.server.state.lock().unwrap();
+            let item = state.library.get_mut(ALEX).unwrap().get_mut("tt-alex").unwrap();
+            item["_mtime"] = json!(AppEnv::now());
+            item["state"]["timesWatched"] = json!(times);
+        };
+        let times = || app.server.state.lock().unwrap().library[ALEX]["tt-alex"]["state"]["timesWatched"].clone();
+        elsewhere(7);
+        // (Times are compared to the second there.)
+        std::thread::sleep(Duration::from_millis(1_100));
+        watch(app, "tt-alex", 3, PlaybackEvent::Started);
+        wait_until("the place", Duration::from_secs(5), || app.server.place(ALEX, "tt-alex") == Some(3 * 60_000));
+        assert_eq!(times(), json!(7));
+
+        // No answer: the place is kept all the same.
+        app.server.trouble("datastoreGet", Trouble::Never);
+        watch(app, "tt-alex", 9, PlaybackEvent::Started);
+        assert_eq!(app.resume_position("tt-alex".to_owned(), "tt-alex".to_owned()), 9 * 60_000);
     }]);
 }

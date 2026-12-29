@@ -299,6 +299,20 @@ pub struct Profile {
     pub open: bool,
 }
 
+/// What `Bridge.save_profile` makes of a profile.
+#[derive(Clone, uniffi::Record)]
+pub struct ProfileDraft {
+    pub name: String,
+    /// One of Stremio's own pictures (0 to 11). None: its picture stays as it is.
+    pub avatar: Option<i32>,
+    /// Four digits. Empty: it has none (any more). None: it stays as it is.
+    pub pin: Option<String>,
+    /// Not for the main one, which always may.
+    pub manages_addons: bool,
+    /// Only for a new one: it begins with the main one's addons, not with those every account has.
+    pub copy_addons: bool,
+}
+
 /// (A name is nobody's business in a log.)
 impl std::fmt::Debug for Profile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

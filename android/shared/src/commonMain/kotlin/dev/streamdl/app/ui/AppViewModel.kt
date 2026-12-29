@@ -50,6 +50,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 data class OfflineFile(val downloadId: String, val filePath: String)
 
@@ -126,8 +129,9 @@ class AppViewModel : ViewModel() {
         _tabReselected.tryEmit(route)
     }
 
-    /** The account was pulled once since the app started (or a pull is running). */
-    private var synced = false
+    /** The account is being pulled. */
+    private var catchingUp = false
+    private var caughtUpAt: TimeMark? = null
     /** The offline library changed: read at once, and when it changes many times in a row (videos on the move) not each time. */
     private val libraryChanges = Channel<Unit>(Channel.CONFLATED)
     private var storageJob: Job? = null
@@ -156,7 +160,7 @@ class AppViewModel : ViewModel() {
             core.events
                 .onSubscription {
                     reloadAll(core)
-                    syncAtStart()
+                    catchUp()
                 }
                 .collect { event ->
                     when (event) {
@@ -177,8 +181,8 @@ class AppViewModel : ViewModel() {
         viewModelScope.launch {
             Platform.current.observeOnline().catch { }.collect {
                 _online.value = it
-                // Started offline: the account is pulled when the connection is there.
-                if (it) syncAtStart()
+                // (What was watched without one is sent by the core.)
+                if (it) catchUp()
             }
         }
     }
@@ -192,20 +196,22 @@ class AppViewModel : ViewModel() {
     }
 
     /**
-     * Addons, library and watch progress changed on another device are pulled once per app
-     * start, as soon as there is a connection and an account. Silent: a failure only means the
-     * app shows what it had (pull-to-refresh on Home and Library asks again, with a message).
+     * What was watched or changed on another device is pulled, and what could not be sent from here is
+     * sent: at the start, whenever the user comes back to the app, and now and then while it is in sight
+     * (`AppRoot`). Silent: a failure only means the app shows what it had (pull-to-refresh on Home and
+     * Library asks again, with a message). Nothing on screen moves when there is nothing new.
      */
-    private fun syncAtStart() {
-        if (synced || !_online.value || _user.value == null) return
-        synced = true
+    fun catchUp() {
+        if (catchingUp || !_online.value || _user.value == null || caughtUpAt?.let { it.elapsedNow() < CATCH_UP_PAUSE } == true) return
+        catchingUp = true
         viewModelScope.launch {
             try {
                 CoreProvider.await().sync()
+                caughtUpAt = TimeSource.Monotonic.markNow()
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                // Tried again when the connection comes back.
-                synced = false
+            } finally {
+                catchingUp = false
             }
         }
     }
@@ -496,6 +502,9 @@ class AppViewModel : ViewModel() {
     private companion object {
         const val STORAGE_EVERY_MS = 5_000L
         const val LIBRARY_EVERY_MS = 400L
+
+        /** Going to another window and back is not a reason to ask the account each time. */
+        val CATCH_UP_PAUSE = 20.seconds
 
         /** In the settings "app": the welcome page was answered. */
         const val WELCOMED = "welcomed"

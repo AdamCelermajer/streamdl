@@ -270,6 +270,12 @@ public interface BridgeInterface {
     fun `deleteOfflineTitle`(`metaId`: kotlin.String)
     
     /**
+     * Deletes a profile of the account with its library and addons, on all devices. Its downloads
+     * go to the main one. Not the main one. Otherwise as `save_profile`.
+     */
+    suspend fun `deleteProfile`(`id`: kotlin.String)
+    
+    /**
      * One page of a catalog. Next page: the same query with `skip = CatalogPage.next_skip`.
      */
     suspend fun `discover`(`query`: DiscoverQuery): CatalogPage
@@ -412,6 +418,11 @@ public interface BridgeInterface {
     fun `pinNeeded`(): Profile?
     
     /**
+     * How many profiles the account may have, the main one too. No network.
+     */
+    fun `profileLimit`(): kotlin.UInt
+    
+    /**
      * The profiles of the signed-in account, the main one first. No network. Empty: logged out, or
      * an account without profiles. `sync` and `refresh_profiles` ask Stremio for the list again.
      */
@@ -530,6 +541,13 @@ public interface BridgeInterface {
      * Restarts a failed download.
      */
     fun `retryDownload`(`id`: kotlin.String)
+    
+    /**
+     * Changes a profile of the account, or makes a new one (`id` None). Only while the main one is
+     * open. Emits ProfilesChanged. Errors: `Unsupported` (another one is open), `InvalidInput`,
+     * `NotFound`, `Network`, `Auth` (Stremio refused).
+     */
+    suspend fun `saveProfile`(`id`: kotlin.String?, `draft`: ProfileDraft)
     
     /**
      * Saves subtitles in `language` ("en", "es", ...) from the subtitle addons next to this
@@ -1852,6 +1870,41 @@ data class Profile (
      * This one is open now.
      */
     var `open`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * What `Bridge.save_profile` makes of a profile.
+ */
+data class ProfileDraft (
+    var `name`: kotlin.String
+    , 
+    /**
+     * One of Stremio's own pictures (0 to 11). None: its picture stays as it is.
+     */
+    var `avatar`: kotlin.Int?
+    , 
+    /**
+     * Four digits. Empty: it has none (any more). None: it stays as it is.
+     */
+    var `pin`: kotlin.String?
+    , 
+    /**
+     * Not for the main one, which always may.
+     */
+    var `managesAddons`: kotlin.Boolean
+    , 
+    /**
+     * Only for a new one: it begins with the main one's addons, not with those every account has.
+     */
+    var `copyAddons`: kotlin.Boolean
     
 ){
     

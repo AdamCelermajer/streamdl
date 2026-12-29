@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +42,7 @@ import dev.streamdl.app.ui.desk.Hint
 import dev.streamdl.app.ui.desk.MenuGround
 import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.MenuRule
+import dev.streamdl.app.ui.desk.SquareButton
 import dev.streamdl.app.ui.desk.WordButton
 import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.icons.Ph
@@ -80,9 +80,9 @@ private fun Circle(app: AppViewModel, user: User, vm: AccountViewModel = viewMod
         }
     }
     LaunchedEffect(state.synced) { if (state.synced) app.say("Up to date") }
-    // Also with one profile: another can have been made on Stremio's page.
+    // Also with one profile: another can have been made on another device.
     LaunchedEffect(open) { if (open) app.profiles.refresh() }
-    val browser = LocalUriHandler.current
+    val add = { app.profiles.add { app.say(fullText(it)) } }
     val busy = state.busy || profiles.opening != null
     Box(contentAlignment = Alignment.Center) {
         Box(Modifier.press(18.dp, source = source, enabled = !busy) { open = true }.semantics { contentDescription = "Signed in as $name" }) {
@@ -92,19 +92,19 @@ private fun Circle(app: AppViewModel, user: User, vm: AccountViewModel = viewMod
         if (busy) CircularProgressIndicator(Modifier.size(42.dp), color = Palette.Text, strokeWidth = 2.dp)
         if (profile == null) DeskMenu(open, onDismiss = { open = false }, title = shortened(user.email)) {
             listOf(
-                MenuLine("Manage profiles", Ph.Person) { runCatching { browser.openUri(PROFILES_PAGE) } },
+                MenuLine("Add profile", Ph.Add, run = add),
                 MenuLine("Sign out", Ph.SignOut) { signingOut = true },
             )
         }
-        else if (open) ProfileMenu(app, profiles.all, onDismiss = { open = false }, onSync = vm::sync, onSignOut = { signingOut = true })
+        else if (open) ProfileMenu(app, profiles, onDismiss = { open = false }, onAdd = add, onSync = vm::sync, onSignOut = { signingOut = true })
     }
     if (signingOut) SignOutQuestion(app, vm, onClose = { signingOut = false })
 }
 
 /** The account's profiles, and what can be done with the account. */
 @Composable
-private fun ProfileMenu(app: AppViewModel, all: List<Profile>, onDismiss: () -> Unit, onSync: () -> Unit, onSignOut: () -> Unit) {
-    val browser = LocalUriHandler.current
+private fun ProfileMenu(app: AppViewModel, profiles: ProfilesState, onDismiss: () -> Unit, onAdd: () -> Unit, onSync: () -> Unit, onSignOut: () -> Unit) {
+    val all = profiles.all
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { focus.requestFocus() }
     MenuGround(onDismiss, Modifier.width(290.dp)) {
@@ -113,7 +113,7 @@ private fun ProfileMenu(app: AppViewModel, all: List<Profile>, onDismiss: () -> 
                 Modifier.fillMaxWidth().height(52.dp).then(if (profile.`open`) Modifier.focusRequester(focus) else Modifier).press(7.dp) {
                     onDismiss()
                     app.profiles.choose(profile, onProblem = app::say)
-                }.semantics { selected = profile.`open` }.padding(horizontal = 12.dp).alpha(if (profile.locked) 0.5f else 1f),
+                }.semantics { selected = profile.`open` }.padding(start = 12.dp, end = if (profiles.mayEdit) 5.dp else 12.dp).alpha(if (profile.locked) 0.5f else 1f),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 ProfileFace(profile, all, 36.dp)
@@ -123,10 +123,14 @@ private fun ProfileMenu(app: AppViewModel, all: List<Profile>, onDismiss: () -> 
                 )
                 if (profile.`open`) Icon(Ph.Check, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(20.dp))
                 else if (profile.needsPin) Icon(Ph.Lock, contentDescription = "Has a PIN", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                if (profiles.mayEdit) SquareButton(Ph.Edit, "Change ${profile.name}", size = 36.dp, iconSize = 20.dp, tint = Palette.TextDim) {
+                    onDismiss()
+                    app.profiles.edit(profile)
+                }
             }
         }
         MenuRule()
-        listOf("Manage profiles" to { runCatching { browser.openUri(PROFILES_PAGE) }; Unit }, "Sync now" to onSync, "Sign out" to onSignOut).forEach { (text, run) ->
+        listOfNotNull(("Add profile" to onAdd).takeIf { profiles.mayEdit }, "Sync now" to onSync, "Sign out" to onSignOut).forEach { (text, run) ->
             Row(Modifier.fillMaxWidth().height(44.dp).press(7.dp) { onDismiss(); run() }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(text, style = DeskText.Body, color = Palette.Text)
             }

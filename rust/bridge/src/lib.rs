@@ -235,6 +235,26 @@ impl Bridge {
         on_runtime_or_stop(async move { s.switch_profile(id, pin).await }).await
     }
 
+    /// How many profiles the account may have, the main one too. No network.
+    pub fn profile_limit(&self) -> u32 {
+        self.stremio.profile_limit()
+    }
+
+    /// Changes a profile of the account, or makes a new one (`id` None). Only while the main one is
+    /// open. Emits ProfilesChanged. Errors: `Unsupported` (another one is open), `InvalidInput`,
+    /// `NotFound`, `Network`, `Auth` (Stremio refused).
+    pub async fn save_profile(&self, id: Option<String>, draft: ProfileDraft) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.save_profile(id, draft).await }).await
+    }
+
+    /// Deletes a profile of the account with its library and addons, on all devices. Its downloads
+    /// go to the main one. Not the main one. Otherwise as `save_profile`.
+    pub async fn delete_profile(&self, id: String) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.delete_profile(id).await }).await
+    }
+
     /// The app was started in this profile, and its PIN was not entered yet: nothing of it is to be
     /// shown, and nothing is pulled. The PIN goes to `switch_profile`; opening another profile and
     /// logging out are possible, too. No network.
@@ -772,9 +792,9 @@ impl Bridge {
     /// Connectivity from Android's ConnectivityManager. Offline: network calls fail fast and
     /// downloads wait; back online: they continue.
     pub fn set_online(&self, online: bool) {
-        self.ctx.set_online(online);
+        let back = self.ctx.set_online(online);
         self.downloads.online_changed();
-        self.stremio.online_changed();
+        self.stremio.online_changed(back);
     }
 
     /// Whether the network is a metered one (mobile data). Torrents that the app fetches itself

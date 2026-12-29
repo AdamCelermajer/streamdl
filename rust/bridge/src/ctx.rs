@@ -226,8 +226,10 @@ impl Ctx {
         self.online.load(Relaxed)
     }
 
-    pub fn set_online(&self, online: bool) {
-        self.online.store(online, Relaxed);
+    /// True: the network has just come back.
+    pub fn set_online(&self, online: bool) -> bool {
+        let before = self.online.swap(online, Relaxed);
+        online && !before
     }
 
     /// What the player last said (`set_playing`).

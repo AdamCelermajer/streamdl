@@ -31,6 +31,7 @@ import dev.streamdl.app.bridge.PlaybackEvent
 import dev.streamdl.app.bridge.Playing
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.bridge.Profile
+import dev.streamdl.app.bridge.ProfileDraft
 import dev.streamdl.app.bridge.ProgressReport
 import dev.streamdl.app.bridge.StorageStats
 import dev.streamdl.app.bridge.StreamGroup
@@ -107,7 +108,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
     private fun person(id: String, name: String, saved: List<String>, main: Boolean = false, needsPin: Boolean = false, managesAddons: Boolean = true) =
         Person(Profile(id, name, null, null, main = main, needsPin = needsPin, managesAddons = managesAddons, locked = false, `open` = false), saved)
 
-    private val people = listOf(
+    private val people = mutableListOf(
         person("fake-user", "Alex", sample?.saved ?: listOf("fake:show1", "fake:movie1"), main = true),
         person("fake-kids", "Kids", sample?.names("movie")?.take(2)?.map { it.first } ?: listOf("fake:movie3"), managesAddons = false),
         person("fake-sam", "Sam", sample?.names("series")?.take(2)?.map { it.first } ?: listOf("fake:show2", "fake:movie5"), needsPin = true),
@@ -236,6 +237,34 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
     override suspend fun refreshProfiles(): List<Profile> {
         delay(300)
         return profiles()
+    }
+
+    override fun profileLimit(): UInt = 6u
+
+    private fun mayChangeProfiles() {
+        if (!current.profile.main) throw CoreException.Unsupported("Open the main profile to change profiles")
+    }
+
+    override suspend fun saveProfile(id: String?, draft: ProfileDraft) {
+        mayChangeProfiles()
+        delay(600)
+        if (draft.name.isBlank()) throw CoreException.InvalidInput("A profile needs a name")
+        val at = people.indexOfFirst { it.profile.id == id }
+        val before = people.getOrNull(at)?.profile
+        val needsPin = draft.pin?.isNotEmpty() ?: (before?.needsPin == true)
+        val profile = Profile(
+            before?.id ?: "fake:profile${people.size}", draft.name.trim(), null, draft.avatar ?: before?.avatar, main = before?.main == true, needsPin = needsPin,
+            managesAddons = draft.managesAddons, locked = false, `open` = false,
+        )
+        if (at < 0) people += Person(profile, emptyList()) else people[at] = Person(profile, people[at].libraryIds).also { if (people[at] === current) current = it }
+        flow.tryEmit(CoreEvent.ProfilesChanged)
+    }
+
+    override suspend fun deleteProfile(id: String) {
+        mayChangeProfiles()
+        delay(600)
+        people.removeAll { it.profile.id == id && !it.profile.main }
+        flow.tryEmit(CoreEvent.ProfilesChanged)
     }
 
     private var pinAsked = false

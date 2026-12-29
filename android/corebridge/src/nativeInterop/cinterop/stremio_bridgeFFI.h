@@ -429,6 +429,11 @@ void uniffi_stremio_bridge_fn_method_bridge_delete_offline(uint64_t ptr, RustBuf
 void uniffi_stremio_bridge_fn_method_bridge_delete_offline_title(uint64_t ptr, RustBuffer meta_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DELETE_PROFILE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DELETE_PROFILE
+uint64_t uniffi_stremio_bridge_fn_method_bridge_delete_profile(uint64_t ptr, RustBuffer id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DISCOVER
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DISCOVER
 uint64_t uniffi_stremio_bridge_fn_method_bridge_discover(uint64_t ptr, RustBuffer query
@@ -559,6 +564,11 @@ void uniffi_stremio_bridge_fn_method_bridge_pause_download(uint64_t ptr, RustBuf
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_pin_needed(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PROFILE_LIMIT
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PROFILE_LIMIT
+uint32_t uniffi_stremio_bridge_fn_method_bridge_profile_limit(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PROFILES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PROFILES
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_profiles(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -652,6 +662,11 @@ int64_t uniffi_stremio_bridge_fn_method_bridge_resume_position(uint64_t ptr, Rus
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RETRY_DOWNLOAD
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RETRY_DOWNLOAD
 void uniffi_stremio_bridge_fn_method_bridge_retry_download(uint64_t ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SAVE_PROFILE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SAVE_PROFILE
+uint64_t uniffi_stremio_bridge_fn_method_bridge_save_profile(uint64_t ptr, RustBuffer id, RustBuffer draft
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SAVE_SUBTITLES
@@ -1216,6 +1231,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_delete_offline_title(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DELETE_PROFILE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DELETE_PROFILE
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_delete_profile(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DISCOVER
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DISCOVER
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_discover(void
@@ -1372,6 +1393,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_pin_needed(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_PROFILE_LIMIT
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_PROFILE_LIMIT
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_profile_limit(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_PROFILES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_PROFILES
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_profiles(void
@@ -1483,6 +1510,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_resume_position(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RETRY_DOWNLOAD
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RETRY_DOWNLOAD
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_retry_download(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SAVE_PROFILE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SAVE_PROFILE
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_save_profile(void
     
 );
 #endif

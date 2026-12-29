@@ -178,14 +178,22 @@ start_browser_login() async -> BrowserLogin              // sign-in on Stremio's
 finish_browser_login(code: String) async -> User         // step 2: waits until the user is done there (15 min at most), then as login. NotFound (not in time), Auth, Network
 logout() async
 user() -> User?                                            // memory only
-sync() async                                               // pull addons + library from the account
+sync() async                                               // pull addons + library from the account, send what waits here
 profiles() -> [Profile]                                    // the main one first; [] signed out or without profiles. Memory only
 refresh_profiles() async -> [Profile]                      // asks for the list (sync does too). Network, Auth
 switch_profile(id: String, pin: String?) async             // WrongPin, Locked, NotFound (gone), Network, Auth (refused)
+profile_limit() -> u32                                     // how many the account may have, the main one too; 0 signed out
+save_profile(id: String?, draft: ProfileDraft) async       // id None: a new one. Unsupported (not in the main one), InvalidInput, NotFound, Network, Auth
+delete_profile(id: String) async                           // with its library and addons; its downloads go to the main one
 pin_needed() -> Profile?                                   // started in this profile, and its PIN was not entered yet
 
 record User { id: String, email: String, avatar: String? }
 record BrowserLogin { code: String, login_page: String, register_page: String }   // Debug leaves all of it out
+record ProfileDraft {
+  name: String; avatar: i32?        // None: its picture stays
+  pin: String?                      // four digits; "": none any more; None: as it is
+  manages_addons, copy_addons: bool // copy_addons: only for a new one
+}
 record Profile {
   id, name: String              // id: as User.id
   picture: String?; avatar: i32?    // a web address, or the number of one of Stremio's own pictures
@@ -203,7 +211,7 @@ good as the key while it is in use: never log it. "Not yet", "unknown" and "run 
 answer of Stremio's, so only the 15 min end the waiting.
 
 Profiles (`stremio/profiles.rs`) are Stremio's own: each is a user below the main one, with its own
-session, addons and library. They are made and changed on Stremio's page.
+session, addons and library. Only the main one makes, changes and deletes them, and only while it is open.
 - `switch_profile` sends what waits in the open profile and waits for the answer, asks Stremio for the
   other one (with the PIN), loads its addons and library, and only then changes over, in one step. Any
   error, and a cancelled coroutine, leaves the open one as it was. Stop the players first.
@@ -218,6 +226,14 @@ session, addons and library. They are made and changed on Stremio's page.
 - `manages_addons == false`: every change of the addons is refused (`Unsupported`), and `addons()` says
   `protected` and no `configure_url`.
 - `logout` ends the session of the profile and that of the main one.
+
+The library on several devices: the account keeps one record for each title, and the last one sent stays.
+- Every change is sent at once. What could not be sent goes with the next `sync`, and by itself when the
+  network comes back (`set_online`).
+- The app calls `sync` at its start, when the user comes back to it and every few minutes while it is in
+  sight (`AppViewModel.catchUp`). It sends events only when something is new.
+- At `STARTED` the title's record is fetched first (5 s at most), so that the marks another device has
+  made since are not written over.
 
 ### 3.5 Addons
 
@@ -820,7 +836,7 @@ aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (in
 `runtime().block_on`), need no network, and are called once per process.
 
 - **stremio** (`stremio/mod.rs`, `pub struct Stremio`): `login`, `logout`, `user`, `sync`,
-  `profiles`, `refresh_profiles`, `switch_profile`, `pin_needed`, `on_change`, `addons`, `install_addon`, `replace_addon`, `arrange_addons`, `remove_addon`, `check_addon`, `addon_collection`, `home`, `discover_catalogs`, `discover`,
+  `profiles`, `refresh_profiles`, `switch_profile`, `profile_limit`, `save_profile`, `delete_profile`, `pin_needed`, `on_change`, `addons`, `install_addon`, `replace_addon`, `arrange_addons`, `remove_addon`, `check_addon`, `addon_collection`, `home`, `discover_catalogs`, `discover`,
   `request_search(request_id, ..)`, `cancel_search`,
   `meta`, `request_streams(request_id, ..)`, `cancel_streams`, `library`, `continue_watching`,
   `add_to_library`, `remove_from_library`, `report_progress`, `resume_position`, `mark_watched`,

@@ -148,8 +148,9 @@ internal fun SquareButton(
 internal fun DeskButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, main: Boolean = false, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
     val ink = if (main) MaterialTheme.colorScheme.onPrimary else Palette.Text
     Row(
-        modifier.height(if (main) 54.dp else 42.dp).press(8.dp, enabled = enabled && !busy, onClick = onClick).background(if (main) Palette.Amber else Raised)
-            .then(if (enabled) Modifier else Modifier.alpha(0.5f)).padding(start = if (icon == null && !busy) (if (main) 26.dp else 18.dp) else if (main) 22.dp else 14.dp, end = if (main) 26.dp else 18.dp),
+        // (Always an alpha: when it came and went with [enabled], the ground was not drawn again.)
+        modifier.height(if (main) 54.dp else 42.dp).alpha(if (enabled) 1f else 0.5f).press(8.dp, enabled = enabled && !busy, onClick = onClick).background(if (main) Palette.Amber else Raised)
+            .padding(start = if (icon == null && !busy) (if (main) 26.dp else 18.dp) else if (main) 22.dp else 14.dp, end = if (main) 26.dp else 18.dp),
         horizontalArrangement = Arrangement.spacedBy(if (main) 12.dp else 9.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = ink, strokeWidth = 2.dp)

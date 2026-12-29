@@ -48,7 +48,7 @@ use stremio_core::runtime::{Env, EnvError, TryEnvFuture};
 use stremio_core::types::addon::{
     AggrRequest, Descriptor, ExtraValue, Manifest, ManifestCatalog, ResourcePath, ResourceResponse,
 };
-use stremio_core::types::api::AuthRequest;
+use stremio_core::types::api::{AuthRequest, DatastoreCommand, LibraryItemsResponse};
 use stremio_core::types::content_settings::ContentSettingsBucket;
 use stremio_core::types::events::DismissedEventsBucket;
 use stremio_core::types::library::{LibraryBucket, LibraryItem as CoreLibraryItem};
@@ -103,6 +103,8 @@ const ROWS_AT_ONCE: usize = 32;
 const WATCHED_AT: f64 = 0.7;
 /// Periodic progress reports are saved (and pushed to the account) at most this often.
 const PROGRESS_SAVE_EVERY: Duration = Duration::from_secs(30);
+/// What another device wrote about the title that begins to play. The film does not wait for it.
+const CATCH_UP_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 pub struct Stremio {
     ctx: Arc<Ctx>,
@@ -750,13 +752,34 @@ impl Stremio {
     /// Connectivity changed (already stored in `ctx`). Back online while the account's addons
     /// are "locked" (the last pull failed, e.g. the app started with no network, and
     /// stremio-core refuses to install or remove until a pull succeeds): they are pulled again,
-    /// so the user does not have to find "Sync now" first.
-    pub fn online_changed(&self) {
-        if !self.ctx.is_online() || !self.addons_locked() || self.pin_needed().is_some() {
+    /// so the user does not have to find "Sync now" first. `back`: the network has just come back.
+    /// What was watched without it is sent then, and what was watched elsewhere is fetched.
+    pub fn online_changed(&self, back: bool) {
+        if !self.ctx.is_online() || self.user().is_none() || self.pin_needed().is_some() {
             return;
         }
-        let core = self.core.clone();
-        runtime().spawn(async move { core.action(ActionCtx::PullAddonsFromAPI) });
+        let (core, addons) = (self.core.clone(), self.addons_locked());
+        runtime().spawn(async move {
+            if addons {
+                core.action(ActionCtx::PullAddonsFromAPI);
+            }
+            if back {
+                core.action(ActionCtx::SyncLibraryWithAPI);
+            }
+        });
+    }
+
+    /// The account keeps one record for each title, and the last one that is sent stays. Before this
+    /// device writes in it, it takes over what another one has written since: the marks of the
+    /// episodes watched there would be gone otherwise. Without an answer the own record is used.
+    async fn catch_up_title(&self, uid: &Option<String>, id: &str) {
+        let Some(key) = self.core.model().profile.auth_key().cloned().filter(|_| self.ctx.is_online()) else { return };
+        let request = profiles::library_request(&key, DatastoreCommand::Get { ids: vec![id.to_owned()], all: false });
+        let Ok(LibraryItemsResponse(items)) = profiles::ask::<_, _, LibraryItemsResponse>(request.clone(), CATCH_UP_TIMEOUT).await else { return };
+        let mtime = self.library_item(id).map(|item| item.mtime);
+        if items.iter().any(|item| item.id == id && mtime.is_none_or(|mtime| item.mtime > mtime)) {
+            self.core.dispatch_as(uid, Msg::Internal(Internal::LibraryPullResult(request, Ok(items))));
+        }
     }
 
     /// Logged in, and the last pull of the account's addons failed (or brought none at all, not even
@@ -1590,6 +1613,9 @@ impl Stremio {
             return Err(CoreError::invalid("A progress report needs the title and the video"));
         }
         let uid = self.uid();
+        if report.event == PlaybackEvent::Started {
+            self.catch_up_title(&uid, &report.meta_id).await;
+        }
         // Two reports of one video (PAUSED, then STOPPED) must not both start from the same item.
         let _one_at_a_time = self.progress.lock().unwrap_or_else(|e| e.into_inner());
         if report.event == PlaybackEvent::Progress {
@@ -1657,12 +1683,15 @@ impl Stremio {
 
         let ended = report.event == PlaybackEvent::Ended;
         let far_enough = item.state.duration > 0 && position as f64 >= item.state.duration as f64 * WATCHED_AT;
-        if (ended || far_enough) && item.state.flagged_watched == 0 {
-            item.state.flagged_watched = 1;
-            item.state.times_watched = item.state.times_watched.saturating_add(1);
-            if let Some(meta) = &meta {
-                if let Some(video) = meta.videos.iter().find(|v| v.id == report.video_id) {
-                    let watched = item.state.watched_bitfield(&meta.videos);
+        if ended || far_enough {
+            if item.state.flagged_watched == 0 {
+                item.state.flagged_watched = 1;
+                item.state.times_watched = item.state.times_watched.saturating_add(1);
+            }
+            // (Not only with the flag: the list of videos can come later than the end of the video.)
+            if let Some((meta, video)) = meta.as_ref().and_then(|m| m.videos.iter().find(|v| v.id == report.video_id).map(|v| (m, v))) {
+                let watched = item.state.watched_bitfield(&meta.videos);
+                if !watched.get_video(&video.id) {
                     item.mark_video_as_watched::<AppEnv>(&watched, video, true);
                     item.state.last_watched = Some(now);
                 }
