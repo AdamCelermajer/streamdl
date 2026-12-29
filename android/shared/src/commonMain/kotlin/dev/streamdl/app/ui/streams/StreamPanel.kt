@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.streams
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -169,7 +170,8 @@ internal fun StreamPanel(
 
     Column(modifier) {
         Bar {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            // (With little room the name of the addon is cut, not this.)
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onEpisodes == null) Text(heading, style = DeskText.Head, maxLines = 1)
                 else Row(
                     back.offset(x = (-8).dp).height(42.dp).press(8.dp, onClick = onEpisodes).padding(start = 8.dp, end = 12.dp),
@@ -180,8 +182,10 @@ internal fun StreamPanel(
                 }
                 if (waiting) SmallWait(Modifier.padding(start = 14.dp))
             }
-            if (choices.isNotEmpty()) Select(one?.addonName ?: "All addons", Modifier.offset(x = 10.dp), name = "Addon", style = MenuText) {
-                choices.filter { it.enabled }.map { MenuLine(inMenu(it), chosen = it.key == chosen) { vm.choose(it.key) } }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                if (choices.isNotEmpty()) Select(one?.addonName ?: "All addons", Modifier.offset(x = 10.dp), name = "Addon", style = MenuText) {
+                    choices.filter { it.enabled }.map { MenuLine(inMenu(it), chosen = it.key == chosen) { vm.choose(it.key) } }
+                }
             }
             if (sections.any { it.streams.size > 1 }) Select(order.label, Modifier.offset(x = 12.dp), name = "The order of the streams", style = MenuText) {
                 StreamOrder.entries.map { MenuLine(it.label, chosen = it == order) { order = it; OrderStore.order = it } }

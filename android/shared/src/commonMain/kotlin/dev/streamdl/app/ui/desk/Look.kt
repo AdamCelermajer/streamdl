@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -223,17 +224,31 @@ internal class Credit(val text: String, val link: Boolean = false, val onClick: 
 @Composable
 internal fun Credits(credits: List<Credit>, modifier: Modifier = Modifier, small: Boolean = false, lines: Int = 2) {
     if (credits.isEmpty()) return
-    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(13.dp), maxLines = lines, itemVerticalAlignment = Alignment.CenterVertically) {
-        credits.forEach { credit ->
-            if (credit.link) Text(credit.text, style = CreditLink, color = Palette.TextDim, maxLines = 1, modifier = Modifier.alignByBaseline())
-            else Text(
-                credit.text.uppercase(), style = if (small) CreditName.copy(fontSize = 28.sp, lineHeight = 32.sp) else CreditName, color = Palette.Text.copy(alpha = 0.72f), maxLines = 1,
-                modifier = Modifier.alignByBaseline().then(credit.onClick?.let { Modifier.press(4.dp, onClick = it) } ?: Modifier),
-            )
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(CreditGap), maxLines = lines, itemVerticalAlignment = Alignment.CenterVertically) {
+        credits.forEachIndexed { i, credit ->
+            val before = credits.getOrNull(i - 1)?.takeIf { it.link }
+            when {
+                // A small word is never the last one of a line: it goes along with the name after it.
+                credit.link -> if (credits.getOrNull(i + 1)?.link != false) CreditText(credit, small, Modifier.alignByBaseline())
+                before == null -> CreditText(credit, small, Modifier.alignByBaseline())
+                else -> Row(Modifier.alignByBaseline(), horizontalArrangement = Arrangement.spacedBy(CreditGap)) {
+                    CreditText(before, small, Modifier.alignByBaseline())
+                    CreditText(credit, small, Modifier.alignByBaseline())
+                }
+            }
         }
     }
 }
 
+@Composable
+private fun CreditText(credit: Credit, small: Boolean, modifier: Modifier) =
+    if (credit.link) Text(credit.text, style = CreditLink, color = Palette.TextDim, maxLines = 1, modifier = modifier)
+    else Text(
+        credit.text.uppercase(), style = if (small) CreditName.copy(fontSize = 28.sp, lineHeight = 32.sp) else CreditName, color = Palette.Text.copy(alpha = 0.72f), maxLines = 1,
+        modifier = modifier.then(credit.onClick?.let { Modifier.press(4.dp, onClick = it) } ?: Modifier),
+    )
+
+private val CreditGap = 13.dp
 private val CreditName get() = TextStyle(
     fontFamily = DeskFonts.poster, fontSize = 34.sp, lineHeight = 36.sp, letterSpacing = 0.012.em, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
 )
