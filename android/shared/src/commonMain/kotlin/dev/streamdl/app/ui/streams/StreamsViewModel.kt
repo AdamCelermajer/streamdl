@@ -90,8 +90,11 @@ private const val RESTS_AT_MOST = 3
 
 /** A list of streams that was asked for before anybody opened it ([StreamsViewModel.prepare]). [state]: what the sheet would show of it by now. */
 private class Prepared(val id: Long, val at: Long, var state: StreamsState) {
-    /** Worth opening: its addons are still being asked, or all have answered and there is something. (One that failed is better asked again.) */
-    val good: Boolean get() = state.loading || (state.sections.any { it.streams.isNotEmpty() } && state.sections.none { it.error != null })
+    /** What was asked over a network that is gone may never be answered. */
+    private val network = Platform.current.network()
+
+    /** Worth opening: its addons are still being asked, or there is something. (Where one has failed, all are better asked again.) */
+    val good: Boolean get() = state.sections.none { it.error != null } && (state.loading || state.sections.any { it.streams.isNotEmpty() }) && network == Platform.current.network()
 }
 
 class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : ViewModel() {

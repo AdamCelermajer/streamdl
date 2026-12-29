@@ -233,6 +233,28 @@ class PreparedStreamsTest {
     }
 
     @Test
+    fun one_that_failed_while_others_are_asked_is_not_shown() = onMain {
+        val id = prepared("n1")
+        started(id)
+        answers(id, "a", error = "It did not answer")
+        aMoment()
+        streams.open(target("n1"))
+        assertTrue(shown.isEmpty() && streams.state.value.loading)
+        until { PretendCore.requests("n1").size == 2 && "stop $id" in PretendCore.asked }
+    }
+
+    /** What was asked over a network without internet hangs for long; over the next one the answers are there soon. */
+    @Test
+    fun over_another_network_it_is_asked_for_anew() = onMain {
+        val id = prepared("o1")
+        started(id)
+        aMoment()
+        PretendPlatform.net++
+        streams.open(target("o1"))
+        until { PretendCore.requests("o1").size == 2 && "stop $id" in PretendCore.asked }
+    }
+
+    @Test
     fun an_old_one_is_not_shown() = onMain {
         val id = prepared("j1")
         started(id)

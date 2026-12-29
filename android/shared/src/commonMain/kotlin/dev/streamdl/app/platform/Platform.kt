@@ -60,6 +60,9 @@ interface AppPlatform {
     /** Whether the device has a usable network connection right now. */
     fun isOnline(): Boolean
 
+    /** Which network is in use: only to be compared with what this said before. null: not known. */
+    fun network(): Any? = null
+
     /** The connectivity, now and on every change. */
     fun observeOnline(): Flow<Boolean>
 

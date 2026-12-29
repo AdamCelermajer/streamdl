@@ -71,6 +71,9 @@ const LED_MOST: usize = 16;
 const LED_LEAST: u64 = 100 * MB;
 /// Such an address may be gone: it is not waited for as long as the link would be.
 const LED_SILENCE: Duration = Duration::from_secs(4);
+/// A film that was asked for ahead and has not begun after this long is asked for anew when it is opened: the network may be another one.
+#[cfg(not(target_os = "android"))]
+const NOBODY: Duration = Duration::from_secs(8);
 /// Who has read nothing for so long is paused.
 const UNUSED: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 10;
@@ -604,7 +607,8 @@ impl Film {
 
     #[cfg(not(target_os = "android"))]
     pub fn has_failed(&self) -> bool {
-        self.lock().answer == Answer::Failed
+        let s = self.lock();
+        s.answer == Answer::Failed || s.answer == Answer::Waiting && s.tale.born.elapsed() > NOBODY
     }
 
     #[cfg(not(target_os = "android"))]
@@ -994,7 +998,7 @@ impl Film {
         s.index += 1;
         s.indexed = if len.is_some() { Index::Placed } else { Index::Last };
         let (tell, handle) = tokio::sync::oneshot::channel();
-        let _ = tell.send(self.runtime.spawn(me.load_index(at, len, handle)).abort_handle());
+        let _ = tell.send(self.runtime.spawn(me.load_index(at, len, s.led, handle)).abort_handle());
     }
 
     /// By its place, where that is due: what every server understands that sends parts at all. Once only, and not beside the start where that is refused.
@@ -1008,14 +1012,15 @@ impl Film {
     }
 
     /// The last part of the film. (If this does not work, the player asks for it when it needs it.)
-    async fn load_index(self: Arc<Self>, at: Url, len: Option<u64>, handle: tokio::sync::oneshot::Receiver<AbortHandle>) {
+    /// `led`: `at` is only known from before, when the film was this long.
+    async fn load_index(self: Arc<Self>, at: Url, len: Option<u64>, led: Option<u64>, handle: tokio::sync::oneshot::Receiver<AbortHandle>) {
         let _one = self.lines[1].1.lock().await;
         let range = len.map_or(format!("bytes=-{INDEX}"), |len| format!("bytes={}-{}", len - INDEX, len - 1));
-        let answer = self.send(1, &at, range, 2 * SILENCE).await.ok();
+        let answer = self.send(1, &at, range, if led.is_some() { LED_SILENCE } else { 2 * SILENCE }).await.ok();
         let status = answer.as_ref().map(Response::status);
         let answer = answer.filter(|a| a.status() == StatusCode::PARTIAL_CONTENT);
         // (Some send all of the film instead.)
-        let place = answer.as_ref().and_then(|a| content_range(a.headers())).and_then(|(from, len)| Some((from, len?))).filter(|(from, end)| end.checked_sub(*from).is_some_and(|n| n <= INDEX));
+        let place = answer.as_ref().and_then(|a| content_range(a.headers())).and_then(|(from, len)| Some((from, len?))).filter(|(from, end)| end.checked_sub(*from).is_some_and(|n| n <= INDEX) && led.is_none_or(|len| len == *end));
         // (Whoever refuses it for another reason may do so because of the start beside it: that one is not asked again.)
         let strange = place.is_none() && status.is_some_and(|s| s.is_success() || s.is_redirection() || matches!(s.as_u16(), 400 | 416 | 501));
         let handle = handle.await;
@@ -1212,6 +1217,8 @@ impl Film {
     /// Another connection is asked for the rest of this piece.
     fn leave(&self, id: u64, line: usize, speed: f64) {
         self.stops_here(id);
+        // (The next time the link may lead to a better server.)
+        forget(&self.home);
         let mut s = self.lock();
         s.tale.left += 1;
         s.warm[line] = false;

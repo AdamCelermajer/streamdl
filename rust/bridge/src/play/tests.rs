@@ -21,6 +21,9 @@ fn byte(at: usize) -> u8 {
 static MOVES: Mutex<String> = Mutex::new(String::new());
 /// The same for "movesto".
 static MOVES_TO: Mutex<String> = Mutex::new(String::new());
+/// Where "/leads" leads, and the server that answers nothing any more.
+static LEADS_TO: Mutex<String> = Mutex::new(String::new());
+static HUSHED: Mutex<String> = Mutex::new(String::new());
 
 struct Request {
     path: String,
@@ -116,6 +119,7 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         (from, to) => (from.parse().ok()?, (to.parse::<usize>().ok()? + 1).min(len)),
     };
     let is_index = head.contains("range: bytes=-");
+    let hushed = HUSHED.lock().unwrap().strip_prefix("http://").is_some_and(|host| head.contains(&format!("host: {host}\r\n")));
     let (nth, stuck) = {
         let mut seen = seen.lock().unwrap();
         let stuck = path.contains("stuck") && seen.iter().any(|r| r.connection == connection && r.head.contains("range: bytes=-"));
@@ -127,6 +131,9 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
     let what = path.split('/').nth(1)?;
     if expired.load(SeqCst) {
         return say("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".into());
+    }
+    if hushed {
+        std::thread::sleep(Duration::from_secs(60));
     }
     match what {
         "lateindex" if is_index => std::thread::sleep(Duration::from_secs(4)),
@@ -148,6 +155,7 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         // To the server that is named there now.
         "moves" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {}/film/big\r\nContent-Length: 0\r\n\r\n", MOVES.lock().unwrap())),
         "movesto" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {}/film/big\r\nContent-Length: 0\r\n\r\n", MOVES_TO.lock().unwrap())),
+        "leads" => return say(format!("HTTP/1.1 302 Found\r\nLocation: {}/film/big.mkv\r\nContent-Length: 0\r\n\r\n", LEADS_TO.lock().unwrap())),
         "link" => return say(format!("HTTP/1.1 302 Found\r\nLocation: /short/{nth}\r\nContent-Length: 0\r\n\r\n")),
         "short" if nth > 2 => return say("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".into()),
         _ => {}
@@ -1058,6 +1066,34 @@ fn an_address_that_is_gone_costs_little() {
         assert_eq!(open_large(&url).1, Answer::Film);
         assert_eq!(link.count().0, asked, "{what}");
     }
+}
+
+/// That server says nothing any more: neither the start of the film nor its index is waited for long.
+#[test]
+fn a_known_server_that_is_silent_holds_up_no_index() {
+    let (link, first, second) = (Server::new(), Server::new(), Server::new());
+    *LEADS_TO.lock().unwrap() = first.url.clone();
+    let url = format!("{}/leads/film.mkv", link.url);
+    open_large(&url).0.cancel();
+    *LEADS_TO.lock().unwrap() = second.url.clone();
+    *HUSHED.lock().unwrap() = first.url.clone();
+    let begun = Instant::now();
+    let (film, answer) = open_large(&url);
+    assert_eq!(answer, Answer::Film);
+    check_at(&film, BIG - 200_000, 100_000);
+    assert!(begun.elapsed() < Duration::from_secs(9), "{:?}", begun.elapsed());
+}
+
+/// A film that has not begun after a while is no use to who opens it: it is asked for anew.
+#[test]
+fn what_is_silent_ahead_of_time_says_so() {
+    let server = Server::new();
+    let url = std::ffi::CString::new(format!("{}/silent/ahead.mkv", server.url)).unwrap();
+    let id = unsafe { streamdl_film(url.as_ptr(), std::ptr::null()) };
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!streamdl_failed(id));
+    assert!(until(|| streamdl_failed(id)));
+    streamdl_stop(id);
 }
 
 /// A clip that says the film is still being fetched is not where the link leads.

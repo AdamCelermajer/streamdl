@@ -106,6 +106,8 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     private fun family(file: Int, vararg weights: Int) = FontFamily(weights.map { Font(file, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it))) })
 
     override fun isOnline(): Boolean = Connectivity.isOnline(app)
+
+    override fun network(): Any? = Connectivity.network(app)
     override fun observeOnline(): Flow<Boolean> = Connectivity.observe(app)
     override fun isMetered(): Boolean = Connectivity.isMetered(app)
     override val hasTorrentEngine: Boolean = true

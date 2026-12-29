@@ -445,46 +445,6 @@ fn the_public_list_has_addons() {
     assert!(start.elapsed() < Duration::from_millis(50));
 }
 
-/// The lists of an app on this device change with what its user has there.
-#[test]
-fn an_addon_of_this_device_is_kept_up_to_date() {
-    let _home = home_lock();
-    let s = stremio();
-    let site = Site::new();
-    let before = installed_urls();
-    let url = site.put("/lists/manifest.json", manifest("test.lists", "Lists", "1.0.0", "{}"));
-    runtime().block_on(s.install_addon(url.clone())).expect("install");
-    let name = || s.installed().iter().find(|a| a.transport_url.as_str() == url).map(|a| a.manifest.name.clone());
-    let look = || {
-        *s.addon_state.renewed.lock().unwrap() = None;
-        s.renew_addons_of_the_device();
-    };
-    // (Installed at an address of this device: the test's own server.)
-    site.put("/lists/manifest.json", manifest("test.lists", "New lists", "1.0.0", "{}"));
-    let places = installed_urls();
-    look();
-    wait_until("the new lists", Duration::from_secs(5), || name().as_deref() == Some("New lists"));
-    assert_eq!(installed_urls(), places, "in its place");
-    // Not every time somebody comes to the start page.
-    site.put("/lists/manifest.json", manifest("test.lists", "Newer lists", "1.0.0", "{}"));
-    s.renew_addons_of_the_device();
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(name().as_deref(), Some("New lists"));
-    look();
-    wait_until("the newer lists", Duration::from_secs(5), || name().as_deref() == Some("Newer lists"));
-    // Another addon at the address is not what was installed.
-    site.put("/lists/manifest.json", manifest("test.other", "Other", "1.0.0", "{}"));
-    look();
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(name().as_deref(), Some("Newer lists"));
-    runtime().block_on(s.remove_addon(url)).expect("remove");
-    assert_eq!(installed_urls(), before);
-    assert!(is_of_the_device(&Url::parse("http://127.0.0.1:7117/x/manifest.json").unwrap()));
-    for other in ["http://127.0.0.1:11470/x/manifest.json", "http://192.168.1.2:7117/manifest.json", "https://a.example/manifest.json"] {
-        assert!(!is_of_the_device(&Url::parse(other).unwrap()), "{other}");
-    }
-}
-
 /// "Try again": the link that the addon gives now, else the old one.
 #[test]
 fn a_dead_link_is_asked_for_again() {

@@ -117,6 +117,8 @@ object PretendPlatform : AppPlatform {
     override fun cool() { cooled++ }
     var online = true
     override fun isOnline() = online
+    var net = 0
+    override fun network() = net
     override fun observeOnline(): Flow<Boolean> = MutableStateFlow(true)
     override fun ensureDownloadsRunning() = Unit
     override fun cancelFinishedNotifications(downloadIds: List<String>) = Unit

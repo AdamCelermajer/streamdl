@@ -184,6 +184,7 @@ class IosPlatform private constructor(
     private fun watchNetwork() {
         val monitor = nw_path_monitor_create()
         nw_path_monitor_set_update_handler(monitor) { path ->
+            networks++
             online.value = nw_path_get_status(path) == nw_path_status_satisfied
         }
         nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
@@ -192,6 +193,11 @@ class IosPlatform private constructor(
     }
 
     private var monitor: Any? = null
+
+    /** Counts the changes. Main thread. */
+    private var networks = 0
+
+    override fun network(): Any = networks
 
     /** A tap on a download notification. */
     internal fun requestDownloadsTab() {

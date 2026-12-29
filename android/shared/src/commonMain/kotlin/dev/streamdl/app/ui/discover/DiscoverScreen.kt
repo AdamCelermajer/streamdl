@@ -162,15 +162,23 @@ private const val OLD_MS = 150L
 
 /** The list that was chosen last, remembered on the device. */
 class ChosenList(private val store: KeyValueStore) {
+    init {
+        // (Up to 0.8.0 the addon's address was in it, which can have a password.)
+        if (store.getString("list") != null) store.putString("list", null)
+    }
+
+    /** No address, as nothing secret belongs into the settings: of it only enough to tell two addons of one name apart. */
+    private fun DiscoverCatalog.mark() = "$addonName|${addonUrl.hashCode() and 0xffff}|$catalogId|$kind"
+
     fun save(catalog: DiscoverCatalog, genre: String?) {
-        store.putString("list", catalog.key())
+        store.putString("chosen", catalog.mark())
         store.putString("group", genre)
     }
 
     /** The list and the group in it, where they are still there. */
     fun of(catalogs: List<DiscoverCatalog>): Pair<DiscoverCatalog, String?>? {
-        val key = store.getString("list") ?: return null
-        val catalog = catalogs.firstOrNull { it.key() == key } ?: return null
+        val mark = store.getString("chosen") ?: return null
+        val catalog = catalogs.firstOrNull { it.mark() == mark } ?: return null
         return catalog to store.getString("group")?.takeIf { it in catalog.genres }
     }
 }

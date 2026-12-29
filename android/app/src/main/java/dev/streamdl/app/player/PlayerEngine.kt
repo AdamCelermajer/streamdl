@@ -193,7 +193,8 @@ private object SoonHeard : DefaultAudioSink.AudioTrackProvider {
     ): AudioTrack = DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, audioAttributes, audioSessionId, context).also {
         // (A frame of such a format is one byte.)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !Util.isEncodingLinearPcm(config.encoding) && !config.offload && !config.tunneling) {
-            it.startThresholdInFrames = minOf(BYTES, it.bufferSizeInFrames)
+            // (Without it the sound only begins a little later.)
+            runCatching { it.startThresholdInFrames = minOf(BYTES, it.bufferSizeInFrames) }
         }
     }
 }
