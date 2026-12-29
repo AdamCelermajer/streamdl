@@ -47,12 +47,16 @@ internal object Cocoa {
         return function.invoke(Rect.ByValue::class.java, arguments(target, message, emptyArray())) as Rect.ByValue
     }
 
-    /** For good, and all windows of its kind: it says no when macOS looks for one to have the keys. */
+    /**
+     * It says no when macOS looks for a window to have the keys, or to be the main one. That is a rule of all windows of its
+     * kind, for good, so it goes by the shadow, which this one loses here. One that mpv opens later still has its own and says
+     * yes, as mpv relies on: it makes each new window the main one, and macOS ends a program that does so with one that says no.
+     */
     fun neverTakesKeys(window: Pointer) {
-        val kind = process.getFunction("object_getClass").invokePointer(arrayOf(window))
-        // (A method every object has that says no.)
-        val no = process.getFunction("class_getMethodImplementation").invokePointer(arrayOf(type("NSObject"), selector("isProxy")))
-        for (question in listOf("canBecomeKeyWindow", "canBecomeMainWindow")) process.getFunction("class_replaceMethod").invokePointer(arrayOf(kind, selector(question), no, "c@:"))
+        send(window, "setHasShadow:", 0)
+        val kind = pointer(window, "class")
+        val answer = process.getFunction("class_getMethodImplementation").invokePointer(arrayOf(type("NSWindow"), selector("hasShadow")))
+        for (question in listOf("canBecomeKeyWindow", "canBecomeMainWindow")) process.getFunction("class_replaceMethod").invokePointer(arrayOf(kind, selector(question), answer, "c@:"))
     }
 
     /** For good, and all windows of its kind: one without a frame may lie where the menu bar can be. (mpv's own rule moves it down.) */
