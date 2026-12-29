@@ -119,12 +119,13 @@ internal class Mpv(
 
     /** The same while it plays: it goes on in the other window. */
     fun moveInto(handle: Long, options: Map<String, String>) = ask {
+        // Where nothing could be drawn mpv has given up the picture. (Its choice is still "auto" then: only a change of that is heard.)
+        val isLost = !hidden && property("current-tracks/video/id") == null
         run("set", "vo", "null")
         run("set", "wid", handle.toString())
         for ((name, value) in options) if (name != "vo") run("set", name, value)
         run("set", "vo", options["vo"] ?: BASE.getValue("vo"))
-        // (Where nothing could be drawn mpv has given up the picture.)
-        if (!hidden) run("set", "vid", "auto")
+        if (isLost) for (choice in listOf("no", "auto")) run("set", "vid", choice)
     }
 
     /** What it draws with now, as mpv calls it. */
