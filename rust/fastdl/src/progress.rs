@@ -129,6 +129,8 @@ impl FileProgress {
 pub struct Stats {
     /// Bytes received from the network.
     pub net_bytes: AtomicU64,
+    /// Connections given up because nothing, or far less than over the others, came over them.
+    pub replaced: AtomicU64,
 }
 
 pub fn fmt_bytes(n: u64) -> String {

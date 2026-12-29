@@ -239,6 +239,7 @@ impl Manager {
             wake: wake.clone(),
             claimed: Mutex::new(HashSet::new()),
             plain,
+            network: Arc::default(),
         });
         Arc::new(Manager {
             settings,
@@ -485,6 +486,19 @@ impl Manager {
             }
         }
         drop(items);
+        self.wake.notify_one();
+    }
+
+    /// The device uses another network now: connections that are silent since are given up soon,
+    /// and what waits for its next try after a failure is tried at once.
+    pub fn network_changed(&self) {
+        self.ctx.network.changed();
+        let now = Instant::now();
+        for it in lock(&self.items).iter_mut().filter(|it| it.status == Status::Waiting && it.waits == 0) {
+            if let Some(job) = it.job.as_mut() {
+                job.not_before = job.not_before.min(now);
+            }
+        }
         self.wake.notify_one();
     }
 

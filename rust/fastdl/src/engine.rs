@@ -53,25 +53,47 @@ const MAX_CHUNK: u64 = 256 * 1024 * 1024;
 /// A plugin's `page_check` gets at most this much of a web page that came instead of the file.
 pub(crate) const PAGE_CHECK_BYTES: usize = 64 * 1024;
 /// A request asks for about this many seconds of data at the connection's speed, more when the
-/// server is slow to answer (40 times its answer delay), so the pauses between requests stay
-/// a small part of the time.
-const CHUNK_SECS_MIN: f64 = 3.0;
-const CHUNK_SECS_MAX: f64 = 15.0;
-const CHUNK_SECS_PER_TTFB: f64 = 40.0;
+/// server is slow to answer (100 times its answer delay), so the pauses between requests stay
+/// a small part of the time. The requests of a file are not of one size (`STAGGER`): else its
+/// connections would all come to their end, and wait for the next answer, at the same moment.
+const CHUNK_SECS_MIN: f64 = 20.0;
+const CHUNK_SECS_MAX: f64 = 60.0;
+const CHUNK_SECS_PER_TTFB: f64 = 100.0;
+const STAGGER: [f64; 4] = [1.0, 1.6, 0.7, 1.3];
 /// At the very end, a free connection takes over half of a request that would still need more
 /// than this many seconds.
 const TAIL_STEAL_ETA: f64 = 2.0;
+/// ...and never leaves either of the two less than this.
+const TAIL_SPLIT: u64 = 128 * 1024;
 /// Data is written to disk in blocks of this size.
 const BUF_SIZE: usize = 1024 * 1024;
 /// A server that is there accepts the connection in a moment.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a server may take to answer the first request when the file can be had elsewhere.
 const ANSWER_SOON: Duration = Duration::from_secs(20);
-/// Waiting for an answer or for data: give up after this long when other connections of the
-/// same file are receiving data meanwhile...
-const STALL_SHORT: Duration = Duration::from_secs(15);
-/// ...and after this long otherwise.
+/// A connection that sends nothing for this long is most likely dead (the phone changed its
+/// network, a router forgot it): its request is sent again on a new one. When the whole file is
+/// silent, after as long as it has been, up to `QUIET_MAX`: the line may only be interrupted.
+const QUIET: Duration = Duration::from_secs(5);
+const QUIET_MAX: Duration = Duration::from_secs(20);
+/// The same after a change of the network, when nothing has come since.
+const QUIET_AFTER_CHANGE: Duration = Duration::from_secs(2);
+/// A server has at least this long to answer a request for a part of the file, and `ANSWER_TTFBS`
+/// times as long as it usually takes.
+const ANSWER_MIN: Duration = Duration::from_secs(10);
+const ANSWER_TTFBS: f64 = 10.0;
+/// Silence counts as a failure once no connection of the file has received anything for this long.
+const QUIET_IS_FAILURE: Duration = Duration::from_secs(180);
+/// How long the first answer, or data of a single stream, may take.
 const STALL_LONG: Duration = Duration::from_secs(60);
+/// The connections of a file are compared this often. One that is far slower than the others
+/// (`LAME_SHARE` of the middle one) twice in a row is replaced...
+const COMPARE_EVERY: Duration = Duration::from_secs(4);
+const LAME_SHARE: f64 = 0.25;
+/// ...not more often than this, doubled each time (up to 16 times this).
+const REPLACE_EVERY: Duration = Duration::from_secs(20);
+/// A connection that was cut after it brought this much is opened again without a pause.
+const GOOD_START: u64 = 64 * 1024;
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(5);
 /// A partial file from this size on is not given up at the first answer without byte ranges.
 const LARGE_PARTIAL: u64 = 32 * 1024 * 1024;
@@ -109,9 +131,41 @@ pub struct Ctx {
     /// follow them by hand, so the headers only go to the plugin's server. (None if it could
     /// not be built: such downloads then fail rather than send the headers elsewhere.)
     pub plain: Option<reqwest::Client>,
+    pub network: Arc<Network>,
+}
+
+/// The way to the internet, as far as the downloads need to know.
+#[derive(Default)]
+pub struct Network {
+    changed_at: Mutex<Option<Instant>>,
+    /// Clients made since the last change: those of before keep idle connections that are dead.
+    fresh: Mutex<Option<(reqwest::Client, Option<reqwest::Client>)>>,
+}
+
+impl Network {
+    /// The device uses another network than before.
+    pub fn changed(&self) {
+        *self.changed_at.lock().unwrap() = Some(Instant::now());
+        *self.fresh.lock().unwrap() = build_client().ok().map(|c| (c, build_plain_client().ok()));
+    }
+
+    /// Nothing has come since `last`: is that long enough to give the connection up? `limit`: when
+    /// the network is the same as then.
+    fn is_over(&self, last: Instant, limit: Duration) -> bool {
+        let changed = self.changed_at.lock().unwrap().filter(|c| *c > last);
+        last.elapsed() >= limit || changed.is_some_and(|c| c.elapsed() >= QUIET_AFTER_CHANGE)
+    }
 }
 
 impl Ctx {
+    fn client(&self) -> reqwest::Client {
+        self.network.fresh.lock().unwrap().as_ref().map_or_else(|| self.client.clone(), |(c, _)| c.clone())
+    }
+
+    fn plain(&self) -> Option<reqwest::Client> {
+        self.network.fresh.lock().unwrap().as_ref().map_or_else(|| self.plain.clone(), |(_, p)| p.clone())
+    }
+
     /// Frees a name taken by a download that was removed before it finished.
     pub fn release_name(&self, dir: &Path, name: &str) {
         self.claimed.lock().unwrap().remove(&claim_key(dir, name));
@@ -237,6 +291,9 @@ enum Kind {
     /// Local disk problem.
     Disk,
     Cancelled,
+    /// Nothing comes over this connection any more, or far less than over the others: a new one.
+    Quiet,
+    Lame,
     /// The host asks to wait (plugin `Busy`).
     Wait,
 }
@@ -274,7 +331,7 @@ impl Fail {
             Kind::Fatal | Kind::Disk => Outcome::Failed { msg: self.msg },
             Kind::Wait => Outcome::Wait { msg: self.msg, retry_after: self.retry_after },
             Kind::Busy => Outcome::Retry { msg: self.msg, progressed, busy: true, retry_after: self.retry_after },
-            Kind::Retry | Kind::NoRanges => {
+            Kind::Retry | Kind::NoRanges | Kind::Quiet | Kind::Lame => {
                 Outcome::Retry { msg: self.msg, progressed, busy: false, retry_after: self.retry_after }
             }
         }
@@ -534,9 +591,9 @@ async fn resolve_source(
 ) -> Result<Resolution, Fail> {
     // Plugins get the shared no-redirect client too; without it (could not be built) a link
     // that needs a plugin is retried rather than resolved with a client that follows redirects.
-    let Some(plain) = ctx.plain.clone() else { return Err(Fail::retry("cannot create an HTTP client")) };
+    let Some(plain) = ctx.plain() else { return Err(Fail::retry("cannot create an HTTP client")) };
     let pctx = PluginCtx {
-        client: ctx.client.clone(),
+        client: ctx.client(),
         plain,
     };
     let limit = plugins::resolve_timeout(link).unwrap_or(RESOLVE_TIMEOUT);
@@ -757,25 +814,28 @@ async fn check_page(
 }
 
 /// Sends a request. Gives up when `stop` turns true, or when the server takes too long to
-/// answer: STALL_LONG, or STALL_SHORT while other connections of the same file (`file`) are
-/// receiving data.
+/// answer: STALL_LONG, or for a further part of `file` its `answer_limit`.
 async fn send(
+    ctx: &Ctx,
     req: reqwest::RequestBuilder,
     stop: &mut watch::Receiver<bool>,
     file: Option<&FileCtx>,
 ) -> Result<Response, Fail> {
     let fut = req.send();
     tokio::pin!(fut);
-    let mut waited = Duration::ZERO;
+    let sent = Instant::now();
+    let limit = file.map_or(STALL_LONG, FileCtx::answer_limit);
     loop {
         tokio::select! {
             biased;
             _ = stop.wait_for(|v| *v) => return Err(Fail::cancelled()),
             r = &mut fut => return r.map_err(|e| classify(&e)),
-            _ = tokio::time::sleep(STALL_SHORT) => {
-                waited += STALL_SHORT;
-                if waited >= STALL_LONG || file.is_some_and(|f| f.others_receiving()) {
-                    return Err(Fail::retry(NO_ANSWER));
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                if ctx.network.is_over(sent, limit) {
+                    return Err(match file {
+                        Some(_) => Fail::new(Kind::Quiet, NO_ANSWER),
+                        None => Fail::retry(NO_ANSWER),
+                    });
                 }
             }
         }
@@ -792,13 +852,13 @@ async fn send_to(
     file: Option<&FileCtx>,
 ) -> Result<Response, Fail> {
     if addr.headers.is_empty() {
-        let mut req = ctx.client.get(addr.url.clone());
+        let mut req = ctx.client().get(addr.url.clone());
         if let Some(r) = &range {
             req = req.header(header::RANGE, r.as_str());
         }
-        return send(req, stop, file).await;
+        return send(ctx, req, stop, file).await;
     }
-    let Some(plain) = &ctx.plain else {
+    let Some(plain) = ctx.plain() else {
         return Err(Fail::fatal("internal error: no HTTP client for downloads with a plugin's headers"));
     };
     let mut url = addr.url.clone();
@@ -810,7 +870,7 @@ async fn send_to(
         if let Some(r) = &range {
             req = req.header(header::RANGE, r.as_str());
         }
-        let resp = send(req, stop, file).await?;
+        let resp = send(ctx, req, stop, file).await?;
         if resp.status().is_redirection() {
             let next = resp.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|l| url.join(l.trim()).ok());
             if let Some(next) = next {
@@ -1503,11 +1563,16 @@ struct Seg {
     /// Where and when that request started (for its speed).
     req_from: u64,
     req_at: Instant,
+    /// Where it was when the connections were last compared, how often it was far slower than the
+    /// others since, and that its connection is to be replaced.
+    seen_pos: u64,
+    lame: u32,
+    replace: bool,
 }
 
 impl Seg {
     fn new(pos: u64, end: u64) -> Seg {
-        Seg { pos, done: pos, end, busy: false, req_end: None, req_from: pos, req_at: Instant::now() }
+        Seg { pos, done: pos, end, busy: false, req_end: None, req_from: pos, req_at: Instant::now(), seen_pos: pos, lame: 0, replace: false }
     }
 }
 
@@ -1561,6 +1626,9 @@ struct FileCtx {
     renewed_at: tokio::sync::Mutex<Option<Instant>>,
     fp: Arc<FileProgress>,
     stats: Arc<Stats>,
+    network: Arc<Network>,
+    /// Requests planned so far (for `STAGGER`).
+    planned: AtomicUsize,
 }
 
 /// How a connection starts: with the probe's answer, or with a piece to request.
@@ -1643,6 +1711,8 @@ async fn run_segmented(
         renewed_at: tokio::sync::Mutex::new(None),
         fp: fp.clone(),
         stats: ctx.stats.clone(),
+        network: ctx.network.clone(),
+        planned: AtomicUsize::new(0),
     });
     let meta_base = Meta {
         v: 1,
@@ -1683,6 +1753,7 @@ async fn run_segmented(
     workers.spawn(worker(fc.clone(), ctx.clone(), conn, start));
     let mut tick = tokio::time::interval(SPAWN_CHECK_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let (mut compared, mut replaced, mut replace_after) = (Instant::now(), None::<Instant>, REPLACE_EVERY);
     loop {
         tokio::select! {
             r = workers.join_next() => match r {
@@ -1690,7 +1761,18 @@ async fn run_segmented(
                 Some(Err(e)) => fc.set_fatal(Fail::disk(format!("internal error: {e}"))),
                 Some(Ok(())) => {}
             },
-            _ = tick.tick() => fc.spawn_more(ctx, &mut workers),
+            _ = tick.tick() => {
+                fc.spawn_more(ctx, &mut workers);
+                if compared.elapsed() >= COMPARE_EVERY {
+                    compared = Instant::now();
+                    if fc.compare(replaced.is_none_or(|t| t.elapsed() >= replace_after)) {
+                        if replaced.is_some() {
+                            replace_after = (replace_after * 2).min(REPLACE_EVERY * 16);
+                        }
+                        replaced = Some(compared);
+                    }
+                }
+            }
         }
     }
     let _ = stop_cp.send(true);
@@ -1769,6 +1851,7 @@ async fn worker(fc: Arc<FileCtx>, ctx: Arc<Ctx>, mut conn: Conn, start: Start) {
         if *abort.borrow() {
             break;
         }
+        let mut progressed = 0;
         let (i, result) = if let Some((mut resp, sent, last)) = probe.take() {
             let i = idx.unwrap_or(0);
             let r = fc.stream(i, &mut resp, 0, last, sent, &mut buf, &mut abort).await;
@@ -1797,22 +1880,17 @@ async fn worker(fc: Arc<FileCtx>, ctx: Arc<Ctx>, mut conn: Conn, start: Start) {
             let done_before = fc.done_of(i);
             let r = fc.fetch(&ctx, i, &mut conn, &mut buf, &mut abort).await;
             let r = match r {
-                Err(f) if fc.done_of(i) > done_before => Err((f, true)),
-                Err(f) => Err((f, false)),
-                Ok(()) => Ok(()),
-            };
-            match r {
                 Ok(()) => {
                     errors = 0;
                     continue;
                 }
-                Err((f, progressed)) => {
-                    if progressed {
-                        errors = 0;
-                    }
-                    (i, Err(f))
-                }
+                r => r,
+            };
+            progressed = fc.done_of(i).saturating_sub(done_before);
+            if progressed > 0 {
+                errors = 0;
             }
+            (i, r)
         };
         let f = match result {
             Ok(()) => {
@@ -1826,6 +1904,18 @@ async fn worker(fc: Arc<FileCtx>, ctx: Arc<Ctx>, mut conn: Conn, start: Start) {
         idx = None;
         let wait = match f.kind {
             Kind::Cancelled => break,
+            // A new connection at once: the work is there, and this one was dropped.
+            Kind::Lame => {
+                fc.stats.replaced.fetch_add(1, Relaxed);
+                Some(Duration::ZERO)
+            }
+            Kind::Quiet => {
+                fc.stats.replaced.fetch_add(1, Relaxed);
+                fc.note_error(f);
+                let silent = fc.silent_for() >= QUIET_IS_FAILURE;
+                errors += u32::from(silent);
+                (!silent).then_some(Duration::ZERO)
+            }
             // The server asks to wait (CDN 429): the whole file waits.
             Kind::Wait => {
                 fc.set_fatal(f);
@@ -1857,7 +1947,7 @@ async fn worker(fc: Arc<FileCtx>, ctx: Arc<Ctx>, mut conn: Conn, start: Start) {
                 errors += 1;
                 let after = f.retry_after;
                 fc.note_error(f);
-                after
+                after.or((progressed >= GOOD_START).then_some(Duration::ZERO))
             }
         };
         if errors > WORKER_RETRIES {
@@ -1972,16 +2062,59 @@ impl FileCtx {
                 }
                 let left = last - s.pos + 1;
                 let elapsed = now.saturating_duration_since(s.req_at).as_secs_f64();
-                if left < 2 * MIN_SPLIT || elapsed < 1.0 {
+                if left < 2 * TAIL_SPLIT || elapsed < 1.0 {
                     return None;
                 }
                 let rate = (s.pos - s.req_from) as f64 / elapsed;
                 let eta = if rate > 0.0 { left as f64 / rate } else { f64::INFINITY };
-                (eta > TAIL_STEAL_ETA).then_some((i, left, eta))
+                (eta > TAIL_STEAL_ETA).then_some((i, left, eta, rate))
             })
             .max_by(|a, b| a.2.total_cmp(&b.2));
-        let (i, left, _) = slow?;
-        Some(if take { split(segs, i, segs[i].pos + left / 2) } else { i })
+        let (i, left, _, rate) = slow?;
+        // Its connection keeps what it can do while the other one does the rest.
+        let usual = self.speed.lock().unwrap().rate.max(rate).max(1.0);
+        let keeps = ((left as f64 * rate / (rate + usual)) as u64).max(TAIL_SPLIT);
+        Some(if take { split(segs, i, segs[i].pos + keeps) } else { i })
+    }
+
+    /// Looks for a connection that is far slower than the others. True: one is replaced (only with
+    /// `may`).
+    fn compare(&self, may: bool) -> bool {
+        let mut segs = self.segs.lock().unwrap();
+        // (Those whose request ran the whole time.)
+        let ran = |s: &Seg| s.busy && s.req_end.is_some() && s.req_at.elapsed() >= COMPARE_EVERY && s.pos <= s.end;
+        let mut came: Vec<u64> = segs.iter().filter(|s| ran(s)).map(|s| s.pos - s.seen_pos.min(s.pos)).collect();
+        came.sort_unstable();
+        let middle = if came.len() >= 2 { came[came.len() / 2] } else { 0 };
+        let mut worst = None;
+        for (i, s) in segs.iter_mut().enumerate() {
+            let got = s.pos - s.seen_pos.min(s.pos);
+            s.lame = if middle >= MIN_SPLIT / 4 && ran(s) && (got as f64) < middle as f64 * LAME_SHARE { s.lame + 1 } else { 0 };
+            s.seen_pos = s.pos;
+            if s.lame >= 2 && worst.is_none_or(|(_, least)| got < least) {
+                worst = Some((i, got));
+            }
+        }
+        let Some((i, _)) = worst.filter(|_| may) else { return false };
+        segs[i].lame = 0;
+        segs[i].replace = true;
+        true
+    }
+
+    /// How long no connection of this file has received anything.
+    fn silent_for(&self) -> Duration {
+        self.started.elapsed().saturating_sub(Duration::from_millis(self.last_data_ms.load(Relaxed)))
+    }
+
+    /// How long a connection may send nothing (`QUIET`).
+    fn quiet_limit(&self) -> Duration {
+        self.silent_for().clamp(QUIET, QUIET_MAX)
+    }
+
+    /// How long the server may take to answer.
+    fn answer_limit(&self) -> Duration {
+        let usual = Duration::from_secs_f64(self.speed.lock().unwrap().ttfb * ANSWER_TTFBS);
+        usual.max(ANSWER_MIN).max(self.silent_for().min(QUIET_MAX)).min(STALL_LONG)
     }
 
     fn claim(&self) -> Option<usize> {
@@ -2021,6 +2154,9 @@ impl FileCtx {
         s.pos = s.done;
         s.busy = false;
         s.req_end = None;
+        s.replace = false;
+        s.lame = 0;
+        s.seen_pos = s.pos;
     }
 
     /// Byte ranges not yet on disk.
@@ -2033,11 +2169,13 @@ impl FileCtx {
 
     fn chunk_size(&self) -> u64 {
         let sp = self.speed.lock().unwrap();
+        let nth = self.planned.fetch_add(1, Relaxed);
+        let stagger = STAGGER[nth % STAGGER.len()];
         let chunk = if sp.rate <= 0.0 {
-            FIRST_CHUNK
+            (FIRST_CHUNK as f64 * stagger) as u64
         } else {
             let secs = (sp.ttfb * CHUNK_SECS_PER_TTFB).clamp(CHUNK_SECS_MIN, CHUNK_SECS_MAX);
-            ((sp.rate * secs) as u64).clamp(MIN_CHUNK, MAX_CHUNK)
+            ((sp.rate * secs * stagger) as u64).clamp(MIN_CHUNK, MAX_CHUNK)
         };
         let chunk = chunk.max(self.min_chunk.unwrap_or(0));
         self.max_chunk.map_or(chunk, |m| chunk.min(m))
@@ -2057,12 +2195,6 @@ impl FileCtx {
 
     fn touch(&self) {
         self.last_data_ms.store(self.started.elapsed().as_millis() as u64, Relaxed);
-    }
-
-    /// Did any connection of this file receive data in the last few seconds?
-    fn others_receiving(&self) -> bool {
-        let now = self.started.elapsed().as_millis() as u64;
-        self.streaming.load(Relaxed) > 0 && now.saturating_sub(self.last_data_ms.load(Relaxed)) < 5000
     }
 
     /// Decides the next request of piece `idx`: from its next byte, about CHUNK_SECS of data,
@@ -2096,6 +2228,9 @@ impl FileCtx {
         s.req_end = Some(last);
         s.req_from = s.pos;
         s.req_at = Instant::now();
+        s.seen_pos = s.pos;
+        s.lame = 0;
+        s.replace = false;
         Some((s.pos, last))
     }
 
@@ -2274,18 +2409,18 @@ impl FileCtx {
     ) -> Result<u64, Fail> {
         let mut offset = start; // file offset of buf[0]
         let mut used = 0u64;
-        let mut silent = Duration::ZERO;
+        let mut last = Instant::now();
+        let limit = self.quiet_limit();
         let result: Result<(), Fail> = loop {
             let next = tokio::select! {
                 biased;
                 _ = abort.wait_for(|v| *v) => break Err(Fail::cancelled()),
-                c = tokio::time::timeout(STALL_SHORT, r.chunk()) => c,
+                c = tokio::time::timeout(Duration::from_secs(1), r.chunk()) => c,
             };
             let bytes = match next {
                 Err(_) => {
-                    silent += STALL_SHORT;
-                    if silent >= STALL_LONG || self.others_receiving() {
-                        break Err(Fail::retry(format!("connection stalled (no data for {} s)", silent.as_secs())));
+                    if self.network.is_over(last, limit) {
+                        break Err(Fail::new(Kind::Quiet, format!("connection stalled (no data for {} s)", last.elapsed().as_secs())));
                     }
                     continue;
                 }
@@ -2293,16 +2428,16 @@ impl FileCtx {
                 Ok(Ok(None)) => break Ok(()),
                 Ok(Ok(Some(b))) => b,
             };
-            silent = Duration::ZERO;
+            last = Instant::now();
             self.stats.net_bytes.fetch_add(bytes.len() as u64, Relaxed);
             self.touch();
-            let (take, finished) = {
+            let (take, finished, replace) = {
                 let mut segs = self.segs.lock().unwrap();
                 let s = &mut segs[idx];
                 let room = if s.pos <= s.end { s.end - s.pos + 1 } else { 0 };
                 let take = room.min(bytes.len() as u64);
                 s.pos += take;
-                (take as usize, s.pos > s.end)
+                (take as usize, s.pos > s.end, s.replace)
             };
             if take > 0 {
                 buf.extend_from_slice(&bytes[..take]);
@@ -2317,6 +2452,9 @@ impl FileCtx {
                     let _ = tokio::time::timeout(Duration::from_millis(500), r.chunk()).await;
                 }
                 break Ok(());
+            }
+            if replace {
+                break Err(Fail::new(Kind::Lame, "the connection was far slower than the others"));
             }
             if buf.len() >= BUF_SIZE {
                 if let Err(f) = self.flush(idx, buf, &mut offset).await {
@@ -2462,6 +2600,8 @@ mod tests {
             renewed_at: tokio::sync::Mutex::new(None),
             fp: Arc::new(FileProgress::new(1, "f".into())),
             stats: Arc::new(Stats::default()),
+            network: Arc::default(),
+            planned: AtomicUsize::new(0),
         }
     }
 
@@ -2551,7 +2691,6 @@ mod tests {
         fc.min_chunk = Some(16 * M);
         fc.fp.workers.store(8, Relaxed);
         fc.note_speed(Duration::from_millis(10), M, Duration::from_secs(1));
-        assert_eq!(fc.chunk_size(), 16 * M);
         assert_eq!(fc.plan_request(0), Some((0, 16 * M - 1)));
         fc.segs.lock().unwrap()[0].pos = 16 * M;
         // 24 MiB left: 16 MiB would leave 8 MiB (less than 16): the request takes it all.
@@ -2561,11 +2700,11 @@ mod tests {
     #[test]
     fn fast_requests_still_record_a_speed() {
         // A 4 MiB request that took 10 ms (a connection faster than ~84 MB/s) counts as 50 ms:
-        // 80 MiB/s, so requests grow past FIRST_CHUNK (80 MiB/s for 3 s).
+        // 80 MiB/s, so requests grow past FIRST_CHUNK.
         let fc = test_ctx(1024 * M, vec![Seg::new(0, 1024 * M - 1)]);
         assert_eq!(fc.chunk_size(), FIRST_CHUNK);
         fc.note_speed(Duration::from_millis(10), 4 * M, Duration::from_millis(10));
-        assert_eq!(fc.chunk_size(), 240 * M);
+        assert_eq!(fc.chunk_size(), MAX_CHUNK);
         // Samples under 256 KiB are still ignored.
         let fc = test_ctx(1024 * M, vec![Seg::new(0, 1024 * M - 1)]);
         fc.note_speed(Duration::from_millis(10), 200 * 1024, Duration::from_millis(10));
@@ -2580,8 +2719,8 @@ mod tests {
         fc.fp.workers.store(1, Relaxed);
         // Unknown speed: first request is FIRST_CHUNK, but the rest would be < MIN_CHUNK.
         assert_eq!(fc.plan_request(0), Some((0, 4 * M + M / 2)));
-        fc.note_speed(Duration::from_millis(10), 30 * M, Duration::from_secs(1));
-        assert_eq!(fc.chunk_size(), 90 * M); // 30 MiB/s for 3 s
+        fc.note_speed(Duration::from_millis(10), 2 * M, Duration::from_secs(1));
+        assert_eq!(fc.chunk_size(), 64 * M); // 2 MiB/s for 20 s, and the second of them is longer
         // Near the end, a request is at most an equal share of what is left.
         let mut s = Seg::new(0, 40 * M - 1);
         s.busy = true;
