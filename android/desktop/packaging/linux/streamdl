@@ -11,6 +11,11 @@ for folder in "${XDG_DATA_HOME:-$HOME/.local/share}"/streamdl/app/*/; do
     version=$other program=$folder/bin/StreamDL copy=$folder
 done
 export STREAMDL_LAUNCHER="$0"
+# The app has found that its own video driver does more on this computer, with this very version: before it starts it can be told safely.
+[ -z "${STREAMDL_DECODER:-}" ] || unset STREAMDL_DECODER LIBVA_DRIVERS_PATH
+if [ -z "${LIBVA_DRIVERS_PATH:-}" ] && [ "$(cat "${XDG_DATA_HOME:-$HOME/.local/share}/streamdl/decoder" 2>/dev/null)" = "$version" ]; then
+    export STREAMDL_DECODER=part LIBVA_DRIVERS_PATH="${program%/bin/StreamDL}/lib/app/resources/video-driver"
+fi
 if [ -n "$copy" ] && [ ! -e "$copy/works" ] && : > "$copy/tried"; then
     "$program" "$@"
     status=$?

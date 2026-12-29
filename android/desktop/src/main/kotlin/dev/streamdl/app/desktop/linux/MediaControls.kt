@@ -30,8 +30,9 @@ internal class MediaControls(private val keys: MediaKeys, private val connect: (
     private var position = 0L
     private var positionAt = 0L
 
-    /** As often as wished: only what changed is told. Window's thread. */
+    /** As often as wished: only what changed is told. Nothing any more after [close]. Window's thread. */
     fun show(now: NowShown, positionMs: Long) {
+        if (worker.isShutdown) return
         val time = System.nanoTime() / 1_000_000
         val expected = position + if (shown?.playing == true) time - positionAt else 0
         val jumped = shown != null && abs(positionMs - expected) > JUMP_MS

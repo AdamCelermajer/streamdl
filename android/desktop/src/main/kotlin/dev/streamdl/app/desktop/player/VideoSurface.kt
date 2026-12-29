@@ -8,6 +8,7 @@ import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinUser
 import com.sun.jna.win32.StdCallLibrary
 import dev.streamdl.app.desktop.Os
+import dev.streamdl.app.desktop.player.linux.Caution
 import dev.streamdl.app.desktop.player.mac.MpvWindowSurface
 import java.awt.Canvas
 import java.awt.Color
@@ -66,7 +67,7 @@ private class CanvasSurface : VideoSurface {
     private var stop: () -> Unit = {}
 
     /** (Its window is one of X11, also where the screen is Wayland's.) */
-    override val mpvOptions = if (Os.current == Os.LINUX) mapOf("gpu-context" to "x11vk,x11egl") else emptyMap()
+    override val mpvOptions get() = Caution.current?.way.orEmpty()
 
     override val component = object : Canvas() {
         init {

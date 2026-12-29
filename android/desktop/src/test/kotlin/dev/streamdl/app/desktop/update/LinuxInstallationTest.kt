@@ -57,6 +57,30 @@ class LinuxInstallationTest {
         return opened.readLines().map(String::trim)
     }
 
+    /** The app as it is started tells which video driver it was given. */
+    private fun driver(vararg around: Pair<String, String>): String {
+        val told = folder.resolve("told")
+        opt.resolve("bin/StreamDL").writeText("#!/bin/sh\necho \"${'$'}STREAMDL_DECODER ${'$'}LIBVA_DRIVERS_PATH\" > '${told.path}'\n")
+        val process = ProcessBuilder(launcher.path).apply { environment() += mapOf("XDG_DATA_HOME" to data.path, *around) }.start()
+        assertTrue(process.waitFor(20, TimeUnit.SECONDS))
+        return told.readText().trim()
+    }
+
+    @Test
+    fun theVideoDriverOfTheAppIsUsedOnceItWasFoundGoodForThisVersion() {
+        val part = "part $opt/lib/app/resources/video-driver"
+        assertEquals("", driver())
+        data.resolve("streamdl").mkdirs()
+        data.resolve("streamdl/decoder").writeText("0.8.0\n")
+        assertEquals(part, driver())
+        // Started again by the app itself, and with a driver that the user has chosen.
+        assertEquals(part, driver("STREAMDL_DECODER" to "part", "LIBVA_DRIVERS_PATH" to "/before"))
+        assertEquals("/mine", driver("LIBVA_DRIVERS_PATH" to "/mine"))
+        launcher("0.9.0")
+        assertEquals("", driver())
+        assertEquals("", driver("STREAMDL_DECODER" to "part", "LIBVA_DRIVERS_PATH" to "/before"))
+    }
+
     private fun run(vararg command: String, at: File) = assertEquals(0, ProcessBuilder(*command).directory(at).redirectErrorStream(true).start().waitFor())
 
     /** A package as dpkg-deb makes it. */

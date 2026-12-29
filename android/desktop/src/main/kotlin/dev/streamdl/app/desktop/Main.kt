@@ -14,6 +14,8 @@ import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowState
 import dev.streamdl.app.desktop.mac.MacApp
 import dev.streamdl.app.desktop.player.DesktopPlayer
+import dev.streamdl.app.desktop.player.linux.VideoDriver
+import dev.streamdl.app.desktop.player.linux.VideoTrial
 import dev.streamdl.app.desktop.player.loadPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.StreamDlRoot
@@ -33,6 +35,7 @@ import kotlin.system.exitProcess
 
 /** [args]: a `stremio://` link the browser hands over, or (tests) the page to start on. */
 fun main(args: Array<String>) {
+    if (args.firstOrNull() == VideoTrial.WORD) exitProcess(VideoTrial.run())
     if (Check.wanted) Check.libraries()
     if (Os.current == Os.MAC) MacApp.setUp(AppWindow::quit)
     CrashLog.install()
@@ -86,7 +89,10 @@ private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowSta
         JarDates.repair()
         platform.updates?.begin(platform.observeOnline())
         delay(3000)
-        withContext(Dispatchers.IO) { loadPlayer() }
+        withContext(Dispatchers.IO) {
+            loadPlayer()
+            if (Os.current == Os.LINUX) VideoDriver.tryOut()
+        }
     }
     val fullScreen = remember(window) { FullScreen(state, window) }
     LaunchedEffect(Unit) {

@@ -133,6 +133,8 @@ class DesktopServicesTest {
             controls.close()
             TestBus.until { !bus.desktop.has(PLAYER) }
             assertFalse(bus.desktop.has(PLAYER))
+            // (The player can still have one word to say.)
+            controls.show(film, 2000)
         }
     }
 

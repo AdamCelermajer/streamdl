@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
+import dev.streamdl.app.desktop.CrashLog
 import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.desktop.player.DrawnControls
 import dev.streamdl.app.desktop.player.Mpv
@@ -42,7 +43,7 @@ import javax.swing.Timer
  * controls in its picture: they are drawn here, out of sight, and only the parts that changed are handed to it. White in them
  * is the white of ordinary programs, however bright the film is. Mouse and keys come from mpv. Window's thread only.
  */
-internal class HdrWindow(private val mpv: Mpv, private val touched: () -> Unit, private val press: (Int) -> Unit, private val close: () -> Unit) : DrawnControls {
+internal class HdrWindow(private val mpv: Mpv, private val touched: () -> Unit, private val press: (Int) -> Unit, private val close: () -> Unit, private val broken: () -> Unit) : DrawnControls {
     /** mpv has moved there. */
     var isOpen = false
         private set
@@ -64,13 +65,22 @@ internal class HdrWindow(private val mpv: Mpv, private val touched: () -> Unit, 
     private var spent = 0L
 
     /** As often as the controls can change while they are seen. */
-    private val clock = Timer(33) { draw() }
+    private val clock: Timer = Timer(33) { careful(::draw) }
+
+    /** An error here must not end the film. */
+    private fun careful(work: () -> Unit) {
+        runCatching(work).onFailure {
+            CrashLog.write("hdr", it)
+            clock.stop()
+            broken()
+        }
+    }
 
     /** To the [screen], as Wayland calls it. */
     fun open(screen: String) {
         if (isOpen) return
         isOpen = true
-        if (!listens) mpv.takeInput(KEYS.keys + BUTTONS + CLOSED) { what, words -> SwingUtilities.invokeLater { if (isOpen) input(what, words) } }
+        if (!listens) mpv.takeInput(KEYS.keys + BUTTONS + CLOSED) { what, words -> SwingUtilities.invokeLater { if (isOpen) careful { input(what, words) } } }
         listens = true
         mpv.moveInto(-1, THERE + ("fs-screen-name" to screen))
     }
@@ -264,12 +274,14 @@ internal class HdrWindow(private val mpv: Mpv, private val touched: () -> Unit, 
 
         val isPossible get() = !System.getenv("WAYLAND_DISPLAY").isNullOrBlank()
 
+        /** What mpv draws with there. */
+        const val CONTEXT = "waylandvk"
         private const val BAND = 128
         private const val SMALL = 16
         private const val FAINT = 4
 
         private val THERE = mapOf(
-            "gpu-context" to "waylandvk", "fullscreen" to "yes", "title" to "StreamDL", "wayland-app-id" to "streamdl",
+            "vo" to "gpu-next", "gpu-context" to CONTEXT, "fullscreen" to "yes", "title" to "StreamDL", "wayland-app-id" to "streamdl",
             // What the film is goes to the screen as it is.
             "target-colorspace-hint" to "auto",
             // (The way that waits for the screen by itself can stand still in Mesa 25 and 26 when the desktop skips a picture.)

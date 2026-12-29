@@ -5,7 +5,6 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import dev.streamdl.app.desktop.Folders
 import dev.streamdl.app.desktop.Os
-import dev.streamdl.app.desktop.player.linux.VideoDriver
 
 /**
  * The part of libmpv's C interface (client.h) that is used here. Only [mpv_wakeup] may be called
@@ -73,7 +72,6 @@ internal interface LibMpv : Library {
         val instance: LibMpv by lazy {
             // mpv does not start where numbers are written with a comma.
             if (Os.current != Os.WINDOWS) Native.load(null, Locale::class.java).setlocale(if (Os.current == Os.MAC) 4 else 1, "C")
-            if (Os.current == Os.LINUX) VideoDriver.answer
             val name = Folders.library("libmpv-2", "mpv-2", "mpv")
             Native.load(if (Os.current == Os.LINUX && name == "libmpv-2") "libmpv.so.2" else name, LibMpv::class.java, mapOf(Library.OPTION_STRING_ENCODING to "UTF-8"))
         }

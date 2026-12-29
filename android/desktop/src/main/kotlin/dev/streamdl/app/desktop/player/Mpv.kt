@@ -4,13 +4,16 @@ import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import dev.streamdl.app.desktop.CrashLog
 import dev.streamdl.app.desktop.Folders
+import dev.streamdl.app.desktop.Os
 import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.desktop.player.linux.VideoDriver
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.Chapter
 import dev.streamdl.app.player.isSecretHeader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /** A track of the open video. */
@@ -118,9 +121,14 @@ internal class Mpv(
     fun moveInto(handle: Long, options: Map<String, String>) = ask {
         run("set", "vo", "null")
         run("set", "wid", handle.toString())
-        for ((name, value) in options) run("set", name, value)
-        run("set", "vo", BASE.getValue("vo"))
+        for ((name, value) in options) if (name != "vo") run("set", name, value)
+        run("set", "vo", options["vo"] ?: BASE.getValue("vo"))
+        // (Where nothing could be drawn mpv has given up the picture.)
+        if (!hidden) run("set", "vid", "auto")
     }
+
+    /** What it draws with now, as mpv calls it. */
+    suspend fun drawsWith(): String? = CompletableDeferred<String?>().also { answer -> ask { answer.complete(property("current-gpu-context")) } }.let { withTimeoutOrNull(1000) { it.await() } }
 
     /** There is nothing it could draw with, now or later. */
     fun cannotDraw() {
@@ -201,6 +209,7 @@ internal class Mpv(
         quality.inSight = inSight
     }
 
+    @Volatile
     private var hidden = false
 
     /** Nobody can see it: no picture is decoded or drawn, and the sound goes on. */
@@ -281,6 +290,7 @@ internal class Mpv(
     private fun run() {
         try {
             val lib = LibMpv.instance
+            if (Os.current == Os.LINUX) VideoDriver.use()
             val made = lib.mpv_create() ?: error("mpv cannot start")
             for ((name, value) in BASE) lib.mpv_set_option_string(made, name, value)
             Times.mark("mpv there")

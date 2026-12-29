@@ -1,5 +1,8 @@
 package dev.streamdl.app.desktop.player
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.awt.ComposeWindow
 import dev.streamdl.app.desktop.FullScreen
@@ -9,6 +12,7 @@ import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.desktop.appScope
 import dev.streamdl.app.desktop.comeForward
 import dev.streamdl.app.desktop.focusScreens
+import dev.streamdl.app.desktop.player.linux.Caution
 import dev.streamdl.app.desktop.player.linux.HdrScreen
 import dev.streamdl.app.desktop.player.linux.HdrWindow
 import com.sun.jna.Native
@@ -85,6 +89,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     private val closed = CompletableDeferred<Unit>()
     private val platform = Platform.current as DesktopPlatform
     private val settings = platform.settings("player")
+    private val caution = Caution.current
     private val surface = videoSurface()
     val mpv = Mpv(onWindow = if (surface.asksForMpvWindow) surface::onMpvWindow else null)
     val episodes = PlayerEpisodes(request, { MpvEngine(mpv, DesktopHost.languages(), scope) }, DesktopHost, scope, ::leave)
@@ -99,7 +104,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     }
 
     private val controls = ControlsWindow(this, surface, window, scope)
-    private val hdr = if (Os.current == Os.LINUX && HdrWindow.isPossible) HdrWindow(mpv, controls::touched, ::press, ::close).also { it.content = { controls.Content() } } else null
+    private val hdr = if (Os.current == Os.LINUX && HdrWindow.isPossible) HdrWindow(mpv, controls::touched, ::press, ::close, ::noHdr).also { it.content = { controls.Content() } } else null
 
     /** mpv was told what to play, or that takes longer. */
     private val asked = CompletableDeferred<Unit>()
@@ -165,13 +170,29 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     /** An HDR film in full screen moves to the window that can show it, as long as the screen is in HDR mode. */
     private suspend fun useIt(hdr: HdrWindow) {
         val films = mpv.state.map { it.started && it.hdr }.distinctUntilChanged()
-        combine(films, snapshotFlow { fullScreen.on }) { film, full -> film && full }.distinctUntilChanged().collectLatest { wanted ->
+        combine(films, snapshotFlow { fullScreen.on && hdrWorks }) { film, full -> film && full }.distinctUntilChanged().collectLatest { wanted ->
             val screen = if (!wanted) null else withContext(Dispatchers.IO) { HdrScreen.of(HdrScreen.all(), HdrWindow.screens(), HdrWindow.screenOf(window)) }?.takeIf { it.hdr }
+            if (screen != null) caution?.begins(Caution.Doing.HDR)
             if (screen != null) hdr.open(screen.name)
-            else if (hdr.isOpen) hdr.leave(Native.getComponentID(surface.component), surface.mpvOptions)
+            else if (hdr.isOpen) {
+                hdr.leave(Native.getComponentID(surface.component), surface.mpvOptions)
+                caution?.wentWell()
+            }
             controls.drawn = hdr.takeIf { it.isOpen }
+            if (screen == null) return@collectLatest
+            if (withTimeoutOrNull(COMES_MS) { while (mpv.drawsWith() != HdrWindow.CONTEXT) delay(100) } == null) noHdr()
+            delay(SURE_MS)
+            caution?.wentWell()
         }
     }
+
+    /** The window for HDR did not come, or its controls could not be drawn: the film goes on in the app's. */
+    private fun noHdr() {
+        caution?.withoutHdr()
+        hdrWorks = false
+    }
+
+    private var hdrWorks by mutableStateOf(caution?.hdr == true)
 
     /** The media keys of the desktop. (Windows and macOS have none here yet.) */
     private val media = if (Os.current != Os.LINUX) null else MediaControls(object : MediaKeys {
@@ -191,6 +212,15 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     }
 
     private suspend fun play(session: PlaybackSession) = coroutineScope {
+        if (caution != null) {
+            caution.begins(Caution.Doing.FILM)
+            val before = mpv.state.value.video
+            launch {
+                mpv.state.first { it.missing != null || it.video != before && (it.started || it.failed) }
+                delay(SURE_MS)
+                caution.wentWell()
+            }
+        }
         launch { session.followTorrent(controls::isShown) }
         session.load(null)
         Times.mark("video asked for")
@@ -331,6 +361,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         DeskKeys.elsewhere = false
         ending = CoroutineScope(Dispatchers.Main).launch {
             mpv.gone()
+            caution?.wentWell()
             window.layeredPane.remove(surface.component)
         }
     }
@@ -339,6 +370,10 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         private const val TICK_MS = 250L
         private const val ALONE_MS = 1000L
         private const val ASKED_MS = 60L
+
+        /** The window for HDR is there by then, and a driver that falls over has done it by then. */
+        private const val COMES_MS = 4000L
+        private const val SURE_MS = 3000L
         private const val STEP_MS = 10_000L
         private const val DOUBLE_CLICK_MS = 250L
         private const val VOLUME = "volume"
