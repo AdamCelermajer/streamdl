@@ -44,6 +44,9 @@ object DownloadWork {
     /** A job that may start does so within this time. */
     private const val SCHEDULED_LONG_AGO_MS = 10_000L
 
+    /** The shortest pause Android allows. */
+    private const val SOON_BACK_MS = 10_000L
+
     /** Small private settings of the background work. */
     private const val PREFS = "streamdl.work"
 
@@ -293,7 +296,7 @@ object DownloadWork {
                 .setUserInitiated(true)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 // Stopped by the system it is soon back, also after the third time.
-                .setBackoffCriteria(JobInfo.MIN_BACKOFF_MILLIS.coerceAtLeast(10_000L), JobInfo.BACKOFF_POLICY_LINEAR)
+                .setBackoffCriteria(SOON_BACK_MS, JobInfo.BACKOFF_POLICY_LINEAR)
                 // The first estimate; the job corrects it as sizes become known and bytes arrive.
                 .setEstimatedNetworkBytes(
                     if (remainingBytes > 0) remainingBytes else JobInfo.NETWORK_BYTES_UNKNOWN.toLong(),
