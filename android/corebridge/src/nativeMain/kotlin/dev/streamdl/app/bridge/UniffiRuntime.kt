@@ -177,6 +177,14 @@ public object FfiConverterInt : FfiConverter<Int, Int> {
     override fun write(value: Int, buf: ByteBuffer): Unit = buf.putInt(value)
 }
 
+public object FfiConverterUInt : FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt = value.toUInt()
+    override fun read(buf: ByteBuffer): UInt = lift(buf.getInt())
+    override fun lower(value: UInt): Int = value.toInt()
+    override fun allocationSize(value: UInt): ULong = 4UL
+    override fun write(value: UInt, buf: ByteBuffer): Unit = buf.putInt(value.toInt())
+}
+
 public object FfiConverterLong : FfiConverter<Long, Long> {
     override fun lift(value: Long): Long = value
     override fun read(buf: ByteBuffer): Long = buf.getLong()
