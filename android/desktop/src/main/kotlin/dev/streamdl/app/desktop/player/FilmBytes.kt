@@ -7,6 +7,7 @@ import com.sun.jna.Pointer
 import dev.streamdl.app.desktop.Folders
 import dev.streamdl.app.player.isManifest
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import javax.swing.Timer
 
 /**
  * The bytes of a film from the net go from the core straight into mpv (`rust/bridge/src/play`), which opens it as
@@ -18,6 +19,7 @@ internal object FilmBytes {
     private interface Core : Library {
         fun streamdl_film(url: String, headers: String): Long
         fun streamdl_is_playlist(film: Long): Byte
+        fun streamdl_failed(film: Long): Byte
         fun streamdl_stop(film: Long)
     }
 
@@ -41,21 +43,49 @@ internal object FilmBytes {
 
     private var asked: Asked? = null
 
-    /** The film will be opened in a moment ([open]): its server is asked for it while the player is being made. Window's thread. */
+    /** Ends the wait of a film that is only likely to be opened. */
+    private var waits: Timer? = null
+
+    /**
+     * The film will be opened in a moment ([open]): its server is asked for it while the player is being made. One that was asked for
+     * already goes on, unless it went wrong when nobody was waiting for it. Window's thread.
+     */
     fun ask(url: String, headers: List<Pair<String, String>>) {
+        waits?.stop()
+        if (there(url, headers) != null) return
         forget()
         asked = Asked(url, headers, open(url, headers))
     }
 
+    /** What was asked for already, unless that went wrong: then it is as if nobody had. */
+    private fun there(url: String, headers: List<Pair<String, String>>): Asked? =
+        asked?.takeIf { it.url == url && it.headers == headers && core?.streamdl_failed(it.film) != 1.toByte() }
+
+    /** It is only likely to be opened: after a while its server gets the connection back. Window's thread. */
+    fun warm(url: String, headers: List<Pair<String, String>>, keepMs: Int = WARM_MS) {
+        ask(url, headers)
+        waits = Timer(keepMs) { forget() }.apply {
+            isRepeats = false
+            start()
+        }
+    }
+
+    private const val WARM_MS = 45_000
+
+    /** The next episode: until the one before it is over. */
+    const val NEXT_MS = 10 * 60_000
+
     /** What was asked for and not opened is not needed. */
     fun forget() {
+        waits?.stop()
+        waits = null
         asked?.let { stop(it.film) }
         asked = null
     }
 
     /** The number of the film at [url]; 0: mpv has to read it by itself, as it does playlists. */
     fun open(url: String, headers: List<Pair<String, String>>): Long {
-        asked?.takeIf { it.url == url && it.headers == headers }?.let {
+        there(url, headers)?.let {
             asked = null
             return it.film
         }

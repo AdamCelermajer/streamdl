@@ -72,6 +72,12 @@ pub extern "C" fn streamdl_is_playlist(id: u64) -> bool {
     matches!(known().get(&id), Some(Film::Http(film)) if film.is_playlist())
 }
 
+/// Its server did not answer, or refused: it was asked before anybody waited for the film, and is better asked again.
+#[no_mangle]
+pub extern "C" fn streamdl_failed(id: u64) -> bool {
+    matches!(known().get(&id), Some(Film::Http(film)) if film.has_failed())
+}
+
 /// Nobody waits for this film any more. (Before mpv has opened it, mpv could only wait, too.)
 #[no_mangle]
 pub extern "C" fn streamdl_stop(id: u64) {

@@ -9,6 +9,7 @@ import dev.streamdl.app.core.FakeCore
 import dev.streamdl.app.core.RustCore
 import dev.streamdl.app.core.SampleFilms
 import dev.streamdl.app.core.StreamCore
+import dev.streamdl.app.desktop.player.FilmBytes
 import dev.streamdl.app.desktop.update.Installation
 import dev.streamdl.app.desktop.update.Updater
 import dev.streamdl.app.platform.AppPlatform
@@ -18,6 +19,9 @@ import dev.streamdl.app.platform.PictureDecoder
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.pictureFetcher
 import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.player.isWebLink
+import dev.streamdl.app.player.sanitizeHeaders
+import dev.streamdl.app.torrents.isTorrentAddress
 import dev.streamdl.app.torrents.TorrentPrefsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +71,15 @@ internal class DesktopPlatform : AppPlatform {
 
     /** The player says when it is paused: then the screen may go dark. */
     val paused = MutableStateFlow(false)
+
+    override fun warm(url: String, headers: Map<String, String>, chosen: Boolean) {
+        // (Not beside a film that plays: some servers allow one connection.)
+        if (playing.value == null && isWebLink(url) && !isTorrentAddress(url)) FilmBytes.warm(url, sanitizeHeaders(headers))
+    }
+
+    override fun cool() {
+        if (playing.value == null) FilmBytes.forget()
+    }
 
     override fun play(request: PlayRequest) {
         playing.value = request

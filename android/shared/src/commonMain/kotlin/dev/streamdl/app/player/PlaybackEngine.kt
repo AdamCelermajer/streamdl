@@ -34,6 +34,9 @@ internal interface PlaybackEngine {
     fun state(): EngineState
     fun isPlaying(): Boolean
 
+    /** All of the video is here, up to its end. False where the engine does not say. */
+    fun isLoaded(): Boolean = false
+
     /** It plays, but nothing comes before more has arrived. False where the engine does not say. */
     fun waitsForMore(): Boolean = false
 

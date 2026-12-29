@@ -254,4 +254,42 @@ class PreparedStreamsTest {
         streams.prepare(target("k1"))
         until { PretendCore.requests("k1").size == 2 }
     }
+
+    /** The device says that it is online, and nothing gets through: a Wi-Fi without internet. */
+    @Test
+    fun without_an_answer_nothing_is_said_until_the_list_is_opened() = onMain {
+        PretendCore.noAnswer = true
+        prepared("l1")
+        aMoment()
+        assertNull(streams.state.value.target)
+        assertNull(streams.state.value.notice)
+        // Opened with the connection back, it is asked for anew.
+        PretendCore.noAnswer = false
+        streams.open(target("l1"))
+        assertNull(streams.state.value.notice)
+        until { PretendCore.requests("l1").size == 2 }
+        assertTrue(streams.state.value.loading)
+        // Still none: now it says so, as it always did.
+        PretendCore.noAnswer = true
+        prepared("l2")
+        aMoment()
+        streams.open(target("l2"))
+        until { streams.state.value.notice != null }
+        assertTrue(!streams.state.value.loading)
+    }
+
+    /** The connection goes while the addons are asked: what one of them has said is not shown as all there is. */
+    @Test
+    fun a_connection_that_goes_meanwhile() = onMain {
+        val id = prepared("m1")
+        started(id)
+        answers(id, "a", error = "No connection")
+        answers(id, "b", error = "No connection")
+        finished(id)
+        aMoment()
+        assertNull(streams.state.value.notice)
+        streams.open(target("m1"))
+        until { PretendCore.requests("m1").size == 2 }
+        assertTrue(shown.isEmpty() && streams.state.value.loading)
+    }
 }

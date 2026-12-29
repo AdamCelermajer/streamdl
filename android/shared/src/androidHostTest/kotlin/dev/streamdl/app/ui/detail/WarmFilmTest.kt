@@ -15,6 +15,7 @@ import dev.streamdl.app.until
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -45,6 +46,7 @@ class WarmFilmTest {
         streams.resume(target("a"))
         assertEquals("https://a.example/a.mkv", streams.playRequests.first().url)
         assertEquals(listOf("https://a.example/a.mkv"), PretendPlatform.warmed.toList())
+        assertEquals(PretendPlatform.warmed.toList(), PretendPlatform.chosen.toList())
         assertEquals(0, PretendPlatform.cooled)
     }
 
@@ -92,8 +94,13 @@ class WarmFilmTest {
     }
 
     @Test
-    fun on_a_television_s_page_the_film_of_the_big_button_is_asked_for_once() = onMain {
-        PretendPlatform.isTv = true
+    fun the_film_of_the_big_button_is_asked_for_once_on_a_television() = the_film_of_the_big_button(onTv = true)
+
+    @Test
+    fun and_everywhere_else() = the_film_of_the_big_button(onTv = false)
+
+    private fun the_film_of_the_big_button(onTv: Boolean) = onMain {
+        PretendPlatform.isTv = onTv
         val page = page(StreamSource.Url("https://a.example/film.mkv"))
         page.setVisible(true)
         aMoment()
@@ -104,6 +111,7 @@ class WarmFilmTest {
         page.setVisible(true)
         delay(1_000)
         assertEquals(listOf("https://a.example/film.mkv"), PretendPlatform.warmed.toList())
+        assertTrue(PretendPlatform.chosen.isEmpty(), "nobody has pressed anything")
     }
 
     @Test
@@ -123,9 +131,12 @@ class WarmFilmTest {
     }
 
     @Test
-    fun not_on_a_phone() = onMain {
-        page(StreamSource.Url("https://a.example/film.mkv")).setVisible(true)
+    fun not_without_a_connection_and_the_page_says_nothing_of_it() = onMain {
+        val page = page(StreamSource.Url("https://a.example/film.mkv"))
+        PretendPlatform.online = false
+        page.setVisible(true)
         delay(1_000)
         assertTrue(PretendPlatform.warmed.isEmpty())
+        assertNull(page.state.value.error)
     }
 }

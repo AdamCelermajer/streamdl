@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::http::{Answer, Film, Problem, Read, Room, Share, MKV};
-use super::{streamdl_film, streamdl_is_playlist, streamdl_open, streamdl_stop, Bytes, Info};
+use super::{streamdl_failed, streamdl_film, streamdl_is_playlist, streamdl_open, streamdl_stop, Bytes, Info};
 
 const LEN: usize = 40_000_000;
 /// Of a film with "big" in its path.
@@ -505,8 +505,16 @@ fn it_is_closed_and_then_cancelled() {
     (info.close)(info.cookie);
     (info.cancel)(info.cookie);
     assert_eq!((info.read)(info.cookie, buffer.as_mut_ptr(), 100), -1);
-    assert!(!streamdl_is_playlist(id));
+    assert!(!streamdl_is_playlist(id) && !streamdl_failed(id));
     streamdl_stop(id);
+}
+
+/// Asked for ahead, and nobody was there: the player asks again and does not take that for an answer.
+#[test]
+fn what_failed_ahead_of_time_says_so() {
+    let id = unsafe { streamdl_film(c"http://127.0.0.1:1/film".as_ptr(), std::ptr::null()) };
+    assert!(until(|| streamdl_failed(id)));
+    assert!(!streamdl_is_playlist(id));
 }
 
 /// Waits until this is so, at most ten seconds.
@@ -661,6 +669,16 @@ fn a_connection_that_is_stuck_is_left() {
     let seen = server.seen.lock().unwrap();
     let index = seen.iter().find(|r| r.head.contains("range: bytes=-")).unwrap().connection;
     assert_eq!(seen.iter().filter(|r| r.connection == index).count(), 2, "it was asked for one piece, and left");
+}
+
+/// With a little reserve, too: there the player's own is what must not run dry.
+#[test]
+fn a_connection_that_is_stuck_is_left_on_a_computer_too() {
+    let server = Server::new();
+    let film = server.film("/stuck/big/film.mkv", "");
+    let begun = Instant::now();
+    check(&film, 0, 50_000_000);
+    assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
 }
 
 #[test]
@@ -1051,4 +1069,33 @@ fn a_short_film_is_not_remembered() {
     let asked = link.count().0;
     assert_eq!(open_large(&url).1, Answer::Film);
     assert!(link.count().0 > asked);
+}
+
+/// On a computer, too; and there as well the link is asked when it leads elsewhere by now.
+#[test]
+fn a_computer_knows_where_a_link_led() {
+    let (link, server) = (Server::new(), Server::new());
+    let url = led_to(&link, &server, "/film/big");
+    let open = |url: &str| Film::new(url, "", Room::SMALL).unwrap();
+    let first = open(&url);
+    check(&first, 0, 1_000_000);
+    first.cancel();
+    let asked = link.count().0;
+    let again = open(&url);
+    check(&again, 0, 1_000_000);
+    check(&again, 150_000_000, 1_000_000);
+    assert_eq!(link.count().0, asked);
+    again.cancel();
+    for what in ["expired", "away"] {
+        let (link, server) = (Server::new(), Server::new());
+        let url = led_to(&link, &server, "/film/big");
+        let first = open(&url);
+        check(&first, 0, 1_000_000);
+        first.cancel();
+        if what == "expired" { server.expired.store(true, SeqCst) } else { server.away.store(true, SeqCst) }
+        let asked = link.count().0;
+        let film = open(&url);
+        assert!(until(|| link.count().0 > asked), "{what}");
+        film.cancel();
+    }
 }

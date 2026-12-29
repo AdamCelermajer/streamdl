@@ -8,6 +8,7 @@ import dev.streamdl.app.desktop.Memory
 import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.desktop.appScope
 import dev.streamdl.app.desktop.focusScreens
+import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlaybackReports
@@ -17,6 +18,7 @@ import dev.streamdl.app.player.PlayerHost
 import dev.streamdl.app.player.SubtitleStyle
 import dev.streamdl.app.player.isWebLink
 import dev.streamdl.app.player.sanitizeHeaders
+import dev.streamdl.app.torrents.isTorrentAddress
 import dev.streamdl.app.ui.desk.DeskKeys
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +55,10 @@ private object DesktopHost : PlayerHost {
     override fun fileExists(path: String) = File(path).isFile
     override fun onScreen() = true
     override fun keepScreenOn(on: Boolean) = Unit
+    override fun warm(request: PlayRequest) {
+        if (isWebLink(request.url) && !isTorrentAddress(request.url) && !Kinds.hasLogo(request.kind)) FilmBytes.warm(request.url, sanitizeHeaders(request.headers), FilmBytes.NEXT_MS)
+    }
+    override fun cool() = FilmBytes.forget()
 }
 
 /**

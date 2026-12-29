@@ -50,7 +50,6 @@ import dev.streamdl.app.live.OpenedAs
 import dev.streamdl.app.live.PLAYLIST_TEXT_BYTES
 import dev.streamdl.app.live.openedAs
 import dev.streamdl.app.platform.HomeNetwork
-import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.torrents.isTorrentAddress
 import kotlinx.coroutines.Dispatchers
@@ -212,11 +211,11 @@ private val warmed = AtomicBoolean()
 
 /**
  * What the first film of a process has to wait for is done before anybody asks for one: the system is asked what its decoders
- * can do, the libraries and the settings are loaded. Once, on televisions only, beside whatever else there is to do.
+ * can do, the libraries and the settings are loaded. Once, beside whatever else there is to do.
  */
 @OptIn(UnstableApi::class)
 internal fun warmPlayer(context: Context) {
-    if (!Platform.current.isTv || warmed.getAndSet(true)) return
+    if (warmed.getAndSet(true)) return
     val app = context.applicationContext
     thread(name = "StreamDL:warm") {
         // (Just above the background, which has one slow core to share: a film that is opened meanwhile can have to wait for this.)
@@ -431,7 +430,7 @@ private fun streamHttp(headers: List<Pair<String, String>>, stream: OpenedStream
  */
 private fun filmReader(context: Context, headers: List<Pair<String, String>>, stream: OpenedStream): FilmReader? {
     val link = (if (stream.isFilm) filmLink(stream.uri.toString(), headers) else null) ?: return null
-    val reader = WarmFilms.take(link) ?: newReader(context, link)
+    val reader = WarmFilms.take(context, link) ?: newReader(context, link)
     thread(name = "StreamDL:film") { reader.ask() }
     return reader
 }

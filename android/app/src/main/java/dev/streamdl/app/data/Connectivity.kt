@@ -28,6 +28,9 @@ object Connectivity {
         return stateOf(caps)
     }
 
+    /** Which network is in use: only to be compared with what this said before. */
+    fun network(context: Context): Any? = context.getSystemService(ConnectivityManager::class.java)?.activeNetwork
+
     private val OFFLINE = State(online = false, metered = false)
 
     private fun stateOf(caps: NetworkCapabilities): State {

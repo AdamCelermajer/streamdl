@@ -95,6 +95,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     override fun seekTo(ms: Long) = whileOpen { mpv.seekTo(ms, exact = abs(ms - mpv.positionMs) <= STEP_MS) }
     override fun positionMs(): Long = if (now.video == video && video != 0) mpv.positionMs else 0
     override fun durationMs(): Long = now.durationMs
+    override fun isLoaded(): Boolean = now.let { it.started && it.durationMs > 0 && mpv.loadedMs >= it.durationMs - LOADED_MS }
 
     override fun state(): EngineState {
         showWanted()
@@ -291,6 +292,9 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
 
         /** Long enough for one that is asked a second time. */
         const val STUCK_MS = 45_000L
+
+        /** So little may be missing at the end. */
+        const val LOADED_MS = 1_000L
 
         /** A file on the disk is read as it is played, 4 s ahead: a slow disk may make a pause. Next to nothing is kept of it. */
         val FILE = mapOf(

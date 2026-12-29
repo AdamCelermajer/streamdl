@@ -47,7 +47,7 @@ internal class PlayerEpisodes(
         session.tick()
         if (!session.started || session.failed || session.ended || session.closed) return
         if (!session.live.live) skipIntro.onPosition(session.lastPositionMs, session.lastDurationMs)
-        nextUp.onPosition(session.lastPositionMs, session.lastDurationMs, session.speed)
+        nextUp.onPosition(session.lastPositionMs, session.lastDurationMs, session.speed, session.engine.isLoaded())
         val now = monotonicMillis()
         // (The next episode can have taken over just now.)
         if (!session.closed && session.engine.isPlaying() && now - reportedAt >= 10_000) {
@@ -77,4 +77,7 @@ internal class PlayerEpisodes(
     }
 
     override fun closePlayer() = session.close()
+
+    override fun warm(request: PlayRequest) = host.warm(request)
+    override fun cool() = host.cool()
 }

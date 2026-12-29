@@ -11,17 +11,27 @@ import kotlin.concurrent.thread
 
 /**
  * A film that is likely to be played next is asked for before that: when it is, its server has been found and its first part and
- * its index are there. One at a time, and not for long: the server keeps a connection for it. Never where bytes cost money.
+ * its index are there. One at a time, and not for long: the server keeps a connection for it. Where bytes cost money only what was
+ * chosen. Whatever goes wrong here is not heard of: the player asks as if nobody had.
  */
 internal object WarmFilms {
     private const val KEEP_MS = 45_000L
     private val place = WarmPlace()
 
-    /** Asks for the film at [url], which is known to be one, not a broadcast. Another one that waits here makes room for it. */
-    fun warm(context: Context, url: String, headers: Map<String, String>, keepMs: Long = KEEP_MS) {
+    /** The network the film was asked for over. */
+    @Volatile private var over: Any? = null
+
+    /**
+     * Asks for the film at [url], which is known to be one, not a broadcast. Another one that waits here makes room for it.
+     * [chosen]: it is about to be played, whatever its bytes cost.
+     */
+    fun warm(context: Context, url: String, headers: Map<String, String>, chosen: Boolean = false, keepMs: Long = KEEP_MS) {
         val network = Connectivity.state(context)
-        if (!network.online || network.metered || HomeNetwork.closed(url)) return
+        if (!network.online || network.metered && !chosen || HomeNetwork.closed(url)) return
         val link = filmLink(url, sanitizeHeaders(headers)) ?: return
+        val now = Connectivity.network(context)
+        if (now != over) cool()
+        over = now
         val memory = MemoryWatch(context)
         place.put(link, keepMs, memory::close) { newReader(context, link) }
     }
@@ -30,7 +40,11 @@ internal object WarmFilms {
     fun cool() = place.empty()
 
     /** The film behind [link], if it waits here: it belongs to the player now. Another one goes: a server may allow one at a time. */
-    fun take(link: FilmLink): FilmReader? = place.take(link)
+    fun take(context: Context, link: FilmLink): FilmReader? {
+        // (From the Wi-Fi to mobile data, or into another Wi-Fi: its connection hangs, and nobody would say so for a long while.)
+        if (Connectivity.network(context) != over) cool()
+        return place.take(link)
+    }
 
     /** Who needs the memory more than a film nobody has asked for gets it. */
     private class MemoryWatch(context: Context) : ComponentCallbacks2 {

@@ -69,7 +69,7 @@ internal class Mpv(
     /** Where the video is, or where it was just sent. */
     val positionMs: Long get() = place.run { ms + ((System.nanoTime() - at) / 1_000_000 * speed).toLong() }
 
-    /** Loaded up to here; asked for only while [watched], or while it waits for more. */
+    /** Loaded up to here; asked for only while [watched], while it waits for more, or near the end: then the next episode can begin to load. */
     @Volatile
     var loadedMs = 0L
         private set
@@ -394,7 +394,8 @@ internal class Mpv(
         if (!state.started) return
         val playing = !state.paused && !state.seeking && !state.starved && !state.ended
         if (!file.jumping) askPlace()?.let { place = Place(it, if (playing) speed else 0f) }
-        if (watched || state.starved || state.seeking) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
+        val isNearEnd = state.durationMs > 0 && place.ms > state.durationMs - NEAR_END_MS
+        if (watched || state.starved || state.seeking || isNearEnd) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
         if (asksForLine) double("sub-start")?.let { lineMs = (it * 1000).toLong() }
         quality.look(playing)
     }
@@ -469,6 +470,9 @@ internal class Mpv(
         /** How often it is asked where the video is, and how it goes: when somebody looks at that, and else. */
         const val WATCHED_S = 0.25
         const val ALONE_S = StepRule.WINDOW_MS / 1000.0
+
+        /** The next episode is looked for that long before the end. */
+        const val NEAR_END_MS = 5 * 60_000L
 
         /** What an addon links to opens nothing but itself: no file on this computer, no other film. */
         const val WHITELIST = "protocol_whitelist=[http,https,httpproxy,tcp,tls,crypto,data]"

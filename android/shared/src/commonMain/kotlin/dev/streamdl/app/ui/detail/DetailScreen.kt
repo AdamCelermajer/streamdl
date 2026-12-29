@@ -496,16 +496,16 @@ class DetailViewModel : ViewModel() {
     }
 
     /**
-     * A television: who stays on the page presses the big button next, which plays [last]. Its server is asked for the
+     * Who stays on the page presses the big button next, which plays [last]. Its server is asked for the
      * beginning, once for each link. Not while the player is in front: some servers let one film at a time be read.
      */
     private fun warmSoon(last: StreamItem?) {
         warmJob?.cancel()
         val link = (last?.source as? StreamSource.Url)?.url ?: return
-        if (!onTv || link == warmed) return
+        if (link == warmed) return
         warmJob = viewModelScope.launch {
             delay(WARMS_AFTER_MS)
-            if (!visible) return@launch
+            if (!visible || !Platform.current.isOnline()) return@launch
             // (A downloaded one plays from the device.)
             val here = withContext(ioDispatcher) { runCatching { CoreProvider.await().downloadBadges(last.metaId).any { it.videoId == last.videoId && it.state == DownloadState.COMPLETED } }.getOrDefault(false) }
             if (here || !visible) return@launch
@@ -626,7 +626,7 @@ internal fun offlineRequest(target: StreamsTarget, file: OfflineFile): PlayReque
     )
 }
 
-/** How long a television's page of a title is looked at before the film its big button starts is asked for. */
+/** How long the page of a title is looked at before the film its big button starts is asked for. */
 private const val WARMS_AFTER_MS = 600L
 
 /** ... and before the streams are, where there is none to start. */
@@ -789,16 +789,14 @@ fun DetailScreen(
             val now = remember(meta.id) { Clock.System.now() }
             val notOut = if (!onTv) emptySet() else remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
             // The list of versions opens next, most of the time: its addons are asked while the page is still read.
-            if (onTv) {
-                val listNext = canPlay && !direct && online && !fromDevice && !state.channel
-                LaunchedEffect(primaryId, listNext) {
-                    if (!listNext) return@LaunchedEffect
-                    delay(PREPARES_AFTER_MS)
-                    val target = targetOf(vm.state.value.meta ?: return@LaunchedEffect, primaryEpisode)
-                    if (!target.notOut) streams.prepare(target)
-                }
-                DisposableEffect(streams) { onDispose { streams.dropPrepared() } }
+            val listNext = canPlay && !direct && online && !fromDevice && !state.channel
+            LaunchedEffect(primaryId, listNext) {
+                if (!listNext) return@LaunchedEffect
+                delay(PREPARES_AFTER_MS)
+                val target = targetOf(vm.state.value.meta ?: return@LaunchedEffect, primaryEpisode)
+                if (!target.notOut) streams.prepare(target)
             }
+            DisposableEffect(streams) { onDispose { streams.dropPrepared() } }
             val label = if (!isSeries) {
                 val start = if (Kinds.isSoundOnly(meta.kind) || LiveTitles.shared.of(meta.id)?.sound == true) "Listen" else "Watch"
                 when {

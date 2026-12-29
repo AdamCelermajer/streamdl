@@ -327,7 +327,7 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         // The screen was left while the link was resolved: nothing may start any more.
         currentCoroutineContext().ensureActive()
         // Its server answers while the player is still being opened. (A station can be called a movie: LiveTitles knows it.)
-        if (playable != null && isFilm(target)) Platform.current.warm(playable.url, playable.headers) else Platform.current.cool()
+        if (playable != null && isFilm(target)) Platform.current.warm(playable.url, playable.headers, chosen = true) else Platform.current.cool()
         plays.send(playRequest(target, stream, playable, orStreams))
     }
 

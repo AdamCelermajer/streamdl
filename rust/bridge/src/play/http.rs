@@ -517,7 +517,7 @@ impl Film {
         all.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
         all.remove(RANGE);
         let harmless = all.iter().filter(|(name, _)| HARMLESS.contains(&name.as_str())).map(|(n, v)| (n.clone(), v.clone())).collect();
-        let known = led().iter().find(|l| room.is_large() && l.link == home && l.since.elapsed() < LED_FOR).map(|l| (l.to.clone(), l.len));
+        let known = led().iter().find(|l| l.link == home && l.since.elapsed() < LED_FOR).map(|l| (l.to.clone(), l.len));
         let film = Arc::new_cyclic(|me| Film {
             me: me.clone(),
             runtime: runtime(),
@@ -600,6 +600,11 @@ impl Film {
     #[cfg(test)]
     pub fn kept(&self) -> usize {
         self.lock().places.iter().flat_map(|p| &p.pieces).flat_map(|p| &p.data).map(Vec::len).sum()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn has_failed(&self) -> bool {
+        self.lock().answer == Answer::Failed
     }
 
     #[cfg(not(target_os = "android"))]
@@ -872,7 +877,7 @@ impl Film {
     /// Where the link has led to, for the next time.
     fn remember(&self, s: &State) {
         let (Some(at), Some(len)) = (&s.at, s.len) else { return };
-        if *at != self.home && s.answer == Answer::Film && s.room.is_large() && s.ranges && !s.whole && len >= LED_LEAST {
+        if *at != self.home && s.answer == Answer::Film && s.ranges && !s.whole && len >= LED_LEAST {
             forget(&self.home);
             let mut led = led();
             led.truncate(LED_MOST - 1);
@@ -905,8 +910,8 @@ impl Film {
             match answer {
                 // Such addresses run out, and some are good for once only: the link leads to a new one.
                 Err(Problem::Refused(_)) if self.lock().at.take().is_some_and(|at| at != self.home) => {}
-                // That server is gone: the link may lead to another one now. (On a computer it is asked again as before.)
-                Err(_) if !warm && at != self.home && self.lock().room.is_large() => {
+                // That server is gone: the link may lead to another one now. (On a computer one that was there is asked again as before.)
+                Err(_) if !warm && at != self.home && (led.is_some() || self.lock().room.is_large()) => {
                     let mut s = self.lock();
                     if s.at.as_ref() == Some(&at) {
                         s.at = None;
@@ -1193,7 +1198,7 @@ impl Film {
     fn is_stuck(&self, id: u64, got: u64, begun: Instant) -> bool {
         let s = self.lock();
         let took = begun.elapsed();
-        if !s.room.is_large() || s.calm || s.alone || s.closes || !s.ranges || took < STUCK_FOR.max(Duration::from_secs_f64(s.delay * 10.)) {
+        if s.calm || s.alone || s.closes || !s.ranges || took < STUCK_FOR.max(Duration::from_secs_f64(s.delay * 10.)) {
             return false;
         }
         let Some(place) = s.places.last() else { return false };

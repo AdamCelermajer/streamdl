@@ -303,14 +303,14 @@ fun StreamDlRoot(startRoute: String? = null) {
                 SceneLayer()
                 // What the remote rests on may be opened next.
                 LaunchedEffect(Unit) { resting.collect { if (it != null) TitleCache.askSoon(it.kind, it.id) } }
-                // Home stands there, and nobody has opened anything yet: time for what the first film needs.
-                val lifecycle = LocalLifecycleOwner.current.lifecycle
-                LaunchedEffect(lifecycle) {
-                    snapshotFlow { Start.over }.first { it }
-                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                        delay(WARMS_PLAYER_MS)
-                        Platform.current.warmPlayer()
-                    }
+            }
+            // The first page stands there, and nobody has opened anything yet: time for what the first film needs.
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            LaunchedEffect(lifecycle) {
+                if (onTv) snapshotFlow { Start.over }.first { it }
+                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    delay(WARMS_PLAYER_MS)
+                    Platform.current.warmPlayer()
                 }
             }
             val sizeClass = WindowSizeClass.calculateFromSize(DpSize(maxWidth, maxHeight))

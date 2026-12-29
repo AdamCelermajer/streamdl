@@ -124,6 +124,10 @@ internal interface PlayerHost {
 
     /** Sound without a picture plays now: the system shows what it is, with play and pause. Null: not here. */
     fun nowPlaying(request: PlayRequest, live: Boolean, onPlay: () -> Unit, onPause: () -> Unit): NowPlaying? = null
+
+    /** [request] is likely to be played after this one: its server can be asked for its beginning. [cool]: it is not, after all. */
+    fun warm(request: PlayRequest) {}
+    fun cool() {}
 }
 
 internal interface NowPlaying {

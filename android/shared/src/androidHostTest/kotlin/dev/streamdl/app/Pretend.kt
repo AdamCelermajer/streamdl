@@ -41,7 +41,14 @@ object PretendCore : StreamCore by FakeCore() {
     /** What was asked of it, in this order: "streams 7 tt1", "stop 7", "forget", "ahead tt1", "left tt1", "saved home". */
     val asked = CopyOnWriteArrayList<String>()
 
-    override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) { asked += "streams $requestId $videoId" }
+    override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) {
+        asked += "streams $requestId $videoId"
+        if (noAnswer) error("no connection")
+    }
+
+    /** There is no way to any addon. */
+    @Volatile var noAnswer = false
+
     override fun cancelStreams(requestId: Long) { asked += "stop $requestId" }
     override fun forgetAnswers() { asked += "forget" }
 
@@ -80,6 +87,8 @@ object PretendCore : StreamCore by FakeCore() {
         PretendPlatform.isTv = false
         PretendPlatform.online = true
         PretendPlatform.warmed.clear()
+        PretendPlatform.chosen.clear()
+        noAnswer = false
         PretendPlatform.cooled = 0
     }
 
@@ -95,7 +104,13 @@ object PretendPlatform : AppPlatform {
 
     /** The films asked for ahead. */
     val warmed = CopyOnWriteArrayList<String>()
-    override fun warm(url: String, headers: Map<String, String>) { warmed += url }
+    override fun warm(url: String, headers: Map<String, String>, chosen: Boolean) {
+        warmed += url
+        if (chosen) this.chosen += url
+    }
+
+    /** Those of them that somebody has pressed Play for. */
+    val chosen = CopyOnWriteArrayList<String>()
 
     /** How often they were given up for something else. */
     var cooled = 0

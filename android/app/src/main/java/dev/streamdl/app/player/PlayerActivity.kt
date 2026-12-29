@@ -1188,7 +1188,7 @@ class PlayerActivity : ComponentActivity() {
         override fun closePlayer() = finish()
 
         override fun warm(request: PlayRequest) {
-            if (!Kinds.hasLogo(request.kind)) WarmFilms.warm(this@PlayerActivity, request.url, request.headers, NEXT_KEPT_MS)
+            if (!Kinds.hasLogo(request.kind)) WarmFilms.warm(this@PlayerActivity, request.url, request.headers, keepMs = NEXT_KEPT_MS)
         }
 
         override fun cool() = WarmFilms.cool()
@@ -2424,7 +2424,7 @@ class PlayerActivity : ComponentActivity() {
         private const val STREAM_SUBTITLES_WAIT_MS = 700L
 
         /** So much of what was seen before is shown again when a film is opened where it was left, and when it is only opened anew. */
-        private const val RESUME_BACK_MS = 10_000L
+        private const val RESUME_BACK_MS = 5_000L
         private const val REOPEN_BACK_MS = 2_000L
 
         /** The speeds of the settings menu (the controller's own list). */

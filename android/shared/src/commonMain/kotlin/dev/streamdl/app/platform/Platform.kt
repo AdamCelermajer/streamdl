@@ -75,13 +75,17 @@ interface AppPlatform {
     /** These finished downloads were deleted: their "finished" notifications go too. */
     fun cancelFinishedNotifications(downloadIds: List<String>)
 
-    /** The film at [url] is likely to be played in a moment: its server is asked for its beginning now. Only a film, never a broadcast. */
-    fun warm(url: String, headers: Map<String, String>) {}
+    /**
+     * The film at [url] is likely to be played in a moment: its server is asked for its beginning now. Only a film, never a broadcast.
+     * [chosen]: somebody has pressed Play, so it is not a guess, and may cost what the film costs. Nothing is ever said of what goes
+     * wrong: the player asks by itself.
+     */
+    fun warm(url: String, headers: Map<String, String>, chosen: Boolean = false) {}
 
     /** Something else is played now: the film [warm] asked for gives its connection back. Some servers allow one at a time. */
     fun cool() {}
 
-    /** What the first film of all would have to wait for is done now. Only a television does it, and only once. */
+    /** What the first film of all would have to wait for is done now. Only once. */
     fun warmPlayer() {}
 
     /** Opens the full-screen player. */
