@@ -366,7 +366,8 @@ fn the_next_episode_of_the_same_torrent() {
     let left = || on_disk(&data(&one, "Show.S01E01.mkv"));
     wait_for("the data of the first episode is gone", || left() <= 2 * PIECE as u64);
     assert!(get(&second, "GET", None).2 == content(1, 5_000_003));
-    assert!(left() <= 2 * PIECE as u64, "{} bytes of the first episode", left());
+    // (Windows counts a file that was just given back as large for a moment.)
+    wait_for("the data of the first episode stays away", || left() <= 2 * PIECE as u64);
 
     // It can be watched again.
     let again = block_on(app.downloads.resolve_stream(one.clone())).unwrap().url;
