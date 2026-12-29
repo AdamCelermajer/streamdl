@@ -1,5 +1,10 @@
 package dev.streamdl.app.ui
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import dev.streamdl.app.ui.downloads.Presses
+import dev.streamdl.app.ui.downloads.Press
 import kotlin.concurrent.Volatile
 import dev.streamdl.app.platform.monotonicMillis
 import androidx.lifecycle.ViewModel
@@ -189,6 +194,7 @@ class AppViewModel : ViewModel() {
 
     private fun setDownloads(items: List<DownloadItem>) {
         _downloads.value = items
+        presses.seen(items)
         val known = _streamKeys.value
         if (items.any { it.streamKey.isNotEmpty() && known[it.id] != it.streamKey }) {
             _streamKeys.update { old -> old + items.filter { it.streamKey.isNotEmpty() }.associate { it.id to it.streamKey } }
@@ -296,12 +302,51 @@ class AppViewModel : ViewModel() {
 
     private fun ensureWork() = Platform.current.ensureDownloadsRunning()
 
+    private val presses = Presses()
+    private val pressing = Mutex()
+
+    /** The button of a download: pauses it, lets it go on, or tries it again. Quick presses are carried out one after the other. */
+    fun pressDownload(id: String) {
+        val press = downloads.value.firstOrNull { it.id == id }?.let(presses::next) ?: return
+        act(after = if (press == Press.Pause) null else ::ensureWork) { core ->
+            try {
+                pressing.withLock {
+                    when (press) {
+                        Press.Pause -> core.pauseDownload(id)
+                        Press.Resume -> core.resumeDownload(id)
+                        Press.Retry -> core.retryDownload(id)
+                    }
+                }
+                // (Tried again and failed at once: the next press tries again too.)
+                if (press == Press.Retry) withContext(Dispatchers.Main) { presses.forget(id) }
+            } catch (t: Throwable) {
+                withContext(NonCancellable + Dispatchers.Main) { presses.forget(id) }
+                throw t
+            }
+        }
+    }
+
+    private val _cancelling = MutableStateFlow<DownloadItem?>(null)
+
+    /** The download the user is asked about: is it to be cancelled? */
+    val cancelling: StateFlow<DownloadItem?> = _cancelling
+
+    fun askCancel(item: DownloadItem?) {
+        _cancelling.value = item
+    }
+
     fun pause(id: String) = act { it.pauseDownload(id) }
     fun resume(id: String) = act(after = ::ensureWork) { it.resumeDownload(id) }
     fun retry(id: String) = act(after = ::ensureWork) { it.retryDownload(id) }
     fun cancel(id: String) = act { it.cancelDownload(id) }
     fun pauseAll() = act { it.pauseAllDownloads() }
     fun resumeAll() = act(after = ::ensureWork) { it.resumeAllDownloads() }
+
+    /** The diary of the downloads, to be sent to somebody who can help. */
+    fun withDownloadLog(use: (String) -> Unit) = act {
+        val log = it.downloadLog()
+        withContext(Dispatchers.Main) { use(log) }
+    }
 
     // A deleted download's "Download finished" notification goes too: it would open a file
     // that is no longer there.

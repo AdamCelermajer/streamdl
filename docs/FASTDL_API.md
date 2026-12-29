@@ -6,7 +6,7 @@ unchanged; this file adds the details.
 
 ## 1. What it is
 
-`engine`, `manager`, `tuner`, `hosts`, `progress`, `naming`, `net`, `platform`,
+`engine`, `manager`, `order`, `tuner`, `hosts`, `progress`, `naming`, `net`, `platform`,
 `plugins` (what turns a link into a download) and `torrent` (what names a torrent).
 
 Every link is a plain download of that address (redirects followed); a `magnet:` link is refused
@@ -18,7 +18,7 @@ No child processes, no archive extraction, nothing is downloaded besides the fil
 ```rust
 let client = fastdl::engine::build_client()?;                 // rustls + ring; Windows: SChannel
 let (log_tx, log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-let m = Manager::new(Settings { mode: Mode::Fixed { parallel: 2, connections: 4 }, retries: 5 }, client, log_tx);
+let m = Manager::new(Settings { mode: Mode::InOrder { files: 3, connections: 12 }, retries: 5 }, client, log_tx);
 runtime.spawn(m.clone().run(false));                           // runs until m.shutdown()
 ```
 
@@ -32,10 +32,30 @@ runtime.spawn(m.clone().run(false));                           // runs until m.s
 | `remove(&[id], delete_partial)` | Finished files are never deleted. With `delete_partial` (= the user cancelled), `<name>.part` and `.part.meta` go too. |
 | `pause_all()`, `resume_all()`, `retry_failed()` | |
 | `snapshot() -> Vec<ItemView>`, `view(id) -> Option<ItemView>` | Cheap (one lock, no IO): fine to poll twice a second. |
+| `set_order(&[id])` | The order in which the list is worked on (`Mode::InOrder`). |
+| `network_changed()` | The device uses another network: connections that stay silent for 2 s more are replaced. |
 | `shutdown()` | Stops everything; progress is saved; `run` returns. |
 
 `ItemId` (`u64`) is only valid inside one `Manager` (one process run): keep your own download
 id in SQLite and map it to the `ItemId` you got from `add`.
+
+### In order (`Mode::InOrder { files, connections }`, `order.rs`)
+
+- The first download gets most connections, those after it a few (`SHARES`), all together never more than
+  `connections`. It is worked out anew several times a second: when the first is done, paused or waiting, the next one
+  has its connections at once. A connection that is to go to another file ends with what it has; nothing is loaded twice.
+- A download that comes in before a running one takes its place; the other one is queued again with its partial file. One
+  that is nearly done, or could not be continued, is not stopped for that.
+- A server that refuses (429, 503) keeps as many as it gave. One more is tried after 3 s, and after a refusal each pause is twice as long, up to 5 min.
+  Its limit for each file and its limit for all of them are told apart: with the first, other files may still have connections.
+- A server that gives each file only so much, however many connections it has: that shows when the next file is much
+  faster per connection. The first then keeps what it can use for 10 minutes and the others go on to the next.
+
+### Lines that change
+
+- A request is for 20 to 60 s of data, so that connections are not opened all the time, and they do not all end together.
+- A connection that is silent for 5 to 20 s (by how it was before; 2 s after `network_changed`), or much slower than
+  its neighbours, is replaced; what it brought is kept.
 
 ### `ItemView`
 
@@ -97,6 +117,7 @@ names from colliding and makes the rename into the library layout atomic.
 - An idle `Manager` (empty, or only failed/paused/finished items) does not wake on a timer.
 - A plain link that expires: `Failed` with the partial kept; `replace_link` continues it.
 - The same across a "restart" (a new `Manager`, the fresh URL added for the same folder).
+- Dead, lame and cut connections, and the shares, on servers with a set speed (`lab.rs`; its measurements are `--ignored`).
 - Headers of `add_with_headers` go with every request; speed/ETA/file name in `ItemView`.
 
 ## Not verified

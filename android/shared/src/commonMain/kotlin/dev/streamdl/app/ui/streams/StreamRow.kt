@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.streams
 
+import dev.streamdl.app.ui.downloads.downloadMenuLines
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -106,10 +107,7 @@ internal fun StreamLine(app: AppViewModel, vm: StreamsViewModel, row: PanelRow, 
                     if (error != null) vm.notice(error)
                 }
             }
-            is ArrowState.Failed -> if (item != null) app.retry(item.id)
-            is ArrowState.Paused -> if (item != null) app.resume(item.id)
-            is ArrowState.Done -> Unit
-            else -> onOpenDownloads()
+            else -> if (item != null) app.pressDownload(item.id)
         }
     }
     PanelLine(
@@ -135,7 +133,7 @@ internal fun StreamLine(app: AppViewModel, vm: StreamsViewModel, row: PanelRow, 
             resolving -> CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Loading" }, strokeWidth = 2.dp, color = Palette.Text)
             external != null -> Icon(Ph.Outside, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(22.dp))
             target.channel || (!stream.downloadable && arrow is ArrowState.Idle) -> Unit
-            else -> DeskArrow(arrow, "Download ${row.look.kind}", arrowIcon, over, onClick = download)
+            else -> DeskArrow(arrow, "Download ${row.look.kind}", arrowIcon, over, menu = { downloadMenuLines(app, item) }, onClick = download)
         }
     }
 }
@@ -193,19 +191,30 @@ private fun PanelLine(
     }
 }
 
-/** The download button of a row: starts it, and shows how far it is. [name]: what it does. [icon]: the arrow, one for all rows. [over]: the mouse is on the row. */
+/**
+ * The download button of a row: starts it, shows how far it is, and under the mouse what a click does
+ * then. [name]: what is downloaded, "Download [name]". [icon]: the arrow, one for all rows. [over]: the
+ * mouse is on the row. [menu]: for the mouse's right button.
+ */
 @Composable
-internal fun DeskArrow(arrow: ArrowState, name: String, icon: Painter, over: Boolean, onClick: () -> Unit) {
+internal fun DeskArrow(arrow: ArrowState, name: String, icon: Painter, over: Boolean, menu: () -> List<MenuLine>, onClick: () -> Unit) {
     if (arrow is ArrowState.Done) return Icon(Ph.Check, contentDescription = "Downloaded", tint = Palette.TextDim, modifier = Modifier.size(24.dp))
     if (arrow is ArrowState.Starting) return CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = name }, color = Palette.Text, strokeWidth = 2.dp)
-    Box(Modifier.size(44.dp).press(8.dp, onClick = onClick).semantics { contentDescription = said(arrow) ?: name }, contentAlignment = Alignment.Center) {
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val focused by source.collectIsFocusedAsState()
+    val on = hovered || (focused && LocalInputModeManager.current.inputMode == InputMode.Keyboard)
+    Box(Modifier.size(44.dp).pressWithMenu(menu, 8.dp, source = source, onClick = onClick).semantics { contentDescription = said(arrow) ?: name }, contentAlignment = Alignment.Center) {
         when (arrow) {
-            is ArrowState.Running -> Ring(arrow.progress, Palette.Text, 22.dp)
+            is ArrowState.Running -> {
+                Ring(arrow.progress, Palette.Text, 24.dp)
+                if (on) Icon(Ph.Pause, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(11.dp))
+            }
             is ArrowState.Paused -> {
                 Ring(arrow.progress, Palette.TextDim, 24.dp)
-                Icon(Ph.Pause, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(11.dp))
+                Icon(if (on) Ph.Play else Ph.Pause, contentDescription = null, tint = if (on) Palette.Text else Palette.TextDim, modifier = Modifier.size(11.dp))
             }
-            is ArrowState.Queued -> Icon(Ph.Clock, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(22.dp))
+            is ArrowState.Queued -> if (on) Icon(Ph.Pause, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(16.dp)) else Icon(Ph.Clock, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(22.dp))
             is ArrowState.Failed -> Icon(Ph.Retry, contentDescription = null, tint = Palette.Rose, modifier = Modifier.size(22.dp))
             else -> Icon(icon, contentDescription = null, tint = if (over) Palette.Text else Palette.TextDim, modifier = Modifier.size(24.dp))
         }
@@ -213,9 +222,9 @@ internal fun DeskArrow(arrow: ArrowState, name: String, icon: Painter, over: Boo
 }
 
 private fun said(arrow: ArrowState): String? = when (arrow) {
-    is ArrowState.Running -> "Downloading, ${(arrow.progress * 100).toInt()}%. Show the downloads"
-    is ArrowState.Paused -> "Resume the download"
-    is ArrowState.Queued -> "Queued. Show the downloads"
-    is ArrowState.Failed -> "Retry the download"
+    is ArrowState.Running -> "Downloading, ${(arrow.progress * 100).toInt()}%. Pause the download"
+    is ArrowState.Paused -> "Paused, ${(arrow.progress * 100).toInt()}%. Resume the download"
+    is ArrowState.Queued -> "Waiting. Pause the download"
+    is ArrowState.Failed -> "Failed. Retry the download"
     else -> null
 }

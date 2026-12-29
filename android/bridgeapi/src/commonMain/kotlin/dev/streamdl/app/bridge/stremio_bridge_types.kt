@@ -298,6 +298,11 @@ public interface BridgeInterface {
     fun `downloadBadges`(`metaId`: kotlin.String): List<DownloadBadge>
     
     /**
+     * The diary: when downloads stopped, why, and when they went on. Without titles and addresses.
+     */
+    fun `downloadLog`(): kotlin.String
+    
+    /**
      * `StreamItem.binge_group` of the title's newest finished download: a stream of the same
      * group most likely works for another episode too. None: nothing finished, or not known.
      */
@@ -364,6 +369,12 @@ public interface BridgeInterface {
     fun `library`(): List<LibraryItem>
     
     /**
+     * Adds a line to the downloads' diary: `what` happened (never a title or an address), with how
+     * the downloads stand.
+     */
+    fun `logDownloads`(`what`: kotlin.String)
+    
+    /**
      * Logs in to the Stremio account, then pulls its addons and library.
      * Errors: `Auth` (wrong email or password), `Network`.
      */
@@ -401,6 +412,12 @@ public interface BridgeInterface {
      * moved ends it with `Storage`. `OfflineLibraryChanged` after each one.
      */
     suspend fun `moveLibrary`(): kotlin.Int
+    
+    /**
+     * The device uses another network than before (Wi-Fi in place of mobile data, a new address):
+     * connections that are silent since are opened anew.
+     */
+    fun `networkChanged`()
     
     fun `offlineLibrary`(): OfflineLibrary
     
@@ -626,6 +643,12 @@ public interface BridgeInterface {
      * with `Nothing`.
      */
     fun `setPlaying`(`playing`: Playing)
+    
+    /**
+     * The system has ended the background work that the downloads need (Android). They wait, with
+     * a text that says so, and are not paused: with `false`, or when the app is started again, they go on.
+     */
+    fun `setStoppedBySystem`(`stopped`: kotlin.Boolean)
     
     /**
      * What Settings say about torrents from now on (Android; `BridgeConfig.torrents` at the next

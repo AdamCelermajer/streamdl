@@ -37,6 +37,8 @@ import dev.streamdl.app.ui.account.Avatar
 import dev.streamdl.app.ui.addons.AddonsViewModel
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.common.OutlinedButton
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.Tag
 import dev.streamdl.app.ui.common.onTv
@@ -45,6 +47,7 @@ import dev.streamdl.app.ui.downloads.MoveQuestion
 import dev.streamdl.app.ui.streams.SmartPrefs
 import dev.streamdl.app.ui.theme.Palette
 
+@Suppress("DEPRECATION") // LocalClipboard takes no plain text on every platform.
 @Composable
 fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> Unit) {
     val user by app.user.collectAsStateWithLifecycle()
@@ -82,6 +85,8 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     ChoiceRow("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, ::heightLabel) { app.setSmartPrefs(smart.copy(maxHeight = it)) }
                     val languages = remember { SmartPrefs.SUBTITLE_CHOICES.toMap() }
                     ChoiceRow("Subtitles", SmartPrefs.SUBTITLE_CHOICES.map { it.first }, smart.subtitles, { languages[it].orEmpty() }) { app.setSmartPrefs(smart.copy(subtitles = it)) }
+                    val clipboard = LocalClipboardManager.current
+                    PageRow("Copy download log") { app.withDownloadLog { clipboard.setText(AnnotatedString(it)); app.say("Copied") } }
                 }
             }
             item(key = "player") {

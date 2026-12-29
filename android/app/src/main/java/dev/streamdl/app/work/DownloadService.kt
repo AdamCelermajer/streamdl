@@ -33,6 +33,7 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         DownloadWork.running.set(true)
+        if (monitor == null) DownloadDiary.workStarted(this, "service")
         // The service shows the queue from now on.
         DownloadNotifications.cancelStatus(this)
         if (wakeLock == null) {
@@ -56,6 +57,7 @@ class DownloadService : Service() {
                 },
                 onIdle = {
                     endedIdle = true
+                    DownloadDiary.workEnded(this, "service done")
                     monitor?.stop()
                     monitor = null
                     DownloadWork.running.set(false)
@@ -81,15 +83,16 @@ class DownloadService : Service() {
 
     /**
      * Android 15+: the data-sync time limit was reached. The system wants the service gone, so
-     * the transfers in the Rust core are paused as well: without the service they would run on
-     * unprotected, for as long as the process happens to live. They are noted and go on by
-     * themselves when the app is opened again.
+     * the transfers in the Rust core stop as well: without the service they would run on
+     * unprotected, for as long as the process happens to live. They go on by themselves when the
+     * app is opened again.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         monitor?.stop()
         monitor = null
         DownloadWork.running.set(false)
-        DownloadWork.pauseForSystemStop(this)
+        DownloadDiary.workEnded(this, "service stopped: time limit")
+        DownloadWork.holdForSystemStop()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
         DownloadWork.workEnded(this)

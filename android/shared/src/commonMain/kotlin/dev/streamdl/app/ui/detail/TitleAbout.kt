@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.ui.downloads.downloadMenuLines
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -273,6 +274,8 @@ private fun Download(app: AppViewModel, streams: StreamsViewModel, meta: MetaDet
     val picking by app.picking.collectAsStateWithLifecycle()
     val items by rememberDownloads(app, meta.id, videoId) { it.metaId == meta.id && it.videoId == videoId }
     val item = items.firstOrNull()
+    val press = { item?.let { app.pressDownload(it.id) } ?: Unit }
+    val menu = { downloadMenuLines(app, item) }
     when (val arrow = arrowState(item.takeIf { !saved }, done = saved, starting = offlineKey(meta.id, videoId) in picking)) {
         ArrowState.Idle -> WordButton("Download", Ph.Download) {
             val target = targetOf(meta, video)
@@ -281,10 +284,10 @@ private fun Download(app: AppViewModel, streams: StreamsViewModel, meta: MetaDet
             }
         }
         ArrowState.Starting -> WordButton("Download", Ph.Download, busy = true) {}
-        ArrowState.Queued -> WordButton("Queued", Ph.Clock, onClick = onOpenDownloads)
-        is ArrowState.Running -> WordButton("${(arrow.progress * 100).toInt()}%", Ph.Download, onClick = onOpenDownloads)
-        is ArrowState.Paused -> WordButton("Paused", Ph.PauseLine) { item?.let { app.resume(it.id) } }
-        ArrowState.Failed -> WordButton("Failed", Ph.Retry) { item?.let { app.retry(it.id) } }
+        ArrowState.Queued -> WordButton("Queued", Ph.Clock, menu = menu, said = "Pause the download", onClick = press)
+        is ArrowState.Running -> WordButton("${(arrow.progress * 100).toInt()}%", Ph.PauseLine, menu = menu, said = "Pause the download", onClick = press)
+        is ArrowState.Paused -> WordButton("Paused", Ph.Play, menu = menu, said = "Resume the download", onClick = press)
+        ArrowState.Failed -> WordButton("Failed", Ph.Retry, menu = menu, said = "Retry the download", onClick = press)
         ArrowState.Done -> WordButton("Downloaded", Ph.Check, onClick = onOpenDownloads)
     }
 }
@@ -296,7 +299,6 @@ private fun More(app: AppViewModel, vm: DetailViewModel, streams: StreamsViewMod
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
     var open by remember { mutableStateOf(false) }
-    var cancelling by remember { mutableStateOf<String?>(null) }
     fun lines(): List<MenuLine> {
         val state = vm.state.value
         val all = ArrayList<MenuLine>()
@@ -316,7 +318,7 @@ private fun More(app: AppViewModel, vm: DetailViewModel, streams: StreamsViewMod
             all += MenuLine(if (watched) "Mark as not watched" else "Mark as watched", if (watched) Ph.EyeOff else Ph.Eye) { vm.setWatched(null, !watched, app::say) }
         }
         if (video != null || !state.isSeries) app.downloads.value.firstOrNull { it.metaId == meta.id && it.videoId == videoId && it.state != DownloadState.COMPLETED }?.let { item ->
-            all += MenuLine("Cancel download", Ph.Close) { cancelling = item.id }
+            all += MenuLine("Cancel download", Ph.Close) { app.askCancel(item) }
         }
         if (video != null) return all
         meta.imdbUrl?.let { all += MenuLine("Open on IMDb", Ph.Outside) { if (!uriHandler.openOutside(it)) app.say("No browser can open this page") } }
@@ -333,11 +335,5 @@ private fun More(app: AppViewModel, vm: DetailViewModel, streams: StreamsViewMod
     Box(Modifier.reaches(15.dp)) {
         SquareButton(Ph.More, "More", size = 54.dp) { open = true }
         DeskMenu(open, onDismiss = { open = false }, lines = ::lines)
-    }
-    cancelling?.let { id ->
-        AskFirst("Cancel this download?", yes = "Cancel download", no = "Keep", onNo = { cancelling = null }) {
-            cancelling = null
-            app.cancel(id)
-        }
     }
 }

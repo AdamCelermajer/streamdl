@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui
 
+import dev.streamdl.app.ui.downloads.CancelQuestion
 import dev.streamdl.app.ui.account.ProfileSheet
 import dev.streamdl.app.ui.account.WhoPage
 import androidx.compose.ui.Alignment
@@ -281,6 +282,7 @@ fun StreamDlRoot(startRoute: String? = null) {
             return@StreamDlTheme
         }
         TorrentQuestions()
+        CancelQuestion(app)
         KeepUp(app)
         var connections by remember { mutableIntStateOf(0) }
         LaunchedEffect(Unit) {

@@ -98,7 +98,8 @@ internal fun sizesText(item: DownloadItem): String {
     val here = formatBytes(item.downloadedBytes)
     val unit = whole?.substringAfterLast(NBSP)
     val sizes = if (whole == null) here else "${if (here.endsWith("$NBSP$unit")) here.substringBeforeLast(NBSP) else here} of $whole"
-    return if (item.speedBps > 0) "$sizes, ${formatSpeed(item.speedBps)}" else sizes
+    val waits = item.error?.takeIf { item.state == DownloadState.DOWNLOADING }
+    return if (item.speedBps > 0) "$sizes, ${formatSpeed(item.speedBps)}" else if (waits != null) "$sizes, ${waits.replaceFirstChar(Char::lowercase)}" else sizes
 }
 
 private const val NBSP = '\u00A0'

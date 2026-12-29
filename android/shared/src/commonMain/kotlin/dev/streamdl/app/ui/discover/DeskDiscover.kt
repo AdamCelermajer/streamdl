@@ -351,10 +351,10 @@ private fun downloadLine(app: AppViewModel, meta: MetaDetail, onShow: () -> Unit
             app.smartDownload(targetOf(meta, null).snapshot, meta.runtime) { reason -> app.say("${meta.name} was not downloaded. ${reason ?: "No streams were found."}") }
         }
         ArrowState.Starting -> MenuLine("Finding a stream", Ph.Download, run = onShow)
-        ArrowState.Queued -> MenuLine("Queued", Ph.Clock, run = onShow)
-        is ArrowState.Running -> MenuLine("Downloading, ${(arrow.progress * 100).toInt()}%", Ph.Download, run = onShow)
-        is ArrowState.Paused -> MenuLine("Resume the download", Ph.Play) { item?.let { app.resume(it.id) } }
-        ArrowState.Failed -> MenuLine("Try the download again", Ph.Retry) { item?.let { app.retry(it.id) } }
+        ArrowState.Queued -> MenuLine("Pause the download", Ph.PauseLine) { item?.let { app.pressDownload(it.id) } }
+        is ArrowState.Running -> MenuLine("Pause the download, ${(arrow.progress * 100).toInt()}%", Ph.PauseLine) { item?.let { app.pressDownload(it.id) } }
+        is ArrowState.Paused -> MenuLine("Resume the download", Ph.Play) { item?.let { app.pressDownload(it.id) } }
+        ArrowState.Failed -> MenuLine("Try the download again", Ph.Retry) { item?.let { app.pressDownload(it.id) } }
         ArrowState.Done -> MenuLine("Downloaded", Ph.Check, run = onShow)
     }
 }

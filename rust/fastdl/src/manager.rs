@@ -16,17 +16,23 @@ use tokio::task::JoinSet;
 
 use crate::engine::{self, Ctx, Job, Outcome, BLOCKED, NO_ANSWER};
 use crate::hosts::{HostPermit, Hosts};
+use crate::order::{self, Knees};
 use crate::progress::{fmt_bytes, fmt_duration, FileProgress, Logger, Stats};
 use crate::tuner::{Load, Tuner, MAX_FILES};
 
 /// How often the list is re-planned (connections shared out, downloads started).
 const TICK: Duration = Duration::from_millis(250);
+/// A connection is opened for no less work than this (`Mode::InOrder`).
+const WORTH_IT_SECS: f64 = 1.5;
 /// A host that asks to wait without saying how long (plugin `Busy`) is asked again after this,
 /// doubled each time it asks again (up to 8 times this)...
 const HOST_WAIT: Duration = Duration::from_secs(10);
 /// ...and never later than this, even when it says so. (A re-ask interval, not a limit: a link
 /// waits for as long as its host asks; the user can stop it.)
 const HOST_WAIT_MAX: Duration = Duration::from_secs(3600);
+/// What is left of a download that is not stopped any more to let another one go first (or a
+/// thirty-second part of what is there, if that is more).
+const NEARLY_DONE: u64 = 32 * 1024 * 1024;
 /// Folder links inside folder links are followed this deep (a guard against loops).
 const MAX_FOLDER_DEPTH: u32 = 10;
 
@@ -64,6 +70,9 @@ pub enum Mode {
     Auto,
     /// `parallel` files at a time, `connections` each (the command line's -j/-c).
     Fixed { parallel: usize, connections: usize },
+    /// `files` at a time, in the order of the list (`Manager::set_order`), with never more than
+    /// `connections` together: most for the first, few for those after it (`order.rs`).
+    InOrder { files: usize, connections: usize },
 }
 
 #[derive(Clone, Debug)]
@@ -223,6 +232,8 @@ pub struct Manager {
     budget: AtomicU64,
     /// Times the list was planned (`plan`): an idle list is not planned at all.
     plans: AtomicU64,
+    /// What was learned of the servers' limits for each file (`Mode::InOrder`).
+    knee: Mutex<Knees>,
 }
 
 type Running = JoinSet<(ItemId, Job, Outcome)>;
@@ -234,11 +245,15 @@ impl Manager {
         let ctx = Arc::new(Ctx {
             client,
             stats: Arc::new(Stats::default()),
-            hosts: Hosts::new(),
+            hosts: match settings.mode {
+                Mode::InOrder { connections, .. } => Hosts::with_total(connections),
+                _ => Hosts::new(),
+            },
             log: log.clone(),
             wake: wake.clone(),
             claimed: Mutex::new(HashSet::new()),
             plain,
+            network: Arc::default(),
         });
         Arc::new(Manager {
             settings,
@@ -251,6 +266,7 @@ impl Manager {
             log,
             budget: AtomicU64::new(0),
             plans: AtomicU64::new(0),
+            knee: Mutex::default(),
         })
     }
 
@@ -488,6 +504,32 @@ impl Manager {
         self.wake.notify_one();
     }
 
+    #[cfg(test)]
+    pub fn hosts(&self) -> &Hosts {
+        &self.ctx.hosts
+    }
+
+    /// The order in which the list is worked on (`Mode::InOrder`). Items that are not named come
+    /// after those that are, as they were.
+    pub fn set_order(&self, ids: &[ItemId]) {
+        let place: HashMap<ItemId, usize> = ids.iter().enumerate().map(|(n, id)| (*id, n)).collect();
+        lock(&self.items).sort_by_key(|it| place.get(&it.id).copied().unwrap_or(usize::MAX));
+        self.wake.notify_one();
+    }
+
+    /// The device uses another network now: connections that are silent since are given up soon,
+    /// and what waits for its next try after a failure is tried at once.
+    pub fn network_changed(&self) {
+        self.ctx.network.changed();
+        let now = Instant::now();
+        for it in lock(&self.items).iter_mut().filter(|it| it.status == Status::Waiting && it.waits == 0) {
+            if let Some(job) = it.job.as_mut() {
+                job.not_before = job.not_before.min(now);
+            }
+        }
+        self.wake.notify_one();
+    }
+
     /// Resumes paused items and retries failed ones.
     pub fn resume(&self, ids: &[ItemId]) {
         let mut items = lock(&self.items);
@@ -710,6 +752,9 @@ impl Manager {
             let downloading = it.status == Status::Running && it.fp.phase() != crate::progress::Phase::Connecting;
             it.speed.update(now, downloading, it.fp.received.load(Relaxed));
         }
+        if let Mode::InOrder { files, connections } = self.settings.mode {
+            return self.plan_in_order(&mut items, files, connections, now, running, tasks);
+        }
         let mut active: Vec<usize> = (0..items.len()).filter(|&i| items[i].status == Status::Running).collect();
         active.sort_by_key(|&i| items[i].started_seq);
         let (targets, mut new_files, initial) = match self.settings.mode {
@@ -724,6 +769,7 @@ impl Manager {
                 let plan = tuner.allocate(&loads, &self.ctx.hosts, MAX_FILES);
                 (plan.targets, plan.new_files, plan.reserve)
             }
+            Mode::InOrder { .. } => unreachable!("planned above"),
         };
         for (k, &i) in active.iter().enumerate() {
             items[i].fp.target_conns.store(targets[k], Relaxed);
@@ -762,6 +808,73 @@ impl Manager {
             self.start(&mut items[i], permit, initial, running, tasks);
             *per_host.entry(host).or_default() += 1;
             new_files -= 1;
+        }
+    }
+
+    /// `Mode::InOrder`: the first items of the list run, the first of them with the most
+    /// connections. One that is no longer among them goes back to waiting (nothing it has is lost).
+    fn plan_in_order(
+        &self,
+        items: &mut [Item],
+        files: usize,
+        connections: usize,
+        now: Instant,
+        running: &mut Running,
+        tasks: &mut HashMap<tokio::task::Id, ItemId>,
+    ) {
+        let hosts = &self.ctx.hosts;
+        let wants = |it: &Item| match it.status {
+            Status::Running => !*it.cancel.borrow(),
+            Status::Queued | Status::Waiting => it.job.as_ref().is_some_and(|j| j.not_before <= now),
+            _ => false,
+        };
+        let mut asks: Vec<order::Ask> = Vec::new();
+        let mut knees = lock(&self.knee);
+        for (at, it) in items.iter().enumerate().filter(|(_, it)| wants(it)) {
+            let runs = it.status == Status::Running;
+            let begun = runs && it.fp.phase() != crate::progress::Phase::Connecting;
+            let most = if begun { it.fp.max_conns.load(Relaxed) } else { 0 };
+            let left = it.fp.remaining();
+            if begun && left == Some(0) {
+                continue; // it needs no connection any more, only the disk
+            }
+            let received = it.fp.received.load(Relaxed);
+            let (conns, bps) = (it.fp.conns.load(Relaxed), it.speed.bps);
+            // Near its end there is not enough left for all of them.
+            let usable = match left {
+                Some(left) if begun && conns > 0 && bps > 0.0 => ((left as f64 * conns as f64 / bps / WORTH_IT_SECS).ceil() as usize).max(conns),
+                _ => usize::MAX,
+            };
+            asks.push(order::Ask {
+                at,
+                host: it.host.clone(),
+                runs,
+                begun,
+                // One that cannot be continued, or is all but done, is not stopped.
+                stays: begun && ((most == 1 && received > 0) || left.is_some_and(|l| l <= NEARLY_DONE.max(received / 32))),
+                most: if most == 0 { usize::MAX } else { most }.min(hosts.limit_each(&it.host, it.id)).min(usable),
+                conns,
+                bps,
+                id: it.id,
+            });
+        }
+        knees.look(&asks, now);
+        let plan = order::share(&asks, files, connections, |host| hosts.limit(host), |a| knees.most(a, now));
+        drop(knees);
+        for (ask, share) in asks.iter().zip(&plan) {
+            let it = &mut items[ask.at];
+            match share {
+                order::Share::Runs(n) if ask.runs => it.fp.target_conns.store(*n, Relaxed),
+                order::Share::Runs(n) => {
+                    if let Some(permit) = hosts.try_acquire_for(&it.host, it.id) {
+                        self.start(it, permit, *n, running, tasks);
+                    }
+                }
+                order::Share::Makes => {
+                    it.cancel.send_replace(true);
+                }
+                order::Share::Waits => {}
+            }
         }
     }
 
@@ -934,6 +1047,14 @@ impl Manager {
                         let wait = retry_after.unwrap_or_else(|| backoff(job.attempts)).min(Duration::from_secs(600));
                         if early { wait.min(backoff(1)) } else { wait }
                     };
+                    if wait_for_server && self.ctx.hosts.in_order() {
+                        // Its turn comes when the ones before it leave room.
+                        // (How many the server takes is known now: it is not asked for nothing.)
+                        job.not_before = Instant::now() + retry_after.unwrap_or(Duration::from_secs(1)).min(HOST_WAIT);
+                        it.status = Status::Queued;
+                        it.job = Some(job);
+                        return;
+                    }
                     let tries = if wait_for_server {
                         "waiting for the server".to_string()
                     } else {

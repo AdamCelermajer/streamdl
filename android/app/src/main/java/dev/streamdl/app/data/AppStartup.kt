@@ -21,6 +21,7 @@ import dev.streamdl.app.platform.AndroidPlatform
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.ui.common.pictureLoader
+import dev.streamdl.app.work.DownloadDiary
 import dev.streamdl.app.work.DownloadNotifications
 import dev.streamdl.app.work.DownloadWork
 import kotlinx.coroutines.CoroutineScope
@@ -153,11 +154,17 @@ object AppStartup {
                         if (event is CoreEvent.DownloadsChanged) runCatching { DownloadWork.onQueueChanged(app, event.items) }
                     }
                 }
+                DownloadDiary.processStarted(app)
                 DownloadWork.ensureRunning(app)
                 var online: Boolean? = null
+                var changes = 0
                 Connectivity.observeState(app).collect { network ->
                     // First: a download that must not use mobile data does not start on it.
                     runCatching { core.setMetered(network.metered) }
+                    if (network.online && network.changes != changes) {
+                        changes = network.changes
+                        runCatching { core.networkChanged() }
+                    }
                     if (network.online == online) return@collect
                     online = network.online
                     runCatching { core.setOnline(network.online) }

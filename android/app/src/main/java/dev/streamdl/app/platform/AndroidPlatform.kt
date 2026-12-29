@@ -52,6 +52,7 @@ import dev.streamdl.app.player.plays8K as devicePlays8K
 import dev.streamdl.app.player.warmPlayer as getPlayerReady
 import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.ui.common.imageModel
+import dev.streamdl.app.work.DownloadDiary
 import dev.streamdl.app.work.DownloadNotifications
 import dev.streamdl.app.work.DownloadWork
 import java.io.File
@@ -115,6 +116,9 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         AppStartup.appScope.launch { library.askOnce() }
         DownloadWork.ensureRunning(app)
     }
+    override val stoppedInBackground: StateFlow<Boolean> get() = DownloadDiary.stoppedInBackground
+    override fun allowBackground() = DownloadDiary.openSetting(app)
+    override fun dismissStoppedInBackground() = DownloadDiary.dismissOffer(app)
     override fun cancelFinishedNotifications(downloadIds: List<String>) = DownloadNotifications.cancelFinished(app, downloadIds)
 
     override fun warm(url: String, headers: Map<String, String>, chosen: Boolean) {

@@ -1,5 +1,7 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.ui.common.rememberRowMenu
+import dev.streamdl.app.ui.downloads.downloadActions
 import dev.streamdl.app.ui.common.picturesAhead
 import dev.streamdl.app.ui.desk.SideRow
 import dev.streamdl.app.ui.desk.OnDeskKey
@@ -827,9 +829,9 @@ fun DetailScreen(
                         downloadAction(
                             arrowState(primaryQueued.takeIf { primaryOffline == null }, done = primaryOffline != null, starting = offlineKey(meta.id, primaryId) in picking),
                             onDownload = { download(null) },
-                            onRetry = { primaryQueued?.let { app.retry(it.id) } },
-                            onResume = { primaryQueued?.let { app.resume(it.id) } },
+                            onPress = { primaryQueued?.let { app.pressDownload(it.id) } },
                             onShow = onOpenDownloads,
+                            menu = downloadActions(app, primaryQueued.takeIf { primaryOffline == null }),
                         ),
                     )
                     // Played again part of the way (Resume): in progress, not watched.
@@ -858,11 +860,7 @@ fun DetailScreen(
             }
             val fetchEpisode = { video: Video ->
                 val item = queueByVideo[video.id]
-                if (item == null) download(video) else when (item.state) {
-                    DownloadState.FAILED -> app.retry(item.id)
-                    DownloadState.PAUSED -> app.resume(item.id)
-                    else -> Unit
-                }
+                if (item == null) download(video) else app.pressDownload(item.id)
             }
             if (onTv) TvTitle(
                 meta, meta.front(state.backdrop, onNow, resumeLeft.takeIf { it > 0 && !isSeries && !state.channel }?.let { formatEta(it / 1000) }), ready,
@@ -884,10 +882,12 @@ fun DetailScreen(
                         null -> "Download"
                         DownloadState.FAILED -> "Retry the download"
                         DownloadState.PAUSED -> "Resume the download"
-                        else -> null
+                        else -> "Pause the download"
                     }
+                    val icon = when (queued?.state) { null -> House.download; DownloadState.FAILED -> House.retry; DownloadState.PAUSED -> House.play; else -> House.pause }
+                    val cancel = queued?.takeIf { fetch != null }?.let { item -> RowAction("Cancel the download", danger = true, icon = House.close) { app.askCancel(item) } }
                     val marks = remember(meta.videos, video) { if (fromDevice) emptyList() else markChoices(meta.videos, video, now) }
-                    EpisodeState(day, note, !out, listOfNotNull(fetch?.let { RowAction(it, icon = House.download) { fetchEpisode(video) } }) + (if (out || video.watched) marks else emptyList()).map { RowAction(it.label, icon = House.watched) { vm.setWatched(it.videos, it.watched, app::say) } })
+                    EpisodeState(day, note, !out, listOfNotNull(fetch?.let { RowAction(it, icon = icon) { fetchEpisode(video) } }, cancel) + (if (out || video.watched) marks else emptyList()).map { RowAction(it.label, icon = House.watched) { vm.setWatched(it.videos, it.watched, app::say) } })
                 },
                 onEpisode = openEpisode,
             )
@@ -985,6 +985,7 @@ fun DetailScreen(
                         arrowIcon = arrowIcon,
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({ fetchEpisode(video) }),
+                        downloadMenu = downloadActions(app, queueByVideo[video.id].takeIf { file == null }),
                     )
                 }
             }
@@ -1170,6 +1171,7 @@ private fun EpisodeRow(
     arrowIcon: Painter,
     picking: Boolean,
     onDownload: (() -> Unit)?,
+    downloadMenu: List<RowAction>,
 ) {
     val notOut = date?.notOut == true
     val check = marks.takeIf { !notOut || video.watched }
@@ -1200,7 +1202,7 @@ private fun EpisodeRow(
                 DownloadArrow(
                     arrowState(queued, done = offline != null, starting = picking),
                     spoken = listOfNotNull(episodeCode(video.season, video.episode), video.title).joinToString(" "),
-                    enabled = true, onClick = onDownload, icon = arrowIcon, outlined = false,
+                    enabled = true, onClick = onDownload, menu = rememberRowMenu(downloadMenu), icon = arrowIcon, outlined = false,
                 )
             }
             if (check != null) WatchedCheck(video, check, markIcons)

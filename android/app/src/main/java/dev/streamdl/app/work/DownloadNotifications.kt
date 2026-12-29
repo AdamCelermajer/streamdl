@@ -40,6 +40,8 @@ internal object DownloadNotifications {
     /** The system lists a notification only some time after it was posted. */
     private const val STATUS_SETTLE_MS = 2_000L
 
+    fun areAllowed(context: Context): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled()
+
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val progress = NotificationChannel(CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW).apply {
@@ -121,8 +123,12 @@ internal object DownloadNotifications {
             parts += shown[0].error?.takeIf { it.isNotBlank() } ?: "Preparing"
         } else {
             if (percent != null) parts += "$percent%"
+            // Nothing comes: "Waiting for the network".
+            if (speed <= 0) running[0].error?.takeIf { it.isNotBlank() }?.let { parts += it }
             if (speed > 0) parts += "${formatBytes(speed)}/s"
-            if (percent != null && speed > 0) parts += "${formatDuration((total - done) / speed)} left"
+            // One alone says it itself: calmer than what the speed of this moment gives.
+            val left = running.singleOrNull()?.etaSecs ?: if (speed > 0) (total - done) / speed else null
+            if (percent != null && speed > 0 && left != null) parts += "${formatDuration(left)} left"
         }
         return Look(
             title = title,

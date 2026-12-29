@@ -149,7 +149,8 @@ impl Server {
 
 /// Serves `content` at `/live/<any name>` (always) and at `/dying/<any name>` (until
 /// `dying_limit` body bytes were sent there in total: then that path answers 403, like a signed
-/// link that has expired). `/dead/...` always answers 403. Bodies go out slowly, in small pieces.
+/// link that has expired). `/dead/...` always answers 403. Bodies go out slowly, in small pieces,
+/// far slower still for `/live/slow/...`.
 fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -186,6 +187,7 @@ fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
                     .find(|(k, _)| k.eq_ignore_ascii_case("range"))
                     .and_then(|(_, v)| v.trim().strip_prefix("bytes=").map(String::from));
                 let is_dying = path.starts_with("/dying/");
+                let pause = Duration::from_millis(if path.starts_with("/live/slow/") { 60 } else { 5 });
                 let counter = if is_dying { &dying } else { &live };
                 let ok = path.starts_with("/live/") || (is_dying && counter.load(SeqCst) < dying_limit);
                 if !ok {
@@ -220,7 +222,7 @@ fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
                         return;
                     }
                     counter.fetch_add(chunk.len() as u64, SeqCst);
-                    std::thread::sleep(Duration::from_millis(5));
+                    std::thread::sleep(pause);
                 }
             });
         }
@@ -1951,5 +1953,164 @@ fn a_complete_transfer_is_not_downloaded_again() {
     wait_for("the library", 10, || d.list().is_empty());
     assert_eq!(offline.library().movies.len(), 1);
     assert!(transfers(&events).is_empty());
+    d.shutdown();
+}
+
+// ---- in the background --------------------------------------------------------------------------
+
+/// The system ends the app's background work: the downloads wait and say so, they are not paused,
+/// and go on by themselves, also when the app was ended meanwhile. What the user paused stays paused.
+#[test]
+fn what_the_system_stops_is_not_paused() {
+    let content = test_content(8 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let stopped = |ctx: &Ctx, d: &Downloads, stopped: bool| {
+        ctx.set_stopped_by_system(stopped);
+        d.online_changed();
+    };
+    let movie = |n: u32| snapshot(&format!("tt6{n}"), "movie", &format!("Secret Title {n}"), None, None, None);
+    let id = start(&d, url_stream(&server.url("/live/one.mkv?key=hidden")), movie(1)).unwrap();
+    let other = start(&d, url_stream(&server.url("/live/two.mkv")), movie(2)).unwrap();
+    d.pause(other.clone());
+    wait_for("the first bytes", 30, || item_of(&d, &id).downloaded_bytes > 0);
+    stopped(&ctx, &d, true);
+    let item = item_of(&d, &id);
+    assert_eq!((item.state, item.error.as_deref()), (DownloadState::Queued, Some("Stopped by the system for now")));
+    assert!(d.has_active(), "the background work is wanted again");
+    std::thread::sleep(Duration::from_millis(700));
+    let sent = server.live_bytes.load(SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(server.live_bytes.load(SeqCst), sent, "nothing is transferred meanwhile");
+    assert!(sent < content.len() as u64);
+
+    // The app is ended and started again.
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline, fresh(None)).unwrap();
+    wait_for("it to go on", 30, || item_of(&d, &id).state == DownloadState::Downloading);
+    stopped(&ctx, &d, true);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Queued));
+    stopped(&ctx, &d, false);
+    wait_for("the end", 60, || d.list().len() == 1);
+    assert_eq!(state_of(&d, &other), Some(DownloadState::Paused));
+
+    d.log("the screen went off");
+    let diary = d.read_log();
+    assert!(diary.contains("the screen went off; ") && diary.contains("Queued (Stopped by the system for now)"), "{diary}");
+    for secret in ["Secret", "127.0.0.1", "hidden", ".mkv", "Addon"] {
+        assert!(!diary.contains(secret), "{secret} in the diary:\n{diary}");
+    }
+    d.shutdown();
+}
+
+/// A download over which nothing comes says so, with no speed and no time left; and goes on over new
+/// connections as soon as those bring something.
+#[test]
+fn a_download_that_stands_still_says_so() {
+    let size = 6 * 1024 * 1024usize;
+    let mute = Arc::new(AtomicBool::new(false));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let silent = mute.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let silent = silent.clone();
+            std::thread::spawn(move || {
+                let mut conn = conn;
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if !matches!(conn.read(&mut byte), Ok(1)) {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                let (from, to) = head.split_once("bytes=").and_then(|(_, r)| r.lines().next()?.split_once('-')).unwrap();
+                let (from, to): (usize, usize) = (from.parse().unwrap(), to.trim().parse::<usize>().unwrap().min(size - 1));
+                let _ = write!(conn, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{to}/{size}\r\nConnection: close\r\n\r\n", to + 1 - from);
+                for chunk in vec![7u8; to + 1 - from].chunks(8 * 1024) {
+                    while silent.load(SeqCst) {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    if conn.write_all(chunk).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+        }
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline, fresh(None)).unwrap();
+    let id = start(&d, url_stream(&format!("http://127.0.0.1:{port}/one.mkv")), snapshot("tt70", "movie", "Silent One", None, None, None)).unwrap();
+    wait_for("a speed", 30, || item_of(&d, &id).speed_bps > 0);
+    mute.store(true, SeqCst);
+    wait_for("it to say that nothing comes", 15, || item_of(&d, &id).error.as_deref() == Some("Waiting for the network"));
+    let item = item_of(&d, &id);
+    assert_eq!((item.state, item.speed_bps, item.eta_secs), (DownloadState::Downloading, 0, None));
+    mute.store(false, SeqCst);
+    wait_for("it to go on", 15, || item_of(&d, &id).error.is_none());
+    wait_for("the end", 60, || d.list().is_empty());
+    d.shutdown();
+}
+
+// ---- the order ----------------------------------------------------------------------------------
+
+/// Titles as they were asked for, the episodes of each as they are watched, whatever was pressed
+/// first; the first ones run. The same after the app was started again, and when some are done.
+#[test]
+fn downloads_go_in_order() {
+    let content = test_content(40 * 1024 * 1024);
+    let server = serve(content, 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline, fresh(None)).unwrap();
+    let begin = |d: &Arc<Downloads>, name: &str| {
+        let (title, rest) = name.split_at(1);
+        let episode = rest.split_once('x').map(|(s, e)| (s.parse().unwrap(), e.parse().unwrap()));
+        let kind = if episode.is_some() { "series" } else { "movie" };
+        let mut meta = snapshot(&format!("tt8{title}"), kind, name, None, episode, None);
+        meta.video_id = format!("tt8{name}");
+        start(d, url_stream(&server.url(&format!("/live/slow/{name}.mkv"))), meta).unwrap()
+    };
+    let names = |d: &Arc<Downloads>| d.list().iter().map(|i| i.video_id[3..].to_string()).collect::<Vec<_>>();
+    let ids: Vec<String> = ["a1x3", "f", "a2x1", "a0x1", "a1x2", "b1x1", "a1x10"].iter().map(|n| begin(&d, n)).collect();
+    let order = ["a1x2", "a1x3", "a1x10", "a2x1", "a0x1", "f", "b1x1"];
+    assert_eq!(names(&d), order);
+    let runs = |d: &Arc<Downloads>| d.list().iter().filter(|i| i.state == DownloadState::Downloading).map(|i| i.video_id[3..].to_string()).collect::<Vec<_>>();
+    wait_for("the first three to run", 20, || runs(&d) == ["a1x2", "a1x3", "a1x10"]);
+    // An earlier episode that is asked for later goes first, and the last one makes room for it.
+    begin(&d, "a1x1");
+    wait_for("it to go first", 20, || runs(&d) == ["a1x1", "a1x2", "a1x3"]);
+    // A paused one lets the next go on.
+    let a12 = ids[4].clone();
+    d.pause(a12.clone());
+    wait_for("the next to take its place", 20, || runs(&d) == ["a1x1", "a1x3", "a1x10"]);
+    d.resume(a12);
+    wait_for("it to be back", 20, || runs(&d) == ["a1x1", "a1x2", "a1x3"]);
+
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline, fresh(None)).unwrap();
+    assert_eq!(names(&d), ["a1x1", "a1x2", "a1x3", "a1x10", "a2x1", "a0x1", "f", "b1x1"]);
+    // The series keeps its place when its first episodes are gone.
+    for name in ["a1x1", "a1x2", "a1x3"] {
+        let id = d.list().iter().find(|i| i.video_id == format!("tt8{name}")).unwrap().id.clone();
+        d.cancel(id);
+    }
+    begin(&d, "a1x4");
+    assert_eq!(names(&d), ["a1x4", "a1x10", "a2x1", "a0x1", "f", "b1x1"]);
     d.shutdown();
 }

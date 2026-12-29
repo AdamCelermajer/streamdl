@@ -77,7 +77,7 @@ import kotlinx.coroutines.flow.drop
 /** One line of the list of versions on a television, and what can be done with it. */
 internal class Version(
     val stream: StreamItem, val addon: String, val words: StreamWords, val arrow: ArrowState, val downloads: Boolean, val whyNot: String?, val last: Boolean, val resolving: Boolean,
-    val onPlay: () -> Unit, val onDownload: () -> Unit, val elsewhere: RowAction?, val onRest: () -> Unit,
+    val onPlay: () -> Unit, val onDownload: () -> Unit, /** What its download can do, in the menu. */ val choices: List<RowAction>, val elsewhere: RowAction?, val onRest: () -> Unit,
 )
 
 /** Who stays on a line for so long is not only passing by. */
@@ -200,7 +200,7 @@ private fun VersionRow(version: Version, modifier: Modifier) {
             if (can) RowAction(if (external != null) "Open" else "Play", icon = if (external != null) House.external else House.play, run = version.onPlay) else null,
             if (fetches && version.whyNot == null && version.arrow is ArrowState.Idle) RowAction("Download", icon = House.download, run = version.onDownload) else null,
             version.elsewhere,
-        ),
+        ) + if (fetches) version.choices else emptyList(),
         listOfNotNull(sharp, version.addon).joinToString("  "), listOfNotNull(stream.filename?.takeIf { it.isNotBlank() }),
     )
     Box(Modifier.fillMaxWidth().height(60.dp)) {
@@ -243,14 +243,14 @@ private fun Circle(version: Version, inLight: Boolean, on: Boolean, touches: Mut
     val arrow = version.arrow
     val can = when (arrow) {
         is ArrowState.Idle -> version.whyNot == null
-        is ArrowState.Failed, is ArrowState.Paused -> true
-        else -> false
+        is ArrowState.Starting, is ArrowState.Done -> false
+        else -> true
     }
     val spoken = when (arrow) {
         is ArrowState.Idle -> listOfNotNull("Download ${version.words.spoken}", version.whyNot).joinToString(". ")
         is ArrowState.Starting -> "Starting the download"
-        is ArrowState.Queued -> "Queued"
-        is ArrowState.Running -> "Downloading, ${(arrow.progress * 100).toInt()} percent"
+        is ArrowState.Queued -> "Waiting. Pause the download"
+        is ArrowState.Running -> "Downloading, ${(arrow.progress * 100).toInt()} percent. Pause the download"
         is ArrowState.Paused -> "Paused. Resume the download"
         is ArrowState.Failed -> "Failed. Retry the download"
         is ArrowState.Done -> "Downloaded"
