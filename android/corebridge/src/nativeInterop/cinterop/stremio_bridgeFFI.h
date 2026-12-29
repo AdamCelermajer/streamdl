@@ -414,6 +414,11 @@ void uniffi_stremio_bridge_fn_method_bridge_cancel_streams(uint64_t ptr, int64_t
 uint64_t uniffi_stremio_bridge_fn_method_bridge_check_addon(uint64_t ptr, RustBuffer url
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CONFIGURE_IPTV
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CONFIGURE_IPTV
+uint64_t uniffi_stremio_bridge_fn_method_bridge_configure_iptv(uint64_t ptr, RustBuffer login, RustBuffer replaces
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CONTINUE_WATCHING
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CONTINUE_WATCHING
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_continue_watching(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -502,6 +507,16 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_hello(uint64_t ptr, RustBuffer n
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_INSTALL_ADDON
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_INSTALL_ADDON
 uint64_t uniffi_stremio_bridge_fn_method_bridge_install_addon(uint64_t ptr, RustBuffer url
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_IPTV_LOGIN
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_IPTV_LOGIN
+RustBuffer uniffi_stremio_bridge_fn_method_bridge_iptv_login(uint64_t ptr, RustBuffer transport_url, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_IPTV_STATE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_IPTV_STATE
+uint64_t uniffi_stremio_bridge_fn_method_bridge_iptv_state(uint64_t ptr, RustBuffer transport_url
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_LAST_STREAM
@@ -597,6 +612,11 @@ RustBuffer uniffi_stremio_bridge_fn_method_bridge_profiles(uint64_t ptr, RustCal
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RECENT_SEARCHES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RECENT_SEARCHES
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_recent_searches(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REFRESH_IPTV
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REFRESH_IPTV
+uint64_t uniffi_stremio_bridge_fn_method_bridge_refresh_iptv(uint64_t ptr, RustBuffer transport_url
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REFRESH_LIBRARY
@@ -1248,6 +1268,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_check_addon(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_CONFIGURE_IPTV
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_CONFIGURE_IPTV
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_configure_iptv(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_CONTINUE_WATCHING
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_CONTINUE_WATCHING
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_continue_watching(void
@@ -1353,6 +1379,18 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_hello(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_INSTALL_ADDON
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_INSTALL_ADDON
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_install_addon(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_IPTV_LOGIN
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_IPTV_LOGIN
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_iptv_login(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_IPTV_STATE
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_IPTV_STATE
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_iptv_state(void
     
 );
 #endif
@@ -1467,6 +1505,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_profiles(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RECENT_SEARCHES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RECENT_SEARCHES
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_recent_searches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REFRESH_IPTV
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REFRESH_IPTV
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_refresh_iptv(void
     
 );
 #endif

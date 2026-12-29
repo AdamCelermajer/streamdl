@@ -26,6 +26,7 @@ use stremio_core::types::remote_config::ClientInfo;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ctx::{is_sealed, runtime, Ctx};
+use crate::iptv::{self, Iptv, Refusal};
 
 /// How the reason of a failed request begins when the server answered with an error status.
 pub(super) const STATUS_REASON: &str = "Unexpected HTTP status code ";
@@ -34,6 +35,8 @@ pub(super) const CONNECT_REASON: &str = "cannot connect to the server";
 
 /// One request to the Stremio API or to an addon.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// Of `page`: somebody waits for more than this one.
+const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
 /// What addons answer is kept as long as they allow (`Cache-Control: max-age`), at most this long: what is opened
 /// again is there at once. The links of streams can end soon.
 const STREAMS_KEPT: Duration = Duration::from_secs(3 * 60);
@@ -61,7 +64,7 @@ fn kept() -> MutexGuard<'static, Vec<(String, Instant, Arc<[u8]>)>> {
 }
 
 /// The addons are asked again for everything.
-pub(super) fn forget_answers() {
+pub(crate) fn forget_answers() {
     lock(&RUNNING).clear();
     kept().clear();
 }
@@ -89,7 +92,7 @@ fn max_age(headers: &http::HeaderMap) -> Option<Duration> {
     Some(Duration::from_secs(secs.parse().ok()?)).filter(|age| !age.is_zero())
 }
 
-fn keep(url: String, age: Duration, answer: Arc<[u8]>) {
+pub(super) fn keep(url: String, age: Duration, answer: Arc<[u8]>) {
     let mut kept = kept();
     kept.retain(|(of, ..)| *of != url);
     kept.push((url, Instant::now() + age, answer));
@@ -205,6 +208,8 @@ struct EnvState {
     memory: Memory,
     /// `exec_sequential`: one queue, one worker, so storage writes keep their order.
     sequential: UnboundedSender<BoxFuture<'static, ()>>,
+    /// The addon whose server is the app itself.
+    iptv: Arc<Iptv>,
 }
 
 static STATE: OnceLock<EnvState> = OnceLock::new();
@@ -228,7 +233,7 @@ pub fn init(ctx: &Arc<Ctx>) -> std::io::Result<()> {
         });
         let memory = Memory::default();
         seal_plain_files(ctx, &memory, &dir);
-        EnvState { ctx: ctx.clone(), dir, memory, sequential: tx }
+        EnvState { iptv: Iptv::new(ctx), ctx: ctx.clone(), dir, memory, sequential: tx }
     });
     Ok(())
 }
@@ -345,6 +350,40 @@ fn key_file(dir: &std::path::Path, key: &str) -> PathBuf {
     dir.join(format!("{safe}.json"))
 }
 
+pub(super) fn iptv() -> Result<Arc<Iptv>, EnvError> {
+    state().map(|state| state.iptv.clone())
+}
+
+/// The answer of this address, for the app's own addon: what other addons say of a title. In words why there is none.
+pub(crate) async fn page(url: String) -> Result<Arc<[u8]>, String> {
+    let known = kept().iter().find(|(of, ..)| *of == url).map(|(.., answer)| answer.clone());
+    if let Some(answer) = known {
+        return Ok(answer);
+    }
+    let reason = |e: EnvError| super::env_reason(&e);
+    #[cfg(test)]
+    let request = state().map_err(reason)?.ctx.http.get(pretend(url.clone())).timeout(PAGE_TIMEOUT);
+    #[cfg(not(test))]
+    let request = state().map_err(reason)?.ctx.http.get(url.as_str()).timeout(PAGE_TIMEOUT);
+    let Reply { status, age, bytes, .. } = ask_once(&url, request).await.map_err(reason)?;
+    if !status.is_success() {
+        return Err(format!("the title is not known ({})", status.as_u16()));
+    }
+    keep(url, age.unwrap_or(TITLES_KEPT).min(TITLES_KEPT), bytes.clone());
+    Ok(bytes)
+}
+
+/// What the app's own addon answers, as a server would.
+async fn ask_iptv(login: iptv::Login, parts: Vec<String>) -> Result<Vec<u8>, EnvError> {
+    let answer = iptv()?.answer(&login, &parts).await.map_err(|refusal| match refusal {
+        Refusal::NotThere => EnvError::Fetch(format!("{STATUS_REASON}404")),
+        Refusal::Because(reason) => EnvError::Fetch(reason),
+    })?;
+    let bytes = serde_json::to_vec(&answer).map_err(|e| EnvError::Serde(json_fault(e)))?;
+    super::guard::check(&bytes).map_err(|e| EnvError::Serde(json_fault(e)))?;
+    Ok(bytes)
+}
+
 pub enum AppEnv {}
 
 impl Env for AppEnv {
@@ -353,6 +392,18 @@ impl Env for AppEnv {
     ) -> TryEnvFuture<OUT> {
         let (parts, body) = request.into_parts();
         let url = parts.uri.to_string();
+        if iptv::is_ours(&url) {
+            let online = state().is_ok_and(|state| state.ctx.is_online());
+            return async move {
+                match iptv::request(&url) {
+                    Some(_) if !online => Err(offline()),
+                    Some((login, asked)) => from_addon(&ask_iptv(login, asked).await?),
+                    None if url == iptv::unconfigured().as_str() => from_addon(iptv::first_manifest().to_string().as_bytes()),
+                    None => Err(EnvError::Fetch(format!("{STATUS_REASON}404"))),
+                }
+            }
+            .boxed_env();
+        }
         #[cfg(test)]
         let url = pretend(url);
         let body = if parts.method == Method::GET {

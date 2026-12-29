@@ -14,6 +14,7 @@
 
 mod addons;
 mod browser_login;
+mod builtin;
 mod calendar;
 mod core;
 mod env;
@@ -26,7 +27,9 @@ mod profiles;
 mod saved_titles;
 mod searches;
 
-pub(crate) use addons::{is_local, is_local_ip};
+pub(crate) use addons::{clean_line, is_local, is_local_ip, shown_host};
+pub(crate) use builtin::as_sentence;
+pub(crate) use env::{forget_answers, net_reason, page};
 #[cfg(test)]
 mod tests;
 
@@ -695,6 +698,10 @@ impl Stremio {
             first_home,
         });
         stremio.forward_core_events();
+        if let Ok(iptv) = env::iptv() {
+            let this = Arc::downgrade(&stremio);
+            iptv.on_change(move |first| this.upgrade().into_iter().for_each(|this| this.renew_iptv(first)));
+        }
         Ok(stremio)
     }
 
@@ -887,6 +894,7 @@ impl Stremio {
         self.lock().take();
         self.metas.clear();
         env::forget_answers();
+        self.forget_iptv_lists();
         Ok(())
     }
 
@@ -1080,11 +1088,15 @@ impl Stremio {
             _ => None,
         })
         .await;
-        match outcome {
+        let removed = match outcome {
             Some(Ok(())) if logged_in => self.pushed_or_put_back(&mut rx, before).await,
             Some(result) => result,
             None => Err(CoreError::internal("The addon could not be removed")),
+        };
+        if removed.is_ok() {
+            self.forget_iptv_lists();
         }
+        removed
     }
 
     // ---- catalogs ----
@@ -1131,6 +1143,7 @@ impl Stremio {
         let this = self.clone();
         // The home screen is what the app starts with and what a pull refreshes.
         self.look_for_new_episodes();
+        self.look_after_iptv();
         // One task emits every event of the request, so their order is fixed.
         runtime().spawn(async move {
             let uid = this.uid();

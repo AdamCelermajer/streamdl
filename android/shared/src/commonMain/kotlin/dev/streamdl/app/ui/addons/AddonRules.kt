@@ -3,6 +3,7 @@ package dev.streamdl.app.ui.addons
 import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.bridge.AddonOffer
 import dev.streamdl.app.bridge.AddonOfferState
+import dev.streamdl.app.bridge.IptvState
 import dev.streamdl.app.ui.settings.addonUrlProblem
 
 // What the addon screens decide, without any UI: see AddonRulesTest.
@@ -100,6 +101,7 @@ fun looksLikeAddress(query: String): Boolean = "://" in query || '/' in query
 fun installedAs(addon: Addon, installed: List<Addon>): Addon? =
     installed.firstOrNull { it.transportUrl == addon.transportUrl }
         ?: installed.firstOrNull { it.id == addon.id && it.host == addon.host }
+        ?: if (addon.iptv) installed.firstOrNull { it.iptv } else null
 
 /** What the install sheet offers for the addon it shows. */
 sealed interface SheetChoice {
@@ -135,3 +137,36 @@ fun sheetChoice(offer: AddonOffer, configured: Addon?): SheetChoice {
     if (copies.isEmpty()) return SheetChoice.Install
     return SheetChoice.ReplaceOrAdd(copies, replaceFirst = copies.first().host == addon.host)
 }
+
+// ---- the IPTV subscription ------------------------------------------------------------------
+
+/** The link of a playlist: the login is in it. */
+internal fun isPlaylistLink(server: String): Boolean =
+    server.contains("://") && server.contains("username=") && server.contains("password=")
+
+/** Enough is typed to try it. */
+internal fun isWholeLogin(server: String, user: String, password: String): Boolean =
+    server.isNotBlank() && (isPlaylistLink(server) || (user.isNotBlank() && password.isNotBlank()))
+
+/** "12,345 channels, 1 movie": what it has. While it is downloaded, what there is so far. */
+fun IptvState.summary(): String {
+    val counts = listOf(channels to "channel", movies to "movie", series to "series").filter { (n, _) -> n > 0u }
+        .joinToString(", ") { (n, what) -> "${grouped(n.toLong())} $what${if (n == 1u || what == "series") "" else "s"}" }
+    return when {
+        loading && counts.isEmpty() -> "Downloading your lists"
+        loading -> "Downloading: $counts"
+        else -> counts.ifEmpty { "Nothing downloaded yet" }
+    }
+}
+
+/** For the line in the settings. */
+internal fun IptvState?.short(): String = when {
+    this == null -> "Not configured"
+    loading -> "Downloading"
+    problem != null -> "Needs a look"
+    channels > 0u -> "${grouped(channels.toLong())} ${if (channels == 1u) "channel" else "channels"}"
+    else -> "Signed in"
+}
+
+/** 1234567 -> "1,234,567" */
+internal fun grouped(n: Long): String = n.toString().reversed().chunked(3).joinToString(",").reversed()

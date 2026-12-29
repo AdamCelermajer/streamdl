@@ -1055,3 +1055,83 @@ fn what_another_device_wrote_is_not_lost_when_a_film_starts() {
         assert_eq!(app.resume_position("tt-alex".to_owned(), "tt-alex".to_owned()), 9 * 60_000);
     }]);
 }
+
+/// The IPTV login is given once: every other device has it from the account.
+#[test]
+fn iptv_is_configured_once_for_all_devices() {
+    fn login(app: &App) -> IptvLogin {
+        IptvLogin { server: format!("http://127.0.0.1:{}", app.server.port), user: "me@home".to_owned(), password: "p&ss".to_owned(), adult: false }
+    }
+    fn addon(app: &App) -> Option<Addon> {
+        app.addons().into_iter().find(|a| a.iptv)
+    }
+    fn channels(app: &App) -> u32 {
+        run(app.iptv_state(addon(app).unwrap().transport_url)).unwrap().unwrap().channels
+    }
+    fn lists(app: &App) -> Vec<String> {
+        app.discover_catalogs().into_iter().filter(|c| c.addon_name == "IPTV").map(|c| c.name).collect()
+    }
+    fn has(app: &App, action: &str, answer: Value) {
+        app.server.state.lock().unwrap().files.insert(iptv::page(action), answer);
+    }
+    alone("iptv_is_configured_once_for_all_devices", &[
+        // The computer: the only one where the login is typed.
+        |app| {
+            has(app, "", json!({"user_info": {"auth": 1, "status": "Active"}}));
+            has(app, "get_live_categories", json!([{"category_id": "1", "category_name": "EU | FRANCE"}]));
+            has(app, "get_live_streams", json!([{"num": 1, "name": "FR - TF1", "stream_id": 11, "category_id": "1"}]));
+            for action in ["get_vod_categories", "get_vod_streams", "get_series_categories", "get_series"] {
+                has(app, action, json!([]));
+            }
+            app.sign_in();
+            run(app.configure_iptv(login(app), None)).unwrap();
+            let named = |s: &State| s.addons[ALEX].iter().any(|a| a["manifest"]["id"] == "tv.iptv.player.addon" && a["manifest"]["catalogs"].as_array().is_some_and(|c| c.len() == 2));
+            wait_until("the account", Duration::from_secs(10), || named(&app.server.state.lock().unwrap()));
+            assert_eq!(lists(app), ["All channels", "France"]);
+        },
+        // The television, new, with nothing but the account.
+        |app| {
+            let tv = App { server: app.server.clone(), folder: app.folder.join("tv"), bridge: OnceLock::new() };
+            tv.sign_in();
+            assert_eq!(lists(&tv), ["All channels", "France"], "at once, before anything is downloaded");
+            assert!(tv.iptv_login(addon(&tv).unwrap().transport_url) == Some(login(&tv)));
+            tv.request_home(1);
+            wait_until("the channels", Duration::from_secs(10), || channels(&tv) == 1);
+            let url = addon(&tv).unwrap().transport_url;
+            wait_until("the other lists", Duration::from_secs(10), || !run(tv.iptv_state(url.clone())).unwrap().unwrap().loading);
+
+            // Meanwhile another addon was installed on the phone, and the provider has another country. What the
+            // television then sends must not take the phone's addon away: without the account's list it sends nothing.
+            let phones = tv.server.state.lock().unwrap().addons[SAM][0].clone();
+            tv.server.state.lock().unwrap().addons.get_mut(ALEX).unwrap().push(phones.clone());
+            has(&tv, "get_live_categories", json!([{"category_id": "1", "category_name": "EU | FRANCE"}, {"category_id": "2", "category_name": "EU | GERMANY"}]));
+            has(&tv, "get_live_streams", json!([{"num": 1, "name": "FR - TF1", "stream_id": 11, "category_id": "1"}, {"num": 2, "name": "DE - ARD", "stream_id": 12, "category_id": "2"}]));
+            tv.server.trouble("addonCollectionGet", Trouble::Status(500));
+            tv.server.asked();
+            run(tv.refresh_iptv(url.clone())).unwrap();
+            wait_until("its channel", Duration::from_secs(10), || channels(&tv) == 2);
+            std::thread::sleep(Duration::from_secs(1));
+            let asked = tv.server.asked();
+            assert!(!asked.iter().any(|q| q.starts_with("addonCollectionSet")), "{asked:?}");
+            tv.server.trouble("addonCollectionGet", None);
+            tv.request_home(2);
+            wait_until("the other country", Duration::from_secs(10), || lists(&tv).len() == 3);
+            let account = tv.server.state.lock().unwrap().addons[ALEX].clone();
+            let there: Vec<&Value> = account.iter().map(|a| &a["transportUrl"]).collect();
+            assert!(there.contains(&&phones["transportUrl"]), "the phone's addon is still there: {there:?}");
+            assert!(account.iter().any(|a| a["manifest"]["catalogs"].as_array().is_some_and(|c| c.len() == 3)));
+            assert!(tv.addons().iter().any(|a| phones["transportUrl"] == json!(a.transport_url)));
+            tv.written();
+        },
+        // The computer again: signed out there, nothing of it is left.
+        |app| {
+            app.start(true);
+            assert_eq!(channels(app), 1, "from the disk");
+            let files = || std::fs::read_dir(app.folder.join("files").join("iptv")).unwrap().count();
+            assert!(files() > 0);
+            run(app.logout()).unwrap();
+            assert!(addon(app).is_none());
+            wait_until("the lists to go", Duration::from_secs(5), || files() == 0);
+        },
+    ]);
+}

@@ -486,7 +486,9 @@ impl Stremio {
             }
         }
         let (official, community) = futures::join!(collection_list("official"), collection_list("community"));
-        let addons = browse_list(official?, community?);
+        let mut addons = browse_list(official?, community?);
+        // The app's own comes first.
+        addons.splice(0..0, builtin::iptv_to_configure());
         *self.addon_state.collection.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), addons.clone()));
         Ok(addons)
     }
@@ -504,7 +506,7 @@ impl Stremio {
         Ok(self.with_kept_flags(descriptor))
     }
 
-    fn remember(&self, descriptor: &Descriptor) {
+    pub(super) fn remember(&self, descriptor: &Descriptor) {
         let mut checked = self.addon_state.checked.lock().unwrap_or_else(|e| e.into_inner());
         checked.retain(|(at, d)| d.transport_url != descriptor.transport_url && at.elapsed() < CHECKED_FOR);
         if checked.len() >= 8 {

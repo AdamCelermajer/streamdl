@@ -469,7 +469,7 @@ private fun EmailAndPassword(vm: AccountViewModel, state: AccountState, email: S
 /** A field without a frame until it is the one being typed in, or until what was typed is [wrong]. */
 @Composable
 internal fun AccountField(
-    label: String, value: String, onValue: (String) -> Unit, wrong: Boolean, enabled: Boolean, type: ContentType, keyboard: KeyboardOptions,
+    label: String, value: String, onValue: (String) -> Unit, wrong: Boolean, enabled: Boolean, type: ContentType?, keyboard: KeyboardOptions,
     actions: KeyboardActions = KeyboardActions.Default, look: VisualTransformation = VisualTransformation.None, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null,
 ) {
     val touch = remember { MutableInteractionSource() }
@@ -485,7 +485,7 @@ internal fun AccountField(
             focusedContainerColor = if (desk) Palette.Text.copy(alpha = 0.2f) else quiet, unfocusedContainerColor = quiet, disabledContainerColor = quiet,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
         ),
-        modifier = modifier.fillMaxWidth().border(1.5.dp, if (focused && !desk) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).leftByArrows().semantics { contentType = type },
+        modifier = modifier.fillMaxWidth().border(1.5.dp, if (focused && !desk) Palette.Amber else if (wrong) Palette.Rose else Color.Transparent, shape).leftByArrows().semantics { if (type != null) contentType = type },
     )
 }
 

@@ -17,6 +17,7 @@ uniffi::setup_scaffolding!();
 
 pub mod ctx;
 pub mod downloads;
+mod iptv;
 pub mod offline;
 #[cfg(not(target_os = "ios"))]
 pub mod play;
@@ -323,6 +324,33 @@ impl Bridge {
     pub async fn arrange_addons(&self, transport_urls: Vec<String>) -> Result<(), CoreError> {
         let s = self.stremio.clone();
         on_runtime(async move { s.arrange_addons(transport_urls).await }).await
+    }
+
+    /// Signs in to an IPTV subscription and installs the app's own IPTV addon for it. The login is in the addon's
+    /// address, as the keys of every configured addon are: so the account brings it to all devices. `replaces`: the
+    /// `Addon.transport_url` of the one that is set up again. The lists are downloaded afterwards: `iptv_state`.
+    /// Errors: `InvalidInput` (not a server, something is missing), `Auth` (wrong, or it has ended), `Network`;
+    /// otherwise as `install_addon`.
+    pub async fn configure_iptv(&self, login: IptvLogin, replaces: Option<String>) -> Result<Addon, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.configure_iptv(login, replaces).await }).await
+    }
+
+    /// The login in the address of an `Addon.iptv`, to change it. Never shown whole, never logged. None: another addon.
+    pub fn iptv_login(&self, transport_url: String) -> Option<IptvLogin> {
+        self.stremio.iptv_login(&transport_url)
+    }
+
+    /// How it stands with the subscription of an `Addon.iptv` on this device. Reads files the first time. None: another addon.
+    pub async fn iptv_state(&self, transport_url: String) -> Result<Option<IptvState>, CoreError> {
+        let s = self.stremio.clone();
+        on_blocking(move || Ok(s.iptv_state(&transport_url))).await
+    }
+
+    /// Downloads the lists of an `Addon.iptv` now (they are twice a day by themselves). Returns at once: `IptvChanged`.
+    pub async fn refresh_iptv(&self, transport_url: String) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_blocking(move || { s.refresh_iptv(&transport_url); Ok(()) }).await
     }
 
     /// Removes the addon with this `Addon.transport_url`.

@@ -131,7 +131,8 @@ private fun Question(state: AddonSheetState, vm: AddonsViewModel) {
     val note = @Composable { text: String -> Text(text, style = MaterialTheme.typography.bodyMedium) }
     when (val choice = state.choice) {
         SheetChoice.ConfigureFirst ->
-            if (addon.configureUrl == null) note("This addon cannot be set up here.")
+            if (addon.iptv) note("Press Configure and enter the login of your provider.")
+            else if (addon.configureUrl == null) note("This addon cannot be set up here.")
             else note("Set it up first: Configure opens its page. Then press Install there.")
         SheetChoice.Update -> note("You have an older version.")
         is SheetChoice.ReplaceOrAdd -> {

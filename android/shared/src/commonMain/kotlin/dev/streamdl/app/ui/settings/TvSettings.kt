@@ -91,7 +91,7 @@ private class Choice(val title: String, val items: List<MenuItem>)
 
 /** All settings are one list at the right; the parts at the left say where in it one is, and jump there. */
 @Composable
-internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: SmartPrefs, stats: StorageStats?, onSignIn: () -> Unit, onAccount: () -> Unit) {
+internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, iptv: String?, smart: SmartPrefs, stats: StorageStats?, onSignIn: () -> Unit, onAccount: () -> Unit) {
     var choice by remember { mutableStateOf<Choice?>(null) }
     var licences by remember { mutableStateOf(false) }
     val folder = Platform.current.downloadFolder
@@ -109,6 +109,7 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
     val rows = listOfNotNull(
         if (user != null) Setting(Part.Account, user.email, null, House.right, onAccount) else Setting(Part.Account, "Sign in", "Not signed in", House.right, onSignIn),
         Setting(Part.Addons, "Addons", if (addons == 0) "None" else "$addons installed", House.right) { AppLinks.browseAddons() },
+        iptv?.let { Setting(Part.Addons, "IPTV", it, House.right) { AppLinks.iptv.value = true } },
         if (folder != null && folderNow != null) Setting(Part.Downloads, "Folder", folderNow.name, House.updown) {
             choice = Choice(
                 "Folder",

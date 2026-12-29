@@ -8,6 +8,7 @@ import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.bridge.DiscoverQuery
 import dev.streamdl.app.bridge.EventListener
 import dev.streamdl.app.bridge.HomeRow
+import dev.streamdl.app.bridge.IptvState
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.SubtitleTrack
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,9 @@ class RustCore private constructor(
     override suspend fun savedCalendar(): List<CalendarEpisode> = away { bridge.savedCalendar() }
     override suspend fun addonCollection(refresh: Boolean): List<Addon> = away { bridge.addonCollection(refresh) }
     override suspend fun subtitles(kind: String, videoId: String): List<SubtitleTrack> = away { bridge.subtitles(kind, videoId) }
+
+    // Reads files the first time.
+    override suspend fun iptvState(transportUrl: String): IptvState? = away { bridge.iptvState(transportUrl) }
 
     private suspend fun <T> away(call: suspend () -> T): T = withContext(Dispatchers.Default) { call() }
 

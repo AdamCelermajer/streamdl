@@ -236,6 +236,8 @@ pub enum CoreEvent {
     /// any more: ask `profiles()` and `pin_needed()` again. When another one was opened,
     /// `AccountChanged`, `AddonsChanged` and `LibraryChanged` come too.
     ProfilesChanged,
+    /// The lists of an IPTV subscription are being downloaded (about once a second), or are there: ask `iptv_state` again.
+    IptvChanged,
 }
 
 /// A download the app moves itself (external transfers).
@@ -370,6 +372,53 @@ pub struct Addon {
     /// Its manifest says it has content for adults.
     #[uniffi(default = false)]
     pub adult: bool,
+    /// The app itself is its server (`configure_iptv`): it is set up in the app, not on a page. `host` is the
+    /// subscription's.
+    #[uniffi(default = false)]
+    pub iptv: bool,
+}
+
+/// The login of an IPTV subscription ("Xtream codes").
+#[derive(Clone, PartialEq, uniffi::Record)]
+pub struct IptvLogin {
+    /// "http://provider.example:8080". The whole link of a playlist will do: then `user` and `password` can be empty.
+    pub server: String,
+    pub user: String,
+    pub password: String,
+    /// The categories for adults are shown too.
+    #[uniffi(default = false)]
+    pub adult: bool,
+}
+
+impl std::fmt::Debug for IptvLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IptvLogin").finish_non_exhaustive()
+    }
+}
+
+/// How it stands with an IPTV subscription on this device.
+#[derive(Clone, PartialEq, uniffi::Record)]
+pub struct IptvState {
+    /// Of its server.
+    pub host: String,
+    pub user: String,
+    /// How many there are; of a list that is downloaded for the first time, so far.
+    pub channels: u32,
+    pub movies: u32,
+    pub series: u32,
+    pub loading: bool,
+    /// When the lists were downloaded. None: they were not yet.
+    pub updated_ms: Option<i64>,
+    /// When the subscription ends, if the server says it.
+    pub ends_ms: Option<i64>,
+    /// Why the last download failed, as a sentence.
+    pub problem: Option<String>,
+}
+
+impl std::fmt::Debug for IptvState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IptvState").field("loading", &self.loading).finish_non_exhaustive()
+    }
 }
 
 // No derive(Debug) on Addon and AppLink: an addon's address can hold the user's keys.

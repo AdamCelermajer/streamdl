@@ -908,6 +908,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_check_addon(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_configure_iptv(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_continue_watching(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_delete_offline(
@@ -943,6 +945,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_stremio_bridge_checksum_method_bridge_hello(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_install_addon(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_iptv_login(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_iptv_state(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_last_stream(
     ): Int
@@ -981,6 +987,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_stremio_bridge_checksum_method_bridge_profiles(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_recent_searches(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_refresh_iptv(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_refresh_library(
     ): Int
@@ -1153,6 +1161,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_check_addon(`ptr`: Long,`url`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_configure_iptv(`ptr`: Long,`login`: RustBuffer.ByValue,`replaces`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_continue_watching(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_delete_offline(`ptr`: Long,`downloadIds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1188,6 +1198,10 @@ internal object UniffiLib {
     external fun uniffi_stremio_bridge_fn_method_bridge_hello(`ptr`: Long,`name`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_install_addon(`ptr`: Long,`url`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_iptv_login(`ptr`: Long,`transportUrl`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_iptv_state(`ptr`: Long,`transportUrl`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_last_stream(`ptr`: Long,`metaId`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1227,6 +1241,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_recent_searches(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_refresh_iptv(`ptr`: Long,`transportUrl`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_refresh_library(`ptr`: Long,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_refresh_profiles(`ptr`: Long,
@@ -1510,6 +1526,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_check_addon() and 0xFFFF) != 47093) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_configure_iptv() and 0xFFFF) != 43522) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_continue_watching() and 0xFFFF) != 29066) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1562,6 +1581,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_install_addon() and 0xFFFF) != 39319) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_iptv_login() and 0xFFFF) != 9958) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_iptv_state() and 0xFFFF) != 21542) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_last_stream() and 0xFFFF) != 19120) {
@@ -1619,6 +1644,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_recent_searches() and 0xFFFF) != 22075) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_refresh_iptv() and 0xFFFF) != 9278) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_refresh_library() and 0xFFFF) != 49225) {
@@ -2510,6 +2538,36 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * Signs in to an IPTV subscription and installs the app's own IPTV addon for it. The login is in the addon's
+     * address, as the keys of every configured addon are: so the account brings it to all devices. `replaces`: the
+     * `Addon.transport_url` of the one that is set up again. The lists are downloaded afterwards: `iptv_state`.
+     * Errors: `InvalidInput` (not a server, something is missing), `Auth` (wrong, or it has ended), `Network`;
+     * otherwise as `install_addon`.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `configureIptv`(`login`: IptvLogin, `replaces`: kotlin.String?) : Addon {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_configure_iptv(
+                uniffiHandle,
+                
+        FfiConverterTypeIptvLogin.lower(`login`),
+        FfiConverterOptionalString.lower(`replaces`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeAddon.lift(it) },
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
+
+    
+    /**
      * Titles in progress and titles with new episodes, most recent first. No network.
      */override fun `continueWatching`(): List<LibraryItem> {
             return FfiConverterSequenceTypeLibraryItem.lift(
@@ -2870,6 +2928,48 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeAddon.lift(it) },
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The login in the address of an `Addon.iptv`, to change it. Never shown whole, never logged. None: another addon.
+     */override fun `iptvLogin`(`transportUrl`: kotlin.String): IptvLogin? {
+            return FfiConverterOptionalTypeIptvLogin.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_iptv_login(
+        it,
+        
+        FfiConverterString.lower(`transportUrl`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * How it stands with the subscription of an `Addon.iptv` on this device. Reads files the first time. None: another addon.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `iptvState`(`transportUrl`: kotlin.String) : IptvState? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_iptv_state(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`transportUrl`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeIptvState.lift(it) },
         // Error FFI converter
         CoreExceptionErrorHandler,
     )
@@ -3256,6 +3356,32 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     )
     }
     
+
+    
+    /**
+     * Downloads the lists of an `Addon.iptv` now (they are twice a day by themselves). Returns at once: `IptvChanged`.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `refreshIptv`(`transportUrl`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_refresh_iptv(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`transportUrl`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**
@@ -4816,6 +4942,7 @@ public object FfiConverterTypeAddon: FfiConverterRustBuffer<Addon> {
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -4833,7 +4960,8 @@ public object FfiConverterTypeAddon: FfiConverterRustBuffer<Addon> {
             FfiConverterString.allocationSize(value.`host`) +
             FfiConverterOptionalString.allocationSize(value.`configureUrl`) +
             FfiConverterBoolean.allocationSize(value.`configurationRequired`) +
-            FfiConverterBoolean.allocationSize(value.`adult`)
+            FfiConverterBoolean.allocationSize(value.`adult`) +
+            FfiConverterBoolean.allocationSize(value.`iptv`)
     )
 
     override fun write(value: Addon, buf: ByteBuffer) {
@@ -4851,6 +4979,7 @@ public object FfiConverterTypeAddon: FfiConverterRustBuffer<Addon> {
             FfiConverterOptionalString.write(value.`configureUrl`, buf)
             FfiConverterBoolean.write(value.`configurationRequired`, buf)
             FfiConverterBoolean.write(value.`adult`, buf)
+            FfiConverterBoolean.write(value.`iptv`, buf)
     }
 }
 
@@ -5249,6 +5378,77 @@ public object FfiConverterTypeHomeRow: FfiConverterRustBuffer<HomeRow> {
     override fun write(value: HomeRow, buf: ByteBuffer) {
             FfiConverterInt.write(value.`index`, buf)
             FfiConverterTypeCatalogRow.write(value.`row`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeIptvLogin: FfiConverterRustBuffer<IptvLogin> {
+    override fun read(buf: ByteBuffer): IptvLogin {
+        return IptvLogin(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: IptvLogin) = (
+            FfiConverterString.allocationSize(value.`server`) +
+            FfiConverterString.allocationSize(value.`user`) +
+            FfiConverterString.allocationSize(value.`password`) +
+            FfiConverterBoolean.allocationSize(value.`adult`)
+    )
+
+    override fun write(value: IptvLogin, buf: ByteBuffer) {
+            FfiConverterString.write(value.`server`, buf)
+            FfiConverterString.write(value.`user`, buf)
+            FfiConverterString.write(value.`password`, buf)
+            FfiConverterBoolean.write(value.`adult`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeIptvState: FfiConverterRustBuffer<IptvState> {
+    override fun read(buf: ByteBuffer): IptvState {
+        return IptvState(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: IptvState) = (
+            FfiConverterString.allocationSize(value.`host`) +
+            FfiConverterString.allocationSize(value.`user`) +
+            FfiConverterUInt.allocationSize(value.`channels`) +
+            FfiConverterUInt.allocationSize(value.`movies`) +
+            FfiConverterUInt.allocationSize(value.`series`) +
+            FfiConverterBoolean.allocationSize(value.`loading`) +
+            FfiConverterOptionalLong.allocationSize(value.`updatedMs`) +
+            FfiConverterOptionalLong.allocationSize(value.`endsMs`) +
+            FfiConverterOptionalString.allocationSize(value.`problem`)
+    )
+
+    override fun write(value: IptvState, buf: ByteBuffer) {
+            FfiConverterString.write(value.`host`, buf)
+            FfiConverterString.write(value.`user`, buf)
+            FfiConverterUInt.write(value.`channels`, buf)
+            FfiConverterUInt.write(value.`movies`, buf)
+            FfiConverterUInt.write(value.`series`, buf)
+            FfiConverterBoolean.write(value.`loading`, buf)
+            FfiConverterOptionalLong.write(value.`updatedMs`, buf)
+            FfiConverterOptionalLong.write(value.`endsMs`, buf)
+            FfiConverterOptionalString.write(value.`problem`, buf)
     }
 }
 
@@ -6644,6 +6844,7 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 FfiConverterOptionalString.read(buf),
                 )
             17 -> CoreEvent.ProfilesChanged
+            18 -> CoreEvent.IptvChanged
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -6777,6 +6978,12 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 4UL
             )
         }
+        is CoreEvent.IptvChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: CoreEvent, buf: ByteBuffer) {
@@ -6873,6 +7080,10 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
             }
             is CoreEvent.ProfilesChanged -> {
                 buf.putInt(17)
+                Unit
+            }
+            is CoreEvent.IptvChanged -> {
+                buf.putInt(18)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -7237,6 +7448,64 @@ public object FfiConverterOptionalTypeDiscoverQuery: FfiConverterRustBuffer<Disc
         } else {
             buf.put(1)
             FfiConverterTypeDiscoverQuery.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeIptvLogin: FfiConverterRustBuffer<IptvLogin?> {
+    override fun read(buf: ByteBuffer): IptvLogin? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeIptvLogin.read(buf)
+    }
+
+    override fun allocationSize(value: IptvLogin?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeIptvLogin.allocationSize(value)
+        }
+    }
+
+    override fun write(value: IptvLogin?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeIptvLogin.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeIptvState: FfiConverterRustBuffer<IptvState?> {
+    override fun read(buf: ByteBuffer): IptvState? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeIptvState.read(buf)
+    }
+
+    override fun allocationSize(value: IptvState?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeIptvState.allocationSize(value)
+        }
+    }
+
+    override fun write(value: IptvState?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeIptvState.write(value, buf)
         }
     }
 }

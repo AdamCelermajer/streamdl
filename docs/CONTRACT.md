@@ -159,6 +159,7 @@ enum CoreEvent {
   DownloadsChanged { items: [DownloadItem] }  // the full queue; on every state change, <= ~2/s while downloading
   OfflineLibraryChanged              // reload offline_library(), storage_stats(), download_badges()
   ProfilesChanged                    // reload profiles(), pin_needed(); another one opened: AccountChanged etc. come too
+  IptvChanged                        // reload iptv_state(); about once a second while lists are downloaded
 }
 ```
 
@@ -246,6 +247,10 @@ remove_addon(transport_url: String) async      // NotFound, InvalidInput (protec
 check_addon(url: String) async -> AddonOffer   // looks, installs nothing. InvalidInput, Network
 addon_collection(refresh: bool) async -> [Addon]   // Stremio's public list, official first. Network
 parse_link(link: String) -> AppLink            // where a stremio:// link leads. No network
+configure_iptv(login: IptvLogin, replaces: String?) async -> Addon   // signs in and installs the app's own IPTV addon. InvalidInput, Auth, Network
+iptv_login(transport_url) -> IptvLogin?        // to change it. None: another addon
+iptv_state(transport_url) async -> IptvState?  // on this device
+refresh_iptv(transport_url) async              // downloads the lists now; returns at once: IptvChanged
 
 record Addon {
   id, name, version: String; description, logo: String?
@@ -257,7 +262,10 @@ record Addon {
   configure_url: String?         // for the browser; holds a configured addon's settings: never shown or logged
   configuration_required: bool   // installed only from its configure page
   adult: bool
+  iptv: bool                     // the app itself is its server: set up with configure_iptv, not on a page
 }
+record IptvLogin { server, user, password: String, adult: bool }   // server: or the whole link of a playlist
+record IptvState { host, user: String, channels, movies, series: u32, loading: bool, updated_ms, ends_ms: i64?, problem: String? }
 record AddonOffer { addon: Addon, state: AddonOfferState, copies: [Addon] }   // copies: same id, other address, not protected
 enum AddonOfferState { New, Installed, Changed }     // Changed: installed, and installing it updates it
 enum AppLink {
@@ -269,6 +277,26 @@ enum AppLink {
 
 What `check_addon` found is kept for 30 minutes: Install installs what the sheet showed, not what
 the address answers a moment later. The app shows `Addon.host`, never `transport_url`.
+
+**The IPTV addon** (`rust/bridge/src/iptv`, `stremio/builtin.rs`) is one the app itself answers for: the channels, films and
+series of a subscription ("Xtream codes") as catalogs, and what it has of a film or an episode among the streams of the other
+addons. It is configured once, as other addons are on their pages: the login is in its address,
+
+    https://iptv.streamdl.invalid/<base64url of {"s": server, "u": user, "p": password, "a": 1 for adult}>/manifest.json
+
+so the account brings it to every device, with nothing to type there. (`.invalid` belongs to nobody: `AppEnv::fetch` answers
+before anything is sent, and another app that asks for it gets nothing.) Changing the format of the address signs everybody
+out; its ids (`iptv:live:<id>`, `iptv:movie:<id>`, `iptv:series:<id>`, `iptv:episode:<series>:<id>:<ending>`,
+`iptv-library`, `iptv-live-<country>`) are in people's libraries. The unconfigured entry, `https://iptv.streamdl.invalid/manifest.json`,
+stands first in `addon_collection` and has `configuration_required`.
+
+Every device downloads the lists for itself, a kind at a time into a new SQLite file that takes the place of the old one when
+it is whole: `<filesDir>/iptv/<key>-<kind>-<time>.db`, where the key says nothing of the login. They are renewed when something is asked
+after 12 hours (7 days over mobile data), not while a film plays; a list that breaks off, or is empty, leaves the old one.
+The first time a page waits up to 10 seconds, then says that they are still being downloaded. The countries and genres are
+known only afterwards: the installed manifest is renewed then, with the account's list of addons pulled right before (the
+account keeps the last list that is sent; without that pull nothing is sent, and it is tried again later). Which name is a country and which name is the film that is
+looked for is decided in `places.rs` and `names.rs`.
 
 ### 3.6 Home, Discover, Search
 
@@ -853,7 +881,7 @@ aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (in
 `runtime().block_on`), need no network, and are called once per process.
 
 - **stremio** (`stremio/mod.rs`, `pub struct Stremio`): `login`, `logout`, `user`, `sync`,
-  `profiles`, `refresh_profiles`, `switch_profile`, `profile_limit`, `save_profile`, `delete_profile`, `pin_needed`, `on_change`, `addons`, `install_addon`, `replace_addon`, `arrange_addons`, `remove_addon`, `check_addon`, `addon_collection`, `home`, `discover_catalogs`, `discover`,
+  `profiles`, `refresh_profiles`, `switch_profile`, `profile_limit`, `save_profile`, `delete_profile`, `pin_needed`, `on_change`, `addons`, `install_addon`, `replace_addon`, `arrange_addons`, `remove_addon`, `check_addon`, `addon_collection`, `configure_iptv`, `iptv_login`, `iptv_state`, `refresh_iptv`, `home`, `discover_catalogs`, `discover`,
   `request_search(request_id, ..)`, `cancel_search`,
   `meta`, `request_streams(request_id, ..)`, `cancel_streams`, `library`, `continue_watching`,
   `add_to_library`, `remove_from_library`, `report_progress`, `resume_position`, `mark_watched`,

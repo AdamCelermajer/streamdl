@@ -9,6 +9,9 @@ of your addons and the links of what you played or are downloading are encrypted
 (Android Keystore, iOS and macOS Keychain, the keyring of a Linux desktop) or locks for your user (Windows data protection). The list of your downloads, the
 settings and saved pictures are not encrypted.
 
+If you set up an IPTV subscription, the names in its lists are kept on the device too, not encrypted; the login is part of the
+addon's address, so it is.
+
 The folder of the downloads has the names and descriptions of the videos, no links.
 
 **When you remove the app:**
@@ -36,6 +39,8 @@ The folder of the downloads has the names and descriptions of the videos, no lin
   addons, library and progress, so that they are the same on your other devices. If the
   account has a picture, it is loaded from the address Stremio gives for it. To delete that account and its
   data, use Stremio's own site.
+- **Your IPTV provider**, only if you set one up: your login and what you open or play of it. If you are signed in to Stremio,
+  the login goes there with the addresses of your other addons, so that your other devices have it.
 - **Servers of videos, pictures and subtitles:** a normal request for the file.
 - **GitHub**, only on Windows, macOS and Linux: once an hour the app asks there whether it has a new version, and gets it when you want it.
 - **Torrents**, only if you play or download one: everybody who shares or gets the same torrent, and the public servers and

@@ -8,6 +8,8 @@ import dev.streamdl.app.bridge.AddonOffer
 import dev.streamdl.app.bridge.AppLink
 import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.bridge.CoreException
+import dev.streamdl.app.bridge.IptvLogin
+import dev.streamdl.app.bridge.IptvState
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.userMessage
@@ -40,6 +42,16 @@ data class AddonSheetState(
     val working: Boolean = false,
 )
 
+/** The login of the IPTV subscription, being typed. */
+data class IptvForm(
+    /** The installed one that is changed. Null: a new one. */
+    val addon: Addon? = null,
+    /** What the form begins with. */
+    val login: IptvLogin? = null,
+    val working: Boolean = false,
+    val problem: String? = null,
+)
+
 /**
  * Installing, replacing and removing addons, for every screen: the sheet of a `stremio://` link,
  * the list of addons. Lives as long as the activity: an install goes on when its sheet
@@ -68,6 +80,14 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
     private val _removing = MutableStateFlow<Addon?>(null)
     val removing: StateFlow<Addon?> = _removing
 
+    /** The IPTV login, while it is open. */
+    private val _iptv = MutableStateFlow<IptvForm?>(null)
+    val iptv: StateFlow<IptvForm?> = _iptv
+
+    /** How it stands with the IPTV subscription; null: there is none. */
+    private val _iptvState = MutableStateFlow<IptvState?>(null)
+    val iptvState: StateFlow<IptvState?> = _iptvState
+
     /** The address of each addon that was installed as a new one. */
     private val _added = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val added: SharedFlow<String> = _added
@@ -87,7 +107,10 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
         viewModelScope.launch {
             val core = runCatching { CoreProvider.await() }.getOrNull() ?: return@launch
             reload()
-            core.events.collect { if (it is CoreEvent.AddonsChanged || it is CoreEvent.AccountChanged) reload() }
+            core.events.collect {
+                if (it is CoreEvent.AddonsChanged || it is CoreEvent.AccountChanged) reload()
+                else if (it is CoreEvent.IptvChanged) reloadIptv()
+            }
         }
     }
 
@@ -100,9 +123,66 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
             }
             _installed.value = wanted?.let { order -> arranged(addons, order) { it.transportUrl } } ?: addons
             _known.value = true
+            reloadIptv()
             viewModelScope.launch { HomeNetwork.askOnce(addons.map { it.transportUrl }) }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
+        }
+    }
+
+    /** The installed IPTV addon: the app itself is its server, and has its settings. */
+    private fun iptvAddon(): Addon? = _installed.value.firstOrNull { it.iptv }
+
+    private suspend fun reloadIptv() {
+        val addon = iptvAddon()
+        _iptvState.value = if (addon == null) null else runCatching { CoreProvider.await().iptvState(addon.transportUrl) }.getOrNull()
+    }
+
+    /** Opens the login of the IPTV subscription: the installed one's, or an empty one. */
+    fun openIptv() {
+        viewModelScope.launch {
+            // (A profile that may not change its addons does not see the login either.)
+            if (!_mayChange.value) return@launch say("This profile may not change its addons.")
+            val addon = iptvAddon()
+            _iptv.value = IptvForm(addon, addon?.let { CoreProvider.await().iptvLogin(it.transportUrl) })
+        }
+    }
+
+    fun closeIptv() {
+        _iptv.value = null
+    }
+
+    /** Signs in, and installs the addon with this login: in the place of the one that is there. */
+    fun saveIptv(login: IptvLogin) {
+        val form = _iptv.value ?: return
+        if (form.working) return
+        _iptv.value = form.copy(working = true, problem = null)
+        viewModelScope.launch {
+            val problem = try {
+                HomeNetwork.ask(login.server)
+                CoreProvider.await().configureIptv(login, form.addon?.transportUrl)
+                null
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                HomeNetwork.explained(t.userMessage(), login.server)
+            }
+            if (problem == null) {
+                reload()
+                // The sheet that led here was about the addon as it was.
+                close()
+                say("Signed in to IPTV. Your lists are being downloaded.")
+            }
+            val open = _iptv.value?.working == true
+            if (open) _iptv.value = if (problem == null) null else form.copy(problem = problem)
+            else if (problem != null) say("IPTV: $problem")
+        }
+    }
+
+    fun refreshIptv() {
+        val addon = iptvAddon() ?: return
+        viewModelScope.launch {
+            runCatching { CoreProvider.await().refreshIptv(addon.transportUrl) }
+            reloadIptv()
         }
     }
 
@@ -251,6 +331,7 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
             reload()
             // The sheet was about this addon.
             if (sheetUrl == addon.transportUrl) close()
+            if (_iptv.value?.addon?.transportUrl == addon.transportUrl) closeIptv()
             say("${addon.name} was removed.")
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
@@ -298,9 +379,10 @@ class AddonsViewModel(private val say: (String) -> Unit) : ViewModel() {
 
     /**
      * Opens the addon's configure page in the browser. Its "Install" button is a `stremio://`
-     * link that comes back here with the configured address.
+     * link that comes back here with the configured address. The IPTV addon is set up in the app.
      */
     fun configure(addon: Addon, browser: UriHandler) {
+        if (addon.iptv) return openIptv()
         val page = addon.configureUrl ?: return
         configured = installedAs(addon, _installed.value)
         // The exception's own text has the address in it.

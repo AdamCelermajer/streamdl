@@ -17,6 +17,7 @@ use crate::ctx::runtime;
 mod addons;
 mod browser_login;
 mod calendar;
+mod iptv;
 mod metas;
 mod profiles;
 mod waits;

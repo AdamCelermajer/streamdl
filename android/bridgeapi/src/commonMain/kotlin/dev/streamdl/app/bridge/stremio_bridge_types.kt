@@ -254,6 +254,15 @@ public interface BridgeInterface {
     suspend fun `checkAddon`(`url`: kotlin.String): AddonOffer
     
     /**
+     * Signs in to an IPTV subscription and installs the app's own IPTV addon for it. The login is in the addon's
+     * address, as the keys of every configured addon are: so the account brings it to all devices. `replaces`: the
+     * `Addon.transport_url` of the one that is set up again. The lists are downloaded afterwards: `iptv_state`.
+     * Errors: `InvalidInput` (not a server, something is missing), `Auth` (wrong, or it has ended), `Network`;
+     * otherwise as `install_addon`.
+     */
+    suspend fun `configureIptv`(`login`: IptvLogin, `replaces`: kotlin.String?): Addon
+    
+    /**
      * Titles in progress and titles with new episodes, most recent first. No network.
      */
     fun `continueWatching`(): List<LibraryItem>
@@ -356,6 +365,16 @@ public interface BridgeInterface {
     suspend fun `installAddon`(`url`: kotlin.String): Addon
     
     /**
+     * The login in the address of an `Addon.iptv`, to change it. Never shown whole, never logged. None: another addon.
+     */
+    fun `iptvLogin`(`transportUrl`: kotlin.String): IptvLogin?
+    
+    /**
+     * How it stands with the subscription of an `Addon.iptv` on this device. Reads files the first time. None: another addon.
+     */
+    suspend fun `iptvState`(`transportUrl`: kotlin.String): IptvState?
+    
+    /**
      * The stream last played for this video (`remember_stream`), so that Resume can skip the
      * streams sheet: pass it to `resolve_stream`. None: never played, or no longer known.
      * `playable` says whether it can be played with the settings of now. A `Url` stream's link may have expired: when
@@ -455,6 +474,11 @@ public interface BridgeInterface {
      * What was searched for lately (at most 20), the newest first. No network.
      */
     fun `recentSearches`(): List<kotlin.String>
+    
+    /**
+     * Downloads the lists of an `Addon.iptv` now (they are twice a day by themselves). Returns at once: `IptvChanged`.
+     */
+    suspend fun `refreshIptv`(`transportUrl`: kotlin.String)
     
     /**
      * Looks at the folders again: the user can move, rename and delete videos outside the app.
@@ -967,6 +991,12 @@ data class Addon (
      * Its manifest says it has content for adults.
      */
     var `adult`: kotlin.Boolean = false 
+    , 
+    /**
+     * The app itself is its server (`configure_iptv`): it is set up in the app, not on a page. `host` is the
+     * subscription's.
+     */
+    var `iptv`: kotlin.Boolean = false 
     
 ){
     
@@ -1392,6 +1422,79 @@ data class HomeRow (
     var `index`: kotlin.Int
     , 
     var `row`: CatalogRow
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * The login of an IPTV subscription ("Xtream codes").
+ */
+data class IptvLogin (
+    /**
+     * "http://provider.example:8080". The whole link of a playlist will do: then `user` and `password` can be empty.
+     */
+    var `server`: kotlin.String
+    , 
+    var `user`: kotlin.String
+    , 
+    var `password`: kotlin.String
+    , 
+    /**
+     * The categories for adults are shown too.
+     */
+    var `adult`: kotlin.Boolean = false 
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * How it stands with an IPTV subscription on this device.
+ */
+data class IptvState (
+    /**
+     * Of its server.
+     */
+    var `host`: kotlin.String
+    , 
+    var `user`: kotlin.String
+    , 
+    /**
+     * How many there are; of a list that is downloaded for the first time, so far.
+     */
+    var `channels`: kotlin.UInt
+    , 
+    var `movies`: kotlin.UInt
+    , 
+    var `series`: kotlin.UInt
+    , 
+    var `loading`: kotlin.Boolean
+    , 
+    /**
+     * When the lists were downloaded. None: they were not yet.
+     */
+    var `updatedMs`: kotlin.Long?
+    , 
+    /**
+     * When the subscription ends, if the server says it.
+     */
+    var `endsMs`: kotlin.Long?
+    , 
+    /**
+     * Why the last download failed, as a sentence.
+     */
+    var `problem`: kotlin.String?
     
 ){
     
@@ -2820,6 +2923,12 @@ sealed class CoreEvent {
      * `AccountChanged`, `AddonsChanged` and `LibraryChanged` come too.
      */
     object ProfilesChanged : CoreEvent()
+    
+    
+    /**
+     * The lists of an IPTV subscription are being downloaded (about once a second), or are there: ask `iptv_state` again.
+     */
+    object IptvChanged : CoreEvent()
     
     
 

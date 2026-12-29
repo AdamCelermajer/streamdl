@@ -38,6 +38,7 @@ import dev.streamdl.app.ui.account.AccountSheet
 import dev.streamdl.app.ui.account.Avatar
 import dev.streamdl.app.ui.addons.AddonsViewModel
 import dev.streamdl.app.ui.addons.AppLinks
+import dev.streamdl.app.ui.addons.short
 import dev.streamdl.app.ui.common.OutlinedButton
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -57,9 +58,11 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     val isFake by app.isFake.collectAsStateWithLifecycle()
     val smart by app.smartPrefs.collectAsStateWithLifecycle()
     val installed by addons.installed.collectAsStateWithLifecycle()
+    val iptv by addons.iptvState.collectAsStateWithLifecycle()
+    val mayChange by addons.mayChange.collectAsStateWithLifecycle()
     var account by remember { mutableStateOf(false) }
 
-    if (onTv) TvSettings(app, user, installed.size, smart, storage, onSignIn) { account = true }
+    if (onTv) TvSettings(app, user, installed.size, if (mayChange) iptv.short() else null, smart, storage, onSignIn) { account = true }
     else Column(Modifier.fillMaxSize()) {
         // The cards are in the middle: the page's name stands above them, not at the window's edge.
         ScreenHeader("Settings", Modifier.padding(horizontal = (sideRoom(640.dp) - 4.dp).coerceAtLeast(0.dp)))
@@ -77,6 +80,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     if (current != null) PageRow(current.email, start = { Avatar(current, 32.dp) }) { account = true }
                     else PageRow("Sign in", onClick = onSignIn)
                     PageRow("Addons", value = installed.size.takeIf { it > 0 }?.let { "$it installed" }) { AppLinks.browseAddons() }
+                    if (mayChange) PageRow("IPTV", value = iptv.short()) { AppLinks.iptv.value = true }
                 }
             }
             item(key = "downloads") {

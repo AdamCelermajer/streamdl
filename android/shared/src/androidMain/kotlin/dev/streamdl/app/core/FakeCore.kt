@@ -16,6 +16,8 @@ import dev.streamdl.app.bridge.DownloadBadge
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.HomeRow
+import dev.streamdl.app.bridge.IptvLogin
+import dev.streamdl.app.bridge.IptvState
 import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.MetaLink
@@ -366,6 +368,55 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
         return addon
     }
 
+    /** The sample subscription. The password "wrong" is wrong; the lists take a moment. */
+    override suspend fun configureIptv(login: IptvLogin, replaces: String?): Addon {
+        mayManageAddons()
+        delay(700)
+        if (login.password == "wrong") throw CoreException.Auth("The username or the password is not correct.")
+        val addon = iptvAddon.copy(
+            transportUrl = "${iptvAddon.transportUrl.removeSuffix("manifest.json")}${login.hashCode()}/manifest.json", host = login.server.substringAfter("://").substringBefore('/'),
+            configurationRequired = false, official = false,
+        )
+        synchronized(lock) {
+            iptvLogin = login
+            val place = installed.indexOfFirst { it.iptv }
+            if (place >= 0) installed[place] = addon else installed.add(addon)
+        }
+        flow.tryEmit(CoreEvent.AddonsChanged)
+        refreshIptv(addon.transportUrl)
+        return addon
+    }
+
+    override fun iptvLogin(transportUrl: String): IptvLogin? = iptvLogin
+
+    override suspend fun iptvState(transportUrl: String): IptvState? = iptvLogin?.let {
+        val part = iptvPart
+        IptvState(
+            host = it.server.substringAfter("://").substringBefore('/'), user = it.user, channels = (4180 * part / 100).toUInt(), movies = (21930 * part / 100).toUInt(), series = (5210 * part / 100).toUInt(),
+            loading = part < 100, updatedMs = System.currentTimeMillis().takeIf { part == 100 }, endsMs = null, problem = null,
+        )
+    }
+
+    override suspend fun refreshIptv(transportUrl: String) {
+        iptvPart = 0
+        scope.launch {
+            while (iptvPart < 100) {
+                delay(500)
+                iptvPart += 20
+                flow.tryEmit(CoreEvent.IptvChanged)
+            }
+        }
+    }
+
+    private var iptvLogin: IptvLogin? = null
+    @Volatile private var iptvPart = 100
+
+    private val iptvAddon = Addon(
+        id = "tv.iptv.player.addon", name = "IPTV", version = "3.0.0", description = "The channels, movies and series of your IPTV subscription.", logo = null,
+        transportUrl = "https://iptv.streamdl.invalid/manifest.json", types = listOf("tv", "movie", "series"), resources = listOf("catalog", "meta", "stream"), official = true, `protected` = false,
+        host = "This app", configureUrl = "https://iptv.streamdl.invalid/configure", configurationRequired = true, iptv = true,
+    )
+
     private val publicAddons: List<Addon> by lazy {
         fun sample(host: String, name: String, description: String?, types: List<String>, resources: List<String>, official: Boolean = false, page: Boolean = false, must: Boolean = false) = Addon(
             id = "fake.$host", name = name, version = "1.4.2", description = description, logo = null,
@@ -373,6 +424,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
             host = host, configureUrl = if (page) "https://$host/configure" else null, configurationRequired = must,
         )
         listOf(
+            iptvAddon,
             synchronized(lock) { installed.first() },
             sample("subs.example", "Sample Subtitles", "Subtitles in many languages.", listOf("movie", "series"), listOf("subtitles"), official = true),
             sample("direct.example", "Direct Links", "Direct https streams", listOf("movie", "series"), listOf("stream"), page = true),

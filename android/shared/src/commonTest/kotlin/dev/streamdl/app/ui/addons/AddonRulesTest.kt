@@ -3,6 +3,7 @@ package dev.streamdl.app.ui.addons
 import dev.streamdl.app.bridge.Addon
 import dev.streamdl.app.bridge.AddonOffer
 import dev.streamdl.app.bridge.AddonOfferState
+import dev.streamdl.app.bridge.IptvState
 import dev.streamdl.app.ui.settings.addonHost
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -130,6 +131,39 @@ class AddonRulesTest {
         assertEquals(false, looksLikeAddress("one.example"))
         assertEquals("one.example", addonHost("https://user:pass@one.example/KEY/manifest.json"))
         assertEquals("one.example:7000", addonHost("one.example:7000?key=1"))
+    }
+
+    @Test
+    fun aSubscriptionIsConfiguredHere() {
+        val entry = addon("https://iptv.streamdl.invalid/manifest.json", id = "tv.iptv", must = true).copy(iptv = true, host = "This app")
+        val mine = addon("https://iptv.streamdl.invalid/KEY/manifest.json", id = "tv.iptv").copy(iptv = true, host = "tv.example")
+        // The entry of the list has no login and no server yet, the installed one has.
+        assertEquals(mine, installedAs(entry, list + mine))
+        assertNull(installedAs(entry, list))
+
+        assertEquals(true, isWholeLogin("tv.example:8080", "me", "secret"))
+        for ((server, user, password) in listOf(Triple(" ", "me", "secret"), Triple("tv.example", "", "secret"), Triple("tv.example", "me", " "))) {
+            assertEquals(false, isWholeLogin(server, user, password))
+        }
+        // The link of a playlist has it all.
+        assertEquals(true, isWholeLogin("http://tv.example/get.php?username=me&password=secret&type=m3u_plus", "", ""))
+        assertEquals(false, isPlaylistLink("http://tv.example/get.php?username=me"))
+    }
+
+    @Test
+    fun whatASubscriptionHas() {
+        fun state(channels: Int = 0, movies: Int = 0, series: Int = 0, loading: Boolean = false, problem: String? = null) =
+            IptvState("tv.example", "me", channels.toUInt(), movies.toUInt(), series.toUInt(), loading, null, null, problem)
+        assertEquals("12,345 channels, 1 movie, 1 series", state(12345, 1, 1).summary())
+        assertEquals("Downloading your lists", state(loading = true).summary())
+        assertEquals("Downloading: 1 channel", state(1, loading = true).summary())
+        assertEquals("Nothing downloaded yet", state().summary())
+        assertEquals("Not configured", null.short())
+        assertEquals("Downloading", state(5, loading = true).short())
+        assertEquals("Needs a look", state(5, problem = "The login is wrong").short())
+        assertEquals("1,000 channels", state(1000, 2).short())
+        assertEquals("Signed in", state(0, 2).short())
+        assertEquals(listOf("0", "999", "1,000", "1,234,567"), listOf(0L, 999, 1000, 1234567).map(::grouped))
     }
 
     @Test

@@ -49,7 +49,14 @@ fun AddonHost(app: AppViewModel, addons: AddonsViewModel, open: (String) -> Unit
         AppLinks.browse.value = null
     }
 
+    val iptv by AppLinks.iptv.collectAsStateWithLifecycle()
+    LaunchedEffect(iptv) {
+        if (iptv) addons.openIptv()
+        AppLinks.iptv.value = false
+    }
+
     AddonSheet(app, addons)
+    IptvSheet(app, addons)
     RemoveAddonDialog(app, addons)
 }
 

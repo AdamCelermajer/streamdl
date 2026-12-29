@@ -87,6 +87,7 @@ pub fn addon(d: &Descriptor) -> Addon {
     if !d.manifest.catalogs.is_empty() && !resources.iter().any(|r| r == "catalog") {
         resources.insert(0, "catalog".to_owned());
     }
+    let iptv = crate::iptv::is_ours(d.transport_url.as_str());
     Addon {
         id: d.manifest.id.clone(),
         name: addons::addon_name(d),
@@ -98,10 +99,15 @@ pub fn addon(d: &Descriptor) -> Addon {
         resources: addons::clean_words(resources.iter().map(String::as_str)),
         official: d.flags.official,
         protected: d.flags.protected,
-        host: addons::host_label(&d.transport_url),
+        host: match crate::iptv::Login::of(&d.transport_url) {
+            Some(login) => login.host(),
+            None if iptv => "This app".to_owned(),
+            None => addons::host_label(&d.transport_url),
+        },
         configure_url: addons::configure_url(d),
         configuration_required: d.manifest.behavior_hints.configuration_required,
         adult: d.manifest.behavior_hints.adult,
+        iptv,
     }
 }
 

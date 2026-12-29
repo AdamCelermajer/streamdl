@@ -312,6 +312,8 @@ dependencies = [
  "futures",
  "hex",
  "http",
+ "icu_normalizer",
+ "icu_properties",
  "itertools",
  "jni-sys",
  "libc",

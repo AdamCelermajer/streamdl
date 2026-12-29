@@ -26,6 +26,9 @@ object AppLinks {
     /** The list of addons is to be opened, with this filter chosen. */
     val browse = MutableStateFlow<BrowseRequest?>(null)
 
+    /** The login of the IPTV subscription is to be opened. */
+    val iptv = MutableStateFlow(false)
+
     /** Android: the link activity; iOS: the app delegate. Any thread. Nothing is installed by this. */
     fun open(link: String) {
         _pending.value = link
