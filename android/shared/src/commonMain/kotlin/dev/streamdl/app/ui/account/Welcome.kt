@@ -208,7 +208,7 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, arrow:
                     Cat(waiting, Brush.horizontalGradient(0.78f to Color.Transparent, 1f to Palette.Ink), Modifier.weight(1f).fillMaxHeight())
                     Column(
                         Modifier.weight(1f).fillMaxHeight().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.Center, horizontalAlignment = if (LocalDesk.current == null) Alignment.CenterHorizontally else Alignment.Start,
+                        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
                     ) { words() }
                 }
             } else {
@@ -244,15 +244,15 @@ private fun Scene(waiting: Boolean = false, onBack: (() -> Unit)? = null, arrow:
     }
 }
 
-/** Beside the picture of a television or a computer the words begin on one line. */
-private val Middle: TextAlign @Composable get() = if (onTv || LocalDesk.current != null) TextAlign.Start else TextAlign.Center
+/** Beside the picture of a television the words begin on one line; everywhere else all is in the middle, as the words on the buttons are. */
+private val Middle: TextAlign get() = if (onTv) TextAlign.Start else TextAlign.Center
 
 /** What is under the picture: a title, on a television a sentence, then buttons. */
 @Composable
 private fun Words(title: String, text: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val desk = LocalDesk.current != null
     val style = if (desk) DeskText.Page else if (!onTv) MaterialTheme.typography.headlineSmall else if (title.length < 12) MaterialTheme.typography.displayLarge else MaterialTheme.typography.headlineMedium
-    Column(Modifier.widthIn(max = if (desk) 400.dp else 420.dp).fillMaxWidth(), horizontalAlignment = if (desk || onTv) Alignment.Start else Alignment.CenterHorizontally) {
+    Column(Modifier.widthIn(max = if (desk) 360.dp else 420.dp).fillMaxWidth(), horizontalAlignment = if (onTv) Alignment.Start else Alignment.CenterHorizontally) {
         Text(title, style = style, textAlign = Middle)
         if (text != null) Text(text, style = MaterialTheme.typography.bodyLarge, color = Palette.TextDim, textAlign = Middle, modifier = Modifier.padding(top = 10.dp))
         Spacer(Modifier.height(if (desk) 26.dp else if (text != null) 24.dp else 18.dp))
@@ -264,7 +264,7 @@ private fun Words(title: String, text: String? = null, content: @Composable Colu
 @Composable
 private fun MainButton(text: String, onClick: () -> Unit, enabled: Boolean = true, busy: Boolean = false, modifier: Modifier = Modifier) {
     if (LocalDesk.current != null) {
-        DeskButton(text, modifier, main = true, enabled = enabled || busy, busy = busy, onClick = onClick)
+        DeskButton(text, modifier.fillMaxWidth(), main = true, enabled = enabled || busy, busy = busy, onClick = onClick)
         return
     }
     Button(
