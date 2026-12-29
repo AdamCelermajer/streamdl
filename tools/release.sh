@@ -37,7 +37,7 @@ FOLDER=dist/$TAG
 # (One for every phone and television: nobody has to know the processor.)
 APK=StreamDL-$VERSION-android.apk
 BUILT=("StreamDL-ios-$VERSION.ipa" "StreamDL-$VERSION-windows-x64-setup.exe" "StreamDL-$VERSION-windows-x64.zip"
-    "StreamDL-$VERSION-macos-arm64.dmg" "StreamDL-$VERSION-macos-x64.dmg")
+    "StreamDL-$VERSION-macos-arm64.dmg" "StreamDL-$VERSION-macos-x64.dmg" "StreamDL-$VERSION-linux-x64.deb" "StreamDL-$VERSION-linux-x64.rpm")
 SIGNED=(desktop.json desktop.json.sig)
 
 # ---- The page -------------------------------------------------------------------------------------
@@ -50,6 +50,8 @@ FILES=(
     "StreamDL-$VERSION-windows-x64.zip|Windows, without installing|ZIP|Unpack it and start StreamDL."
     "StreamDL-$VERSION-macos-arm64.dmg|Mac with an Apple chip|DMG|[Step by step](https://github.com/$REPO/blob/master/docs/DESKTOP_INSTALL.md)."
     "StreamDL-$VERSION-macos-x64.dmg|Mac with an Intel chip|DMG|[Step by step](https://github.com/$REPO/blob/master/docs/DESKTOP_INSTALL.md)."
+    "StreamDL-$VERSION-linux-x64.deb|Ubuntu, Debian or Mint (beta)|DEB|Ubuntu 22.04 or Debian 12, or newer. [How to install](https://github.com/$REPO/blob/master/docs/DESKTOP_INSTALL.md#linux-beta)."
+    "StreamDL-$VERSION-linux-x64.rpm|Fedora (beta)|RPM|The two newest versions of Fedora. [How to install](https://github.com/$REPO/blob/master/docs/DESKTOP_INSTALL.md#linux-beta)."
 )
 
 page() { # <notes.md>: the table of the files, then what is new
@@ -176,7 +178,7 @@ check_made() {
 
 check_built() {
     python3 -I - "$FOLDER" "$VERSION" "$COMMIT" <<'PYTHON'
-import plistlib, sys, zipfile
+import io, plistlib, sys, tarfile, zipfile
 from pathlib import Path
 folder, version, commit = Path(sys.argv[1]), *sys.argv[2:]
 
@@ -199,6 +201,22 @@ setup = (folder / f"StreamDL-{version}-windows-x64-setup.exe").read_bytes()
 check("the installer is no program, or another version", setup[:2] == b"MZ" and version.encode("utf-16le") in setup)
 for system in ("macos-arm64", "macos-x64"):
     check(f"the disk image for {system} is not whole", (folder / f"StreamDL-{version}-{system}.dmg").read_bytes()[-512:-508] == b"koly")
+# The .deb is also the update for every Linux: it has to be what the app can unpack (LinuxInstallation).
+deb = (folder / f"StreamDL-{version}-linux-x64.deb").read_bytes()
+check("the .deb is no package", deb[:8] == b"!<arch>\n")
+parts, at = {}, 8
+while at + 60 <= len(deb):
+    size = int(deb[at + 48:at + 58])
+    parts[deb[at:at + 16].decode().strip().rstrip("/")] = deb[at + 60:at + 60 + size]
+    at += 60 + size + size % 2
+check("the .deb is not whole", at in (len(deb), len(deb) + 1) and {"control.tar.xz", "data.tar.xz"} <= parts.keys())
+with tarfile.open(fileobj=io.BytesIO(parts["control.tar.xz"])) as control:
+    check("the .deb is another version", f"\nVersion: {version}\n" in control.extractfile("./control").read().decode())
+with tarfile.open(fileobj=io.BytesIO(parts["data.tar.xz"])) as files:
+    check("the .deb has no program", files.getmember("./opt/StreamDL/bin/StreamDL").mode & 0o111)
+    check("the .deb is of another commit", f"commit {commit}" in files.extractfile("./opt/StreamDL/lib/app/resources/licenses/BUILD.txt").read().decode())
+rpm = (folder / f"StreamDL-{version}-linux-x64.rpm").read_bytes()
+check("the .rpm is no package, or another version", rpm[:4] == b"\xed\xab\xee\xdb" and rpm[10:76].startswith(f"streamdl-{version}-1".encode()))
 PYTHON
     ok "the files are whole and of this version"
 }
@@ -217,7 +235,7 @@ with tempfile.NamedTemporaryFile(suffix=".der") as public:
                        "-in", folder / "desktop.json", "-sigfile", folder / "desktop.json.sig"], stdout=subprocess.DEVNULL).returncode:
         sys.exit("STOP: desktop.json is not signed with the key the app knows")
 wanted = {"version": version}
-for system, end in {"windows-x64": "windows-x64-setup.exe", "mac-arm64": "macos-arm64.dmg", "mac-x64": "macos-x64.dmg"}.items():
+for system, end in {"windows-x64": "windows-x64-setup.exe", "mac-arm64": "macos-arm64.dmg", "mac-x64": "macos-x64.dmg", "linux-x64": "linux-x64.deb"}.items():
     data = (folder / f"StreamDL-{version}-{end}").read_bytes()
     wanted[system] = {"name": f"StreamDL-{version}-{end}", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 if json.loads((folder / "desktop.json").read_bytes()) != wanted:

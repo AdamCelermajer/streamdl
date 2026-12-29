@@ -2,7 +2,7 @@
 Type=Application
 Name=StreamDL
 Comment=Films and series, also offline
-Exec=/opt/StreamDL/bin/StreamDL %u
+Exec=/usr/bin/streamdl %u
 Icon=streamdl
 Categories=AudioVideo;Video;Player;
 MimeType=x-scheme-handler/stremio;

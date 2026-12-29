@@ -3,7 +3,7 @@
 
     pack.py windows-x64 | macos-arm64 | macos-x64 | linux-x64
 
-In build/dist: StreamDL-<version>-<system>.dmg, or -setup.exe and .zip, or .deb; the finished app itself in build/dist/app.
+In build/dist: StreamDL-<version>-<system>.dmg, or -setup.exe and .zip, or .deb and .rpm; the finished app itself in build/dist/app.
 Needs the libraries in natives/<system>, and the Java that goes with it in JAVA_HOME.
 With QUICK=true in the environment it is packed fast and larger, and without the .zip.
 Nothing is signed with a certificate. On a Mac the app gets an ad hoc signature: without one it does not start there.
@@ -213,7 +213,7 @@ elif windows:
     # (By this list the next version finds what it has no more use for. Not in the zip: that is unpacked anew.)
     files = [str(file.relative_to(app)) for file in inside if file.is_file()]
     (jars / "files.txt").write_text("\n".join([*files, str((jars / "files.txt").relative_to(app))]), encoding="utf-8")
-    # Both at once: each of them uses one processor.
+    # Both at once: each of them uses one processor. (More make the .deb larger, and need gigabytes of memory.)
     inno = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
     with ThreadPoolExecutor() as side:
         installer = side.submit(run, inno, "/Qp", f"/DVersion={version}", f"/DApp={app}", f"/O{dist}", f"/F{base.name}-setup", *(["/DQuick"] if quick else []), packaging / "StreamDL.iss")
@@ -223,21 +223,31 @@ elif windows:
                     out.write(file, file.relative_to(app.parent))
         installer.result()
 else:
-    # Debian and Ubuntu. The libraries it needs are those every desktop has; what decodes and draws is the system's own driver.
-    box = dist / "deb"
+    # For Debian and Ubuntu, and for Fedora: the same files. The libraries they need are those every desktop has; what draws, and
+    # mostly what decodes, is the system's own driver.
+    box = dist / "box"
     shutil.copytree(app, box / "opt/StreamDL", symlinks=True)
-    for file, to in (("streamdl.desktop", "usr/share/applications"), ("StreamDL.png", "usr/share/icons/hicolor/256x256/apps")):
+    for file, to in (("streamdl.desktop", "usr/share/applications"), ("StreamDL.png", "usr/share/icons/hicolor/256x256/apps"), ("streamdl", "usr/bin")):
         (box / to).mkdir(parents=True, exist_ok=True)
         shutil.copy(packaging / "linux" / file, box / to / file.replace("StreamDL", "streamdl"))
-    (box / "usr/bin").mkdir()
-    (box / "usr/bin/streamdl").symlink_to("/opt/StreamDL/bin/StreamDL")
-    (box / "DEBIAN").mkdir()
-    control = (packaging / "linux/control").read_text(encoding="utf-8")
-    (box / "DEBIAN/control").write_text(control.replace("VERSION", version).replace("SIZE", str(size(box) // 1024)), encoding="utf-8")
+    starter = box / "usr/bin/streamdl"
+    starter.write_text(starter.read_text(encoding="utf-8").replace("VERSION", version), encoding="utf-8")
     for one in box.rglob("*"):
         if not one.is_symlink():
             one.chmod(0o755 if one.is_dir() or os.access(one, os.X_OK) else 0o644)
-    run("dpkg-deb", "--root-owner-group", "-Zxz", "-z1" if quick else "-z9", "--build", box, f"{base}.deb")
-    shutil.rmtree(box)
+    control = (packaging / "linux/control").read_text(encoding="utf-8").replace("VERSION", version).replace("SIZE", str(size(box) // 1024))
+    shutil.copytree(box, dist / "deb", symlinks=True)
+    (dist / "deb/DEBIAN").mkdir()
+    (dist / "deb/DEBIAN/control").write_text(control, encoding="utf-8")
+    level = 1 if quick else 9
+    rpm = {"version": version, "box": box, "_topdir": dist / "rpm", "_rpmdir": dist, "_dbpath": dist / "rpm/db", "_build_name_fmt": f"{base.name}.rpm", "_binary_payload": f"w{level}.xzdio",
+           "__os_install_post": "%{nil}", "_build_id_links": "none", "debug_package": "%{nil}"}
+    # Both at once: each of them uses one processor. (More make the .deb larger, and need gigabytes of memory.)
+    with ThreadPoolExecutor() as side:
+        other = side.submit(run, "rpmbuild", "--quiet", "-bb", "--target", "x86_64-linux", *(word for k, v in rpm.items() for word in ("--define", f"{k} {v}")), packaging / "linux/streamdl.spec")
+        run("dpkg-deb", "--root-owner-group", "-Zxz", f"-z{level}", "--build", dist / "deb", f"{base}.deb", env={**os.environ, "DPKG_DEB_THREADS_MAX": "1"})
+        other.result()
+    for one in ("box", "deb", "rpm"):
+        shutil.rmtree(dist / one)
 for file in sorted(dist.glob("StreamDL-*")):
     print(f"{file.stat().st_size / 1e6:8.1f} MB  {file.name}")

@@ -112,7 +112,11 @@ internal class DesktopPlatform : AppPlatform {
     override val licenceNotice: String =
         "GNU GPL, version 3. Uses mpv and FFmpeg (LGPL), Java (GPL 2, Classpath Exception), librqbit by Igor Katson, modified, Compose and JNA " +
             "(Apache 2.0), stremio-core (MIT), Skia (BSD). Licences: " +
-            if (Os.current == Os.MAC) "StreamDL.app/Contents/app/resources/licenses" else "app\\resources\\licenses"
+            when (Os.current) {
+                Os.MAC -> "StreamDL.app/Contents/app/resources/licenses"
+                Os.WINDOWS -> "app\\resources\\licenses"
+                Os.LINUX -> "/opt/StreamDL/lib/app/resources/licenses"
+            }
 
     // (They are not in Java's memory, of which a quarter would be little.)
     override val pictureMemory: Long get() = (if (Memory.isShort) 125L else 320L) shl 20
