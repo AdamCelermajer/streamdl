@@ -46,6 +46,8 @@ internal data class MpvState(
     val muted: Boolean = false,
     val tracks: List<MpvTrack> = emptyList(),
     val chapters: List<Chapter> = emptyList(),
+    /** Its pictures are brighter than ordinary ones. */
+    val hdr: Boolean = false,
 )
 
 /**
@@ -110,6 +112,14 @@ internal class Mpv(
     /** It draws into the window [handle] from now on, with [options] of that surface's own. Nothing is played before. */
     fun drawInto(handle: Long, options: Map<String, String>) {
         window.complete(handle to options)
+    }
+
+    /** The same while it plays: it goes on in the other window. */
+    fun moveInto(handle: Long, options: Map<String, String>) = ask {
+        run("set", "vo", "null")
+        run("set", "wid", handle.toString())
+        for ((name, value) in options) run("set", name, value)
+        run("set", "vo", BASE.getValue("vo"))
     }
 
     /** There is nothing it could draw with, now or later. */
@@ -220,11 +230,11 @@ internal class Mpv(
         for (key in keys) run("keybind", key, "script-binding main/$key")
     }
 
-    /** Shows a picture (BGRA) over the video. [pixels] are kept until mpv has read them. */
-    fun overlay(id: Int, x: Int, y: Int, pixels: Pointer, width: Int, height: Int, stride: Int) =
-        ask {
-            mpv?.let { LibMpv.instance.mpv_command(it, arrayOf("overlay-add", "$id", "$x", "$y", "&${Pointer.nativeValue(pixels)}", "0", "bgra", "$width", "$height", "$stride", null)) }
-        }
+    /** Shows a picture (BGRA) over the video. [pixels] have to stay as they are until it was [read]. (On mpv's thread.) */
+    fun overlay(id: Int, x: Int, y: Int, pixels: Pointer, width: Int, height: Int, stride: Int, read: () -> Unit) = ask {
+        mpv?.let { LibMpv.instance.mpv_command(it, arrayOf("overlay-add", "$id", "$x", "$y", "&${Pointer.nativeValue(pixels)}", "0", "bgra", "$width", "$height", "$stride", null)) }
+        read()
+    }
 
     fun removeOverlay(id: Int) = command("overlay-remove", "$id")
 
@@ -358,6 +368,7 @@ internal class Mpv(
             LibMpv.EVENT_VIDEO_RECONFIG -> {
                 findWindow()
                 if (file.begun) quality.fitColours()
+                if (file.begun) property("video-params/gamma")?.let { gamma -> changed { it.copy(hdr = gamma == "pq" || gamma == "hlg") } }
             }
             LibMpv.EVENT_END_FILE -> if (file.begun && event.getPointer(16).getInt(0) == LibMpv.END_ERROR) file.error = true
             LibMpv.EVENT_CLIENT_MESSAGE -> {

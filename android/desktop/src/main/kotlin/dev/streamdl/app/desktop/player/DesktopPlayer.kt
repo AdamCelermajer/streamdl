@@ -8,6 +8,10 @@ import dev.streamdl.app.desktop.Memory
 import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.desktop.appScope
 import dev.streamdl.app.desktop.focusScreens
+import dev.streamdl.app.desktop.player.linux.HdrScreen
+import dev.streamdl.app.desktop.player.linux.HdrWindow
+import com.sun.jna.Native
+import dev.streamdl.app.desktop.Os
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PlayRequest
@@ -29,7 +33,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -87,6 +94,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     }
 
     private val controls = ControlsWindow(this, surface, window, scope)
+    private val hdr = if (Os.current == Os.LINUX && HdrWindow.isPossible) HdrWindow(mpv, controls::touched, ::press, ::close).also { it.content = { controls.Content() } } else null
 
     /** mpv was told what to play, or that takes longer. */
     private val asked = CompletableDeferred<Unit>()
@@ -123,6 +131,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         }
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keys)
         episodes.nextUp.start(request)
+        hdr?.let { scope.launch { useIt(it) } }
         scope.launch { snapshotFlow { episodes.session }.collectLatest(::play) }
         // At every change, and as often as somebody can see it; a picture alone needs next to nothing.
         scope.launch {
@@ -144,7 +153,18 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         val ui = session.ui
         platform.paused.value = !(ui.playing || ui.waiting) || ui.error != null || ui.over || session.live.sound
         // (Another program in front can lie over it, or not: nobody says which.)
-        mpv.setInSight(window.isActive && !isMinimized)
+        mpv.setInSight(hdr?.isOpen == true || window.isActive && !isMinimized)
+    }
+
+    /** An HDR film in full screen moves to the window that can show it, as long as the screen is in HDR mode. */
+    private suspend fun useIt(hdr: HdrWindow) {
+        val films = mpv.state.map { it.started && it.hdr }.distinctUntilChanged()
+        combine(films, snapshotFlow { fullScreen.on }) { film, full -> film && full }.distinctUntilChanged().collectLatest { wanted ->
+            val screen = if (!wanted) null else withContext(Dispatchers.IO) { HdrScreen.of(HdrScreen.all(), HdrWindow.screens(), HdrWindow.screenOf(window)) }?.takeIf { it.hdr }
+            if (screen != null) hdr.open(screen.name)
+            else if (hdr.isOpen) hdr.leave(Native.getComponentID(surface.component), surface.mpvOptions)
+            controls.drawn = hdr.takeIf { it.isOpen }
+        }
     }
 
     private suspend fun play(session: PlaybackSession) = coroutineScope {
@@ -277,6 +297,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         if (!wasFull) fullScreen.leave()
         screens.isVisible = true
         controls.close()
+        hdr?.close()
         surface.close()
         mpv.close()
         window.layeredPane.removeComponentListener(sized)
