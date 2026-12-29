@@ -599,6 +599,9 @@ record DownloadBadge {
   order they were asked for (a film is a title of its own); the episodes of one series by season and number, specials last,
   whatever was asked for first. Three files at once and never more than 12 connections together: most for the first,
   a few for the next ones, and what the first cannot use goes on to them (5.3).
+- A press on the button of a download, on every screen (`ui/downloads/DownloadPress.kt`): running, preparing or waiting: it is
+  paused; paused: it goes on; failed: it is tried again. A long press, or a right click, has "Pause"/"Resume" and
+  "Cancel download". A second press counts from what the first one asked for, also before the queue has said so.
 - The system stops the background work (`onStopJob`, `onTimeout` of the foreground service): **platform** calls
   `setStoppedBySystem(true)`. Nothing is transferred then, but nothing is paused either: those items are `Queued` with
   "Stopped by the system for now" and go on with `setStoppedBySystem(false)`, when the job runs again or the app is opened.

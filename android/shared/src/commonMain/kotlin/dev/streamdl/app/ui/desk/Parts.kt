@@ -159,11 +159,14 @@ internal fun DeskButton(text: String, modifier: Modifier = Modifier, icon: Image
     }
 }
 
-/** Something else that can be done, beside the [DeskButton] that matters: a picture and a word, without a ground of its own. */
+/**
+ * Something else that can be done, beside the [DeskButton] that matters: a picture and a word, without a
+ * ground of its own. [menu]: for the mouse's right button. [said]: what a click does, for a screen reader.
+ */
 @Composable
-internal fun WordButton(text: String, icon: ImageVector, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, high: Dp = 54.dp, onClick: () -> Unit) {
+internal fun WordButton(text: String, icon: ImageVector, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, high: Dp = 54.dp, menu: (() -> List<MenuLine>)? = null, said: String? = null, onClick: () -> Unit) {
     Row(
-        modifier.height(high).press(8.dp, enabled = enabled && !busy, onClick = onClick).then(if (enabled) Modifier else Modifier.alpha(0.5f)).padding(horizontal = 14.dp),
+        modifier.height(high).then(if (menu == null) Modifier.press(8.dp, enabled = enabled && !busy, label = said, onClick = onClick) else Modifier.pressWithMenu(menu, 8.dp, enabled = enabled && !busy, label = said, onClick = onClick)).then(if (enabled) Modifier else Modifier.alpha(0.5f)).padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Text, strokeWidth = 2.dp) else Icon(icon, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(24.dp))

@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.ui.downloads.downloadMenuLines
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -134,13 +135,9 @@ internal fun DeskEpisodes(app: AppViewModel, vm: DetailViewModel, streams: Strea
                     // Offline, a downloaded episode plays at once (its streams cannot be asked).
                     onClick = { if (file != null && (state.fromDevice || !online)) play() else streams.open(target()) },
                     onDownload = {
-                        when (item?.state) {
-                            null -> download()
-                            DownloadState.FAILED -> app.retry(item.id)
-                            DownloadState.PAUSED -> app.resume(item.id)
-                            else -> onOpenDownloads()
-                        }
+                        if (item == null) download() else app.pressDownload(item.id)
                     },
+                    downloadMenu = { downloadMenuLines(app, item.takeIf { file == null }) },
                     menu = {
                         buildList {
                             if (file != null) add(MenuLine("Play download", Ph.Play) { play() })
@@ -227,7 +224,7 @@ private fun WholeSeason(app: AppViewModel, meta: MetaDetail, state: DetailState,
 @Composable
 private fun EpisodeLine(
     modifier: Modifier, video: Video, date: EpisodeDate?, left: Long, showPicture: String?, wide: Boolean, arrow: ArrowState, canDownload: Boolean, arrowIcon: Painter,
-    onClick: () -> Unit, onDownload: () -> Unit, menu: () -> List<MenuLine>,
+    onClick: () -> Unit, onDownload: () -> Unit, downloadMenu: () -> List<MenuLine>, menu: () -> List<MenuLine>,
 ) {
     val notOut = date?.notOut == true
     // Watched again: in progress, not over.
@@ -259,7 +256,7 @@ private fun EpisodeLine(
             )
         }
         Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
-            if (arrow is ArrowState.Done || (canDownload && (!notOut || arrow !is ArrowState.Idle))) DeskArrow(arrow, "Download ${video.title}", arrowIcon, over, onClick = onDownload)
+            if (arrow is ArrowState.Done || (canDownload && (!notOut || arrow !is ArrowState.Idle))) DeskArrow(arrow, "Download ${video.title}", arrowIcon, over, menu = downloadMenu, onClick = onDownload)
         }
     }
 }

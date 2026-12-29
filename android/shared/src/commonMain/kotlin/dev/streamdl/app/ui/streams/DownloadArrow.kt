@@ -1,8 +1,7 @@
 package dev.streamdl.app.ui.streams
 
-import dev.streamdl.app.ui.desk.press
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -28,10 +27,13 @@ import androidx.compose.ui.unit.sp
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.ui.common.Lit
+import dev.streamdl.app.ui.common.RowMenu
+import dev.streamdl.app.ui.common.RowMenuPopup
 import dev.streamdl.app.ui.common.hasRemote
 import dev.streamdl.app.ui.common.lit
 import dev.streamdl.app.ui.common.markIn
 import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.icons.ArrowDownward
 import dev.streamdl.app.ui.icons.DownloadDone
@@ -67,8 +69,8 @@ internal fun arrowState(item: DownloadItem?, done: Boolean, starting: Boolean): 
 
 /**
  * The download button of one stream, or of one episode (which stream is then the app's choice).
- * It shows how far the download is; a tap starts, resumes or retries it. A running or finished
- * download is shown, it is not a button.
+ * It shows how far the download is; a tap starts, pauses, resumes or retries it, a long press opens
+ * its [menu]. A finished download is shown, it is not a button.
  */
 @Composable
 internal fun DownloadArrow(
@@ -79,6 +81,7 @@ internal fun DownloadArrow(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    menu: RowMenu = rememberRowMenu(emptyList()),
     /** Said after "Download [spoken]" when the arrow is not [enabled]. */
     whyNot: String? = null,
     icon: Painter = rememberVectorPainter(Icons.Rounded.ArrowDownward),
@@ -94,23 +97,28 @@ internal fun DownloadArrow(
         modifier
             .size(48.dp)
             .then(if (onTv) Modifier.lit(on) else Modifier.clip(CircleShape))
-            .clickable(
+            .combinedClickable(
                 interactionSource = touches, indication = if (onTv) null else markIn(CircleShape),
                 enabled = when (arrow) {
                     is ArrowState.Idle -> enabled
-                    is ArrowState.Failed, is ArrowState.Paused -> true
-                    else -> false
+                    is ArrowState.Starting, is ArrowState.Done -> false
+                    else -> true
                 },
                 onClickLabel = when (arrow) {
                     is ArrowState.Failed -> "Retry the download of $spoken"
                     is ArrowState.Paused -> "Resume the download of $spoken"
+                    is ArrowState.Running, is ArrowState.Queued -> "Pause the download of $spoken"
                     else -> "Download $spoken"
                 },
                 role = Role.Button,
+                onLongClickLabel = if (menu.hasActions) "More" else null,
+                onLongClick = if (menu.hasActions) menu::show else null,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
-    ) { Lit(on) {
+    ) {
+        RowMenuPopup(menu)
+        Lit(on) {
         val ring = when (arrow) {
             is ArrowState.Done -> Palette.Mint
             is ArrowState.Failed -> Palette.Rose
@@ -126,16 +134,17 @@ internal fun DownloadArrow(
             is ArrowState.Starting -> CircularProgressIndicator(
                 strokeWidth = 2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "Starting the download of $spoken" }, color = Palette.Amber,
             )
-            is ArrowState.Queued -> Icon(Icons.Rounded.Schedule, contentDescription = "Queued", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+            is ArrowState.Queued -> Icon(Icons.Rounded.Schedule, contentDescription = "Waiting to download", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
             is ArrowState.Running -> {
                 Ring(arrow.progress, Palette.Amber, mark)
-                Text("${(arrow.progress * 100).toInt()}", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = Palette.Amber)
+                val percent = (arrow.progress * 100).toInt()
+                Text("$percent", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = Palette.Amber, modifier = Modifier.semantics { contentDescription = "Downloading, $percent percent" })
             }
             is ArrowState.Paused -> {
                 Ring(arrow.progress, Palette.TextDim, mark)
-                Icon(Icons.Rounded.Pause, contentDescription = "Paused, ${press()} to resume", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Pause, contentDescription = "Paused, ${(arrow.progress * 100).toInt()} percent", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
             }
-            is ArrowState.Failed -> Icon(Icons.Rounded.Refresh, contentDescription = "Failed, ${press()} to retry", tint = Palette.Rose, modifier = Modifier.size(20.dp))
+            is ArrowState.Failed -> Icon(Icons.Rounded.Refresh, contentDescription = "Download failed", tint = Palette.Rose, modifier = Modifier.size(20.dp))
             is ArrowState.Done -> Icon(Icons.Rounded.DownloadDone, contentDescription = "Downloaded", tint = Palette.Mint, modifier = Modifier.size(22.dp))
         }
     } }

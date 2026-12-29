@@ -144,11 +144,8 @@ fun DownloadsScreen(
         PlayerLauncher.requestOtherStreams(PlayRequest(url = "", title = item.title, subtitle = item.subtitle, kind = item.kind, metaId = item.metaId, videoId = item.videoId))
         onOpenTitle(item.kind, item.metaId)
     }
-    val cancel = { item: DownloadItem ->
-        // The X sits next to Pause: a slip must not throw away gigabytes.
-        val what = listOf(item.title, item.subtitle).filter { it.isNotBlank() }.joinToString(" ")
-        pending = PendingDelete("Cancel this download?", what, confirm = "Cancel download") { app.cancel(item.id) }
-    }
+    // The X sits next to Pause: a slip must not throw away gigabytes.
+    val cancel = { item: DownloadItem -> app.askCancel(item) }
     val deleteShow = { show: OfflineShow ->
         pending = PendingDelete("Delete ${show.name}?", "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(show.sizeBytes)}") { app.deleteTitle(show.metaId) }
     }
