@@ -80,6 +80,9 @@ private fun Circle(app: AppViewModel, user: User, vm: AccountViewModel = viewMod
         }
     }
     LaunchedEffect(state.synced) { if (state.synced) app.say("Up to date") }
+    // Also with one profile: another can have been made on Stremio's page.
+    LaunchedEffect(open) { if (open) app.profiles.refresh() }
+    val browser = LocalUriHandler.current
     val busy = state.busy || profiles.opening != null
     Box(contentAlignment = Alignment.Center) {
         Box(Modifier.press(18.dp, source = source, enabled = !busy) { open = true }.semantics { contentDescription = "Signed in as $name" }) {
@@ -87,7 +90,12 @@ private fun Circle(app: AppViewModel, user: User, vm: AccountViewModel = viewMod
             if (!open) Hint(name, source)
         }
         if (busy) CircularProgressIndicator(Modifier.size(42.dp), color = Palette.Text, strokeWidth = 2.dp)
-        if (profile == null) DeskMenu(open, onDismiss = { open = false }, title = shortened(user.email)) { listOf(MenuLine("Sign out", Ph.SignOut) { signingOut = true }) }
+        if (profile == null) DeskMenu(open, onDismiss = { open = false }, title = shortened(user.email)) {
+            listOf(
+                MenuLine("Manage profiles", Ph.Person) { runCatching { browser.openUri(PROFILES_PAGE) } },
+                MenuLine("Sign out", Ph.SignOut) { signingOut = true },
+            )
+        }
         else if (open) ProfileMenu(app, profiles.all, onDismiss = { open = false }, onSync = vm::sync, onSignOut = { signingOut = true })
     }
     if (signingOut) SignOutQuestion(app, vm, onClose = { signingOut = false })
@@ -98,10 +106,7 @@ private fun Circle(app: AppViewModel, user: User, vm: AccountViewModel = viewMod
 private fun ProfileMenu(app: AppViewModel, all: List<Profile>, onDismiss: () -> Unit, onSync: () -> Unit, onSignOut: () -> Unit) {
     val browser = LocalUriHandler.current
     val focus = remember { FocusRequester() }
-    LaunchedEffect(focus) {
-        focus.requestFocus()
-        app.profiles.refresh()
-    }
+    LaunchedEffect(focus) { focus.requestFocus() }
     MenuGround(onDismiss, Modifier.width(290.dp)) {
         all.forEach { profile ->
             Row(

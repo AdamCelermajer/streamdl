@@ -5,7 +5,6 @@ import dev.streamdl.app.ui.icons.Check
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.draw.alpha
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -62,6 +62,7 @@ import dev.streamdl.app.bridge.User
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.TextScale
 import dev.streamdl.app.ui.desk.LocalDesk
@@ -286,22 +287,24 @@ fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
                 Text(user.email, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
             val profiles by app.profiles.state.collectAsStateWithLifecycle()
-            if (profiles.several) ProfileRows(app, profiles, onDismiss)
+            ProfileRows(app, profiles, onDismiss)
             AccountActions(app, user, onSignedOut = onDismiss)
         }
     }
 }
 
-/** The profiles of the account on a phone. A tap opens one. */
+/** The profiles of the account on a phone. A tap opens one. With only one there is just the way to make more. */
 @Composable
 private fun ProfileRows(app: AppViewModel, profiles: ProfilesState, onDismiss: () -> Unit) {
     val browser = LocalUriHandler.current
-    LaunchedEffect(Unit) {
+    // Also when the user comes back from Stremio's page.
+    LifecycleResumeEffect(Unit) {
         app.profiles.clearProblem()
         app.profiles.refresh()
+        onPauseOrDispose { }
     }
     Column {
-        profiles.all.forEach { profile ->
+        if (profiles.several) profiles.all.forEach { profile ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.medium).clickable(enabled = profiles.opening == null, role = Role.Button) {
                     if (profile.needsPin && !profile.`open`) onDismiss()
@@ -319,7 +322,7 @@ private fun ProfileRows(app: AppViewModel, profiles: ProfilesState, onDismiss: (
             }
         }
         profiles.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose, modifier = Modifier.padding(vertical = 6.dp)) }
-        TextButton(onClick = { runCatching { browser.openUri(PROFILES_PAGE) } }) { Text("Manage profiles") }
+        if (!Platform.current.isTv) TextButton(onClick = { runCatching { browser.openUri(PROFILES_PAGE) } }) { Text("Manage profiles") }
     }
 }
 

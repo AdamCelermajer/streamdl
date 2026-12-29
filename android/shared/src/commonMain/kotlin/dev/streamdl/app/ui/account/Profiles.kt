@@ -67,13 +67,14 @@ class Profiles(private val scope: CoroutineScope, private val prefs: KeyValueSto
         _locked.value = false
     }
 
-    /** One can have been made or changed on Stremio's page. */
-    fun refresh() {
+    /** One can have been made or changed on Stremio's page. Without a network the list stays as it was, and nothing is said. */
+    fun refresh(ask: suspend () -> Unit = { CoreProvider.await().refreshProfiles() }) {
         scope.launch {
             try {
-                CoreProvider.await().refreshProfiles()
+                ask()
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
+                if (t !is CoreException.Network) _state.update { it.copy(problem = t.userMessage()) }
             }
         }
     }

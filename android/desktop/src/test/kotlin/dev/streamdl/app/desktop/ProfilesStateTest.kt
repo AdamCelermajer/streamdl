@@ -1,5 +1,6 @@
 package dev.streamdl.app.desktop
 
+import dev.streamdl.app.bridge.CoreException
 import dev.streamdl.app.bridge.Profile
 import dev.streamdl.app.core.FakeCore
 import dev.streamdl.app.platform.KeyValueStore
@@ -8,6 +9,7 @@ import dev.streamdl.app.ui.account.pictureOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -53,6 +55,17 @@ class ProfilesStateTest {
         assertNull(profiles.asked.value)
         profiles.choose(one(pin = true))
         assertEquals("a", profiles.asked.value)
+    }
+
+    @Test
+    fun `why the list did not come is said, but not without a network`() = runBlocking {
+        val profiles = Profiles(this, Prefs())
+        profiles.refresh { throw CoreException.Network("offline") }
+        yield()
+        assertNull(profiles.state.value.problem)
+        profiles.refresh { throw CoreException.Auth("Session does not exist") }
+        yield()
+        assertTrue(profiles.state.value.problem != null)
     }
 
     @Test
