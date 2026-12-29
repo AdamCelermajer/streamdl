@@ -6,7 +6,7 @@ tracking of any kind. The people who make it get no data from it.
 **What stays on your device:** the list of your addons, your library and progress (without an account),
 downloads, settings, and the details of the last 100 titles you opened. The session of a Stremio account, the addresses
 of your addons and the links of what you played or are downloading are encrypted with a key that the system keeps for the app
-(Android Keystore, iOS and macOS Keychain) or locks for your user (Windows data protection). The list of your downloads, the
+(Android Keystore, iOS and macOS Keychain, the keyring of a Linux desktop) or locks for your user (Windows data protection). The list of your downloads, the
 settings and saved pictures are not encrypted.
 
 The folder of the downloads has the names and descriptions of the videos, no links.
@@ -16,10 +16,11 @@ The folder of the downloads has the names and descriptions of the videos, no lin
 - **Android:** its data goes. Downloads stay in the phone's `Download/StreamDL` folder, or the one you chose, unless you
   keep them only in the app. None of the app's data is in the phone's backup.
 - **iPhone and iPad:** its data and the downloads go.
-- **Windows and Mac:** everything stays. To remove it, delete
+- **Windows, Mac and Linux:** everything stays. To remove it, delete
   - Windows: the folder `%LOCALAPPDATA%\StreamDL`
   - Mac: the folders `~/Library/Application Support/StreamDL` and `~/Library/Caches/StreamDL`, and the entry `StreamDL` in
     the app Keychain Access
+  - Linux: the folders `~/.local/share/streamdl` and `~/.cache/streamdl`, and the entry `StreamDL` in the keyring
   - the downloads: the folder `StreamDL` in your Downloads folder, or in the one you chose
 
   A backup of the computer, such as Time Machine, can contain all of this. If the app has an error, it notes the
@@ -36,8 +37,8 @@ The folder of the downloads has the names and descriptions of the videos, no lin
   account has a picture, it is loaded from the address Stremio gives for it. To delete that account and its
   data, use Stremio's own site.
 - **Servers of videos, pictures and subtitles:** a normal request for the file.
-- **GitHub**, only on Windows and macOS: once an hour the app asks there whether it has a new version, and gets it when you want it.
-- **Torrents** (Android, Windows and Mac), only if you play or download one: everybody who shares or gets the same
+- **GitHub**, only on Windows, macOS and Linux: once an hour the app asks there whether it has a new version, and gets it when you want it.
+- **Torrents** (Android, Windows, Mac and Linux), only if you play or download one: everybody who shares or gets the same
   torrent, and the public servers and directory through which they find each other (trackers, DHT), can see your internet
   address, and parts of the video are sent to them while it arrives.
 

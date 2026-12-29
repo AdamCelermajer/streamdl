@@ -2,13 +2,13 @@
 
 <p align="center">
   <a href="../../releases/latest"><b>Download for Android and Android TV</b></a> &nbsp;·&nbsp;
-  <a href="docs/DESKTOP_INSTALL.md">Windows and Mac</a> &nbsp;·&nbsp;
+  <a href="docs/DESKTOP_INSTALL.md">Windows, Mac and Linux</a> &nbsp;·&nbsp;
   <a href="docs/IOS_INSTALL.md">iPhone</a> &nbsp;·&nbsp;
   <a href="PRIVACY.md">Privacy</a>
 </p>
 
 - **Save it, watch it anywhere.** Pause, resume, restart: nothing is lost, and it plays without a network.
-- **Your files.** On Android, Windows and Mac, downloads are normal videos in the folder `StreamDL` of your downloads, or in any folder you choose.
+- **Your files.** On Android, Windows, Mac and Linux, downloads are normal videos in the folder `StreamDL` of your downloads, or in any folder you choose.
 - **One tap.** The arrow on an episode picks a good version within your size limit, and saves the subtitles too.
 - **Your addons.** Sign in with Stremio to bring them along, or start as a guest.
 - **A real player.** Subtitles, sound tracks, speed, skip intro, next episode, picture-in-picture (Android). On a phone, slide a finger for the time, brightness and volume; on a computer, use the keyboard.
@@ -28,6 +28,7 @@
 **Android TV:** the same APK. On a television it has pages of its own for a remote.<br>
 **Windows 10 and 11 (64-bit), macOS 12 or newer:** get the installer or the disk image from [Releases](../../releases/latest).
 The first start takes [a few clicks more](docs/DESKTOP_INSTALL.md), because the app is not signed.<br>
+**Linux, a beta (Ubuntu 22.04, Debian 12 or newer, Fedora; 64-bit x86):** get the `.deb` or `.rpm` from [Releases](../../releases/latest) ([how](docs/DESKTOP_INSTALL.md#linux-beta)).<br>
 **iPhone and iPad (iOS 16 or newer):** get the IPA from [Releases](../../releases/latest). It installs with SideStore, [step by step](docs/IOS_INSTALL.md). No torrents there.
 
 This is a young app, tested mostly on emulators and virtual machines. If something breaks, please open an issue.
@@ -44,7 +45,7 @@ No ads, no tracking, no server of ours. It is not made by or affiliated with Str
 - [stremio-core](https://github.com/Stremio/stremio-core), the open-source engine of Stremio: addons, account and library run on it.
 - [rqbit](https://github.com/ikatson/rqbit) by Igor Katson: the torrent engine.
 - [nextlib](https://github.com/anilbeesetti/nextlib) by Anil Beesetti and [FFmpeg](https://ffmpeg.org): play the formats a phone cannot.
-- [mpv](https://mpv.io): the player on Windows and Mac.
+- [mpv](https://mpv.io): the player on Windows, Mac and Linux.
 
 ## Support
 

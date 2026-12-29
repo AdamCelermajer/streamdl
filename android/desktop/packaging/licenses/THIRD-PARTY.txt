@@ -13,7 +13,12 @@ mpv 0.42.0 (libmpv), LGPL 2.1 or later, with FFmpeg, LGPL 3 or later as it is bu
   Windows: the build 20261123 of the media_kit project, https://github.com/media-kit/libmpv-win32-video-cmake.
   macOS: the libraries of MPVKit 1.1.1, https://github.com/mpvkit/MPVKit/tree/1.1.1, linked by
   android/desktop/packaging/natives.sh in the source of StreamDL.
-  libmpv is a file of its own (libmpv-2.dll, libmpv.dylib): another build of it can be put in its place.
+  Linux: mpv under the GPL, version 2 or later, which its X11 window needs; built from source by
+  android/desktop/packaging/linux/libmpv.sh in the source of StreamDL.
+  libmpv is a file of its own (libmpv-2.dll, libmpv.dylib, libmpv.so): another build of it can be put in its place.
+
+Linux only: the video decoders of Mesa (AMD) and of the Intel Media Driver with GmmLib, MIT and BSD 3-Clause, as built by
+  android/desktop/packaging/linux/drivers.sh in the source of StreamDL.
 
 Java (OpenJDK 25.0.5.1+2, Eclipse Temurin), GPL 2 with the Classpath Exception.
   Its own notices are in the folder "legal" of the runtime.

@@ -11,7 +11,7 @@ from pathlib import Path
 
 packaging = Path(__file__).resolve().parent
 root = packaging.parent.parent.parent
-TEXT = re.compile(r"(licen[cs]e|copying|copyright|notice|patents|unlicense|ftl)", re.I)
+TEXT = re.compile(r"(licen[cs]e|copying|copyright|notice|patents|unlicense|\bftl)", re.I)
 NO_TEXT = re.compile(r"\.(py|sh|h|c|rs|json|toml|ya?ml|png|spdx)$", re.I)
 
 

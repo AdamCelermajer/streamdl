@@ -3,7 +3,7 @@
 StreamDL is under the GPL-3.0. The desktop app comes with the work of others, listed in
 [docs/DETAILS.md](../../../docs/DETAILS.md#licences-and-source).
 
-## In every package (setup.exe, zip and dmg)
+## In every package (setup.exe, zip, dmg, deb and rpm)
 
 In the app's folder `resources/licenses`:
 
@@ -27,6 +27,7 @@ its notes name:
 
 - StreamDL: the tag of the version.
 - libmpv for Windows: mpv, FFmpeg, and each GPL, LGPL or MPL library that is linked in, at the commit of that build.
+- libmpv for Linux: the same, at the versions in `linux/parts.txt`. mpv is under the GPL there, which its X11 window needs.
 - libmpv for macOS: the same for the build of MPVKit, with its build repositories.
 - Java: the source archive of exactly this Temurin version.
 - UniFFI and option-ext (MPL-2.0), and the Public Suffix List inside OkHttp and libmpv (MPL-2.0).

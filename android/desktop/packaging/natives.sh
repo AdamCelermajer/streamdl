@@ -12,7 +12,8 @@ cd "$(dirname "$0")/.."
 SYSTEM=$1; OUT=build/libmpv/$SYSTEM; WORK=build/libmpv-parts/$SYSTEM
 finish() { mkdir -p "natives/$SYSTEM"; cp -R "$OUT/." "natives/$SYSTEM/"; ls -la "natives/$SYSTEM"; exit 0; }
 # (Made once, until this script or the list changes.)
-MADE_OF=$(cat packaging/natives.sh packaging/mpvkit.txt packaging/linux/{Dockerfile,fetch.sh,libmpv.sh,older.c,drivers.sh,noencode.cpp,parts.txt} | { sha256sum 2>/dev/null || shasum -a 256; })
+MORE=(); [ "$SYSTEM" != linux-x64 ] || MORE=(packaging/linux/{Dockerfile,fetch.sh,libmpv.sh,older.c,drivers.sh,noencode.cpp,parts.txt})
+MADE_OF=$(cat packaging/natives.sh packaging/mpvkit.txt ${MORE[@]+"${MORE[@]}"} | { sha256sum 2>/dev/null || shasum -a 256; })
 [ "$(cat "$OUT.complete" 2>/dev/null)" != "$MADE_OF" ] || finish
 rm -rf "$OUT" "$OUT.complete" "$WORK"; mkdir -p "$OUT" "$WORK"
 

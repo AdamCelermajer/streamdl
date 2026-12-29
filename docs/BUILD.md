@@ -293,13 +293,13 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
   offline playback),
   and `ios-build-logs-…` (xcodebuild logs and `StreamDLShared.h`, also after a failure).
 
-## Desktop (Windows and macOS)
+## Desktop (Windows, macOS and Linux)
 
 `android/desktop` is a Gradle build of its own: no Android SDK, JDK 25. It needs two libraries in
-`android/desktop/natives/<system>` (`windows-x64`, `macos-arm64` or `macos-x64`):
+`android/desktop/natives/<system>` (`windows-x64`, `macos-arm64`, `macos-x64` or `linux-x64`):
 
 ```bash
-(cd rust && cargo rustc -p bridge --lib --profile desktop --crate-type cdylib)   # copy target/desktop/stremio_bridge.dll or libstremio_bridge.dylib there
+(cd rust && cargo rustc -p bridge --lib --profile desktop --crate-type cdylib)   # copy target/desktop/stremio_bridge.dll libstremio_bridge.dylib or libstremio_bridge.so there
 android/desktop/packaging/natives.sh macos-arm64                         # libmpv: fixed versions, checked by sha256
 cd android && ./gradlew -p desktop run
 ```
@@ -325,24 +325,32 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                
   takes a folder named `StreamDL`, ends a running app with `StreamDL.exe --quit`, and deletes only what is in the version
   before's list (`app/files.txt`).
 - Everything that is fetched has a fixed version and a checksum: Java in `java.sh`, libmpv in `natives.sh` and `mpvkit.txt`.
-- **Linux** (`linux-x64`, a first version, not released): `natives.sh linux-x64` builds libmpv from source in a container of
-  Ubuntu 22.04 (`packaging/linux`), and `pack.py linux-x64` makes a `.deb`. Build the bridge on an equally old system. The
-  drivers of the graphics card, Vulkan and VA-API are always those of the computer. Where its VA-API driver leaves out H.264 and
-  H.265 although the card has them, `VideoDriver.kt` takes a part for that card from `video-driver` in the app's data folder, if
-  its checksum is the one it knows; nothing fetches that part yet. `-Dstreamdl.wayland=true` shows films in a Wayland window of
-  mpv's own, which can do HDR: an experiment.
   When one changes, change `sources.txt` too and run `sources.py notices`; both go with the app (`licenses`).
+- **Linux** (`linux-x64`): `natives.sh linux-x64` builds libmpv from source in a container of Ubuntu 22.04 (`packaging/linux`),
+  and the two parts described below. Build the bridge on an equally old system. `pack.py linux-x64` makes a `.deb` (Ubuntu
+  22.04, Debian 12 and newer) and, with `rpmbuild` there, an `.rpm` (Fedora) of the same files.
+  `packaging/linux/check.sh <image> <package>` installs one in a fresh container, starts it and removes it.
+  - Drivers are always those of the computer, with one exception: where its VA-API driver leaves out what the card can decode
+    (H.264, H.265, AV1), the app uses its own small part for AMD or Intel (`natives/linux-x64/video-driver`), for itself alone.
+    Once for each card and driver another process of the app compares the two and decodes the clips in `src/main/resources/decoder`
+    with the part (`VideoTrial.kt`): it is used only if the pictures are the same as the processor's. Else the processor decodes.
+  - A driver that falls over takes the app with it. After that the next film is shown in a more careful way (`Caution.kt`): first
+    without the card's decoder, then without Vulkan, at last without the card.
+  - The picture is drawn into an X11 window, on Wayland through XWayland. In full screen on a screen in its HDR mode, HDR films
+    get a Wayland window of mpv's own (`HdrWindow.kt`).
+  - `/usr/bin/streamdl` (`packaging/linux/streamdl`) starts the newest version there is: the package's, or one that the app has
+    put into `~/.local/share/streamdl/app` as an update. One that ends without having shown its window is not started again.
 - With each release go the sources of the parts under the GPL, LGPL and MPL:
   `python3 desktop/packaging/sources.py collect <folder>`. Attach the files to the release, or keep them at a release of their
   own that its notes link to; they stay the same until `sources.txt` changes.
 - Nothing is signed with a certificate: Windows (SmartScreen) and macOS (Privacy & Security, "Open Anyway") ask at the first start.
-- **Updates:** the app on Windows and macOS looks for `desktop.json` at the newest release and takes what it names, when the
+- **Updates:** the app looks for `desktop.json` at the newest release and takes what it names, when the
   signature (Ed25519) fits the key in `Updater.kt`. `tools/release.sh finish` writes and signs it (`packaging/update.py`). The key
   stays on one computer, with a copy in a safe place, and never goes to GitHub: with it lost, nobody gets an update by itself
   any more. A release without the two files offers no update.
 - The version is Android's (`versionName`), the icons come from `docs/icon`.
-- `.github/workflows/desktop.yml` does this in two ways. A push to `master` or a branch `desktop-**` makes it **quickly**: Windows
-  and Macs with an Apple chip, packed fast (larger, no zip), and a short check of the finished app. **Everything**, as people get it
+- `.github/workflows/desktop.yml` does this in two ways. A push to `master` or a branch `desktop-**` makes it **quickly**: Windows,
+  Linux and Macs with an Apple chip, packed fast (larger, no zip), and a short check of the finished app. **Everything**, as people get it
   and with all checks, is made for a version's tag, by hand, and on the branch `desktop-release`. Only what `master` has cached
   is there for tags and new branches. The jars (once, on Linux), both libraries and the tests are made side by side; then each
   system makes its app of them, and fresh computers try it. Both Mac bridges are built on Apple's processor. The bridge is
