@@ -7,10 +7,15 @@ import dev.streamdl.app.desktop.DesktopPlatform
 import dev.streamdl.app.desktop.Memory
 import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.desktop.appScope
+import dev.streamdl.app.desktop.comeForward
 import dev.streamdl.app.desktop.focusScreens
 import dev.streamdl.app.desktop.player.linux.HdrScreen
 import dev.streamdl.app.desktop.player.linux.HdrWindow
 import com.sun.jna.Native
+import dev.streamdl.app.desktop.linux.DBus
+import dev.streamdl.app.desktop.linux.MediaControls
+import dev.streamdl.app.desktop.linux.MediaKeys
+import dev.streamdl.app.desktop.linux.NowShown
 import dev.streamdl.app.desktop.Os
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.platform.Platform
@@ -151,6 +156,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         episodes.tick()
         controls.tick()
         val ui = session.ui
+        media?.let(::tell)
         platform.paused.value = !(ui.playing || ui.waiting) || ui.error != null || ui.over || session.live.sound
         // (Another program in front can lie over it, or not: nobody says which.)
         mpv.setInSight(hdr?.isOpen == true || window.isActive && !isMinimized)
@@ -165,6 +171,23 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
             else if (hdr.isOpen) hdr.leave(Native.getComponentID(surface.component), surface.mpvOptions)
             controls.drawn = hdr.takeIf { it.isOpen }
         }
+    }
+
+    /** The media keys of the desktop. (Windows and macOS have none here yet.) */
+    private val media = if (Os.current != Os.LINUX) null else MediaControls(object : MediaKeys {
+        private fun run(work: () -> Unit) = SwingUtilities.invokeLater { if (!closed.isCompleted) work() }
+        override fun play() = run { if (canPlay && !session.ui.playing) session.togglePlay() }
+        override fun pause() = run { if (canPlay && session.ui.playing) session.togglePlay() }
+        override fun next() = run { if (episodes.nextUp.state.value.next != null) episodes.nextUp.next() }
+        override fun seekBy(ms: Long) = run { if (canPlay && session.ui.durationMs > 0) session.seekBy(ms) }
+        override fun stop() = run { this@DesktopPlayer.close() }
+        override fun raise() = run { window.comeForward() }
+    }, DBus::session)
+
+    private fun tell(media: MediaControls) {
+        val ui = session.ui
+        val request = session.request
+        media.show(NowShown(request.title, request.subtitle.orEmpty(), ui.playing, ui.durationMs, ui.durationMs > 0, episodes.nextUp.state.value.next != null), ui.positionMs)
     }
 
     private suspend fun play(session: PlaybackSession) = coroutineScope {
@@ -296,6 +319,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         settings.putString(VOLUME, mpv.state.value.volume.toString())
         if (!wasFull) fullScreen.leave()
         screens.isVisible = true
+        media?.close()
         controls.close()
         hdr?.close()
         surface.close()

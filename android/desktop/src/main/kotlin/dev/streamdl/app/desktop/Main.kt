@@ -18,6 +18,7 @@ import dev.streamdl.app.desktop.player.loadPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.ui.StreamDlRoot
 import dev.streamdl.app.ui.addons.AppLinks
+import dev.streamdl.app.ui.desk.NoticeBar
 import dev.streamdl.app.ui.desk.UpdateBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -100,6 +101,8 @@ private fun FrameWindowScope.Content(platform: DesktopPlatform, state: WindowSta
         Column {
             Box(Modifier.weight(1f)) { StreamDlRoot(shown) }
             if (playing == null) platform.updates?.let { UpdateBar(it) }
+            val noKey by StorageKey.isMissing.collectAsState()
+            if (noKey && playing == null) NoticeBar("No keyring could be opened, so you stay signed in only until StreamDL is closed.") { StorageKey.isMissing.value = false }
         }
     } }
 }
