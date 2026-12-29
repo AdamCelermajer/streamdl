@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=StreamDL
+Comment=Films and series, also offline
+Exec=/usr/bin/streamdl %u
+Icon=streamdl
+Categories=AudioVideo;Video;Player;
+MimeType=x-scheme-handler/stremio;
+StartupWMClass=dev-streamdl-app-desktop-MainKt

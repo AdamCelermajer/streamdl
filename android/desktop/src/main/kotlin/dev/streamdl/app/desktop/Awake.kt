@@ -1,5 +1,7 @@
 package dev.streamdl.app.desktop
 
+import dev.streamdl.app.desktop.linux.DBus
+import dev.streamdl.app.desktop.linux.StayAwake
 import java.util.concurrent.Executors
 
 /** Keeps the computer from going to sleep while there is something to do, and its screen on while a video plays. */
@@ -23,6 +25,7 @@ internal object Awake {
 
     /** What macOS gave for the wish that holds now. */
     private var held: Int? = null
+    private val linux by lazy { DBus.session()?.let(::StayAwake) }
 
     private fun apply(now: Wanted) {
         when (Os.current) {
@@ -32,7 +35,7 @@ internal object Awake {
                 held = if (now.downloading || now.watching) Mac.stayAwake(screen = now.watching) else null
                 before?.let(Mac::release)
             }
-            Os.LINUX -> Unit
+            Os.LINUX -> linux?.change(system = now.downloading, screen = now.watching)
         }
     }
 }

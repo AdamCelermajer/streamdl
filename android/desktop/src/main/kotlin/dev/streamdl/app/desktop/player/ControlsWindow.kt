@@ -1,11 +1,13 @@
 package dev.streamdl.app.desktop.player
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.awt.ComposeWindow
 import dev.streamdl.app.desktop.AtTheDesk
+import dev.streamdl.app.desktop.Os
 import dev.streamdl.app.desktop.comeForward
 import dev.streamdl.app.desktop.takesKeys
 import dev.streamdl.app.platform.monotonicMillis
@@ -23,6 +25,7 @@ import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.Toolkit
+import java.awt.Window
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.HierarchyBoundsAdapter
@@ -34,6 +37,11 @@ import java.awt.event.MouseWheelEvent
 import java.awt.image.BufferedImage
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** Another way to show the controls than a window ([ControlsWindow.drawn]). */
+internal interface DrawnControls {
+    fun controlsShown(shown: Boolean)
+}
 
 /**
  * The controls, in a transparent window that lies exactly over the picture (nothing of Compose can
@@ -137,7 +145,9 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         dialog.isUndecorated = true
         dialog.isTransparent = true
         dialog.focusableWindowState = false
-        dialog.setContent { AtTheDesk(window = null, keys = false) { StreamDlTheme { PlayerControls(player, this@ControlsWindow) } } }
+        // (Else the desktops on Linux keep it out from under their own bar, also over a full screen. It is above everything then, so it goes with the app.)
+        if (Os.current == Os.LINUX) dialog.type = Window.Type.POPUP
+        dialog.setContent { Content() }
         surface.controls(dialog, owner)
         picture.addComponentListener(placed)
         picture.addHierarchyBoundsListener(moved)
@@ -148,12 +158,15 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         }
     }
 
+    @Composable
+    fun Content() = AtTheDesk(window = null, keys = false) { StreamDlTheme { PlayerControls(player, this) } }
+
     fun isShown() = shown
     fun isWindow(component: Component) = component === dialog
 
     /** A key or the mouse: they come up, and stay for a while. */
     fun touched() {
-        if (closed) return
+        if (closed || !isAllowed) return
         touchedAt = monotonicMillis()
         player.episodes.nextUp.touched()
         shown = true
@@ -185,7 +198,7 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         placeSubtitles()
         // What shows without the bars.
         val other = !rests || ui.buffering || player.episodes.nextUp.state.value.card != null || player.episodes.skipIntro.run { offered && fresh }
-        there(shown || other)
+        there((shown || other) && isAllowed)
     }
 
     private var subtitlePlace = 100
@@ -204,9 +217,19 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
 
     private var isThere = false
 
+    /** (On Linux their window would lie over the other programs, too.) */
+    private val isAllowed get() = Os.current != Os.LINUX || drawn != null || owner.isActive
+
     private fun there(wanted: Boolean) {
         if (wanted == isThere || closed) return
         isThere = wanted
+        drawn?.let {
+            scope.launch {
+                if (!wanted) delay(FADE_MS)
+                if (isThere == wanted && drawn === it) it.controlsShown(wanted)
+            }
+            return
+        }
         if (wanted) return follow()
         picture.cursor = NONE
         last = MouseInfo.getPointerInfo()?.location
@@ -218,8 +241,20 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         }
     }
 
+    /** They are in the picture itself, and not in a window over it. */
+    var drawn: DrawnControls? = null
+        set(value) {
+            if (field === value) return
+            field?.controlsShown(false)
+            field = value
+            if (value == null) return follow()
+            dialog.isVisible = false
+            surface.controlsShown(false)
+            value.controlsShown(isThere)
+        }
+
     private fun follow() {
-        if (closed || !isThere || !picture.isShowing || picture.width <= 0) return
+        if (closed || drawn != null || !isThere || !picture.isShowing || picture.width <= 0) return
         val place = Rectangle(picture.locationOnScreen, picture.size)
         if (dialog.bounds != place && !(surface.placesControls && dialog.isVisible)) dialog.bounds = place
         if (dialog.isVisible) return

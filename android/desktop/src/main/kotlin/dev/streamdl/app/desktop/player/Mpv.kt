@@ -4,13 +4,16 @@ import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import dev.streamdl.app.desktop.CrashLog
 import dev.streamdl.app.desktop.Folders
+import dev.streamdl.app.desktop.Os
 import dev.streamdl.app.desktop.Times
+import dev.streamdl.app.desktop.player.linux.VideoDriver
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.Chapter
 import dev.streamdl.app.player.isSecretHeader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /** A track of the open video. */
@@ -46,6 +49,8 @@ internal data class MpvState(
     val muted: Boolean = false,
     val tracks: List<MpvTrack> = emptyList(),
     val chapters: List<Chapter> = emptyList(),
+    /** Its pictures are brighter than ordinary ones. */
+    val hdr: Boolean = false,
 )
 
 /**
@@ -111,6 +116,20 @@ internal class Mpv(
     fun drawInto(handle: Long, options: Map<String, String>) {
         window.complete(handle to options)
     }
+
+    /** The same while it plays: it goes on in the other window. */
+    fun moveInto(handle: Long, options: Map<String, String>) = ask {
+        // Where nothing could be drawn mpv has given up the picture. (Its choice is still "auto" then: only a change of that is heard.)
+        val isLost = !hidden && property("current-tracks/video/id") == null
+        run("set", "vo", "null")
+        run("set", "wid", handle.toString())
+        for ((name, value) in options) if (name != "vo") run("set", name, value)
+        run("set", "vo", options["vo"] ?: BASE.getValue("vo"))
+        if (isLost) for (choice in listOf("no", "auto")) run("set", "vid", choice)
+    }
+
+    /** What it draws with now, as mpv calls it. */
+    suspend fun drawsWith(): String? = CompletableDeferred<String?>().also { answer -> ask { answer.complete(property("current-gpu-context")) } }.let { withTimeoutOrNull(1000) { it.await() } }
 
     /** There is nothing it could draw with, now or later. */
     fun cannotDraw() {
@@ -191,6 +210,7 @@ internal class Mpv(
         quality.inSight = inSight
     }
 
+    @Volatile
     private var hidden = false
 
     /** Nobody can see it: no picture is decoded or drawn, and the sound goes on. */
@@ -209,6 +229,24 @@ internal class Mpv(
     fun disturbed() {
         quality.disturbed = true
     }
+
+    private var onInput: ((String, List<String>) -> Unit)? = null
+
+    /** The mouse and [keys] of mpv's own window go to [to]: "size" and "mouse" with two numbers, "key" with its name and state. Any thread. */
+    fun takeInput(keys: Set<String>, to: (String, List<String>) -> Unit) = ask {
+        onInput = to
+        val lib = LibMpv.instance
+        mpv?.let { for ((id, name) in listOf(MOUSE to "mouse-pos", SIZE to "osd-dimensions")) lib.mpv_observe_property(it, id, name, LibMpv.FORMAT_NODE) }
+        for (key in keys) run("keybind", key, "script-binding main/$key")
+    }
+
+    /** Shows a picture (BGRA) over the video. [pixels] have to stay as they are until it was [read]. (On mpv's thread.) */
+    fun overlay(id: Int, x: Int, y: Int, pixels: Pointer, width: Int, height: Int, stride: Int, read: () -> Unit) = ask {
+        mpv?.let { LibMpv.instance.mpv_command(it, arrayOf("overlay-add", "$id", "$x", "$y", "&${Pointer.nativeValue(pixels)}", "0", "bgra", "$width", "$height", "$stride", null)) }
+        read()
+    }
+
+    fun removeOverlay(id: Int) = command("overlay-remove", "$id")
 
     fun setAll(options: Map<String, String>) = options.forEach(::set)
 
@@ -253,6 +291,7 @@ internal class Mpv(
     private fun run() {
         try {
             val lib = LibMpv.instance
+            if (Os.current == Os.LINUX) VideoDriver.use()
             val made = lib.mpv_create() ?: error("mpv cannot start")
             for ((name, value) in BASE) lib.mpv_set_option_string(made, name, value)
             Times.mark("mpv there")
@@ -340,10 +379,21 @@ internal class Mpv(
             LibMpv.EVENT_VIDEO_RECONFIG -> {
                 findWindow()
                 if (file.begun) quality.fitColours()
+                if (file.begun) property("video-params/gamma")?.let { gamma -> changed { it.copy(hdr = gamma == "pq" || gamma == "hlg") } }
             }
             LibMpv.EVENT_END_FILE -> if (file.begun && event.getPointer(16).getInt(0) == LibMpv.END_ERROR) file.error = true
+            LibMpv.EVENT_CLIENT_MESSAGE -> {
+                val data = event.getPointer(16)
+                val words = data.getPointer(8).getPointerArray(0, data.getInt(0)).map { it.getString(0, "UTF-8") }
+                if (words.size >= 3 && words[0] == "key-binding") onInput?.invoke("key", words.subList(1, 3))
+            }
             LibMpv.EVENT_PROPERTY_CHANGE -> {
                 val data = event.getPointer(16)
+                if (event.getLong(8) >= MOUSE) {
+                    val of = if (data.getInt(8) == LibMpv.FORMAT_NODE) LibMpv.read(data.getPointer(16)) as? Map<*, *> else null
+                    if (of != null) if (event.getLong(8) == MOUSE) onInput?.invoke("mouse", listOf("${of["x"]}", "${of["y"]}")) else onInput?.invoke("size", listOf("${of["w"]}", "${of["h"]}"))
+                    return
+                }
                 val value = if (data.getInt(8) == LibMpv.FORMAT_NONE) null else data.getPointer(16)
                 Watched.entries.getOrNull(event.getLong(8).toInt())?.let { onChange(it, value) }
             }
@@ -465,6 +515,10 @@ internal class Mpv(
     }
 
     private companion object {
+        /** Numbers of what is observed beside [Watched]. */
+        const val MOUSE = 100L
+        const val SIZE = 101L
+
         const val MISSING = "The player is missing."
 
         /** How often it is asked where the video is, and how it goes: when somebody looks at that, and else. */

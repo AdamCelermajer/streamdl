@@ -1,5 +1,6 @@
 package dev.streamdl.app.desktop.update
 
+import dev.streamdl.app.desktop.Folders
 import dev.streamdl.app.desktop.Os
 import java.io.File
 import java.io.IOException
@@ -20,12 +21,12 @@ internal interface Installation {
     fun cleanUp() = Unit
 
     companion object {
-        /** Null: this copy cannot be replaced (from the zip or the disk image, or in a folder of somebody else). */
+        /** Null: this copy cannot be replaced (from the zip or the disk image, in a folder of somebody else, or not started as its package does). */
         fun of(program: File?): Installation? = when {
             program == null -> null
             Os.current == Os.WINDOWS -> WindowsInstallation.of(program)
             Os.current == Os.MAC -> MacInstallation.of(program)
-            else -> null
+            else -> LinuxInstallation.of(program)
         }
     }
 }
@@ -134,6 +135,90 @@ internal class MacInstallation(private val app: File, private val tools: String 
             done
             rm -rf "${'$'}old"
         """.trimIndent() + "\n"
+    }
+}
+
+/**
+ * The package belongs to the system, and to change that takes a password. So a new version goes into the user's own folder,
+ * under [copies], one folder for each; the [launcher] of the package takes the highest (packaging/linux/streamdl). [running]:
+ * the folder of this version.
+ */
+internal class LinuxInstallation(private val copies: File, private val launcher: File, private val running: File) : Installation {
+    private val new = copies.resolve(".new")
+
+    override fun prepare(file: File, folder: File) {
+        new.deleteAll()
+        if (!new.mkdirs()) throw IOException("no folder")
+        try {
+            unpack(file)
+            if (!new.resolve("bin/StreamDL").canExecute()) throw IOException("no program in it")
+        } catch (e: Exception) {
+            new.deleteAll()
+            throw e
+        }
+    }
+
+    /** Of a package for Debian the files of the app. It is one `ar` file: a line of text, then each part after 60 letters about it. */
+    private fun unpack(file: File) = file.inputStream().buffered().use { input ->
+        if (input.readNBytes(8).decodeToString() != "!<arch>\n") throw IOException("no package")
+        while (true) {
+            val about = input.readNBytes(60).decodeToString()
+            if (about.length < 60) throw IOException("no files in it")
+            val size = about.substring(48, 58).trim().toLong()
+            if (about.substring(0, 16).trim().trimEnd('/') != "data.tar.xz") {
+                input.skipNBytes(size + size % 2)
+                continue
+            }
+            val tar = ProcessBuilder("tar", "-xJf", "-", "-C", new.path, "--no-same-owner", "--strip-components=3", "./opt/StreamDL")
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+            tar.outputStream.use { out ->
+                val buffer = ByteArray(1 shl 16)
+                var left = size
+                while (left > 0) {
+                    val read = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                    if (read < 0) throw IOException("it ends too soon")
+                    out.write(buffer, 0, read)
+                    left -= read
+                }
+            }
+            if (!tar.waitFor(5, TimeUnit.MINUTES)) tar.destroyForcibly()
+            else if (tar.exitValue() == 0) return@use
+            throw IOException("tar did not work")
+        }
+    }
+
+    override fun start(file: File, folder: File, note: File) {
+        start(note, ProcessHandle.current().pid())
+    }
+
+    /** [process]: the one whose end is waited for. */
+    fun start(note: File, process: Long): Process {
+        val place = copies.resolve(note.readText())
+        place.deleteAll()
+        if (!new.renameTo(place)) throw IOException("it cannot be put in its place")
+        // (It does not end: then the new one is there at the next start.)
+        return ProcessBuilder("/bin/sh", "-c", """n=0; while kill -0 "${'$'}1" 2>/dev/null; do n=${'$'}((n + 1)); [ ${'$'}n -lt 300 ] || exit 1; sleep 0.2; done; exec "${'$'}2"""", "sh", process.toString(), launcher.path)
+            .directory(copies).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+    }
+
+    /** This version shows its window: it is a good one, and what was before it goes, and what was tried in vain. */
+    override fun cleanUp() {
+        cleanUp(System.getProperty("jpackage.app-version").orEmpty())
+    }
+
+    fun cleanUp(version: String) {
+        if (running.parentFile == copies) running.resolve("works").createNewFile()
+        for (copy in copies.listFiles().orEmpty()) {
+            val waits = Version.isHigher(copy.name, version) && !copy.resolve("tried").exists()
+            if (copy != running && !waits) copy.deleteAll()
+        }
+    }
+
+    companion object {
+        fun of(program: File, launcher: String? = System.getenv("STREAMDL_LAUNCHER"), copies: File = Folders.data.resolve("app")): LinuxInstallation? {
+            val running = program.absoluteFile.parentFile?.parentFile ?: return null
+            return launcher?.let(::File)?.takeIf { it.isAbsolute && it.canExecute() }?.let { LinuxInstallation(copies, it, running) }
+        }
     }
 }
 

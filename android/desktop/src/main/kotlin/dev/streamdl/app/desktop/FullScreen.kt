@@ -6,11 +6,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import dev.streamdl.app.desktop.mac.MacApp
+import java.awt.Rectangle
 import java.awt.Window
+import javax.swing.Timer
 
 /** The window over the whole screen, and back. Window's thread only. */
 internal class FullScreen(private val state: WindowState, private val window: Window) {
     private var before = state.placement
+    private var place: Rectangle? = null
 
     /** Windows: puts the window back as it was. Null: it is no full screen. */
     private var back by mutableStateOf<(() -> Unit)?>(null)
@@ -26,6 +29,7 @@ internal class FullScreen(private val state: WindowState, private val window: Wi
             }
             Os.LINUX -> {
                 before = state.placement
+                place = window.bounds.takeIf { before == WindowPlacement.Floating }
                 state.placement = WindowPlacement.Fullscreen
             }
         }
@@ -40,7 +44,15 @@ internal class FullScreen(private val state: WindowState, private val window: Wi
                 back = null
                 AppWindow.isCovering = false
             }
-            Os.LINUX -> state.placement = before
+            Os.LINUX -> {
+                state.placement = before
+                // (The desktop gives it back larger by its title.)
+                place?.let { Timer(SETTLED_MS) { _ -> if (!on) window.bounds = it }.apply { isRepeats = false }.start() }
+            }
         }
+    }
+
+    private companion object {
+        const val SETTLED_MS = 300
     }
 }

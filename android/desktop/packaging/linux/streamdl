@@ -1,0 +1,25 @@
+#!/bin/sh
+# Starts the newest StreamDL there is: the one of this package, or a later one that the app has put into the user's own folder.
+# One that was never seen working is given up when it ends without having shown its window: then the one before is started.
+version=VERSION program=/opt/StreamDL/bin/StreamDL copy=
+for folder in "${XDG_DATA_HOME:-$HOME/.local/share}"/streamdl/app/*/; do
+    folder=${folder%/} other=$(basename "$folder")
+    case $other in *[!0-9.]*) continue ;; esac
+    [ -x "$folder/bin/StreamDL" ] || continue
+    [ -e "$folder/works" ] || [ ! -e "$folder/tried" ] || continue
+    [ "$other" != "$version" ] && [ "$(printf '%s\n' "$version" "$other" | sort -V | tail -n 1)" = "$other" ] || continue
+    version=$other program=$folder/bin/StreamDL copy=$folder
+done
+export STREAMDL_LAUNCHER="$0"
+# The app has found that its own video driver does more on this computer, with this very version: before it starts it can be told safely.
+[ -z "${STREAMDL_DECODER:-}" ] || unset STREAMDL_DECODER LIBVA_DRIVERS_PATH
+if [ -z "${LIBVA_DRIVERS_PATH:-}" ] && [ "$(cat "${XDG_DATA_HOME:-$HOME/.local/share}/streamdl/decoder" 2>/dev/null)" = "$version" ]; then
+    export STREAMDL_DECODER=part LIBVA_DRIVERS_PATH="${program%/bin/StreamDL}/lib/app/resources/video-driver"
+fi
+if [ -n "$copy" ] && [ ! -e "$copy/works" ] && : > "$copy/tried"; then
+    "$program" "$@"
+    status=$?
+    [ ! -e "$copy/works" ] || exit $status
+    exec "$0" "$@"
+fi
+exec "$program" "$@"

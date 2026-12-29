@@ -38,14 +38,23 @@ fun UpdateBar(updates: Updates) {
     val now = offer ?: return
     // (What was asked for in Settings is seen everywhere.)
     if (hidden && now.progress == null) return
-    StreamDlTheme {
-        Row(
-            Modifier.fillMaxWidth().background(Palette.Slate).height(54.dp).padding(start = PageSide, end = 23.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Offer(now, updates, DeskText.Body)
-            if (now.progress == null) SquareButton(Ph.Close, "Close", tint = Palette.TextDim, onClick = updates::hide)
-        }
+    Bar(onClose = updates::hide.takeIf { now.progress == null }) { Offer(now, updates, DeskText.Body) }
+}
+
+/** The same place for something the user has to know. */
+@Composable
+fun NoticeBar(text: String, onClose: () -> Unit) = Bar(onClose) {
+    Text(text, Modifier.weight(1f), style = DeskText.Body, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun Bar(onClose: (() -> Unit)?, content: @Composable RowScope.() -> Unit) = StreamDlTheme {
+    Row(
+        Modifier.fillMaxWidth().background(Palette.Slate).height(54.dp).padding(start = PageSide, end = 23.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
+        if (onClose != null) SquareButton(Ph.Close, "Close", tint = Palette.TextDim, onClick = onClose)
     }
 }
 

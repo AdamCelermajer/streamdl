@@ -1,4 +1,4 @@
-# The desktop app for Windows and macOS (android/desktop), complete: Java, the Rust bridge and libmpv are inside.
+# The desktop app for Windows, macOS and Linux (android/desktop), complete: Java, the Rust bridge and libmpv are inside.
 # - side by side: the jars (once, on Linux: they are the same for all systems), the Rust bridge, libmpv (packaging/natives.sh),
 #   and the tests of the Rust code and of the app;
 # - then one job per system makes the app of them (packaging/pack.py), and the finished app is started: do both libraries load,
@@ -66,7 +66,7 @@ jobs:
             for run in $(gh run list --workflow desktop.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq '.[].databaseId'); do
               # (Its files are kept for some days only.)
               FILES=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.expired == false and (.name | startswith("StreamDL-")))] | length')
-              if [ "$FILES" = 3 ]; then RUN=$run; break; fi
+              if [ "$FILES" = 4 ]; then RUN=$run; break; fi
             done
           fi
           echo "earlier run: ${RUN:-none}"
@@ -84,6 +84,7 @@ jobs:
         include:
           - { system: windows-x64, runner: windows-2025 }
           - { system: macos-arm64, runner: macos-26 }
+          - { system: linux-x64, runner: ubuntu-24.04 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # (Kept after the tests passed: the same Rust code is not tested again.)
@@ -129,7 +130,7 @@ jobs:
           jdkFile: ${{ steps.java.outputs.file }}
           java-version: 25.0.5
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
-      # (On a Mac with its real keychain.)
+      # (On a Mac with its real keychain, on Linux with a real D-Bus.)
       - run: bash android/gradlew -p android/desktop --console=plain jvmTest
 
   # The program and its libraries, only what is used of them: the same for all systems.
@@ -193,6 +194,21 @@ jobs:
       - name: The usual formats
         if: ${{ needs.plan.outputs.quick != 'true' && github.ref_type != 'tag' }}
         run: python3 android/desktop/packaging/formats.py ${{ matrix.system }} android/desktop/natives/${{ matrix.system }}/libmpv*
+
+  # For Linux all of it is built from source: that takes long, once, until its recipe changes.
+  libmpv-linux:
+    name: libmpv (linux-x64)
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: android/desktop/build/libmpv
+          key: &linux libmpv-linux-x64-${{ hashFiles('android/desktop/packaging/natives.sh', 'android/desktop/packaging/mpvkit.txt', 'android/desktop/packaging/linux/Dockerfile', 'android/desktop/packaging/linux/*.txt', 'android/desktop/packaging/linux/fetch.sh', 'android/desktop/packaging/linux/libmpv.sh', 'android/desktop/packaging/linux/drivers.sh', 'android/desktop/packaging/linux/*.c*') }}
+      - run: android/desktop/packaging/natives.sh linux-x64
 
   # The Rust bridge takes the longest, and is the same as long as the Rust code, its compiler and the flags are.
   # (Each system has jobs of its own from here on: none waits for another.)
@@ -282,6 +298,25 @@ jobs:
       FLAGS: ""
       FILES: |
         android/desktop/natives/macos-x64/libstremio_bridge.dylib
+        android/desktop/build/notices
+    steps: *bridge
+
+  # (On the oldest system the app is for: a program needs at least the C library it was built with.)
+  bridge-linux:
+    name: The Rust bridge (linux-x64)
+    needs: plan
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    env:
+      SYSTEM: linux-x64
+      TARGET: x86_64-unknown-linux-gnu
+      LIBRARY: libstremio_bridge.so
+      FLAGS: ""
+      FILES: |
+        android/desktop/natives/linux-x64/libstremio_bridge.so
         android/desktop/build/notices
     steps: *bridge
 
@@ -385,6 +420,89 @@ jobs:
       CHECK: ${{ github.ref_type != 'tag' }}
     steps: *app
 
+  app-linux:
+    name: The app (linux-x64)
+    needs: [plan, jars, bridge-linux, libmpv-linux]
+    if: ${{ needs.plan.outputs.run == '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      QUICK: ${{ needs.plan.outputs.quick }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            android/desktop/natives/linux-x64/libstremio_bridge.so
+            android/desktop/build/notices
+          fail-on-cache-miss: true
+          key: ${{ needs.bridge-linux.outputs.key }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: android/desktop/build/libmpv
+          fail-on-cache-miss: true
+          key: *linux
+      - run: android/desktop/packaging/natives.sh linux-x64
+      - name: Java
+        id: java
+        run: android/desktop/packaging/java.sh linux-x64
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: jdkfile
+          jdkFile: ${{ steps.java.outputs.file }}
+          java-version: 25.0.5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: jars
+          path: android/desktop/build/jars
+      # What the app needs to show its screens once, for its start-up cache, and what makes the .rpm.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb rpm libva2 libva-drm2 libva-x11-2 libva-wayland2 libvulkan1 libegl1 libgl1 libgl1-mesa-dri \
+            libpulse0 libasound2t64 libpipewire-0.3-0t64 libwayland-cursor0 libwayland-egl1 libxkbcommon0 libxi6 libxpresent1 libxrandr2 libxrender1 libxss1 libxtst6 libfontconfig1
+      - name: The app and its packages
+        timeout-minutes: 20
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1440x900x24" python3 android/desktop/packaging/pack.py linux-x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: StreamDL-linux-x64
+          path: android/desktop/build/dist/StreamDL-*
+          compression-level: 0
+          retention-days: 14
+
+  # Installed as a person does it, on systems that have nothing else.
+  check-linux:
+    name: Check (${{ matrix.image }})
+    needs: [plan, app-linux]
+    if: ${{ needs.plan.outputs.run == '' && github.ref_type != 'tag' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:22.04", file: deb }
+          - { image: "ubuntu:26.04", file: deb }
+          - { image: "debian:12", file: deb }
+          - { image: "debian:13", file: deb }
+          - { image: "fedora:44", file: rpm }
+          - { image: "fedora:latest", file: rpm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: StreamDL-linux-x64
+          path: android/desktop/build/dist
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: android/desktop/build/check
+          key: clip-${{ hashFiles('android/desktop/packaging/clip.py') }}
+          enableCrossOsArchive: true
+      - run: |
+          CLIP=android/desktop/build/check/clip.mkv
+          [ -f "$CLIP" ] || CLIP=
+          android/desktop/packaging/linux/check.sh ${{ matrix.image }} android/desktop/build/dist/StreamDL-*.${{ matrix.file }} $CLIP
+
   # The check of the finished app takes the longest on Windows: in parts, side by side, on fresh computers.
   check-windows:
     name: Check (windows-x64, ${{ matrix.part }})
@@ -412,7 +530,7 @@ jobs:
 
   release:
     name: The files into the release
-    needs: [plan, rust-tests, app-tests, libmpv, app-windows, app-arm64, app-intel, check-windows]
+    needs: [plan, rust-tests, app-tests, libmpv, app-windows, app-arm64, app-intel, app-linux, check-windows, check-linux]
     # Every job passed, or was not needed because an earlier run of the commit has them all. Never from a branch.
     if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/tags/v') && needs.plan.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -426,12 +544,12 @@ jobs:
       TAG: ${{ github.ref_name }}
       RUN: ${{ needs.plan.outputs.run || github.run_id }}
     steps:
-      - name: Add the Windows and Mac files
+      - name: Add the files for computers
         run: |
           gh run download "$RUN" -p "StreamDL-*" -D files
           VERSION=${TAG#v}
           FILES=()
-          for end in windows-x64-setup.exe windows-x64.zip macos-arm64.dmg macos-x64.dmg; do
+          for end in windows-x64-setup.exe windows-x64.zip macos-arm64.dmg macos-x64.dmg linux-x64.deb linux-x64.rpm; do
             file=$(find files -name "StreamDL-$VERSION-$end")
             [ -s "$file" ] || { echo "no StreamDL-$VERSION-$end: $(find files -type f)"; exit 1; }
             FILES+=("$file")

@@ -104,6 +104,30 @@ macos   | uchardet            | MPL-1.1 or LGPL-2.1-or-later | https://gitlab.fr
 macos   | libluajit-build     | MIT | https://github.com/mpvkit/libluajit-build.git | 2.1.0-fix
 macos   | LuaJIT              | MIT | https://github.com/LuaJIT/LuaJIT.git | 2460b3ff93a1c955de3d62cfc825de7d68dc272e
 #
+# Linux: built from source by linux/libmpv.sh. mpv is under the GPL here: only so it has its X11 window.
+# (The same versions stand in linux/parts.txt.)
+linux   | mpv                 | GPL-2.0-or-later | https://github.com/mpv-player/mpv.git | b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+linux   | FFmpeg              | LGPL-3.0-or-later | https://github.com/FFmpeg/FFmpeg.git | 74e4393595cf2b5857f0da925c4e0dd74ea306e5
+linux   | libplacebo          | LGPL-2.1-or-later | https://github.com/haasn/libplacebo.git | 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+linux   | dav1d               | BSD-2-Clause | https://github.com/videolan/dav1d.git | b546257f770768b2c88258c533da38b91a06f737
+linux   | nv-codec-headers    | MIT | https://github.com/FFmpeg/nv-codec-headers.git | f2053071ea93137255b6dcf42e9b4c9e0965a44e
+linux   | Vulkan-Headers      | Apache-2.0 | https://github.com/KhronosGroup/Vulkan-Headers.git | d277a0a3cda9c682708c93279f0c72cd6b0ae3f3
+linux   | glslang             | BSD-3-Clause and others | https://github.com/KhronosGroup/glslang.git | 6334e1549a49989e04b5329a6a39a328247fd6ed
+linux   | FreeType            | FTL | https://github.com/freetype/freetype.git | 0a0221a1347e2f1e07c395263540026e9a0aa7c7
+linux   | FriBidi             | LGPL-2.1-or-later | https://github.com/fribidi/fribidi.git | 68162babff4f39c4e2dc164a5e825af93bda9983
+linux   | HarfBuzz            | MIT | https://github.com/harfbuzz/harfbuzz.git | b0ffab42d473eb380ad0fcf42730e0f1868cbc97
+linux   | libass              | ISC | https://github.com/libass/libass.git | 4a05d8127f525943ebf45fdc6497c9e665947f0d
+linux   | libunibreak         | Zlib | https://github.com/adah1972/libunibreak.git | 304585d8e2d63187507368d612c3d5fff1486368
+linux   | Little CMS          | MIT | https://github.com/mm2/Little-CMS.git | 5176347635785e53ee5cee92328f76fda766ecc6
+linux   | OpenSSL             | Apache-2.0 | https://github.com/openssl/openssl.git | f10934c46fef092d04788f01fd0a4eafe3ef715f
+linux   | libxml2             | MIT | https://github.com/GNOME/libxml2.git | 21c8223ac091b81d5914c52eb20b1b063e29cb92
+linux   | uchardet            | MPL-1.1 or LGPL-2.1-or-later | https://gitlab.freedesktop.org/uchardet/uchardet.git | ae6302a016088ad07177f86d417b20010053632b
+# The parts that decode where the system's driver does not, by linux/drivers.sh:
+linux   | Mesa                | MIT | https://gitlab.freedesktop.org/mesa/mesa.git | fdf425f62482414d8de33b623f2519819b5cb6a0
+linux   | libdrm              | MIT | https://gitlab.freedesktop.org/mesa/drm.git | cb4669afe87470752643f46c81bddb45b0db48e4
+linux   | Intel Media Driver  | MIT and BSD-3-Clause | https://github.com/intel/media-driver.git | 23f86d14d063add894e1dba98519823424071533
+linux   | GmmLib              | MIT | https://github.com/intel/gmmlib.git | 8f4b151ac3b212958d780e609d42c750605aa372
+#
 all     | stremio-core        | MIT | https://github.com/Stremio/stremio-core.git | e0b1862fd4b5a1f5714dba4d824ead0f580e9372
 all     | UniFFI              | MPL-2.0 | https://github.com/mozilla/uniffi-rs.git | v0.33.0
 all     | option-ext          | MPL-2.0 | https://github.com/soc/option-ext.git | 272f22fc9ea1ac6b08f01704af52c4ac338df4e2

@@ -1,6 +1,6 @@
-# Installing StreamDL on Windows or a Mac
+# Installing StreamDL on Windows, a Mac or Linux
 
-StreamDL is **not signed** with a certificate of Microsoft or Apple. Both systems therefore stop it the
+StreamDL is **not signed** with a certificate of Microsoft or Apple. Windows and macOS therefore stop it the
 first time and say that they do not know it. That says nothing about the app itself, good or bad:
 allow it only if you got the file from the Releases page of this repository.
 
@@ -17,6 +17,8 @@ From [Releases](../../../releases/latest):
 | The same, without installing | `StreamDL-<version>-windows-x64.zip` |
 | Mac with an Apple chip (M1 and newer), macOS 12 or newer | `StreamDL-<version>-macos-arm64.dmg` |
 | Mac with an Intel processor, macOS 12 or newer | `StreamDL-<version>-macos-x64.dmg` |
+| Beta: Ubuntu 22.04 or newer, Debian 12 or newer, and systems made from them, 64-bit (x86) | `StreamDL-<version>-linux-x64.deb` |
+| Beta: Fedora, the two newest versions, 64-bit (x86) | `StreamDL-<version>-linux-x64.rpm` |
 
 Which Mac you have: Apple menu -> **About This Mac**, "Chip" or "Processor".
 
@@ -28,6 +30,7 @@ Releases page:
 ```
 certutil -hashfile StreamDL-<version>-windows-x64-setup.exe SHA256     (Windows, Command Prompt)
 shasum -a 256 StreamDL-<version>-macos-arm64.dmg                       (Mac, Terminal)
+sha256sum StreamDL-<version>-linux-x64.deb                             (Linux)
 ```
 
 ## Windows
@@ -70,21 +73,47 @@ What macOS can ask later:
   enter the password of your Mac and click **Always Allow**. Your Stremio sign-in is encrypted with the key
   that lies there. macOS asks because without a certificate every version counts as another app.
 
+## Linux (beta)
+
+The app for Linux is new, and was tried on few computers. If a film does not play or looks wrong, please open an issue, and say which
+graphics card and which system you have.
+
+Open the file with the software app of your system, or in a terminal, in the folder with the file:
+
+```
+sudo apt install ./StreamDL-<version>-linux-x64.deb       (Ubuntu, Debian)
+sudo dnf install ./StreamDL-<version>-linux-x64.rpm       (Fedora)
+```
+
+StreamDL is then among the other apps. Good to know:
+
+- **Your sign-in** is encrypted with a key that lies in the keyring of your desktop (GNOME, KDE). Without a keyring you stay
+  signed in only until StreamDL is closed; the app says so.
+- **The graphics card** decodes the video with the driver you have. Where the system's driver for AMD or Intel leaves out
+  common formats, as on Fedora, the app brings what is missing, for itself alone. With NVIDIA, install NVIDIA's own driver.
+- **HDR:** when HDR is switched on in the settings of a Wayland desktop, HDR films are shown in HDR in full screen.
+
 ## Where things are
 
 - **Downloads:** `StreamDL` in your Downloads folder, or the folder chosen in Settings -> Downloads.
 - **While something downloads**, StreamDL goes on when you close its window, with an icon beside the clock
-  (Windows) or in the menu bar (Mac), and ends when it is done. Quit it there.
+  (Windows, some Linux desktops) or in the menu bar (Mac), and ends when it is done. Quit it there. A Linux desktop
+  without such icons, as GNOME, shows a notification with **Open** and **Quit** instead.
 - **Settings and the rest:** see [Privacy](../PRIVACY.md).
 
 ## Updating
 
 Install the new version over the old one: run the new `setup.exe`, or drag the new app onto
-**Applications** and click **Replace**. Downloads, settings and your sign-in stay.
+**Applications** and click **Replace**, or install the new package on Linux. Downloads, settings and your sign-in stay.
+
+The app also offers new versions by itself. On Linux it puts them into your own folder, without a password; the newest one
+there is gets started, and one that does not start is given up for the one before.
 
 ## Removing it
 
 - **Windows:** Settings -> **Apps** -> **Installed apps** -> StreamDL -> **Uninstall**.
 - **Mac:** quit it and move it from **Applications** to the Trash.
+- **Linux:** `sudo apt remove streamdl` or `sudo dnf remove streamdl`. Versions that the app got by itself are in
+  `~/.local/share/streamdl/app`: delete that folder, too.
 
 Your downloads and the app's data stay on the computer. What to delete by hand: [Privacy](../PRIVACY.md).

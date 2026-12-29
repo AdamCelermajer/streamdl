@@ -38,10 +38,14 @@ internal class Release private constructor(val version: String, val name: String
         /** As packaging/pack.py calls it. */
         fun nameOf(version: String, system: String): String = when (system) {
             WINDOWS -> "StreamDL-$version-windows-x64-setup.exe"
+            LINUX -> "StreamDL-$version-linux-x64.deb"
             else -> "StreamDL-$version-${system.replace("mac-", "macos-")}.dmg"
         }
 
         const val WINDOWS = "windows-x64"
+
+        /** (One file for all of them: the app takes only its own folder out of the package.) */
+        const val LINUX = "linux-x64"
 
         private fun isSigned(bytes: ByteArray, signature: ByteArray, key: String): Boolean {
             if (signature.size != MAX_SIGNATURE) return false

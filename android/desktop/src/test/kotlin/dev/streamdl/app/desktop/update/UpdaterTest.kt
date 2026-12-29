@@ -281,6 +281,18 @@ class UpdaterTest {
         assertEquals(emptyList(), own.list()!!.toList())
     }
 
+    /** The list as packaging/update.py writes it. The versions that know nothing of Linux read it the same way. */
+    @Test
+    fun `each system finds its own file in the list`() {
+        val names = mapOf("windows-x64" to name("0.9.0"), "mac-arm64" to "StreamDL-0.9.0-macos-arm64.dmg", "mac-x64" to "StreamDL-0.9.0-macos-x64.dmg", "linux-x64" to "StreamDL-0.9.0-linux-x64.deb")
+        val parts = names.entries.withIndex().map { (i, one) -> "  \"${one.key}\": {\n    \"name\": \"${one.value}\",\n    \"size\": ${i + 1},\n    \"sha256\": \"${"$i".repeat(64)}\"\n  }" }
+        val json = "{\n  \"version\": \"0.9.0\",\n${parts.joinToString(",\n")}\n}\n".encodeToByteArray()
+        for ((i, system) in names.keys.withIndex()) {
+            val release = assertNotNull(Release.read(json, signed(json), key, system))
+            assertEquals(listOf("0.9.0", names[system], i + 1L), listOf(release.version, release.name, release.size))
+        }
+    }
+
     @Test
     fun `a copy that cannot be replaced shows the page of the new version`() {
         publish()
@@ -295,7 +307,8 @@ class UpdaterTest {
         assertEquals("windows-x64", Updater.system("Windows 11", "amd64"))
         assertEquals("mac-arm64", Updater.system("Mac OS X", "aarch64"))
         assertEquals("mac-x64", Updater.system("Mac OS X", "x86_64"))
-        assertNull(Updater.system("Linux", "amd64"))
+        assertEquals("linux-x64", Updater.system("Linux", "amd64"))
+        assertNull(Updater.system("Linux", "aarch64"))
         val program = folder.resolve("StreamDL/StreamDL.exe")
         program.parentFile.resolve("app").mkdirs()
         // (From the zip: no uninstaller.)

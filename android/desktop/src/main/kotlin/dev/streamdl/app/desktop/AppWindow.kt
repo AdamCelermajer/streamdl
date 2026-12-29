@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -34,11 +35,15 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberTrayState
+import dev.streamdl.app.desktop.linux.DBus
+import dev.streamdl.app.desktop.linux.Notices
 import dev.streamdl.app.platform.KeyValueStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.awt.Color
 import java.awt.Component
 import java.awt.Container
@@ -49,7 +54,7 @@ import org.jetbrains.skia.Image as SkiaImage
 
 /**
  * The app's window. Closed while something downloads, the app goes on with an icon beside the clock,
- * and ends by itself afterwards.
+ * and ends by itself afterwards. A desktop without such icons shows a notification for it ([Notices]).
  */
 internal object AppWindow {
     private var open by mutableStateOf(true)
@@ -108,6 +113,10 @@ internal object AppWindow {
             val busy by platform.downloads.busy.collectAsState()
             if (!open || (busy && state.isMinimized)) TrayIcon(platform, icon)
         }
+        val notices by produceState<Notices?>(null) {
+            if (Os.current == Os.LINUX && !withTray) value = withContext(Dispatchers.IO) { Notices.of(DBus.session(), downloads(platform), ::quit) }
+        }
+        if (!open) notices?.let { LaunchedEffect(it) { standFor(platform, it) } }
         if (!open) return
         val handler = remember {
             WindowExceptionHandlerFactory {
@@ -125,7 +134,7 @@ internal object AppWindow {
                         // (At once: not first the pages behind a video that is still open.)
                         if (Os.current != Os.MAC) platform.window?.isVisible = false
                         platform.playing.value = null
-                        if (withTray && platform.downloads.active.value) open = false else exitApplication()
+                        if ((withTray || notices != null) && platform.downloads.active.value) open = false else exitApplication()
                     },
                     state = state,
                     title = "StreamDL",
@@ -160,16 +169,28 @@ internal object AppWindow {
     @Composable
     private fun ApplicationScope.TrayIcon(platform: DesktopPlatform, icon: Painter?) {
         val tray = rememberTrayState()
-        val downloads = {
-            platform.openDownloadsRequest.value = true
-            show()
-        }
-        Tray(icon ?: return, tray, tooltip = "StreamDL", onAction = downloads) {
+        Tray(icon ?: return, tray, tooltip = "StreamDL", onAction = downloads(platform)) {
             Item("Open", onClick = ::show)
             Item("Quit", onClick = ::quit)
         }
         LaunchedEffect(tray) {
             platform.downloads.finished.collect { tray.sendNotification(Notification("Downloaded", it, Notification.Type.Info)) }
+        }
+    }
+
+    /** Opens the window with the downloads. */
+    private fun downloads(platform: DesktopPlatform): () -> Unit = {
+        platform.openDownloadsRequest.value = true
+        show()
+    }
+
+    /** While the window is closed: [notices] say that the app is there, and what is downloaded. */
+    private suspend fun standFor(platform: DesktopPlatform, notices: Notices): Unit = withContext(Dispatchers.IO) {
+        try {
+            runCatching { notices.showRunning() }
+            platform.downloads.finished.collect { runCatching { notices.showFinished(it) } }
+        } finally {
+            notices.takeBack()
         }
     }
 

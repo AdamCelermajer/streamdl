@@ -187,7 +187,7 @@ internal class Updater(
         const val LIST = "desktop.json"
         const val NOT_FETCHED = "The update could not be downloaded"
         const val NOT_INSTALLED = "The update could not be installed"
-        private val END = Regex("-setup\\.exe$|\\.dmg$")
+        private val END = Regex("-setup\\.exe$|\\.dmg$|\\.deb$")
         private const val AFTER_START_MS = 5_000L
         private const val HOUR_MS = 60 * 60_000L
 
@@ -195,6 +195,7 @@ internal class Updater(
         fun system(name: String = System.getProperty("os.name"), processor: String = System.getProperty("os.arch")): String? = when {
             name.startsWith("Windows") -> Release.WINDOWS
             name.startsWith("Mac") -> if (processor == "aarch64") "mac-arm64" else "mac-x64"
+            name == "Linux" && processor == "amd64" -> Release.LINUX
             else -> null
         }
     }
