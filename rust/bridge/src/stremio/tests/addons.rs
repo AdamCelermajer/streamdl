@@ -615,3 +615,62 @@ fn an_addon_that_is_offline_refuses_or_has_nothing() {
         ("Refuses".to_owned(), Some("the addon refused. It may have to be set up again".to_owned()), true),
     ]);
 }
+
+/// Of three addons the one that failed is asked again, and only that one.
+#[test]
+fn some_addons_can_be_asked_alone() {
+    let _home = home_lock();
+    let s = stremio();
+    // A kind of its own: no other addon is asked. Each counts its requests for streams.
+    let addon = |id: &str| {
+        let about = manifest(id, id, "1.0.0", "{}").replace("movie", "alonetest");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://localhost.:{}/manifest.json", listener.local_addr().unwrap().port());
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut head = [0u8; 4096];
+                let n = conn.read(&mut head).unwrap_or(0);
+                let body = if String::from_utf8_lossy(&head[..n]).contains("/stream/") {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    r#"{"streams":[{"url":"https://a.example/film.mkv"}]}"#
+                } else {
+                    &about
+                };
+                let _ = write!(conn, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        (url, asked)
+    };
+    let addons = [addon("Examplio"), addon("Other"), addon("Third")];
+    for (url, _) in &addons {
+        runtime().block_on(s.install_addon(url.clone())).expect("install");
+    }
+    let done = |id: i64| wait_until("StreamsFinished", Duration::from_secs(20), || stream_events(id).iter().any(|e| matches!(e, CoreEvent::StreamsFinished { .. })));
+    let ids = |id: i64| -> Vec<(String, String)> {
+        let of = |e| if let CoreEvent::StreamsLoaded { group, .. } = e { Some((group.addon_url, group.streams[0].id.clone())) } else { None };
+        let mut ids: Vec<_> = stream_events(id).into_iter().filter_map(of).collect();
+        ids.sort();
+        ids
+    };
+    let title = || ("alonetest".to_owned(), "x2".to_owned(), "x2".to_owned());
+    let (kind, meta, video) = title();
+    s.request_streams(4208, kind, meta, video);
+    done(4208);
+    let (kind, meta, video) = title();
+    s.request_streams_of(4209, kind, meta, video, vec![addons[1].0.clone()]);
+    done(4209);
+    let counts: Vec<usize> = addons.iter().map(|(_, asked)| asked.load(std::sync::atomic::Ordering::SeqCst)).collect();
+    for (url, _) in &addons {
+        runtime().block_on(s.remove_addon(url.clone())).expect("remove");
+    }
+    assert_eq!(counts, [1, 2, 1]);
+    let CoreEvent::StreamsStarted { addon_names, addon_urls, .. } = &stream_events(4209)[0] else { panic!("no start") };
+    assert_eq!((addon_names.as_slice(), addon_urls.as_slice()), (["Other".to_owned()].as_slice(), [addons[1].0.clone()].as_slice()));
+    // The same stream has the same id, so none of another addon has it.
+    let (all, again) = (ids(4208), ids(4209));
+    assert_eq!((all.len(), again.len()), (3, 1));
+    assert!(all.contains(&again[0]));
+    assert_eq!(all.iter().map(|(_, id)| id).collect::<std::collections::HashSet<_>>().len(), 3);
+}

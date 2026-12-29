@@ -644,6 +644,11 @@ void uniffi_stremio_bridge_fn_method_bridge_request_search(uint64_t ptr, int64_t
 void uniffi_stremio_bridge_fn_method_bridge_request_streams(uint64_t ptr, int64_t request_id, RustBuffer kind, RustBuffer meta_id, RustBuffer video_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REQUEST_STREAMS_OF
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REQUEST_STREAMS_OF
+void uniffi_stremio_bridge_fn_method_bridge_request_streams_of(uint64_t ptr, int64_t request_id, RustBuffer kind, RustBuffer meta_id, RustBuffer video_id, RustBuffer addon_urls, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RESOLVE_STREAM
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RESOLVE_STREAM
 uint64_t uniffi_stremio_bridge_fn_method_bridge_resolve_stream(uint64_t ptr, RustBuffer stream
@@ -1491,6 +1496,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_request_search(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REQUEST_STREAMS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REQUEST_STREAMS
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_request_streams(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REQUEST_STREAMS_OF
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REQUEST_STREAMS_OF
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_request_streams_of(void
     
 );
 #endif

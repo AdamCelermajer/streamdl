@@ -522,6 +522,13 @@ public interface BridgeInterface {
     fun `requestStreams`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String)
     
     /**
+     * `request_streams`, of some addons alone: those at `addon_urls` (`StreamGroup.addon_url`), as they failed
+     * before. The events are the same, and name only them. The ids of the streams differ from those of the other
+     * addons' streams in an earlier request.
+     */
+    fun `requestStreamsOf`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String, `addonUrls`: List<kotlin.String>)
+    
+    /**
      * The link the player opens for this stream. A `Url` stream returns at once. A `Torrent`
      * stream is fetched by the app itself (Android): it returns an address on this device when the first
      * bytes are there, which can take a minute (`torrent_status` tells how it goes); cancelling

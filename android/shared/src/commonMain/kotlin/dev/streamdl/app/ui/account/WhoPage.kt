@@ -108,7 +108,7 @@ internal fun WhoPage(app: AppViewModel, first: String?, onBack: (() -> Unit)?) {
             }
         }
         if (onBack != null) SquareButton(Ph.Back, "Back", Modifier.padding(start = if (narrow) 12.dp else 24.dp, top = 15.dp), onClick = onBack)
-        else SignOutWord(app, Modifier.align(Alignment.BottomStart).padding(start = side - 14.dp, bottom = 16.dp))
+        else SignOutWord(app, Modifier.align(Alignment.BottomStart).padding(start = side, bottom = 16.dp))
     }
 }
 

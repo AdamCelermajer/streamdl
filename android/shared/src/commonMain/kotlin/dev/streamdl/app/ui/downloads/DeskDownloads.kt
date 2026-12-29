@@ -122,6 +122,7 @@ import dev.streamdl.app.ui.desk.forgetsFocus
 import dev.streamdl.app.ui.desk.handOverLink
 import dev.streamdl.app.ui.desk.keepsFocus
 import dev.streamdl.app.ui.desk.menuKey
+import dev.streamdl.app.ui.desk.reaches
 import dev.streamdl.app.ui.desk.rememberKeptFocus
 import dev.streamdl.app.ui.desk.rightClick
 import dev.streamdl.app.ui.desk.scrolls
@@ -441,7 +442,7 @@ private fun Head(app: AppViewModel, loading: List<Line.Loading>, narrow: Boolean
 
 @Composable
 private fun HeadButton(text: String, icon: ImageVector, narrow: Boolean, onClick: () -> Unit) =
-    if (narrow) SquareButton(icon, text, onClick = onClick) else WordButton(text, icon, high = 44.dp, onClick = onClick)
+    if (narrow) SquareButton(icon, text, Modifier.padding(start = 18.dp).reaches(ButtonOver), onClick = onClick) else WordButton(text, icon, Modifier.padding(start = 28.dp), high = 44.dp, onClick = onClick)
 
 /** Videos on their way to another folder. */
 @Composable
@@ -451,7 +452,7 @@ private fun Moving(app: AppViewModel) {
     Row(Modifier.padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         SmallWait()
         Text(moveText(moving), style = DeskText.Body, color = Palette.TextDim)
-        WordButton("Stop", Ph.Close, high = 44.dp) { app.stopMoving() }
+        WordButton("Stop", Ph.Close, Modifier.padding(start = 14.dp), high = 44.dp) { app.stopMoving() }
     }
 }
 
@@ -562,7 +563,7 @@ private fun Figures(modifier: Modifier = Modifier, text: () -> String?) {
 private fun RowScope.LineButtons(line: Line.Loading, does: DownloadActions) = Row(Modifier.offset(x = ButtonOver), verticalAlignment = Alignment.CenterVertically) {
     val state = line.first.state
     when {
-        state == DownloadState.FAILED -> WordButton("Try again", Ph.Retry, Modifier.padding(horizontal = ButtonOver), high = 44.dp) { does.toggle(line) }
+        state == DownloadState.FAILED -> WordButton("Try again", Ph.Retry, Modifier.padding(horizontal = ButtonOver + 14.dp), high = 44.dp) { does.toggle(line) }
         state == DownloadState.PAUSED -> SquareButton(Ph.Play, "Resume", tint = Palette.TextDim) { does.toggle(line) }
         // One that waits has nothing to pause yet: that is in its menu.
         state == DownloadState.DOWNLOADING || state == DownloadState.PREPARING || line.first.begun -> SquareButton(Ph.Pause, "Pause", tint = Palette.TextDim) { does.toggle(line) }
@@ -602,7 +603,7 @@ private fun PosterOf(line: Line, poster: String?, name: String, under: String, p
 @Composable
 private fun EpisodesHead(line: Line.Series, does: DownloadActions) = Row(Modifier.padding(bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(line.show.name, style = DeskText.Head, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-    WordButton("All episodes", Ph.List, high = 44.dp) { does.details(line) }
+    WordButton("All episodes", Ph.List, Modifier.padding(horizontal = 14.dp), high = 44.dp) { does.details(line) }
     SquareButton(Ph.Close, "Close", Modifier.offset(x = ButtonOver), tint = Palette.TextDim) { does.openSeries(line.show.metaId) }
 }
 

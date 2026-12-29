@@ -248,12 +248,12 @@ private fun ListedAddon(addon: Addon, own: Addon?, working: Boolean, vm: AddonsV
             }
         }
         when {
-            own != null -> Row(Modifier.height(44.dp).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+            own != null -> Row(Modifier.padding(start = 14.dp).height(44.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Ph.Check, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(24.dp))
                 Text("Installed", style = DeskText.Body, color = Palette.TextDim, maxLines = 1)
             }
-            addon.configurationRequired -> WordButton("Configure", Ph.Settings, high = 44.dp) { vm.configure(addon, browser) }
-            else -> WordButton("Install", Ph.Add, busy = working, high = 44.dp) { vm.installFromList(addon) }
+            addon.configurationRequired -> WordButton("Configure", Ph.Settings, Modifier.padding(start = 14.dp), high = 44.dp) { vm.configure(addon, browser) }
+            else -> WordButton("Install", Ph.Add, Modifier.padding(start = 14.dp), busy = working, high = 44.dp) { vm.installFromList(addon) }
         }
     }
 }

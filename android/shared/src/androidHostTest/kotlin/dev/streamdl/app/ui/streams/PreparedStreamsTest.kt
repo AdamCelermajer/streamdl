@@ -220,27 +220,134 @@ class PreparedStreamsTest {
         streams.open(target("i1"))
         assertTrue(streams.state.value.loading)
         until { PretendCore.requests("i1").size == 2 }
+    }
 
-        val failed = prepared("i2")
-        started(failed)
-        answers(failed, "a", "one")
-        answers(failed, "b", error = "It did not answer")
-        finished(failed)
+    /** The request for some addons alone that the list of [video] made: its id, and their addresses. */
+    private suspend fun again(video: String): Pair<Long, String> {
+        fun of() = PretendCore.asked.map { it.split(' ', limit = 4) }.filter { it[0] == "again" && it[2] == video }
+        until { of().isNotEmpty() }
+        return of().single().let { it[1].toLong() to it[3] }
+    }
+
+    private fun section(addon: String) = streams.state.value.sections.single { it.addonUrl == addon }
+
+    @Test
+    fun only_who_failed_is_asked_again() = onMain {
+        val id = prepared("i2")
+        started(id)
+        answers(id, "a", error = "It did not answer")
+        answers(id, "b", "one")
+        finished(id)
         aMoment()
         streams.open(target("i2"))
-        assertTrue(shown.isEmpty())
-        until { PretendCore.requests("i2").size == 2 }
+        // At once: what there is, and the other one is loading, without its old error.
+        assertEquals(mapOf("a" to emptyList(), "b" to listOf("one")), shown)
+        assertTrue(section("a").pending && section("a").error == null && !section("b").pending && streams.state.value.loading)
+        val (more, whom) = again("i2")
+        assertEquals("[a]", whom)
+
+        PretendCore.events.emit(CoreEvent.StreamsStarted(more, listOf("A"), listOf("a")))
+        answers(more, "a", "two")
+        finished(more)
+        until { !streams.state.value.loading }
+        assertEquals(listOf("a" to listOf("two"), "b" to listOf("one")), shown.toList(), "each once, in the order of the addons")
+        assertEquals("two", streams.state.value.keys["two"])
+        assertEquals("one", streams.state.value.keys["one"])
+        assertEquals(1, PretendCore.requests("i2").size)
+        assertTrue("forget" !in PretendCore.asked)
     }
 
     @Test
-    fun one_that_failed_while_others_are_asked_is_not_shown() = onMain {
+    fun one_that_fails_again_says_why() = onMain {
+        val id = prepared("i3")
+        started(id)
+        answers(id, "a")
+        answers(id, "b", error = "It did not answer")
+        finished(id)
+        aMoment()
+        streams.open(target("i3"))
+        // (The other one has answered, with nothing.)
+        val (more, whom) = again("i3")
+        assertEquals("[b]", whom)
+        answers(more, "b", error = "It is offline")
+        finished(more)
+        until { !streams.state.value.loading }
+        assertEquals("It is offline", section("b").error)
+        assertEquals(1, PretendCore.requests("i3").size)
+    }
+
+    @Test
+    fun one_that_failed_is_asked_again_while_others_are_still_asked() = onMain {
         val id = prepared("n1")
         started(id)
         answers(id, "a", error = "It did not answer")
         aMoment()
         streams.open(target("n1"))
-        assertTrue(shown.isEmpty() && streams.state.value.loading)
-        until { PretendCore.requests("n1").size == 2 && "stop $id" in PretendCore.asked }
+        val (more, whom) = again("n1")
+        assertEquals("[a]", whom)
+        assertTrue(section("a").pending && section("b").pending)
+        // Whichever ends first does not end the other.
+        answers(id, "b", "one")
+        finished(id)
+        until { !section("b").pending }
+        aMoment()
+        assertTrue(section("a").pending && streams.state.value.loading)
+        answers(more, "a", "two")
+        finished(more)
+        until { !streams.state.value.loading }
+        assertEquals(mapOf("a" to listOf("two"), "b" to listOf("one")), shown)
+        assertTrue(PretendCore.requests("n1").size == 1 && "stop $id" !in PretendCore.asked)
+    }
+
+    @Test
+    fun one_that_is_asked_again_does_not_end_the_others() = onMain {
+        val id = prepared("n2")
+        started(id)
+        answers(id, "a", error = "It did not answer")
+        aMoment()
+        streams.open(target("n2"))
+        val (more, _) = again("n2")
+        answers(more, "a", "two")
+        finished(more)
+        until { !section("a").pending }
+        aMoment()
+        assertTrue(section("b").pending && streams.state.value.loading)
+        answers(id, "b", "one")
+        finished(id)
+        until { !streams.state.value.loading }
+        assertEquals(mapOf("a" to listOf("two"), "b" to listOf("one")), shown)
+    }
+
+    @Test
+    fun a_closed_list_ends_both_of_its_requests() = onMain {
+        val id = prepared("n3")
+        started(id)
+        answers(id, "a", error = "It did not answer")
+        aMoment()
+        streams.open(target("n3"))
+        val (more, _) = again("n3")
+        streams.close()
+        until { "stop $id" in PretendCore.asked && "stop $more" in PretendCore.asked }
+        answers(more, "a", "late")
+        aMoment()
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test
+    fun with_a_failed_addon_an_old_list_is_asked_for_anew_and_one_over_another_network_too() = onMain {
+        for ((i, change) in listOf({ now += 3 * 60_000L }, { PretendPlatform.net++; Unit }).withIndex()) {
+            val id = prepared("n4$i")
+            started(id)
+            answers(id, "a", error = "It did not answer")
+            answers(id, "b", "one")
+            finished(id)
+            aMoment()
+            change()
+            streams.open(target("n4$i"))
+            assertTrue(shown.isEmpty())
+            until { PretendCore.requests("n4$i").size == 2 }
+            assertTrue(PretendCore.asked.none { it.startsWith("again") })
+        }
     }
 
     /** What was asked over a network without internet hangs for long; over the next one the answers are there soon. */

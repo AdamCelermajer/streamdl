@@ -61,6 +61,7 @@ import dev.streamdl.app.ui.desk.OnDeskKey
 import dev.streamdl.app.ui.desk.Select
 import dev.streamdl.app.ui.desk.SmallWait
 import dev.streamdl.app.ui.desk.WordButton
+import dev.streamdl.app.ui.desk.WordGap
 import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.detail.offlineRequest
@@ -208,7 +209,7 @@ internal fun StreamPanel(
                 if (open) lines(part.rest)
             }
             // Only links to other apps and pages, or only what this app cannot open.
-            if (one == null && !waiting && count > 0 && parts.none { part -> part.rows.any { it.stream.playable } }) item(key = "elsewhere") { BrowseAddons(Modifier.padding(start = 2.dp, top = 10.dp)) }
+            if (one == null && !waiting && count > 0 && parts.none { part -> part.rows.any { it.stream.playable } }) item(key = "elsewhere") { BrowseAddons(Modifier.padding(start = 16.dp, top = 10.dp)) }
         }
     }
 }
@@ -302,9 +303,9 @@ private fun Stopped(app: AppViewModel, target: StreamsTarget) {
 private fun BrowseAddons(modifier: Modifier = Modifier) = WordButton("Browse addons", Ph.Addons, modifier, high = 44.dp) { AppLinks.browseAddons(Provides.Streams) }
 
 @Composable
-private fun Nothing(sections: List<StreamSection>, notOut: Boolean, vm: StreamsViewModel) = Column(Modifier.padding(start = 2.dp, end = 16.dp, top = 8.dp)) {
-    commonFailure(sections)?.let { Text(asSentence(it), style = DeskText.Body, color = Palette.TextDim, modifier = Modifier.padding(start = 14.dp, bottom = 8.dp)) }
-    if (!notOut) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun Nothing(sections: List<StreamSection>, notOut: Boolean, vm: StreamsViewModel) = Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+    commonFailure(sections)?.let { Text(asSentence(it), style = DeskText.Body, color = Palette.TextDim, modifier = Modifier.padding(bottom = 8.dp)) }
+    if (!notOut) Row(horizontalArrangement = Arrangement.spacedBy(WordGap)) {
         if (sections.any { it.error != null }) WordButton("Try again", Ph.Retry, high = 44.dp, onClick = vm::reload)
         BrowseAddons()
     }
@@ -312,12 +313,12 @@ private fun Nothing(sections: List<StreamSection>, notOut: Boolean, vm: StreamsV
 
 /** The addon could not be asked, or did not give any: why, and what can help. */
 @Composable
-private fun Failed(section: StreamSection, loading: Boolean, vm: StreamsViewModel) = Column(Modifier.padding(start = 2.dp, end = 16.dp, top = 8.dp)) {
+private fun Failed(section: StreamSection, loading: Boolean, vm: StreamsViewModel) = Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
     val uriHandler = LocalUriHandler.current
-    Text(asSentence(section.error.orEmpty()), style = DeskText.Body, color = Palette.TextDim, modifier = Modifier.padding(start = 14.dp, bottom = 8.dp))
+    Text(asSentence(section.error.orEmpty()), style = DeskText.Body, color = Palette.TextDim, modifier = Modifier.padding(bottom = 8.dp))
     val refused = section.group?.refused == true
     val setUp by produceState<String?>(null, section.addonUrl, refused) { value = if (refused) configurePage(section.addonUrl) else null }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(WordGap)) {
         // (The address can hold the user's keys: it is not named.)
         setUp?.let { page -> WordButton("Configure", Ph.Settings, high = 44.dp) { if (!uriHandler.openOutside(page)) vm.notice("No browser can open the page of ${section.addonName}") } }
         WordButton("Try again", Ph.Retry, enabled = !loading, high = 44.dp, onClick = vm::reload)

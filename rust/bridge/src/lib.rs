@@ -433,6 +433,13 @@ impl Bridge {
         self.stremio.request_streams(request_id, kind, meta_id, video_id)
     }
 
+    /// `request_streams`, of some addons alone: those at `addon_urls` (`StreamGroup.addon_url`), as they failed
+    /// before. The events are the same, and name only them. The ids of the streams differ from those of the other
+    /// addons' streams in an earlier request.
+    pub fn request_streams_of(&self, request_id: i64, kind: String, meta_id: String, video_id: String, addon_urls: Vec<String>) {
+        self.stremio.request_streams_of(request_id, kind, meta_id, video_id, addon_urls)
+    }
+
     /// Everything is asked of the addons again: streams, details, catalogs.
     pub fn forget_answers(&self) {
         self.stremio.forget_answers()

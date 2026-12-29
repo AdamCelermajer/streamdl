@@ -1383,6 +1383,15 @@ impl Stremio {
     /// events carrying the caller's `request_id`: StreamsStarted, then one StreamsLoaded per
     /// addon, then StreamsFinished (always, also after `cancel_streams`).
     pub fn request_streams(self: &Arc<Self>, request_id: i64, kind: String, meta_id: String, video_id: String) {
+        self.ask_for_streams(request_id, kind, meta_id, video_id, None)
+    }
+
+    /// The same, of the addons at these addresses alone (`StreamGroup.addon_url`).
+    pub fn request_streams_of(self: &Arc<Self>, request_id: i64, kind: String, meta_id: String, video_id: String, addon_urls: Vec<String>) {
+        self.ask_for_streams(request_id, kind, meta_id, video_id, Some(addon_urls))
+    }
+
+    fn ask_for_streams(self: &Arc<Self>, request_id: i64, kind: String, meta_id: String, video_id: String, only: Option<Vec<String>>) {
         let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
         // Same id asked again: the old request ends (its sender is dropped).
         self.stream_requests.lock().unwrap_or_else(|e| e.into_inner()).insert(request_id, cancel_tx);
@@ -1393,10 +1402,18 @@ impl Stremio {
             let addons = this.askable();
             let torrents = this.ctx.torrents_usable();
             let path = ResourcePath::without_extra(STREAM_RESOURCE_NAME, &kind, &video_id);
-            let plan = AggrRequest::AllOfResource(path).plan(&addons);
-            let mut addon_names: Vec<String> = plan.iter().map(|(addon, _)| addons::addon_name(addon)).collect();
-            let own = this.own_streams(&addons, &kind, &meta_id, &video_id);
-            let mut addon_urls: Vec<String> = plan.iter().map(|(_, request)| request.base.to_string()).collect();
+            // With its place among all the addons, which the ids of its streams begin with: they differ from those of the
+            // others also when only some are asked.
+            let plan: Vec<_> = AggrRequest::AllOfResource(path)
+                .plan(&addons)
+                .into_iter()
+                .enumerate()
+                .filter(|(_, (_, request))| only.as_ref().is_none_or(|only| only.iter().any(|url| *url == request.base.as_str())))
+                .collect();
+            let mut addon_names: Vec<String> = plan.iter().map(|(_, (addon, _))| addons::addon_name(addon)).collect();
+            // (What came with the title's details has not failed.)
+            let own = if only.is_none() { this.own_streams(&addons, &kind, &meta_id, &video_id) } else { None };
+            let mut addon_urls: Vec<String> = plan.iter().map(|(_, (_, request))| request.base.to_string()).collect();
             addon_names.splice(0..0, own.iter().map(|group| group.addon_name.clone()));
             addon_urls.splice(0..0, own.iter().map(|group| group.addon_url.clone()));
             this.ctx.emit(CoreEvent::StreamsStarted { request_id, addon_names, addon_urls });
@@ -1406,7 +1423,6 @@ impl Stremio {
 
             let mut pending = plan
                 .into_iter()
-                .enumerate()
                 .map(|(index, (addon, request))| {
                     let name = addons::addon_name(addon);
                     async move {
