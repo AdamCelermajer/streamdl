@@ -331,6 +331,33 @@ def player():
     states(log())
 
 
+def again():
+    """One film after the other in the same run, each opened as soon as the one before is closed. The keys still go to the app."""
+    log = start("again", f"-Dstreamdl.play={'|'.join([str(CLIP)] * 4)}", "home")
+    for number in range(1, 5):
+        if not until(f"video {number} begins", 40 if number == 1 else 15, lambda: log().count("TIME first picture") == number):
+            shot(f"again-{number}")
+            print(log()[-2000:])
+            return
+        until(f"video {number} moves", 5, moves)
+        if number in (2, 4):
+            key("space")
+            until(f"the space bar pauses video {number}", 5, lambda: not moves())
+            shot(f"again-{number}")
+        if number == 2:
+            key("space")
+            until("video 2 plays on", 5, moves)
+            key("f")
+            until("F makes video 2 full screen", 8, full)
+            time.sleep(2)
+            key("escape")
+            until("Escape leaves full screen with video 2", 8, lambda: not full())
+            time.sleep(1)
+        key("escape")
+    until("the last video is closed", 5, lambda: not controls() and not moves())
+    until("the app is still there", 1, processes)
+
+
 def states(text):
     print("\n".join(line for line in text.splitlines() if line.startswith("GPU")))
     said = [line for line in text.splitlines() if line.startswith("VIDEO") and "codec=-" not in line]
@@ -356,7 +383,8 @@ def close(what, seconds=12):
 
 def clean(name):
     text = (out / f"{name}.txt").read_text(encoding="utf-8", errors="replace")
-    if re.search(r"Exception|Error", text):
+    # (Not what FFmpeg says of graphics that cannot decode: "[hevc @ 0000012a] Error ...".)
+    if re.search(r"Exception|Error", re.sub(r"(?m)^\[\S+ @ \w+\].*$", "", text)):
         failed.append(f"{name}: an error in its output")
         print(text[-4000:])
     for file in (work / name).rglob("errors.txt"):
@@ -431,6 +459,12 @@ for part in wanted:
                 close("closing the window ends a playing app")
                 clean("play-close")
         clean("play" if part is player else "tray")
+        if part is player:
+            stop()
+            time.sleep(1)
+            again()
+            close("closing the window ends the app after several videos")
+            clean("again")
     except Exception as error:  # (The rest is tried, too.)
         failed.append(f"{part.__name__}: {error!r}")
         print(repr(error))

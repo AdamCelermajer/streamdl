@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -57,8 +58,15 @@ fun main(args: Array<String>) {
     val platform = DesktopPlatform.start()
     link?.let(AppLinks::open)
     if (Os.current == Os.MAC) Mac.listen(onLink = { if (isAppLink(it)) AppLinks.open(it) }, onShow = AppWindow::show)
-    // A video to play at once: the tests of the player.
-    System.getProperty("streamdl.play")?.let { platform.play(PlayRequest(url = it, title = "Test", subtitle = "S01E01 - Test", kind = "movie", metaId = "test", videoId = "test")) }
+    // Videos to play at once, each when the one before was closed ("a.mkv|b.mkv"): the tests of the player.
+    System.getProperty("streamdl.play")?.let { videos ->
+        appScope.launch {
+            videos.split('|').forEachIndexed { i, url ->
+                platform.playing.first { it == null }
+                platform.play(PlayRequest(url = url, title = "Test", subtitle = "S01E01 - Test", kind = "movie", metaId = "test", videoId = "test$i"))
+            }
+        }
+    }
 
     val end = Ending {
         one.close()
