@@ -142,7 +142,6 @@ internal class MpvWindowSurface : VideoSurface {
                 Cocoa.staysInPlace(video)
                 Cocoa.send(video, "setStyleMask:", BORDERLESS)
                 Cocoa.send(video, "setIgnoresMouseEvents:", 1)
-                Cocoa.send(video, "setHasShadow:", 0)
                 Cocoa.send(video, "setCollectionBehavior:", IN_FULL_SCREEN or NOT_BY_ITSELF)
                 Cocoa.send(video, "setLevel:", Cocoa.long(app, "level"))
             }
@@ -152,7 +151,8 @@ internal class MpvWindowSurface : VideoSurface {
                 Cocoa.send(app, "addChildWindow:ordered:", video, ABOVE)
                 // (mpv made its window the first one when it opened it.)
                 if (Cocoa.flag(Cocoa.pointer(Cocoa.type("NSApplication"), "sharedApplication")!!, "isActive")) {
-                    Cocoa.send(app, "makeMainWindow")
+                    // (macOS ends a program that does this with a window that says no: one behind a dialog does.)
+                    if (Cocoa.flag(app, "canBecomeMainWindow")) Cocoa.send(app, "makeMainWindow")
                     Cocoa.send(app, "makeKeyWindow")
                 }
             }
