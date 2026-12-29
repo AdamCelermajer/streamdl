@@ -233,6 +233,11 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
     /** In an open menu the arrows move about, and the others do what they always do. */
     private fun isOurs(key: Int) = key in KEYS && (controls.open == null || key !in ARROWS)
 
+    /** A key that did not come through a window of Java. */
+    fun press(key: Int) {
+        press(key, again = false)
+    }
+
     private fun press(key: Int, again: Boolean): Boolean {
         controls.touched()
         if (!isOurs(key)) return false

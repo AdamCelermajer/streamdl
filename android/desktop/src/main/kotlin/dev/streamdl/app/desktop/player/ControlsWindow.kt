@@ -1,5 +1,6 @@
 package dev.streamdl.app.desktop.player
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -137,7 +138,8 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         dialog.isUndecorated = true
         dialog.isTransparent = true
         dialog.focusableWindowState = false
-        dialog.setContent { AtTheDesk(window = null, keys = false) { StreamDlTheme { PlayerControls(player, this@ControlsWindow) } } }
+        if (surface.drawsControls) surface.drawControls(player.mpv, { Content() }, ::touched, player::press)
+        else dialog.setContent { Content() }
         surface.controls(dialog, owner)
         picture.addComponentListener(placed)
         picture.addHierarchyBoundsListener(moved)
@@ -147,6 +149,9 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
             one.addMouseWheelListener(mouse)
         }
     }
+
+    @Composable
+    private fun Content() = AtTheDesk(window = null, keys = false) { StreamDlTheme { PlayerControls(player, this) } }
 
     fun isShown() = shown
     fun isWindow(component: Component) = component === dialog
@@ -207,6 +212,13 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
     private fun there(wanted: Boolean) {
         if (wanted == isThere || closed) return
         isThere = wanted
+        if (surface.drawsControls) {
+            scope.launch {
+                if (!wanted) delay(FADE_MS)
+                if (isThere == wanted) surface.controlsShown(wanted)
+            }
+            return
+        }
         if (wanted) return follow()
         picture.cursor = NONE
         last = MouseInfo.getPointerInfo()?.location
@@ -219,7 +231,7 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
     }
 
     private fun follow() {
-        if (closed || !isThere || !picture.isShowing || picture.width <= 0) return
+        if (closed || surface.drawsControls || !isThere || !picture.isShowing || picture.width <= 0) return
         val place = Rectangle(picture.locationOnScreen, picture.size)
         if (dialog.bounds != place && !(surface.placesControls && dialog.isVisible)) dialog.bounds = place
         if (dialog.isVisible) return

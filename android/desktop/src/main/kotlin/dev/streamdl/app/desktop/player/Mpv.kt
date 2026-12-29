@@ -210,6 +210,24 @@ internal class Mpv(
         quality.disturbed = true
     }
 
+    private var onInput: ((String, List<String>) -> Unit)? = null
+
+    /** The mouse and [keys] of mpv's own window go to [to]: "size" and "mouse" with two numbers, "key" with its name and state. Any thread. */
+    fun takeInput(keys: Set<String>, to: (String, List<String>) -> Unit) = ask {
+        onInput = to
+        val lib = LibMpv.instance
+        mpv?.let { for ((id, name) in listOf(MOUSE to "mouse-pos", SIZE to "osd-dimensions")) lib.mpv_observe_property(it, id, name, LibMpv.FORMAT_NODE) }
+        for (key in keys) run("keybind", key, "script-binding main/$key")
+    }
+
+    /** Shows a picture (BGRA) over the video. [pixels] are kept until mpv has read them. */
+    fun overlay(id: Int, x: Int, y: Int, pixels: Pointer, width: Int, height: Int, stride: Int) =
+        ask {
+            mpv?.let { LibMpv.instance.mpv_command(it, arrayOf("overlay-add", "$id", "$x", "$y", "&${Pointer.nativeValue(pixels)}", "0", "bgra", "$width", "$height", "$stride", null)) }
+        }
+
+    fun removeOverlay(id: Int) = command("overlay-remove", "$id")
+
     fun setAll(options: Map<String, String>) = options.forEach(::set)
 
     override fun close() {
@@ -342,8 +360,18 @@ internal class Mpv(
                 if (file.begun) quality.fitColours()
             }
             LibMpv.EVENT_END_FILE -> if (file.begun && event.getPointer(16).getInt(0) == LibMpv.END_ERROR) file.error = true
+            LibMpv.EVENT_CLIENT_MESSAGE -> {
+                val data = event.getPointer(16)
+                val words = data.getPointer(8).getPointerArray(0, data.getInt(0)).map { it.getString(0, "UTF-8") }
+                if (words.size >= 3 && words[0] == "key-binding") onInput?.invoke("key", words.subList(1, 3))
+            }
             LibMpv.EVENT_PROPERTY_CHANGE -> {
                 val data = event.getPointer(16)
+                if (event.getLong(8) >= MOUSE) {
+                    val of = if (data.getInt(8) == LibMpv.FORMAT_NODE) LibMpv.read(data.getPointer(16)) as? Map<*, *> else null
+                    if (of != null) if (event.getLong(8) == MOUSE) onInput?.invoke("mouse", listOf("${of["x"]}", "${of["y"]}")) else onInput?.invoke("size", listOf("${of["w"]}", "${of["h"]}"))
+                    return
+                }
                 val value = if (data.getInt(8) == LibMpv.FORMAT_NONE) null else data.getPointer(16)
                 Watched.entries.getOrNull(event.getLong(8).toInt())?.let { onChange(it, value) }
             }
@@ -465,6 +493,10 @@ internal class Mpv(
     }
 
     private companion object {
+        /** Numbers of what is observed beside [Watched]. */
+        const val MOUSE = 100L
+        const val SIZE = 101L
+
         const val MISSING = "The player is missing."
 
         /** How often it is asked where the video is, and how it goes: when somebody looks at that, and else. */

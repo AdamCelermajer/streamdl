@@ -1,5 +1,6 @@
 package dev.streamdl.app.desktop.player
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.awt.ComposeWindow
 import com.sun.jna.Native
@@ -8,6 +9,7 @@ import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinUser
 import com.sun.jna.win32.StdCallLibrary
 import dev.streamdl.app.desktop.Os
+import dev.streamdl.app.desktop.player.linux.WaylandSurface
 import dev.streamdl.app.desktop.player.mac.MpvWindowSurface
 import java.awt.Canvas
 import java.awt.Color
@@ -43,6 +45,10 @@ internal interface VideoSurface {
     /** mpv has made a window of its own, with this handle. Any thread. */
     fun onMpvWindow(handle: Long) = Unit
 
+    /** There is no window for the controls: it draws them itself ([drawControls]). */
+    val drawsControls: Boolean get() = false
+    fun drawControls(mpv: Mpv, content: @Composable () -> Unit, touched: () -> Unit, press: (Int) -> Unit) = Unit
+
     /** The window of the controls was shown or hidden. */
     fun controlsShown(shown: Boolean) = Unit
 
@@ -58,12 +64,19 @@ internal interface VideoSurface {
 }
 
 /** The surface for this system. */
-internal fun videoSurface(): VideoSurface = if (Os.current == Os.MAC) MpvWindowSurface() else CanvasSurface()
+internal fun videoSurface(): VideoSurface = when {
+    Os.current == Os.MAC -> MpvWindowSurface()
+    Os.current == Os.LINUX && WaylandSurface.wanted -> WaylandSurface()
+    else -> CanvasSurface()
+}
 
 /** A window of its own inside the app's: Windows and X11 give one to every AWT canvas. */
 private class CanvasSurface : VideoSurface {
     private var ready: ((Long) -> Unit)? = null
     private var stop: () -> Unit = {}
+
+    /** (Its window is one of X11, also where the screen is Wayland's.) */
+    override val mpvOptions = if (Os.current == Os.LINUX) mapOf("gpu-context" to "x11vk,x11egl") else emptyMap()
 
     override val component = object : Canvas() {
         init {
