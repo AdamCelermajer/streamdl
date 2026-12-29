@@ -6,13 +6,13 @@
 #          Its recipe and the commit of each part: build-x86_64.json beside it.
 # macOS:   MPVKit's static libraries (LGPL build, macOS 12 and newer), linked here into one libmpv.dylib
 #          that needs nothing but what comes with the system.
-# Linux:   built from source by linux/libmpv.sh, in a container of the oldest system it is for. Needs Docker.
+# Linux:   built from source by linux/libmpv.sh, and linux/drivers.sh the parts that decode where the system's driver does not, in a container of the oldest system it is for. Needs Docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SYSTEM=$1; OUT=build/libmpv/$SYSTEM; WORK=build/libmpv-parts/$SYSTEM
 finish() { mkdir -p "natives/$SYSTEM"; cp -R "$OUT/." "natives/$SYSTEM/"; ls -la "natives/$SYSTEM"; exit 0; }
 # (Made once, until this script or the list changes.)
-MADE_OF=$(cat packaging/natives.sh packaging/mpvkit.txt packaging/linux/{Dockerfile,libmpv.sh,older.c,parts.txt} | { sha256sum 2>/dev/null || shasum -a 256; })
+MADE_OF=$(cat packaging/natives.sh packaging/mpvkit.txt packaging/linux/{Dockerfile,fetch.sh,libmpv.sh,older.c,drivers.sh,noencode.cpp,parts.txt} | { sha256sum 2>/dev/null || shasum -a 256; })
 [ "$(cat "$OUT.complete" 2>/dev/null)" != "$MADE_OF" ] || finish
 rm -rf "$OUT" "$OUT.complete" "$WORK"; mkdir -p "$OUT" "$WORK"
 
@@ -58,8 +58,10 @@ macos-arm64 | macos-x64)
     ;;
 linux-x64)
     docker build -q -t streamdl-libmpv - < packaging/linux/Dockerfile
-    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/packaging/linux:/recipe:ro" -v "$PWD/$WORK:/work" streamdl-libmpv bash /recipe/libmpv.sh /work
-    cp "$WORK/libmpv.so" "$OUT/"
+    inside() { docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/packaging/linux:/recipe:ro" -v "$PWD/$WORK:/work" streamdl-libmpv bash "/recipe/$1" /work ${2:-}; }
+    inside libmpv.sh; inside drivers.sh amd; inside drivers.sh intel
+    cp -R "$WORK/libmpv.so" "$WORK/video-driver" "$OUT/"
+    (cd "$OUT/video-driver" && sha256sum -- *.so > SHA256SUMS)
     ;;
 *) echo "unknown system: $SYSTEM" >&2; exit 1 ;;
 esac

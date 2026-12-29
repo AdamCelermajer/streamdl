@@ -20,3 +20,9 @@ vkl https://github.com/KhronosGroup/Vulkan-Loader.git 5aa1979faa2c943c3a353e5f27
 wayland https://gitlab.freedesktop.org/wayland/wayland.git 736d12ac67c20c60dc406dc49bb06be878501f86
 waylandp https://gitlab.freedesktop.org/wayland/wayland-protocols.git 88223018d1b578d0d8869866da66d9608e05f928
 pipewire https://gitlab.freedesktop.org/pipewire/pipewire.git a2287be601710eea0d073261223ec34b92384c8a
+# The two parts that decode where the system's driver leaves it out (linux/drivers.sh):
+mesa https://gitlab.freedesktop.org/mesa/mesa.git fdf425f62482414d8de33b623f2519819b5cb6a0
+drm https://gitlab.freedesktop.org/mesa/drm.git cb4669afe87470752643f46c81bddb45b0db48e4
+media-driver https://github.com/intel/media-driver.git 23f86d14d063add894e1dba98519823424071533
+gmmlib https://github.com/intel/gmmlib.git 8f4b151ac3b212958d780e609d42c750605aa372
+libva https://github.com/intel/libva.git f052e984e0c8bf10784198cc311b23c567b1367f

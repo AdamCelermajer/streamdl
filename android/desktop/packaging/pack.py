@@ -152,7 +152,7 @@ java = next(app.rglob("release")).read_text(encoding="utf-8")
 fixed = re.search(r"/jdk-([\d.]+)%2B", (packaging / "java.sh").read_text(encoding="utf-8"))[1]
 assert f'JAVA_VERSION="{fixed}"' in java, f"another Java than {fixed}: {java}"
 commit = os.environ.get("GITHUB_SHA") or subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-sums += [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in sorted(resources.glob("*")) if f.is_file()]
+sums += [f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in sorted([*resources.glob("*"), *resources.glob("video-driver/*.so")]) if f.is_file()]
 fetched = [f"{address} {sum_}" for address, sum_ in re.findall(r"fetch (https://\S+) \\\n\s+(\w{64})", (packaging / "natives.sh").read_text(encoding="utf-8"))] if windows else \
     (packaging / ("mpvkit.txt" if mac else "linux/parts.txt")).read_text(encoding="utf-8").splitlines()
 (licenses / "BUILD.txt").write_text("\n".join([f"StreamDL {version} for {system}, commit {commit}", "", "Java:", java.strip(), "",

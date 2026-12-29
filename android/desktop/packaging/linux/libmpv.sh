@@ -37,14 +37,8 @@ do_ffmpeg(){ rm -rf $O/ffmpeg; mkdir $O/ffmpeg; cd $O/ffmpeg; $S/ffmpeg/configur
 do_mpv(){ gcc -O2 -fPIC -fvisibility=hidden -Wall $(pkg-config --cflags libpipewire-0.3 wayland-client) -c "$HERE/older.c" -o $O/older.o; ms mpv --default-library=shared -Dprefer_static=false -Dgpl=true -Dcplayer=false -Dlibmpv=true -Dbuild-date=false -Dcplugins=disabled -Dlua=disabled -Djavascript=disabled -Dlibbluray=disabled -Dlibarchive=disabled -Dlibcurl=disabled -Djpeg=disabled -Dsubrandr=disabled -Duchardet=enabled -Dlcms2=enabled \
   -Drubberband=disabled -Dvapoursynth=disabled -Dzimg=disabled -Dlibavdevice=disabled -Dalsa=enabled -Dpulse=enabled -Dpipewire=${PIPEWIRE:-enabled} -Djack=disabled -Dsndio=disabled -Doss-audio=disabled -Dvulkan=enabled -Dvaapi=enabled -Dwayland=enabled -Dx11=enabled -Dxv=disabled -Dvdpau=disabled -Dcaca=disabled -Dsixel=disabled -Dshaderc=disabled -Dspirv-cross=disabled -Ddrm=disabled -Dgl=enabled -Degl-x11=enabled -Degl-wayland=enabled -Dcuda-hwaccel=enabled -Dcuda-interop=enabled -Dmanpage-build=disabled \
   "-Dc_link_args=['$O/older.o','-static-libgcc','-static-libstdc++','-Wl,--gc-sections','-Wl,--exclude-libs,ALL','-Wl,-Bsymbolic','-L$P/lib']" "-Dcpp_link_args=['-static-libgcc','-static-libstdc++','-L$P/lib']"; }
-while read -r name address commit; do
-    [[ -z $name || $name = \#* || -e $S/$name/.git/whole ]] && continue
-    echo "=== $name"; git init -q "$S/$name"; cd "$S/$name"
-    git fetch -q --depth 1 "$address" "$commit"; git checkout -qf FETCH_HEAD
-    # (Of the others only their tests need theirs.)
-    [ $name != libplacebo ] || git submodule --quiet update --init --depth 1
-    touch .git/whole; cd "$W"
-done < "$HERE/parts.txt"
+. "$HERE/fetch.sh"
+fetch vkh vkl wayland waylandp pipewire nvh freetype fribidi harfbuzz unibreak libass lcms openssl libxml2 uchardet dav1d glslang libplacebo ffmpeg mpv
 for s in vkh vkl wayland waylandp pipewire nvh freetype fribidi harfbuzz unibreak libass lcms openssl libxml2 uchardet dav1d glslang libplacebo ffmpeg mpv; do step $s; done
 # (Parts of ZVBI and others under the GPL version 2 only do not go with the LGPL version 3 of FFmpeg here: none is asked for above.)
 strip --strip-unneeded -o "$W/libmpv.so" "$(readlink -f $O/mpv/libmpv.so)"

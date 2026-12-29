@@ -3,7 +3,6 @@ package dev.streamdl.app.desktop.player.linux
 import com.sun.jna.Library
 import com.sun.jna.Memory
 import com.sun.jna.Native
-import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.IntByReference
 import dev.streamdl.app.desktop.Folders
@@ -15,56 +14,56 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 /**
- * What decodes videos on the graphics card (VA-API). The one of the system is used wherever it can do H.264 and H.265. Some
- * systems leave those two out of it although the card has them: for these there is a part of ours in the app's own folder, used
- * by this process alone. Without either the processor decodes.
+ * What decodes videos on the graphics card (VA-API): the system's own driver wherever it can do all that the card can. Some
+ * systems leave H.264 and H.265 out of it, or AV1, although the card has them: for these there is a part of ours in the app's own
+ * folder, used by this process alone. Without either the processor decodes. (NVIDIA's cards have their own way, which mpv finds.)
  */
 internal object VideoDriver {
-    /** What [part] has: the driver under the name libva looks for. */
-    private val part = Folders.data.resolve("video-driver")
+    /** What [part] has: the drivers under the names libva looks for, and SHA256SUMS. */
+    private val part = Folders.natives?.resolve("video-driver")
 
-    /**
-     * The parts that go with this version of the app, by the card's name in the system's core: file, and its sha256. Nothing else is
-     * ever loaded: half a file would take the app down with it, and a driver may do all that the app may.
-     */
-    private val PARTS = mapOf(
-        "amdgpu" to ("radeonsi_drv_video.so" to "df36a14c140e96a0f0cdfe5aa34469f14088274e5e70eaf68d543b81623d27a9"),
-        "i915" to ("iHD_drv_video.so" to "7c8a3b036395dbbf703c7ec0559fd1f5ac221aa0c635c5e0d3dbab4be5e3d54b"),
-        "xe" to ("iHD_drv_video.so" to "7c8a3b036395dbbf703c7ec0559fd1f5ac221aa0c635c5e0d3dbab4be5e3d54b"),
-    )
+    /** The parts by the card's name in the system's core. */
+    private val NAMES = mapOf("amdgpu" to "radeonsi_drv_video.so", "i915" to "iHD_drv_video.so", "xe" to "iHD_drv_video.so")
 
-    enum class Answer { SYSTEM, PART, MISSING, NONE }
+    enum class Answer { SYSTEM, PART, NONE }
 
-    /** Before mpv is loaded. MISSING: the card can do more than the system's driver, and the part is not there (or does not work). */
+    /** What the drivers decode on a card (numbers of VA-API's profiles). [part]: null: there is none for it. */
+    internal class Choice(val system: Set<Int>, part: () -> Set<Int>?) {
+        /** (Not even loaded where nothing is missing.) */
+        val part by lazy { if (system.containsAll(WANTED)) null else part() }
+        private val gains get() = part.orEmpty().any { it in WANTED && it !in system }
+        private val loses get() = system.any { it in WANTED && it !in part.orEmpty() }
+
+        companion object {
+            /** One answer holds for all cards of a computer: the part has to be better somewhere, and nowhere worse. */
+            fun of(cards: List<Choice>): Answer = when {
+                cards.any { it.gains } && cards.none { it.loses } -> Answer.PART
+                cards.any { card -> card.system.any { it in WANTED } } -> Answer.SYSTEM
+                else -> Answer.NONE
+            }
+        }
+    }
+
+    /** Before mpv is loaded. */
     val answer: Answer by lazy {
         val cards = File("/sys/class/drm").listFiles { file -> file.name.startsWith("renderD") }.orEmpty().sorted().map(::Card).filter { it.opens() }
-        val weak = cards.filter { !hasBoth(it.system) && it.couldDoBoth() }
-        val found = when {
-            cards.isEmpty() -> Answer.NONE
-            weak.isEmpty() -> if (cards.any { hasBoth(it.system) }) Answer.SYSTEM else Answer.NONE
-            // (It says itself what this card can do: one that is not made for it is as good as none.)
-            weak.any { it.partIsWhole() && hasBoth(it.decodes(part.path)) } -> Answer.PART.also { setEnvironment("LIBVA_DRIVERS_PATH", part.path) }
-            else -> Answer.MISSING
-        }
-        if (Times.on) System.err.println("DECODER $found ${cards.joinToString { "${it.kernel}: system=${it.system} card=${it.couldDoBoth()}" }}")
+        val choices = cards.map { card -> Choice(card.decodes(null)) { if (partIsWhole(part, NAMES[card.kernel])) card.decodes(part!!.path) else null } }
+        val found = Choice.of(choices)
+        if (found == Answer.PART) C.instance.setenv(PLACE, part!!.path, 1)
+        if (Times.on) System.err.println("DECODER $found ${cards.indices.joinToString { "${cards[it].kernel}: system=${choices[it].system} part=${choices[it].part}" }}")
         found
     }
 
-    private fun hasBoth(profiles: Set<Int>) = H264_HIGH in profiles && HEVC_MAIN in profiles
+    /** As it was made with this version of the app. Half a file would take the app down with it, and a driver may do all that the app may. */
+    internal fun partIsWhole(folder: File?, name: String?): Boolean = runCatching {
+        val sum = folder!!.resolve("SHA256SUMS").readLines().first { it.endsWith("  $name") }.substringBefore(' ')
+        val found = folder.resolve(name!!).inputStream().use { DigestInputStream(it, MessageDigest.getInstance("SHA-256")).apply { copyTo(OutputStream.nullOutputStream()) }.messageDigest.digest() }
+        sum.length == 64 && HexFormat.of().formatHex(found) == sum
+    }.getOrDefault(false)
 
     private class Card(place: File) {
         private val node = "/dev/dri/${place.name}"
         val kernel: String = runCatching { place.resolve("device/driver").canonicalFile.name }.getOrDefault("")
-
-        /** What the system's own driver decodes. */
-        val system: Set<Int> by lazy { decodes(null) }
-
-        fun partIsWhole(): Boolean {
-            val (name, sum) = PARTS[kernel] ?: return false
-            val file = part.resolve(name).takeIf { it.isFile } ?: return false
-            val found = runCatching { file.inputStream().use { DigestInputStream(it, MessageDigest.getInstance("SHA-256")).apply { copyTo(OutputStream.nullOutputStream()) }.messageDigest.digest() } }
-            return found.getOrNull()?.let { HexFormat.of().formatHex(it) } == sum
-        }
 
         /** Not on a server, in a container or without the right to use it: then no driver helps. */
         fun opens() = runCatching { C.instance.open(node, READ_WRITE).also { if (it >= 0) C.instance.close(it) } >= 0 }.getOrDefault(false)
@@ -73,12 +72,12 @@ internal object VideoDriver {
         fun decodes(folder: String?): Set<Int> = runCatching {
             val file = C.instance.open(node, READ_WRITE)
             if (file < 0) return emptySet()
-            val before = System.getenv("LIBVA_DRIVERS_PATH")
-            if (folder != null) setEnvironment("LIBVA_DRIVERS_PATH", folder)
+            val before = System.getenv(PLACE)
+            if (folder != null) C.instance.setenv(PLACE, folder, 1)
             try {
                 profiles(file)
             } finally {
-                if (folder != null) if (before != null) setEnvironment("LIBVA_DRIVERS_PATH", before) else C.instance.unsetenv("LIBVA_DRIVERS_PATH")
+                if (folder != null) if (before != null) C.instance.setenv(PLACE, before, 1) else C.instance.unsetenv(PLACE)
                 C.instance.close(file)
             }
         }.getOrDefault(emptySet())
@@ -100,44 +99,15 @@ internal object VideoDriver {
                 va.vaTerminate(display)
             }
         }
-
-        /** Asked of the system's core, not of the driver that may have left it out. */
-        fun couldDoBoth(): Boolean = when (kernel) {
-            "amdgpu" -> runCatching(::amdDecodesBoth).getOrDefault(false)
-            // (H.265 since Skylake, the sixth generation. On an older one the part finds nothing, and nothing changes.)
-            "i915", "xe" -> true
-            else -> false
-        }
-
-        /** AMDGPU_INFO_VIDEO_CAPS (amdgpu_drm.h, Linux 5.13 and newer). */
-        private fun amdDecodesBoth(): Boolean {
-            val file = C.instance.open(node, READ_WRITE)
-            if (file < 0) return false
-            try {
-                val caps = Memory(8L * CODEC_SIZE).apply { clear() }
-                val question = Memory(32).apply {
-                    clear()
-                    setPointer(0, caps)
-                    setInt(8, caps.size().toInt())
-                    setInt(12, 0x21)
-                    // (16: 0, what it decodes.)
-                }
-                if (NativeLibrary.getProcess().getFunction("ioctl").invokeInt(arrayOf<Any>(file, IOCTL_AMDGPU_INFO, question)) != 0) return false
-                return listOf(3L, 4L).all { caps.getInt(it * CODEC_SIZE) != 0 }
-            } finally {
-                C.instance.close(file)
-            }
-        }
     }
 
-    private fun setEnvironment(name: String, value: String) = C.instance.setenv(name, value, 1)
+    /** Where libva looks for drivers first. */
+    private const val PLACE = "LIBVA_DRIVERS_PATH"
 
+    /** H.264 High, H.265 Main and Main 10, VP9 0 and 2, AV1 0: what films are. */
+    internal val WANTED = setOf(7, 17, 18, 19, 21, 32)
     private const val READ_WRITE = 2
-    private const val H264_HIGH = 7
-    private const val HEVC_MAIN = 17
     private const val DECODE = 1
-    private const val CODEC_SIZE = 24L
-    private const val IOCTL_AMDGPU_INFO = 0x40206445L
 
     private interface C : Library {
         fun open(path: String, flags: Int): Int
