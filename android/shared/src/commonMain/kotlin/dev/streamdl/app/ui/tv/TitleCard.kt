@@ -92,7 +92,7 @@ internal fun TitleName(name: String, lettering: Lettering?, most: Dp = 104.dp) {
     val type = MaterialTheme.typography
     val measurer = rememberTextMeasurer()
     val (style, lines) = remember(words, type) {
-        listOf(type.displayLarge to 2, type.displaySmall to 2, type.headlineLarge to 3).map { (style, lines) -> posterFor(words, style) to lines }.let { sizes -> sizes.firstOrNull { (style, lines) -> measurer.fits(words, style, lines) } ?: sizes.last() }
+        listOf(type.displayLarge to 1, type.displaySmall to 2, type.headlineLarge to 2, poster(38, 36) to 2, poster(32, 32) to 2, type.headlineSmall to 3).map { (style, lines) -> posterFor(words, style) to lines }.let { sizes -> sizes.firstOrNull { (style, lines) -> measurer.fits(words, style, lines) } ?: sizes.last() }
     }
     Text(words, Modifier.widthIn(max = NameWidth), style = style, maxLines = lines, overflow = TextOverflow.Ellipsis)
 }
