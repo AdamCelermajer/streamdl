@@ -1,0 +1,22 @@
+# What libmpv for Linux is made of (linux/libmpv.sh): name, address, commit. The commit is the checksum.
+mpv https://github.com/mpv-player/mpv.git b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+ffmpeg https://github.com/FFmpeg/FFmpeg.git 74e4393595cf2b5857f0da925c4e0dd74ea306e5
+libplacebo https://github.com/haasn/libplacebo.git 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+dav1d https://github.com/videolan/dav1d.git b546257f770768b2c88258c533da38b91a06f737
+nvh https://github.com/FFmpeg/nv-codec-headers.git f2053071ea93137255b6dcf42e9b4c9e0965a44e
+vkh https://github.com/KhronosGroup/Vulkan-Headers.git d277a0a3cda9c682708c93279f0c72cd6b0ae3f3
+glslang https://github.com/KhronosGroup/glslang.git 6334e1549a49989e04b5329a6a39a328247fd6ed
+freetype https://github.com/freetype/freetype.git 0a0221a1347e2f1e07c395263540026e9a0aa7c7
+fribidi https://github.com/fribidi/fribidi.git 68162babff4f39c4e2dc164a5e825af93bda9983
+harfbuzz https://github.com/harfbuzz/harfbuzz.git b0ffab42d473eb380ad0fcf42730e0f1868cbc97
+libass https://github.com/libass/libass.git 4a05d8127f525943ebf45fdc6497c9e665947f0d
+unibreak https://github.com/adah1972/libunibreak.git 304585d8e2d63187507368d612c3d5fff1486368
+lcms https://github.com/mm2/Little-CMS.git 5176347635785e53ee5cee92328f76fda766ecc6
+openssl https://github.com/openssl/openssl.git f10934c46fef092d04788f01fd0a4eafe3ef715f
+libxml2 https://github.com/GNOME/libxml2.git 21c8223ac091b81d5914c52eb20b1b063e29cb92
+uchardet https://gitlab.freedesktop.org/uchardet/uchardet.git ae6302a016088ad07177f86d417b20010053632b
+# Only to link with; the system's own are used:
+vkl https://github.com/KhronosGroup/Vulkan-Loader.git 5aa1979faa2c943c3a353e5f27abd649cb3b279b
+wayland https://gitlab.freedesktop.org/wayland/wayland.git 736d12ac67c20c60dc406dc49bb06be878501f86
+waylandp https://gitlab.freedesktop.org/wayland/wayland-protocols.git 88223018d1b578d0d8869866da66d9608e05f928
+pipewire https://gitlab.freedesktop.org/pipewire/pipewire.git a2287be601710eea0d073261223ec34b92384c8a

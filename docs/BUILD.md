@@ -325,6 +325,12 @@ python3 desktop/packaging/smoke.py macos-arm64 /tmp/smoke --here                
   takes a folder named `StreamDL`, ends a running app with `StreamDL.exe --quit`, and deletes only what is in the version
   before's list (`app/files.txt`).
 - Everything that is fetched has a fixed version and a checksum: Java in `java.sh`, libmpv in `natives.sh` and `mpvkit.txt`.
+- **Linux** (`linux-x64`, a first version, not released): `natives.sh linux-x64` builds libmpv from source in a container of
+  Ubuntu 22.04 (`packaging/linux`), and `pack.py linux-x64` makes a `.deb`. Build the bridge on an equally old system. The
+  drivers of the graphics card, Vulkan and VA-API are always those of the computer. Where its VA-API driver leaves out H.264 and
+  H.265 although the card has them, `VideoDriver.kt` takes a part for that card from `video-driver` in the app's data folder, if
+  its checksum is the one it knows; nothing fetches that part yet. `-Dstreamdl.wayland=true` shows films in a Wayland window of
+  mpv's own, which can do HDR: an experiment.
   When one changes, change `sources.txt` too and run `sources.py notices`; both go with the app (`licenses`).
 - With each release go the sources of the parts under the GPL, LGPL and MPL:
   `python3 desktop/packaging/sources.py collect <folder>`. Attach the files to the release, or keep them at a release of their

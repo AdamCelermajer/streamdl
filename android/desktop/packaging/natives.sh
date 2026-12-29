@@ -1,17 +1,18 @@
 #!/bin/bash
-# Puts libmpv for the desktop app into natives/<system>: natives.sh windows-x64 | macos-arm64 | macos-x64
+# Puts libmpv for the desktop app into natives/<system>: natives.sh windows-x64 | macos-arm64 | macos-x64 | linux-x64
 # Every download is a fixed version, checked by its sha256.
 #
 # Windows: the build of the media_kit project: LGPL, and only what plays films (no encoders, scripts, discs or filters).
 #          Its recipe and the commit of each part: build-x86_64.json beside it.
 # macOS:   MPVKit's static libraries (LGPL build, macOS 12 and newer), linked here into one libmpv.dylib
 #          that needs nothing but what comes with the system.
+# Linux:   built from source by linux/libmpv.sh, in a container of the oldest system it is for. Needs Docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SYSTEM=$1; OUT=build/libmpv/$SYSTEM; WORK=build/libmpv-parts/$SYSTEM
 finish() { mkdir -p "natives/$SYSTEM"; cp -R "$OUT/." "natives/$SYSTEM/"; ls -la "natives/$SYSTEM"; exit 0; }
 # (Made once, until this script or the list changes.)
-MADE_OF=$(cat packaging/natives.sh packaging/mpvkit.txt | { sha256sum 2>/dev/null || shasum -a 256; })
+MADE_OF=$(cat packaging/natives.sh packaging/mpvkit.txt packaging/linux/{Dockerfile,libmpv.sh,older.c,parts.txt} | { sha256sum 2>/dev/null || shasum -a 256; })
 [ "$(cat "$OUT.complete" 2>/dev/null)" != "$MADE_OF" ] || finish
 rm -rf "$OUT" "$OUT.complete" "$WORK"; mkdir -p "$OUT" "$WORK"
 
@@ -54,6 +55,11 @@ macos-arm64 | macos-x64)
         -lbz2 -liconv -lexpat -lresolv -lxml2 -lz -lc++
     otool -L "$OUT/libmpv.dylib"
     if otool -L "$OUT/libmpv.dylib" | tail -n +3 | grep -vE '^\s+(/usr/lib/|/System/Library/)'; then echo "it needs more than the system has" >&2; exit 1; fi
+    ;;
+linux-x64)
+    docker build -q -t streamdl-libmpv - < packaging/linux/Dockerfile
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/packaging/linux:/recipe:ro" -v "$PWD/$WORK:/work" streamdl-libmpv bash /recipe/libmpv.sh /work
+    cp "$WORK/libmpv.so" "$OUT/"
     ;;
 *) echo "unknown system: $SYSTEM" >&2; exit 1 ;;
 esac
