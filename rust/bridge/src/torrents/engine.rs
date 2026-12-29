@@ -173,6 +173,13 @@ impl TorrentEngine {
         self.items.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The order in which the items are worked on. One that runs is not stopped for one that
+    /// comes before it now: it would have to find the people who send again.
+    pub(crate) fn set_order(&self, ids: &[ItemId]) {
+        self.lock().sort_by_key(|i| ids.iter().position(|id| *id == i.id).unwrap_or(usize::MAX));
+        self.pump();
+    }
+
     /// Starts the next queued items, in order, while there is room.
     fn pump(&self) {
         let Some(me) = self.me.upgrade() else { return };

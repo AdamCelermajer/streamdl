@@ -291,6 +291,8 @@ enum Kind {
     /// Local disk problem.
     Disk,
     Cancelled,
+    /// The file has more connections than it should: this one left, its place is given up already.
+    Over,
     /// Nothing comes over this connection any more, or far less than over the others: a new one.
     Quiet,
     Lame,
@@ -331,7 +333,7 @@ impl Fail {
             Kind::Fatal | Kind::Disk => Outcome::Failed { msg: self.msg },
             Kind::Wait => Outcome::Wait { msg: self.msg, retry_after: self.retry_after },
             Kind::Busy => Outcome::Retry { msg: self.msg, progressed, busy: true, retry_after: self.retry_after },
-            Kind::Retry | Kind::NoRanges | Kind::Quiet | Kind::Lame => {
+            Kind::Retry | Kind::NoRanges | Kind::Quiet | Kind::Lame | Kind::Over => {
                 Outcome::Retry { msg: self.msg, progressed, busy: false, retry_after: self.retry_after }
             }
         }
@@ -1627,6 +1629,8 @@ struct FileCtx {
     fp: Arc<FileProgress>,
     stats: Arc<Stats>,
     network: Arc<Network>,
+    /// Connections over the target leave in the middle of a request.
+    gives_way: bool,
     /// Requests planned so far (for `STAGGER`).
     planned: AtomicUsize,
 }
@@ -1712,6 +1716,7 @@ async fn run_segmented(
         fp: fp.clone(),
         stats: ctx.stats.clone(),
         network: ctx.network.clone(),
+        gives_way: ctx.hosts.in_order(),
         planned: AtomicUsize::new(0),
     });
     let meta_base = Meta {
@@ -1904,6 +1909,10 @@ async fn worker(fc: Arc<FileCtx>, ctx: Arc<Ctx>, mut conn: Conn, start: Start) {
         idx = None;
         let wait = match f.kind {
             Kind::Cancelled => break,
+            Kind::Over => {
+                conn.counted = false;
+                break;
+            }
             // A new connection at once: the work is there, and this one was dropped.
             Kind::Lame => {
                 fc.stats.replaced.fetch_add(1, Relaxed);
@@ -1935,6 +1944,10 @@ async fn worker(fc: Arc<FileCtx>, ctx: Arc<Ctx>, mut conn: Conn, start: Start) {
                 let limit = conn.permit.refused();
                 let after = f.retry_after;
                 fc.note_error(f);
+                // (With a list in order the server's limit is known now, and no more are opened.)
+                if limit && ctx.hosts.in_order() {
+                    break;
+                }
                 // The server limits connections: leave the work to the ones it accepts.
                 if limit || fc.streaming.load(SeqCst) > 0 {
                     failed = true;
@@ -2138,7 +2151,7 @@ impl FileCtx {
         while self.fp.workers.load(SeqCst) < target {
             let permit = match &self.group {
                 Some((g, cap)) => ctx.hosts.try_acquire_capped(g, *cap),
-                None => ctx.hosts.try_acquire(&self.host),
+                None => ctx.hosts.try_acquire_for(&self.host, self.fp.id),
             };
             let Some(permit) = permit else { break };
             let Some(idx) = self.claim() else { break };
@@ -2453,6 +2466,10 @@ impl FileCtx {
                 }
                 break Ok(());
             }
+            // Another download gets its place, at once: requests are long.
+            if self.gives_way && self.fp.workers.try_update(SeqCst, SeqCst, |w| (w > self.target()).then(|| w - 1)).is_ok() {
+                break Err(Fail::new(Kind::Over, ""));
+            }
             if replace {
                 break Err(Fail::new(Kind::Lame, "the connection was far slower than the others"));
             }
@@ -2601,6 +2618,7 @@ mod tests {
             fp: Arc::new(FileProgress::new(1, "f".into())),
             stats: Arc::new(Stats::default()),
             network: Arc::default(),
+            gives_way: false,
             planned: AtomicUsize::new(0),
         }
     }

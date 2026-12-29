@@ -549,6 +549,9 @@ pause_all_downloads() / resume_all_downloads()        // what this profile has; 
 downloads() -> [DownloadItem]                         // this profile's queue = everything not finished
 all_downloads() -> [DownloadItem]                     // that of all profiles: to keep the app awake or stop everything, not to be shown
 download_badges(meta_id: String) -> [DownloadBadge]   // for small badges on episode rows
+set_stopped_by_system(stopped: bool)                  // the system ended the background work (true), or lets it go on (false)
+log_downloads(line: String)                           // one line for the log below, from the platform: no titles, no addresses
+download_log() -> String                              // when downloads stopped and went on, and why; for "Copy download log"
 has_active_downloads() -> bool                        // of any profile; also true while videos are moved (3.11)
 save_subtitles(download_id, language: String) async -> i32   // NotFound, Storage, InvalidInput
     // fetches the files of that language ("en"), those that came with the stream first, then the
@@ -592,10 +595,17 @@ record DownloadBadge {
   name and the size. Two streams of one addon with the same file name and no size share a key
   and show the same arrow (the same episode file in two packs). Such an addon's
   `bingeGroup` holds the info hash and would tell them apart; adding it changes stored keys.
-- The system stops the background work (`onStopJob` with a user stop, `onTimeout` of the
-  foreground service): **platform** pauses what is active in `allDownloads()` so Rust stops transferring too.
-- `cancelDownload` = remove from the queue and delete the partial file.
- Finished files are
+- **Order**: `downloads()` and `all_downloads()` are in the order in which the queue is worked on. Titles go in the
+  order they were asked for (a film is a title of its own); the episodes of one series by season and number, specials last,
+  whatever was asked for first. Three files at once and never more than 12 connections together: most for the first,
+  a few for the next ones, and what the first cannot use goes on to them (5.3).
+- The system stops the background work (`onStopJob`, `onTimeout` of the foreground service): **platform** calls
+  `setStoppedBySystem(true)`. Nothing is transferred then, but nothing is paused either: those items are `Queued` with
+  "Stopped by the system for now" and go on with `setStoppedBySystem(false)`, when the job runs again or the app is opened.
+  Only a stop by the user (Android's own list of running apps) pauses.
+- A running item to which nothing has come for some seconds says "Waiting for the network" in `error`; its speed is 0.
+- The log is `<data_dir>/downloads.log`, 64 KB at most, and stays on the device. Never in it: titles, file names, addresses, addons.
+- `cancelDownload` = remove from the queue and delete the partial file. Finished files are
   deleted with `deleteOffline`.
 - Background work (**platform**): after `startDownload`/`resumeDownload`, and at app start if
   `hasActiveDownloads()`, start the user-initiated data transfer job (Android 14+) or the
@@ -679,6 +689,7 @@ progress as usual with the entry's `meta_id`/`video_id`.
 
 ```
 set_online(online: bool)                      // from ConnectivityManager; the start value is BridgeConfig.online
+network_changed()                             // another network, or another address on it: old connections get 2 s to show that they live
 set_metered(metered: bool)                    // the same for "mobile data"; call it before set_online when both change
 set_playing(playing: Playing)                 // from the player: Nothing | Film (no finished file is copied) | NeedsAll (downloads wait too: "Goes on after the film")
 set_torrent_options(options: TorrentOptions)  // from now on; unfinished downloads follow (5.4)
@@ -880,6 +891,10 @@ pub fn parse_magnet(link: &str) -> Option<TorrentRequest>;
 - Expired direct links (an addon's https URL that now answers 4xx): when a `Url` item ends as Failed in the Manager, call
   `Stremio::refetch_stream` once, remove the old Manager item and add the fresh URL; if that
   fails too, the download is `Failed`.
+- Order: the queue tells its engine the order of the items (`Engine::set_order`); `Mode::InOrder` of the
+  Manager shares files and connections accordingly (`docs/FASTDL_API.md` 2). The torrent engine takes them in
+  that order, without shares. On iOS the order is the order in which transfers are handed over, and their priority;
+  the system decides about connections.
 - File names: fastdl names the file itself, so the downloads module lets it download into a
   staging folder `<downloads_dir>/.staging/<download id>/` and moves the finished file into
   the layout of 3.11 (`Offline::put_finished`: renamed, or copied where that is not possible).

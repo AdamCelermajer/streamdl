@@ -4,7 +4,8 @@
 
 - **Download manager**: segmented downloads with pause, resume and cancel, in the background with a
   progress notification (on a computer with an icon beside the clock or in the menu bar, also when the window is
-  closed); the queue survives a restart. Finished downloads are grouped by show
+  closed); the queue survives a restart. Episodes load in the order they are watched and different
+  titles in the order they were asked for, with most of the speed for the first. What the system stops in the background goes on by itself, and Settings has a log of it to copy. Finished downloads are grouped by show
   and season, with posters, sizes, delete and a storage bar, and play without a network. The
   app opens on Downloads when offline.
 - **Smart download**: the arrow on an episode (and the Download button of a movie) picks the

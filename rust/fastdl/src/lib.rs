@@ -7,6 +7,7 @@ mod lab;
 pub mod live;
 pub mod manager;
 pub mod naming;
+mod order;
 pub mod net;
 pub mod platform;
 pub mod plugins;

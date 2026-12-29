@@ -175,9 +175,18 @@ internal class Transfers(
         task.taskDescription = t.downloadId
         tasks[t.downloadId] = task
         stopping -= t.downloadId
+        rank()
         task.resume()
         // For the "download finished" message.
         dispatch_async(dispatch_get_main_queue()) { Notifications.ask() }
+    }
+
+    /**
+     * The system chooses which of its tasks run, also while the app is suspended: those that come
+     * first in the queue are asked for first. (It may do otherwise.)
+     */
+    private fun rank() {
+        core.allDownloads().filter { it.id in tasks }.forEachIndexed { place, item -> tasks[item.id]?.priority = if (place == 0) 1f else (0.5f - 0.1f * place).coerceAtLeast(0.1f) }
     }
 
     private fun control(id: String, action: TransferAction) {

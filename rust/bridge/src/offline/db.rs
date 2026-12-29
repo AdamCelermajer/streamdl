@@ -72,6 +72,9 @@ pub struct Row {
     /// file's size if it was known. Shown after a restart until the transfer runs again.
     pub downloaded_bytes: i64,
     pub total_bytes: Option<i64>,
+    /// Unfinished rows: when its title's turn is; the same for all of a title. (Rows of older
+    /// versions have one each: the least of them is the title's.)
+    pub turn: i64,
     /// Unfinished rows: the downloads folder it was begun in. None for rows of older versions.
     pub folder: Option<String>,
     /// This profile has it. The place, the watched mark and `added_at` are this profile's too.
@@ -93,7 +96,7 @@ const LAST_STREAMS_MAX: i64 = 500;
 const COLUMNS: &str = "id, meta_id, kind, video_id, name, year, poster_url, background, description, season, episode, \
      episode_title, episode_overview, episode_thumbnail, stream, state, error, refetched, file_path, size_bytes, \
      COALESCE(mine.position_ms, 0), COALESCE(mine.duration_ms, 0), COALESCE(mine.watched, 0), created_at, completed_at, \
-     stream_key, downloaded_bytes, total_bytes, folder, mine.who IS NOT NULL, COALESCE(mine.added_at, 0)";
+     stream_key, downloaded_bytes, total_bytes, folder, mine.who IS NOT NULL, COALESCE(mine.added_at, 0), seq";
 /// `?1` is this profile.
 const FROM: &str = "FROM downloads LEFT JOIN download_profiles mine ON mine.download = downloads.id AND mine.who = ?1";
 
@@ -360,6 +363,7 @@ impl Db {
             folder: r.get(28)?,
             mine: r.get(29)?,
             added_at: r.get(30)?,
+            turn: r.get(31)?,
         })
     }
 
@@ -379,7 +383,8 @@ impl Db {
         Ok(rows.collect::<Result<Vec<_>, _>>().map_err(db_err)?.into_iter().map(|row| self.opened(row)).collect())
     }
 
-    /// Adds a queued download at the end of the queue. `stream_key`: `types::stream_key` of the
+    /// Adds a queued download: at the end of the queue, or to its title if that is there already
+    /// (`Row::turn`). `stream_key`: `types::stream_key` of the
     /// stream. This profile has it.
     pub fn insert_queued(&self, id: &str, meta: &MetaSnapshot, stream_json: &str, stream_key: &str) -> CoreResult<()> {
         let tx = self.conn.unchecked_transaction().map_err(db_err)?;
@@ -387,7 +392,8 @@ impl Db {
             .execute(
                 "INSERT INTO downloads (id, seq, meta_id, kind, video_id, name, year, poster_url, background, description,
                     season, episode, episode_title, episode_overview, episode_thumbnail, stream, state, created_at, stream_key)
-                 VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM downloads), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                 VALUES (?1, COALESCE((SELECT MIN(seq) FROM downloads WHERE meta_id = ?2 AND state != 'completed'),
+                    (SELECT COALESCE(MAX(seq), 0) + 1 FROM downloads)), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                     ?10, ?11, ?12, ?13, ?14, ?15, 'queued', ?16, ?17)",
                 params![
                     id,

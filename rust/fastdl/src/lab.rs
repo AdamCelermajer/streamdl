@@ -137,6 +137,11 @@ impl Lab {
         format!("http://127.0.0.1:{}/{name}/{size}", self.port)
     }
 
+    /// Requests it serves now.
+    fn serves(&self) -> usize {
+        self.open.lock().unwrap().values().sum()
+    }
+
     /// Silent for good: opened before a change of the network that has come.
     fn is_dead(&self, opened: f64) -> bool {
         let now = self.begun.elapsed().as_secs_f64();
@@ -317,6 +322,13 @@ pub async fn run(name: &str, mode: Mode, rules: Rules, files: usize, size: u64, 
         tick.tick().await;
         let now = m.stats().net_bytes.load(Relaxed);
         run.samples.push(now - before);
+        if run.samples.len() % 4 == 0 && std::env::var_os("LAB_TRACE").is_some() {
+            let each: Vec<String> = m.snapshot().iter().map(|v| {
+                let p = &v.progress;
+                format!("{}/{} {:>4.1} {:>4.1}", p.conns.load(Relaxed), p.target_conns.load(Relaxed), v.speed_bps as f64 / 1e6, p.received.load(Relaxed) as f64 / 1e6)
+            }).collect();
+            println!("{name:<6}{:>3} {} || {}", run.samples.len() / 4, each.join(" | "), m.hosts().told());
+        }
         before = now;
         for v in m.snapshot() {
             let i = ids.iter().position(|id| *id == v.id).unwrap();
@@ -337,11 +349,11 @@ pub async fn run(name: &str, mode: Mode, rules: Rules, files: usize, size: u64, 
     (run, lab)
 }
 
-/// How steady one download is, with four connections.
+/// How steady one download is, with four connections; `LAB_ORDER`: with as many as the list gives it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "a measurement of some minutes"]
 async fn steadiness() {
-    let mode = Mode::Fixed { parallel: 3, connections: 4 };
+    let mode = if std::env::var_os("LAB_ORDER").is_some() { IN_ORDER } else { FOUR };
     let base = Rules { line: |_| 5e6, ..Rules::default() };
     let cases: Vec<(&str, Rules)> = vec![
         ("an even line", base.clone()),
@@ -386,4 +398,137 @@ async fn a_lame_connection_is_replaced() {
     let rules = Rules { line: |_| 20e6, per_conn: Some(1.5e6), lame: Some((3, 40e3)), ..Rules::default() };
     let (r, _) = run("lame", FOUR, rules, 1, 70 * MB, 60).await;
     assert!(r.done[0] < 21.0, "it took {} s", r.done[0]);
+}
+
+// ---- several files, in order -------------------------------------------------------------------
+
+const IN_ORDER: Mode = Mode::InOrder { files: 3, connections: 12 };
+
+/// When each of five files is done, with four connections for each of three files and with the
+/// files in order. `CASE`: only that one; `LAB_SHARES=10/1/1`: other shares.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a measurement"]
+async fn sharing() {
+    let each = |n: usize, per_conn: f64| Rules { line: |_| 30e6, conns_per_file: n, per_conn: Some(per_conn), ..Rules::default() };
+    let all = |n: usize, refusal: u16| Rules { line: |_| 30e6, conns: n, per_conn: Some(2.5e6), refusal, ..Rules::default() };
+    let cases: Vec<(&str, Rules)> = vec![
+        ("the line is the limit, 8 MB/s", Rules { line: |_| 8e6, ..Rules::default() }),
+        ("1 MB/s for each connection", Rules { line: |_| 30e6, per_conn: Some(1e6), ..Rules::default() }),
+        ("3 MB/s for each file", Rules { line: |_| 30e6, per_file: Some(3e6), ..Rules::default() }),
+        ("1 connection per file (429)", each(1, 3e6)),
+        ("2 connections per file (429)", each(2, 1.5e6)),
+        ("4 connections per file (429)", each(4, 1e6)),
+        ("2 connections per account (429)", all(2, 429)),
+        ("4 connections per account (503)", all(4, 503)),
+    ];
+    let only = std::env::var("CASE").ok();
+    for (name, rules) in cases.into_iter().filter(|(n, _)| only.as_ref().is_none_or(|o| n.starts_with(o.as_str()))) {
+        let ((old, l0), (new, l1)) = tokio::join!(run("four", FOUR, rules.clone(), 5, 50 * MB, 110), run("order", IN_ORDER, rules, 5, 50 * MB, 110));
+        for (what, r, lab) in [("4 each", old, l0), ("in order", new, l1)] {
+            let done: String = r.done.iter().map(|d| format!("{d:>6.1}")).collect();
+            println!("{name:<34}{what:<10}{done}   peak {:>2}  refused {:>3}  cpu {:.2}", lab.peak.lock().unwrap(), lab.refused.lock().unwrap(), r.cpu);
+        }
+    }
+}
+
+struct List {
+    m: Arc<Manager>,
+    lab: Arc<Lab>,
+    dir: PathBuf,
+    ids: Vec<u64>,
+}
+
+impl List {
+    async fn new(name: &str, rules: Rules) -> List {
+        let (tx, _) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let m = Manager::new(Settings { mode: IN_ORDER, retries: 5 }, engine::build_client().unwrap(), tx);
+        tokio::spawn(m.clone().run(false));
+        List { m, lab: Lab::start(rules).await, dir: folder(name), ids: Vec::new() }
+    }
+
+    fn add(&mut self, size: u64) -> u64 {
+        let n = self.ids.len() + 1;
+        let dir = self.dir.join(n.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        self.ids.push(self.m.add(&[self.lab.url(&format!("e{n}"), size)], &dir)[0]);
+        self.ids[n - 1]
+    }
+
+    fn status(&self, id: u64) -> Status {
+        self.m.view(id).unwrap().status
+    }
+
+    /// Connections that receive something, by file.
+    fn conns(&self) -> Vec<usize> {
+        self.ids.iter().map(|id| self.m.view(*id).unwrap().progress.conns.load(Relaxed)).collect()
+    }
+
+    async fn until(&self, what: &str, secs: u64, is: impl Fn(&List) -> bool) {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while !is(self) {
+            let all: Vec<_> = self.m.snapshot().iter().map(|v| (v.id, v.status, v.message.clone())).collect();
+            assert!(Instant::now() < end, "waited for {what}: {:?} {all:?}", self.conns());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    fn end(self) {
+        self.m.shutdown();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn slow(per_conn: f64) -> Rules {
+    Rules { line: |_| 60e6, per_conn: Some(per_conn), rtt: Duration::from_millis(10), think: Duration::from_millis(20), ..Rules::default() }
+}
+
+/// Most connections go to the first; when it is paused they go to the next at once, and nobody
+/// begins anew. A download that is put before the others takes its turn, the last one waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_effort_follows_the_order() {
+    let mut l = List::new("follows", slow(400e3)).await;
+    let (a, b, c, d) = (l.add(60 * MB), l.add(60 * MB), l.add(60 * MB), l.add(60 * MB));
+    l.until("8, 3 and 1", 10, |l| l.conns() == [8, 3, 1, 0]).await;
+    assert_eq!(l.status(d), Status::Queued);
+    let had = l.m.view(b).unwrap().bytes().0;
+    l.m.pause(&[a]);
+    l.until("the next to get them", 5, |l| l.conns() == [0, 8, 3, 1]).await;
+    assert!(l.m.view(b).unwrap().bytes().0 >= had, "nothing is thrown away");
+    l.m.resume(&[a]);
+    l.until("the first to get them back", 5, |l| l.conns() == [8, 3, 1, 0]).await;
+    let had = l.m.view(c).unwrap().bytes().0;
+    // The last one goes first now.
+    l.m.set_order(&[d, a, b, c]);
+    l.until("the new order", 5, |l| l.conns() == [3, 1, 0, 8]).await;
+    assert_eq!(l.status(c), Status::Queued);
+    assert!(l.m.view(c).unwrap().bytes().0 + 200_000 >= had, "what it has stays");
+    // (The server notices a moment later that a connection is closed.)
+    l.until("no more than 12 at the server", 3, |l| l.lab.serves() <= 12).await;
+    l.end();
+}
+
+/// A server that takes few connections for each file, or for all: no file fails, and none is
+/// refused again and again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_refuses_is_not_pressed() {
+    let one = async |name: &str, rules: Rules, most: usize| {
+        let mut l = List::new(name, rules).await;
+        for _ in 0..4 {
+            l.add(12 * MB);
+        }
+        l.until("all to be done", 60, |l| l.ids.iter().all(|id| l.status(*id) == Status::Done)).await;
+        for n in 1..=4 {
+            assert!(is_whole(&l.dir.join(format!("{n}/{}", 12 * MB)), 12 * MB), "{name}: file {n}");
+        }
+        let (refused, peak) = (*l.lab.refused.lock().unwrap(), *l.lab.peak.lock().unwrap());
+        assert!(refused <= most, "{name}: refused {refused} times");
+        println!("{name}: refused {refused}, peak {peak}");
+        l.end();
+    };
+    tokio::join!(
+        one("each1", Rules { conns_per_file: 1, ..slow(3e6) }, 30),
+        one("each2", Rules { conns_per_file: 2, ..slow(1.5e6) }, 30),
+        one("all1", Rules { conns: 1, refusal: 503, ..slow(3e6) }, 30),
+        one("all4", Rules { conns: 4, ..slow(1.5e6) }, 30),
+    );
 }

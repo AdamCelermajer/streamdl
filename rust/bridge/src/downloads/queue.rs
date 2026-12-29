@@ -31,11 +31,11 @@ const TICK: Duration = Duration::from_millis(250);
 /// Progress-only `DownloadsChanged` events are at least this far apart (state changes are sent
 /// at once).
 const EMIT_EVERY: Duration = Duration::from_millis(500);
-/// Files at once, connections per file. Fixed, not fastdl's automatic tuning (which goes up to
-/// 64 files and 128 connections, sized for a desktop): servers ask for few connections per file,
-/// and a phone should not open dozens.
+/// Files at once, and connections for all of them together: most for the first (`fastdl`'s
+/// `order.rs`). Not fastdl's automatic tuning (which goes up to 64 files and 128 connections, sized
+/// for a desktop): servers ask for few connections per file, and a phone should not open dozens.
 const PARALLEL: usize = 3;
-const CONNECTIONS: usize = 4;
+const CONNECTIONS: usize = 12;
 /// Times fastdl tries a failing link again (with growing pauses) before it gives up.
 const RETRIES: u32 = 5;
 const POSTER_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -131,6 +131,8 @@ struct Live {
 
 struct Entry {
     id: String,
+    /// When its title's turn is (`Row::turn`).
+    turn: i64,
     /// The profiles that have it, as in the database (`Db::profiles_of`).
     profiles: Vec<String>,
     meta: MetaSnapshot,
@@ -181,6 +183,7 @@ impl Entry {
     fn new(id: String, meta: MetaSnapshot, stream: StreamItem, folder: PathBuf) -> Entry {
         Entry {
             id,
+            turn: i64::MAX,
             profiles: Vec::new(),
             meta,
             stream,
@@ -203,6 +206,12 @@ impl Entry {
             saved_at: None,
             pace: Pace::default(),
         }
+    }
+
+    /// Titles in the order they were asked for; the episodes of one as they are watched, specials last.
+    fn place(&self) -> (i64, bool, i32, i32) {
+        let season = self.meta.season.unwrap_or(0);
+        (self.turn, season == 0, season, self.meta.episode.unwrap_or(0))
     }
 
     fn is_of(&self, who: &str) -> bool {
@@ -274,6 +283,8 @@ pub(super) struct State {
     unsent: bool,
     /// The connectivity `apply_online` last saw (it acts on the change to "online").
     online: bool,
+    /// The order the engine was last told.
+    order: Vec<ItemId>,
 }
 
 /// What `finalize` needs of an entry (it runs without the state lock).
@@ -508,7 +519,7 @@ impl Downloads {
             let e = ExternalEngine::new(ctx.clone())?;
             (e.clone() as Arc<dyn Engine>, Some(e))
         } else {
-            let m = Manager::new(Settings { mode: Mode::Fixed { parallel: PARALLEL, connections: CONNECTIONS }, retries: RETRIES }, client, log_tx);
+            let m = Manager::new(Settings { mode: Mode::InOrder { files: PARALLEL, connections: CONNECTIONS }, retries: RETRIES }, client, log_tx);
             #[cfg(not(target_os = "ios"))]
             let m = Router::new(m, torrents::TorrentEngine::new(torrents.clone()));
             (m as Arc<dyn Engine>, None)
@@ -525,7 +536,7 @@ impl Downloads {
             external,
             torrents,
             diary: super::log::Diary::new(&ctx_dir),
-            state: Mutex::new(State { entries: Vec::new(), last_emit: Instant::now(), unsent: false, online: true }),
+            state: Mutex::new(State { entries: Vec::new(), last_emit: Instant::now(), unsent: false, online: true, order: Vec::new() }),
             wake: tokio::sync::Notify::new(),
             emit_gate: Mutex::new(()),
             subs_gate: Mutex::new(()),
@@ -701,6 +712,7 @@ impl Downloads {
             let folder = self.folder_of(&row);
             let begun = row.folder.as_deref().map(Path::new) == Some(folder.as_path());
             let mut e = Entry::new(row.id, row.meta, stream, folder);
+            e.turn = st.entries.iter().find(|o| o.meta.meta_id == e.meta.meta_id).map_or(row.turn, |o| o.turn);
             self.read_profiles(&mut e);
             if !begun {
                 self.save_folder(&e);
@@ -748,7 +760,18 @@ impl Downloads {
             }
             st.entries.push(e);
         }
+        self.put_in_order(&mut st);
         whole
+    }
+
+    /// The queue is in the order in which it is worked on, and the engine knows it.
+    fn put_in_order(&self, st: &mut State) {
+        st.entries.sort_by_key(Entry::place);
+        let order: Vec<ItemId> = st.entries.iter().filter_map(|e| e.mid).collect();
+        if order != st.order {
+            self.manager.set_order(&order);
+            st.order = order;
+        }
     }
 
     pub(super) fn is_finalizing(&self, id: &str) -> bool {
@@ -963,6 +986,7 @@ impl Downloads {
             let mut st = self.lock();
             st.last_emit = Instant::now();
             st.unsent = false;
+            self.put_in_order(&mut st);
             self.items_of(&mut st, Some(&self.ctx.who()))
         };
         self.ctx.emit(CoreEvent::DownloadsChanged { items });
@@ -1076,9 +1100,12 @@ impl Downloads {
             self.read_profiles(&mut e);
             self.save_folder(&e);
             e.others = others;
+            let title = st.entries.iter().find(|o| o.meta.meta_id == e.meta.meta_id).map(|o| o.turn);
+            e.turn = title.unwrap_or_else(|| st.entries.iter().map(|o| o.turn).max().unwrap_or(0) + 1);
             self.enqueue(&mut e);
             self.persist(&e);
             st.entries.push(e);
+            self.put_in_order(&mut st);
             break id;
         };
         // Poster and the episode's thumbnail, for the offline library.
