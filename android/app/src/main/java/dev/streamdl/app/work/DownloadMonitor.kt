@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
  * service) when there is nothing left to do.
  *
  * Creating the core here also restarts a persisted queue after the process was killed, and
- * downloads the system had made the app pause go on (see [DownloadWork.resumeSystemPaused]).
+ * downloads the system had stopped go on (see [DownloadWork.goOn]).
  */
 internal class DownloadMonitor(
     context: Context,
@@ -82,7 +82,7 @@ internal class DownloadMonitor(
         scope.launch {
             val core = try {
                 withContext(Dispatchers.IO) {
-                    CoreProvider.get().also { DownloadWork.resumeSystemPaused(app, it) }
+                    CoreProvider.get().also { DownloadWork.goOn(app, it) }
                 }
             } catch (t: Throwable) {
                 Log.e("StreamDL", "downloads: the core did not start (${t.javaClass.simpleName})")
@@ -103,7 +103,9 @@ internal class DownloadMonitor(
             var shownMoving = false
             var shownOthers = false
             var tick = 0
+            val watch = DownloadDiary.Watch(app)
             while (isActive) {
+                watch.look()
                 // Events can be dropped (no replay): re-read the queue every few seconds.
                 val reread = latest == null || tick % 5 == 0
                 val eventsBefore = eventCount

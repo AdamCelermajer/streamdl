@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import dev.streamdl.app.bridge.StorageStats
 import dev.streamdl.app.bridge.User
 import dev.streamdl.app.platform.DownloadFolder
@@ -117,6 +119,7 @@ private fun SignedIn(app: AppViewModel, user: User, vm: AccountViewModel = viewM
     if (signingOut) SignOutQuestion(app, vm, onClose = { signingOut = false })
 }
 
+@Suppress("DEPRECATION") // LocalClipboard takes no plain text on every platform.
 @Composable
 private fun Downloads(app: AppViewModel, storage: StorageStats?) {
     val smart by app.smartPrefs.collectAsStateWithLifecycle()
@@ -127,6 +130,8 @@ private fun Downloads(app: AppViewModel, storage: StorageStats?) {
     Choice("Subtitles with it", SmartPrefs.SUBTITLE_CHOICES, SmartPrefs.SUBTITLE_CHOICES.firstOrNull { it.first == smart.subtitles }, { it?.second.orEmpty() }) {
         if (it != null) app.setSmartPrefs(smart.copy(subtitles = it.first))
     }
+    val clipboard = LocalClipboardManager.current
+    Setting("Download log") { WordOnly("Copy") { app.withDownloadLog { clipboard.setText(AnnotatedString(it)); app.say("Copied") } } }
 }
 
 /** Where downloads go: a click on it opens it. And what is still somewhere else. */

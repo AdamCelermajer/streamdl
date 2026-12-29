@@ -10,6 +10,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -40,10 +41,13 @@ object DownloadWork {
     private const val WIFI_JOB_ID = 4205
     private const val PERMISSION_REQUEST_CODE = 4202
 
+    /** A job that may start does so within this time. */
+    private const val SCHEDULED_LONG_AGO_MS = 10_000L
+
     /** Small private settings of the background work. */
     private const val PREFS = "streamdl.work"
 
-    /** String set: the ids of the downloads [pauseForSystemStop] paused, to be resumed without the user. */
+    /** String set, written by versions before 0.8.3: downloads that were paused because the system stopped the work. */
     private const val KEY_SYSTEM_PAUSED = "system_paused"
 
     /**
@@ -128,8 +132,8 @@ object DownloadWork {
             var waitsForWifi = false
             val active = try {
                 val core = CoreProvider.get()
-                // The app is in front again: what the system had made it pause goes on.
-                if (AppStartup.isAppVisible) resumeSystemPaused(app, core)
+                // The app is in front again: what the system had stopped goes on.
+                if (AppStartup.isAppVisible) goOn(app, core)
                 core.hasActiveDownloads().also { active ->
                     if (active) {
                         val items = core.allDownloads()
@@ -171,25 +175,10 @@ object DownloadWork {
 
     /**
      * The system has stopped the background work for a reason of its own (a time limit, a quota,
-     * the state of the device): pauses what is queued, preparing or running in the Rust core and
-     * notes which downloads these were. Unlike a pause by the user they go on by themselves, see
-     * [resumeSystemPaused].
+     * the state of the device): nothing is transferred until [goOn]. Unlike after a pause by the
+     * user the downloads stay in the queue and say what they wait for.
      */
-    internal fun pauseForSystemStop(context: Context) {
-        val app = context.applicationContext
-        pauseNow { core ->
-            val ids = core.allDownloads().filter(DownloadNotifications::isActive).map { it.id }
-            if (ids.isNotEmpty()) {
-                // Noted first, and on disk before the pause: the process can be killed right after.
-                val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                synchronized(systemPausedLock) {
-                    val all = prefs.getStringSet(KEY_SYSTEM_PAUSED, emptySet()).orEmpty() + ids
-                    prefs.edit().putStringSet(KEY_SYSTEM_PAUSED, all).commit()
-                }
-                ids.forEach { id -> runCatching { core.pauseDownload(id) } }
-            }
-        }
-    }
+    internal fun holdForSystemStop() = pauseNow { core -> core.setStoppedBySystem(true) }
 
     /**
      * Stops moving videos (those left are offered on the Downloads page) and runs [pause]. Waits
@@ -215,11 +204,15 @@ object DownloadWork {
     private val systemPausedLock = Any()
 
     /**
-     * Resumes the downloads [pauseForSystemStop] paused, if they are still paused (the user can
-     * have cancelled them since). Called when the background work runs again and when the app
-     * comes to the front. Reads a small file and talks to the core: not for the main thread.
+     * What [holdForSystemStop] held goes on. Called when the background work runs again and when
+     * the app comes to the front. Reads a small file and talks to the core: not for the main thread.
      */
-    internal fun resumeSystemPaused(context: Context, core: StreamCore) {
+    internal fun goOn(context: Context, core: StreamCore) {
+        core.setStoppedBySystem(false)
+        resumePausedBefore(context, core)
+    }
+
+    private fun resumePausedBefore(context: Context, core: StreamCore) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val ids = synchronized(systemPausedLock) {
             val noted = prefs.getStringSet(KEY_SYSTEM_PAUSED, emptySet()).orEmpty().toSet()
@@ -278,12 +271,20 @@ object DownloadWork {
         startService(app)
     }
 
+    /** When this process last asked for the job. */
+    @Volatile
+    private var scheduledAt = -SCHEDULED_LONG_AGO_MS
+
     /** True if the job is scheduled (or already was). */
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun scheduleJob(app: Context, remainingBytes: Long): Boolean {
         val scheduler = app.getSystemService(JobScheduler::class.java) ?: return false
-        // schedule() with the id of a running job would stop that job: leave it alone.
-        if (scheduler.getPendingJob(JOB_ID) != null) return true
+        // schedule() with the id of a running job would stop that job: leave it alone. One that does
+        // not run although there is a network waits out a pause of the system's, which grows with each
+        // stop: with the app in front a new one starts at once.
+        val waits = scheduler.getPendingJob(JOB_ID) != null
+        val anew = waits && AppStartup.isAppVisible && Connectivity.isOnline(app) && SystemClock.elapsedRealtime() - scheduledAt > SCHEDULED_LONG_AGO_MS
+        if (waits && !anew) return true
         // The one that waited for Wi-Fi has it: the system is about to start it.
         val wifi = Connectivity.state(app).let { it.online && !it.metered }
         if (wifi && scheduler.getPendingJob(WIFI_JOB_ID)?.isUserInitiated == true) return true
@@ -291,13 +292,18 @@ object DownloadWork {
             JobInfo.Builder(JOB_ID, ComponentName(app, DownloadJobService::class.java))
                 .setUserInitiated(true)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                // Stopped by the system it is soon back, also after the third time.
+                .setBackoffCriteria(JobInfo.MIN_BACKOFF_MILLIS.coerceAtLeast(10_000L), JobInfo.BACKOFF_POLICY_LINEAR)
                 // The first estimate; the job corrects it as sizes become known and bytes arrive.
                 .setEstimatedNetworkBytes(
                     if (remainingBytes > 0) remainingBytes else JobInfo.NETWORK_BYTES_UNKNOWN.toLong(),
                     0L,
                 )
         }
-        if (scheduled) scheduler.cancel(WIFI_JOB_ID)
+        if (scheduled) {
+            scheduledAt = SystemClock.elapsedRealtime()
+            scheduler.cancel(WIFI_JOB_ID)
+        } else DownloadDiary.write("the job was not accepted")
         return scheduled
     }
 

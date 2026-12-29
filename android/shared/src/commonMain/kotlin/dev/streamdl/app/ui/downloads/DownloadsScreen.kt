@@ -135,6 +135,7 @@ fun DownloadsScreen(
         app.refreshLibrary()
         onStopOrDispose { }
     }
+    val heldBack by Platform.current.stoppedInBackground.collectAsStateWithLifecycle()
     val folder = Platform.current.downloadFolder
     val folderNow = folder?.now?.collectAsStateWithLifecycle()?.value
 
@@ -175,6 +176,15 @@ fun DownloadsScreen(
             if (stats != null) {
                 item(key = "storage", contentType = "storage") { StorageBar(stats, online) }
                 if (stats.moving) item(key = "moving", contentType = "moving") { MoveRow(app, stats, Modifier.padding(start = PageSide, end = PageSide - 12.dp)) }
+            }
+            if (heldBack) {
+                item(key = "background", contentType = "moving") {
+                    Row(Modifier.fillMaxWidth().padding(start = PageSide, end = PageSide - 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("The phone stopped downloads in the background", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { Platform.current.allowBackground() }) { Text("Allow") }
+                        IconButton(onClick = { Platform.current.dismissStoppedInBackground() }) { Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = shade(Palette.TextDim)) }
+                    }
+                }
             }
             if (folderNow?.hasOlder == true) {
                 item(key = "older", contentType = "moving") {
@@ -390,7 +400,8 @@ internal fun downloadLines(item: DownloadItem): List<List<String>> {
         else -> null
     }
     val status = when (item.state) {
-        DownloadState.DOWNLOADING -> listOfNotNull(formatSpeed(item.speedBps), item.etaSecs?.let(::formatEta))
+        // (Nothing comes: what it waits for.)
+        DownloadState.DOWNLOADING -> item.error?.takeIf { item.speedBps <= 0 }?.let(::listOf) ?: listOfNotNull(formatSpeed(item.speedBps), item.etaSecs?.let(::formatEta))
         else -> listOf(waitText(item.state, item.error))
     }.filter { it.isNotBlank() }
     // A download that waits shows how far it got only when it got anywhere.

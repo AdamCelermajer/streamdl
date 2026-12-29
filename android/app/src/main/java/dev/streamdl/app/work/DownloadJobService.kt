@@ -6,6 +6,7 @@ import android.app.job.JobParameters
 import android.app.job.JobService
 import android.os.Build
 import androidx.annotation.RequiresApi
+import dev.streamdl.app.data.AppStartup
 
 /**
  * Android 14+: the user-initiated data transfer job that keeps the process alive (and the
@@ -23,6 +24,7 @@ class DownloadJobService : JobService() {
         if (monitor != null && params.jobId != jobId) return false
         jobId = params.jobId
         DownloadWork.running.set(true)
+        DownloadDiary.workStarted(this, "job")
         // The job shows the queue from now on.
         DownloadNotifications.cancelStatus(this)
         // A user-initiated job must show its notification promptly.
@@ -42,6 +44,7 @@ class DownloadJobService : JobService() {
                 // The last bytes, before the system closes the books on this job.
                 report(params, transferred, transferred)
                 DownloadWork.running.set(false)
+                DownloadDiary.workEnded(this, "job done")
                 jobFinished(params, false)
                 DownloadWork.workEnded(this)
                 DownloadWork.recheckSoon(this)
@@ -52,6 +55,7 @@ class DownloadJobService : JobService() {
                     monitor?.stop()
                     monitor = null
                     DownloadWork.running.set(false)
+                    DownloadDiary.workEnded(this, "job waits for Wi-Fi")
                     DownloadWork.scheduleForWifi(this, params.jobId)
                     jobFinished(params, false)
                     DownloadWork.workEnded(this)
@@ -87,6 +91,7 @@ class DownloadJobService : JobService() {
         monitor?.stop()
         monitor = null
         DownloadWork.running.set(false)
+        DownloadDiary.jobStopped(this, params.stopReason)
         val again = when (params.stopReason) {
             JobParameters.STOP_REASON_USER -> {
                 // Stopped by the user: the transfers in the Rust core stop too (they would go on for
@@ -101,12 +106,15 @@ class DownloadJobService : JobService() {
                 if (params.jobId != DownloadWork.JOB_ID) DownloadWork.recheckSoon(this)
                 true
             }
+            // A new job takes its place ([DownloadWork.ensureRunning]).
+            JobParameters.STOP_REASON_CANCELLED_BY_APP -> false
             else -> {
                 // A time limit, a quota, the state of the device, a background restriction: the
                 // system wants the work to stop, so the transfers stop as well (without the job
-                // they would run on unprotected). They are noted and go on by themselves when the
-                // job runs again or the app is opened.
-                DownloadWork.pauseForSystemStop(this)
+                // they would run on unprotected). They go on by themselves when the job runs again
+                // or the app is opened; with the app in front there is nothing to wait for.
+                DownloadWork.holdForSystemStop()
+                if (AppStartup.isAppVisible) DownloadWork.recheckSoon(this)
                 true
             }
         }

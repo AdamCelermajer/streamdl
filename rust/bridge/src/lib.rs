@@ -804,6 +804,30 @@ impl Bridge {
         self.stremio.online_changed(back);
     }
 
+    /// The device uses another network than before (Wi-Fi in place of mobile data, a new address):
+    /// connections that are silent since are opened anew.
+    pub fn network_changed(&self) {
+        self.downloads.network_changed();
+    }
+
+    /// The system has ended the background work that the downloads need (Android). They wait, with
+    /// a text that says so, and are not paused: with `false`, or when the app is started again, they go on.
+    pub fn set_stopped_by_system(&self, stopped: bool) {
+        self.ctx.set_stopped_by_system(stopped);
+        self.downloads.online_changed();
+    }
+
+    /// Adds a line to the downloads' diary: `what` happened (never a title or an address), with how
+    /// the downloads stand.
+    pub fn log_downloads(&self, what: String) {
+        self.downloads.log(&what);
+    }
+
+    /// The diary: when downloads stopped, why, and when they went on. Without titles and addresses.
+    pub fn download_log(&self) -> String {
+        self.downloads.read_log()
+    }
+
     /// Whether the network is a metered one (mobile data). Torrents that the app fetches itself
     /// are downloaded only on other networks, unless `TorrentOptions.mobile_data`; and little is
     /// sent to others on a metered one. Watching is not stopped: the app asks before.

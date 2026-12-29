@@ -110,6 +110,7 @@ pub struct Ctx {
     online: AtomicBool,
     torrents: RwLock<Option<TorrentOptions>>,
     metered: AtomicBool,
+    stopped_by_system: AtomicBool,
     playing: watch::Sender<Playing>,
     who: RwLock<String>,
 }
@@ -146,6 +147,7 @@ impl Ctx {
             online: AtomicBool::new(config.online),
             torrents: RwLock::new(config.torrents.clone()),
             metered: AtomicBool::new(config.metered),
+            stopped_by_system: AtomicBool::new(false),
             playing: watch::Sender::new(Playing::Nothing),
             who: RwLock::default(),
             config,
@@ -230,6 +232,15 @@ impl Ctx {
     pub fn set_online(&self, online: bool) -> bool {
         let before = self.online.swap(online, Relaxed);
         online && !before
+    }
+
+    /// The system has ended the background work the downloads need (`Bridge::set_stopped_by_system`).
+    pub fn stopped_by_system(&self) -> bool {
+        self.stopped_by_system.load(Relaxed)
+    }
+
+    pub fn set_stopped_by_system(&self, stopped: bool) {
+        self.stopped_by_system.store(stopped, Relaxed);
     }
 
     /// What the player last said (`set_playing`).

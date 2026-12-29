@@ -924,6 +924,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_download_badges(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_download_log(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_downloaded_group(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_downloads(
@@ -946,6 +948,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_library(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_log_downloads(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_login(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_logout(
@@ -959,6 +963,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_stremio_bridge_checksum_method_bridge_meta(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_move_library(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_network_changed(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_offline_library(
     ): Int
@@ -1031,6 +1037,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_stremio_bridge_checksum_method_bridge_set_online(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_set_playing(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_set_stopped_by_system(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options(
     ): Int
@@ -1157,6 +1165,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_download_badges(`ptr`: Long,`metaId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_download_log(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_downloaded_group(`ptr`: Long,`metaId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_downloads(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1179,6 +1189,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_library(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_log_downloads(`ptr`: Long,`what`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_login(`ptr`: Long,`email`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_logout(`ptr`: Long,
@@ -1193,6 +1205,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_move_library(`ptr`: Long,
     ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_network_changed(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_offline_library(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_parse_link(`ptr`: Long,`link`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1264,6 +1278,8 @@ internal object UniffiLib {
     external fun uniffi_stremio_bridge_fn_method_bridge_set_online(`ptr`: Long,`online`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_set_playing(`ptr`: Long,`playing`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_stremio_bridge_fn_method_bridge_set_stopped_by_system(`ptr`: Long,`stopped`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(`ptr`: Long,`options`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
@@ -1510,6 +1526,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_download_badges() and 0xFFFF) != 22673) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_download_log() and 0xFFFF) != 27807) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_downloaded_group() and 0xFFFF) != 30932) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1543,6 +1562,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_library() and 0xFFFF) != 36446) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_log_downloads() and 0xFFFF) != 53757) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_login() and 0xFFFF) != 3590) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1562,6 +1584,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_move_library() and 0xFFFF) != 25269) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_network_changed() and 0xFFFF) != 47768) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_offline_library() and 0xFFFF) != 30969) {
@@ -1670,6 +1695,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_playing() and 0xFFFF) != 64862) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_stopped_by_system() and 0xFFFF) != 35650) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options() and 0xFFFF) != 42315) {
@@ -2632,6 +2660,22 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * The diary: when downloads stopped, why, and when they went on. Without titles and addresses.
+     */override fun `downloadLog`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_download_log(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * `StreamItem.binge_group` of the title's newest finished download: a stream of the same
      * group most likely works for another episode too. None: nothing finished, or not known.
      */override fun `downloadedGroup`(`metaId`: kotlin.String): kotlin.String? {
@@ -2856,6 +2900,23 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * Adds a line to the downloads' diary: `what` happened (never a title or an address), with how
+     * the downloads stand.
+     */override fun `logDownloads`(`what`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_log_downloads(
+        it,
+        
+        FfiConverterString.lower(`what`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Logs in to the Stremio account, then pulls its addons and library.
      * Errors: `Auth` (wrong email or password), `Network`.
      */
@@ -3040,6 +3101,22 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         CoreExceptionErrorHandler,
     )
     }
+
+    
+    /**
+     * The device uses another network than before (Wi-Fi in place of mobile data, a new address):
+     * connections that are silent since are opened anew.
+     */override fun `networkChanged`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_network_changed(
+        it,
+        _status)
+}
+    }
+    
+    
 
     override fun `offlineLibrary`(): OfflineLibrary {
             return FfiConverterTypeOfflineLibrary.lift(
@@ -3778,6 +3855,23 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         it,
         
         FfiConverterTypePlaying.lower(`playing`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The system has ended the background work that the downloads need (Android). They wait, with
+     * a text that says so, and are not paused: with `false`, or when the app is started again, they go on.
+     */override fun `setStoppedBySystem`(`stopped`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_set_stopped_by_system(
+        it,
+        
+        FfiConverterBoolean.lower(`stopped`),_status)
 }
     }
     

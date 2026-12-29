@@ -1953,3 +1953,110 @@ fn a_complete_transfer_is_not_downloaded_again() {
     assert!(transfers(&events).is_empty());
     d.shutdown();
 }
+
+// ---- in the background --------------------------------------------------------------------------
+
+/// The system ends the app's background work: the downloads wait and say so, they are not paused,
+/// and go on by themselves, also when the app was ended meanwhile. What the user paused stays paused.
+#[test]
+fn what_the_system_stops_is_not_paused() {
+    let content = test_content(8 * 1024 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let stopped = |ctx: &Ctx, d: &Downloads, stopped: bool| {
+        ctx.set_stopped_by_system(stopped);
+        d.online_changed();
+    };
+    let movie = |n: u32| snapshot(&format!("tt6{n}"), "movie", &format!("Secret Title {n}"), None, None, None);
+    let id = start(&d, url_stream(&server.url("/live/one.mkv?key=hidden")), movie(1)).unwrap();
+    let other = start(&d, url_stream(&server.url("/live/two.mkv")), movie(2)).unwrap();
+    d.pause(other.clone());
+    wait_for("the first bytes", 30, || item_of(&d, &id).downloaded_bytes > 0);
+    stopped(&ctx, &d, true);
+    let item = item_of(&d, &id);
+    assert_eq!((item.state, item.error.as_deref()), (DownloadState::Queued, Some("Stopped by the system for now")));
+    assert!(d.has_active(), "the background work is wanted again");
+    std::thread::sleep(Duration::from_millis(700));
+    let sent = server.live_bytes.load(SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(server.live_bytes.load(SeqCst), sent, "nothing is transferred meanwhile");
+    assert!(sent < content.len() as u64);
+
+    // The app is ended and started again.
+    crate::ctx::runtime().block_on(d.stop());
+    drop(d);
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline, fresh(None)).unwrap();
+    wait_for("it to go on", 30, || item_of(&d, &id).state == DownloadState::Downloading);
+    stopped(&ctx, &d, true);
+    assert_eq!(state_of(&d, &id), Some(DownloadState::Queued));
+    stopped(&ctx, &d, false);
+    wait_for("the end", 60, || d.list().len() == 1);
+    assert_eq!(state_of(&d, &other), Some(DownloadState::Paused));
+
+    d.log("the screen went off");
+    let diary = d.read_log();
+    assert!(diary.contains("the screen went off; ") && diary.contains("Queued (Stopped by the system for now)"), "{diary}");
+    for secret in ["Secret", "127.0.0.1", "hidden", ".mkv", "Addon"] {
+        assert!(!diary.contains(secret), "{secret} in the diary:\n{diary}");
+    }
+    d.shutdown();
+}
+
+/// A download over which nothing comes says so, with no speed and no time left; and goes on over new
+/// connections as soon as those bring something.
+#[test]
+fn a_download_that_stands_still_says_so() {
+    let size = 6 * 1024 * 1024usize;
+    let mute = Arc::new(AtomicBool::new(false));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let silent = mute.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let silent = silent.clone();
+            std::thread::spawn(move || {
+                let mut conn = conn;
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if !matches!(conn.read(&mut byte), Ok(1)) {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                let (from, to) = head.split_once("bytes=").and_then(|(_, r)| r.lines().next()?.split_once('-')).unwrap();
+                let (from, to): (usize, usize) = (from.parse().unwrap(), to.trim().parse::<usize>().unwrap().min(size - 1));
+                let _ = write!(conn, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{to}/{size}\r\nConnection: close\r\n\r\n", to + 1 - from);
+                for chunk in vec![7u8; to + 1 - from].chunks(8 * 1024) {
+                    while silent.load(SeqCst) {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    if conn.write_all(chunk).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+        }
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline, fresh(None)).unwrap();
+    let id = start(&d, url_stream(&format!("http://127.0.0.1:{port}/one.mkv")), snapshot("tt70", "movie", "Silent One", None, None, None)).unwrap();
+    wait_for("a speed", 30, || item_of(&d, &id).speed_bps > 0);
+    mute.store(true, SeqCst);
+    wait_for("it to say that nothing comes", 15, || item_of(&d, &id).error.as_deref() == Some("Waiting for the network"));
+    let item = item_of(&d, &id);
+    assert_eq!((item.state, item.speed_bps, item.eta_secs), (DownloadState::Downloading, 0, None));
+    mute.store(false, SeqCst);
+    wait_for("it to go on", 15, || item_of(&d, &id).error.is_none());
+    wait_for("the end", 60, || d.list().is_empty());
+    d.shutdown();
+}

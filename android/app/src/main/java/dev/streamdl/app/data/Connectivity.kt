@@ -2,8 +2,10 @@ package dev.streamdl.app.data
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import dev.streamdl.app.work.DownloadDiary
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -13,8 +15,11 @@ import kotlinx.coroutines.flow.map
 
 /** is there a network with internet access. */
 object Connectivity {
-    /** The network in use. [metered]: it costs money by the byte (mobile data, a phone's hotspot). */
-    data class State(val online: Boolean, val metered: Boolean)
+    /**
+     * The network in use. [metered]: it costs money by the byte (mobile data, a phone's hotspot).
+     * [changes]: how often it was another one, or had another address, since it is watched.
+     */
+    data class State(val online: Boolean, val metered: Boolean, val changes: Int = 0)
 
     /** True if the device has a network with internet access right now. */
     fun isOnline(context: Context): Boolean = state(context).online
@@ -50,18 +55,50 @@ object Connectivity {
             awaitClose { }
             return@callbackFlow
         }
+        // (The callbacks come one after the other, on one thread.)
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                trySend(state(app))
+            private var current: Network? = null
+            private var addresses: Set<Any>? = null
+            private var blocked = false
+            private var changes = 0
+            private var last = state(app)
+
+            private fun send(state: State) {
+                last = state.copy(changes = 0)
+                trySend(if (blocked) OFFLINE.copy(changes = changes) else state.copy(changes = changes))
             }
 
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                trySend(stateOf(caps))
+            override fun onAvailable(network: Network) {
+                if (current != null && current != network) changes++
+                if (current != network) addresses = null
+                current = network
+                blocked = false
+                send(state(app))
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = send(stateOf(caps))
+
+            override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+                // One more address is no change; one that went takes its connections along.
+                val now = link.linkAddresses.mapTo(HashSet<Any>()) { it.address }
+                val before = addresses
+                addresses = now
+                if (before == null || now.containsAll(before)) return
+                changes++
+                send(last)
+            }
+
+            /** The network is there, but the system does not let the app use it (power or data saving). */
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                if (this.blocked == blocked) return
+                this.blocked = blocked
+                DownloadDiary.write(if (blocked) "the system took the network from the app" else "the system gave the network back")
+                send(last)
             }
 
             override fun onLost(network: Network) {
                 // The default network went away; a replacement (if any) is reported by onAvailable.
-                trySend(OFFLINE)
+                send(OFFLINE)
             }
         }
         trySend(state(app))

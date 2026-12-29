@@ -29,6 +29,12 @@ pub(crate) trait Engine: Send + Sync {
     /// Another stream can take its place while it has fewer than `below` bytes: it need not be
     /// tried for long.
     fn give_up_early(&self, _id: ItemId, _below: u64) {}
+    /// The device uses another network now.
+    fn network_changed(&self) {}
+    /// Connections that receive data now, and how many were given up because they were silent or lame.
+    fn connections(&self) -> (usize, u64) {
+        (0, 0)
+    }
     fn pause(&self, ids: &[ItemId]);
     fn resume(&self, ids: &[ItemId]);
     fn remove(&self, ids: &[ItemId], delete_partial: bool);
@@ -48,6 +54,12 @@ impl Engine for Manager {
     }
     fn give_up_early(&self, id: ItemId, below: u64) {
         Manager::give_up_early(self, id, below)
+    }
+    fn network_changed(&self) {
+        Manager::network_changed(self)
+    }
+    fn connections(&self) -> (usize, u64) {
+        (Manager::connections(self).0, self.stats().replaced.load(Relaxed))
     }
     fn pause(&self, ids: &[ItemId]) {
         Manager::pause(self, ids)
@@ -109,6 +121,12 @@ impl Engine for Router {
         if id < crate::torrents::FIRST_ID {
             self.links.give_up_early(id, below);
         }
+    }
+    fn network_changed(&self) {
+        self.links.network_changed();
+    }
+    fn connections(&self) -> (usize, u64) {
+        Engine::connections(&*self.links)
     }
     fn pause(&self, ids: &[ItemId]) {
         let (links, torrents) = Self::split(ids);

@@ -8,6 +8,7 @@ import dev.streamdl.app.live.Listening
 import dev.streamdl.app.player.PlayRequest
 import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** Some pixels (ARGB) of a picture. */
@@ -74,6 +75,13 @@ interface AppPlatform {
 
     /** A download was started or resumed: keep the platform's background work running for it. */
     fun ensureDownloadsRunning()
+
+    /** The system has stopped downloads in the background, which a setting of its own can allow. */
+    val stoppedInBackground: StateFlow<Boolean> get() = NeverStopped
+
+    /** Opens that setting; the offer is over then, until it happens again. */
+    fun allowBackground() {}
+    fun dismissStoppedInBackground() {}
 
     /** These finished downloads were deleted: their "finished" notifications go too. */
     fun cancelFinishedNotifications(downloadIds: List<String>)
@@ -194,3 +202,5 @@ private val processStart = TimeSource.Monotonic.markNow()
 
 /** Milliseconds on a monotonic clock (Android's `SystemClock.elapsedRealtime` in the UI's use: differences only). */
 fun monotonicMillis(): Long = processStart.elapsedNow().inWholeMilliseconds
+
+private val NeverStopped = MutableStateFlow(false)

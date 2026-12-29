@@ -16,6 +16,7 @@ use super::engine::{Engine, ExternalEngine};
 use fastdl::progress::Phase as NetPhase;
 use sha2::{Digest, Sha256};
 
+use super::pace::Pace;
 use super::stored::{self, clean};
 use super::{Downloads, Refetch};
 use crate::ctx::{runtime, Ctx};
@@ -30,8 +31,6 @@ const TICK: Duration = Duration::from_millis(250);
 /// Progress-only `DownloadsChanged` events are at least this far apart (state changes are sent
 /// at once).
 const EMIT_EVERY: Duration = Duration::from_millis(500);
-/// The speed is the average over this long.
-const SPEED_WINDOW: Duration = Duration::from_secs(3);
 /// Files at once, connections per file. Fixed, not fastdl's automatic tuning (which goes up to
 /// 64 files and 128 connections, sized for a desktop): servers ask for few connections per file,
 /// and a phone should not open dozens.
@@ -46,6 +45,10 @@ pub(super) const NO_TORRENTS: &str = "This stream is a torrent. Torrents do not 
 const WAITING_NETWORK: &str = "Waiting for a network connection";
 const WAITING_WIFI: &str = "Waiting for Wi-Fi";
 const AFTER_FILM: &str = "Goes on after the film";
+/// The system has ended the app's background work: it lets it go on later, or the app is opened.
+const BY_SYSTEM: &str = "Stopped by the system for now";
+/// It runs, but nothing comes.
+const NOTHING_COMES: &str = "Waiting for the network";
 const OTHER_STREAM: &str = "This video is already in the download queue";
 const KEPT_FOR_LATER: &str = "This video already has a download that cannot be opened right now: the app could not read its \
                               secure storage. Restart the app, then try again";
@@ -121,6 +124,7 @@ struct Live {
     downloaded: u64,
     total: Option<u64>,
     speed: u64,
+    left: Option<i64>,
     /// What it waits for ("Waiting for Wi-Fi").
     note: Option<String>,
 }
@@ -170,7 +174,7 @@ struct Entry {
     /// The byte counts last written to the row (`Db::set_bytes`), and when.
     saved: (u64, Option<u64>),
     saved_at: Option<Instant>,
-    samples: VecDeque<(Instant, u64)>,
+    pace: Pace,
 }
 
 impl Entry {
@@ -193,11 +197,11 @@ impl Entry {
             asked: 0,
             poster_file: None,
             poster_checked: None,
-            live: Live { state: DownloadState::Queued, downloaded: 0, total: None, speed: 0, note: None },
+            live: Live { state: DownloadState::Queued, downloaded: 0, total: None, speed: 0, left: None, note: None },
             stale: true,
             saved: (0, None),
             saved_at: None,
-            samples: VecDeque::new(),
+            pace: Pace::default(),
         }
     }
 
@@ -283,6 +287,21 @@ struct FinalizeJob {
     filename: Option<String>,
     /// `StreamItem::binge_group` of the stream.
     group: Option<String>,
+}
+
+/// The entry in a line of the diary (`log.rs`): nothing that names it.
+fn told(e: &Entry) -> String {
+    let mut text = format!("{}: {:?}", &e.id[..4.min(e.id.len())], e.state());
+    if let Some(note) = e.live.note.as_deref().filter(|_| matches!(e.phase, Phase::Active)) {
+        text += &format!(" ({})", super::log::plain(note));
+    }
+    if let Phase::Failed(why) = &e.phase {
+        text += &format!(" ({})", super::log::plain(why));
+    }
+    if let Some(total) = e.total() {
+        text += &format!(" {} of {} MB", e.live.downloaded / 1_000_000, total / 1_000_000);
+    }
+    text
 }
 
 /// Download ids are new for every download (also for a video that is downloaded again).
@@ -495,6 +514,7 @@ impl Downloads {
             (m as Arc<dyn Engine>, None)
         };
         let rows = offline.db().queue()?;
+        let ctx_dir = ctx.data_dir.clone();
         let me = Arc::new_cyclic(|weak| Downloads {
             me: weak.clone(),
             ctx,
@@ -504,6 +524,7 @@ impl Downloads {
             moves: tokio::sync::Semaphore::new(2),
             external,
             torrents,
+            diary: super::log::Diary::new(&ctx_dir),
             state: Mutex::new(State { entries: Vec::new(), last_emit: Instant::now(), unsent: false, online: true }),
             wake: tokio::sync::Notify::new(),
             emit_gate: Mutex::new(()),
@@ -587,6 +608,8 @@ impl Downloads {
     fn held(&self, mid: ItemId) -> Option<&'static str> {
         if !self.ctx.is_online() {
             Some(WAITING_NETWORK)
+        } else if self.ctx.stopped_by_system() {
+            Some(BY_SYSTEM)
         } else if mid >= torrents::FIRST_ID && self.ctx.torrents_need_wifi() {
             Some(WAITING_WIFI)
         } else if self.ctx.playing() == Playing::NeedsAll {
@@ -776,8 +799,7 @@ impl Downloads {
         e.torrents_off = false;
         e.net_failed = false;
         e.stale = true;
-        e.samples.clear();
-        e.live.speed = 0;
+        e.pace.clear();
         e.live.note = None;
         let Some(link) = stored::link_of(&e.stream) else {
             e.phase = Phase::Failed("This stream cannot be downloaded".into());
@@ -854,6 +876,7 @@ impl Downloads {
 
     fn persist(&self, e: &Entry) {
         let (state, error) = e.row_state();
+        self.diary.write(&told(e));
         if let Err(err) = self.offline.db().set_state(&e.id, state, error) {
             log::warn!("saving the download queue failed: {err}");
         }
@@ -862,11 +885,7 @@ impl Downloads {
     fn item_of(&self, e: &Entry) -> DownloadItem {
         let state = e.state();
         let total = e.total();
-        let speed = if state == DownloadState::Downloading { e.live.speed } else { 0 };
-        let eta_secs = match (total, speed) {
-            (Some(t), s) if s > 0 && t > e.live.downloaded => Some(((t - e.live.downloaded) / s) as i64),
-            _ => None,
-        };
+        let (speed, eta_secs) = if state == DownloadState::Downloading { (e.live.speed, e.live.left) } else { (0, None) };
         let error = match (&e.phase, &e.asking) {
             (Phase::Failed(m), _) => Some(m.clone()),
             (Phase::Paused, _) => None,
@@ -1178,15 +1197,14 @@ impl Downloads {
     /// be (`send_question`), else as soon as it can.
     fn start_asking(&self, e: &mut Entry, failure: Option<String>) {
         e.asking = Some(Asking { failure, task: None });
-        e.samples.clear();
-        e.live.speed = 0;
+        e.pace.clear();
         self.send_question(e);
     }
 
     /// Sends the entry's question for a fresh link, unless one is running, the download is
     /// paused or there is no network: `resume_ids` and `apply_online` come back here.
     fn send_question(&self, e: &mut Entry) {
-        if !matches!(e.phase, Phase::Active) || !self.ctx.is_online() {
+        if !matches!(e.phase, Phase::Active) || !self.ctx.is_online() || self.ctx.stopped_by_system() {
             return;
         }
         let Some(asking) = e.asking.as_mut().filter(|a| a.task.is_none()) else { return };
@@ -1194,6 +1212,22 @@ impl Downloads {
         e.asked += 1;
         asking.task = Some(e.asked);
         runtime().spawn(me.refetch_task(e.id.clone(), e.stream.clone(), e.asked));
+    }
+
+    /// A line for the diary: `what` happened, and how the downloads stand.
+    pub(super) fn note(&self, what: &str) {
+        let mut line = what.to_string();
+        {
+            let st = self.lock();
+            for e in st.entries.iter().filter(|e| e.is_active()) {
+                line += &format!("; {}", told(e));
+                if e.state() == DownloadState::Downloading {
+                    line += &format!(" at {} KB/s", e.live.speed / 1000);
+                }
+            }
+        }
+        let (open, replaced) = self.manager.connections();
+        self.diary.write(&format!("{line}; {open} connections, {replaced} replaced"));
     }
 
     /// `id` None: every download this profile has.
@@ -1205,7 +1239,7 @@ impl Downloads {
                 if matches!(e.phase, Phase::Active) {
                     e.phase = Phase::Paused;
                     e.net_paused = false;
-                    e.samples.clear();
+                    e.pace.clear();
                     // An entry that waits for a fresh link keeps waiting for it: its item in
                     // the Manager has failed (nothing to pause), and the answer to a running
                     // question is kept (`refetch_task`).
@@ -1388,7 +1422,7 @@ impl Downloads {
     /// addon for a fresh link asks now. The same for whatever else they wait for
     /// (`held`).
     pub(super) fn apply_online(&self) {
-        let online = self.ctx.is_online();
+        let online = self.ctx.is_online() && !self.ctx.stopped_by_system();
         let mut changed = false;
         {
             let mut st = self.lock();
@@ -1426,11 +1460,15 @@ impl Downloads {
                         if !e.net_paused {
                             self.manager.pause(&[mid]);
                             e.net_paused = true;
-                            e.samples.clear();
+                            e.pace.clear();
                         }
-                        changed |= e.live.note.as_deref() != Some(why);
+                        let new = e.live.note.as_deref() != Some(why);
                         e.live.state = DownloadState::Queued;
                         e.live.note = Some(why.into());
+                        if new {
+                            changed = true;
+                            self.diary.write(&told(e));
+                        }
                     }
                     None if e.net_paused => {
                         // (Also starts an item again that failed while the network was away.)
@@ -1477,7 +1515,7 @@ impl Downloads {
     fn reconcile(self: &Arc<Self>) -> bool {
         #[cfg(test)]
         self.looks.fetch_add(1, Relaxed);
-        let (online, who) = (self.ctx.is_online(), self.ctx.who());
+        let (online, who) = (self.ctx.is_online() && !self.ctx.stopped_by_system(), self.ctx.who());
         let now = Instant::now();
         let mut changed = false;
         let mut moving = false;
@@ -1503,7 +1541,7 @@ impl Downloads {
                     // The item has opened its file: its numbers count from here (they start
                     // at what the partial file holds, which is no speed).
                     e.stale = false;
-                    e.samples.clear();
+                    e.pace.clear();
                 }
                 // (A clip in place of the video: its numbers would show a finished download.)
                 let clip = v.progress.size().is_some_and(|size| is_placeholder("", size, expected_size(&e.stream, size)));
@@ -1530,8 +1568,7 @@ impl Downloads {
                         // Manager until then: the phase keeps the next looks away.)
                         e.phase = Phase::Finalizing;
                         e.asking = None;
-                        e.samples.clear();
-                        e.live.speed = 0;
+                        e.pace.clear();
                         e.live.note = None;
                         let size = v.progress.size().unwrap_or(received);
                         if !clip {
@@ -1550,8 +1587,7 @@ impl Downloads {
                     Status::Failed if e.net_paused && matches!(e.phase, Phase::Active) => continue,
                     Status::Failed => {
                         let msg = non_empty(clean(&v.message)).unwrap_or_else(|| "The download failed".into());
-                        e.samples.clear();
-                        e.live.speed = 0;
+                        e.pace.clear();
                         let active = matches!(e.phase, Phase::Active);
                         let asked_already = e.refetch_bytes.is_some_and(|b| e.live.downloaded <= b);
                         // Its server does not answer, and another stream can take its place: a
@@ -1600,7 +1636,8 @@ impl Downloads {
                             Status::Running if (e.stale || e.live.downloaded == 0) && v.progress.phase() == NetPhase::Connecting => {
                                 (DownloadState::Preparing, non_empty(clean(&v.note)))
                             }
-                            Status::Running => (DownloadState::Downloading, None),
+                            // (Also at the end, while the last bytes go to the disk.)
+                            Status::Running => (DownloadState::Downloading, (v.progress.phase() == NetPhase::Downloading && e.pace.stands()).then(|| NOTHING_COMES.into())),
                             _ => (DownloadState::Queued, None),
                         }
                     };
@@ -1610,27 +1647,19 @@ impl Downloads {
                         note => note,
                     };
                     if state == DownloadState::Downloading {
-                        e.samples.push_back((now, e.live.downloaded));
-                        while e.samples.front().is_some_and(|(t, _)| now.duration_since(*t) > SPEED_WINDOW) {
-                            e.samples.pop_front();
-                        }
-                        if let (Some((t0, b0)), Some((t1, b1))) = (e.samples.front(), e.samples.back()) {
-                            let dt = t1.duration_since(*t0).as_secs_f64();
-                            if dt >= 0.4 {
-                                e.live.speed = (b1.saturating_sub(*b0) as f64 / dt) as u64;
-                            }
-                        }
+                        e.pace.look(now, e.live.downloaded, e.live.total);
                         // Bytes arrived on this link: a later failure may ask for a fresh one again.
                         if e.refetch_bytes.is_some_and(|b| e.live.downloaded > b) {
                             e.refetch_bytes = None;
                         }
                     } else {
-                        e.samples.clear();
-                        e.live.speed = 0;
+                        e.pace.clear();
                     }
                 }
+                (e.live.speed, e.live.left) = (e.pace.speed(), e.pace.left());
                 if e.state() != before_state || e.live.note != before.note {
                     changed = true;
+                    self.diary.write(&told(e));
                 } else if e.live != before {
                     moving |= e.is_of(&who); // (nobody is shown the others' numbers)
                 }

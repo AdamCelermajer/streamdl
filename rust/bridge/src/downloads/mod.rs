@@ -22,6 +22,8 @@
 //! that asks for a video another one has gets that download, never a second one.
 
 pub(crate) mod engine;
+mod log;
+mod pace;
 mod queue;
 pub(crate) use queue::new_id;
 pub(crate) mod stored;
@@ -89,6 +91,7 @@ pub struct Downloads {
     /// Wakes the supervisor when it sleeps because nothing in the queue can change by itself.
     wake: tokio::sync::Notify,
     stopped: AtomicBool,
+    diary: log::Diary,
     /// How often the supervisor has looked at the Manager.
     #[cfg(test)]
     looks: std::sync::atomic::AtomicUsize,
@@ -212,6 +215,22 @@ impl Downloads {
     /// Connectivity, or what plays, changed (already stored in `ctx`): back online = retry what waits.
     pub fn online_changed(&self) {
         self.apply_online();
+    }
+
+    /// The device uses another network than before (and has one).
+    pub fn network_changed(&self) {
+        self.note("another network");
+        self.manager.network_changed();
+    }
+
+    /// See `Bridge::log_downloads`.
+    pub fn log(&self, what: &str) {
+        self.note(what);
+    }
+
+    /// See `Bridge::download_log`.
+    pub fn read_log(&self) -> String {
+        self.diary.read()
     }
 
     /// `TorrentOptions` changed (already stored in `ctx`).

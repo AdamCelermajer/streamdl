@@ -303,6 +303,12 @@ class AppViewModel : ViewModel() {
     fun pauseAll() = act { it.pauseAllDownloads() }
     fun resumeAll() = act(after = ::ensureWork) { it.resumeAllDownloads() }
 
+    /** The diary of the downloads, to be sent to somebody who can help. */
+    fun withDownloadLog(use: (String) -> Unit) = act {
+        val log = it.downloadLog()
+        withContext(Dispatchers.Main) { use(log) }
+    }
+
     // A deleted download's "Download finished" notification goes too: it would open a file
     // that is no longer there.
     fun deleteOffline(ids: List<String>) = act(after = { Platform.current.cancelFinishedNotifications(ids) }) { it.deleteOffline(ids) }

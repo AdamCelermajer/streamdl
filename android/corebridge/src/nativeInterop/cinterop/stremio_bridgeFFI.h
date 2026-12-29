@@ -454,6 +454,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_dismiss_continue_watching(uint64
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_download_badges(uint64_t ptr, RustBuffer meta_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DOWNLOAD_LOG
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DOWNLOAD_LOG
+RustBuffer uniffi_stremio_bridge_fn_method_bridge_download_log(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DOWNLOADED_GROUP
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_DOWNLOADED_GROUP
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_downloaded_group(uint64_t ptr, RustBuffer meta_id, RustCallStatus *_Nonnull out_status
@@ -509,6 +514,11 @@ RustBuffer uniffi_stremio_bridge_fn_method_bridge_last_stream(uint64_t ptr, Rust
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_library(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_LOG_DOWNLOADS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_LOG_DOWNLOADS
+void uniffi_stremio_bridge_fn_method_bridge_log_downloads(uint64_t ptr, RustBuffer what, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_LOGIN
 uint64_t uniffi_stremio_bridge_fn_method_bridge_login(uint64_t ptr, RustBuffer email, RustBuffer password
@@ -542,6 +552,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_meta(uint64_t ptr, RustBuffer ki
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_MOVE_LIBRARY
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_MOVE_LIBRARY
 uint64_t uniffi_stremio_bridge_fn_method_bridge_move_library(uint64_t ptr
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_NETWORK_CHANGED
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_NETWORK_CHANGED
+void uniffi_stremio_bridge_fn_method_bridge_network_changed(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_OFFLINE_LIBRARY
@@ -722,6 +737,11 @@ void uniffi_stremio_bridge_fn_method_bridge_set_online(uint64_t ptr, int8_t onli
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_PLAYING
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_PLAYING
 void uniffi_stremio_bridge_fn_method_bridge_set_playing(uint64_t ptr, RustBuffer playing, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_STOPPED_BY_SYSTEM
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_STOPPED_BY_SYSTEM
+void uniffi_stremio_bridge_fn_method_bridge_set_stopped_by_system(uint64_t ptr, int8_t stopped, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_TORRENT_OPTIONS
@@ -1266,6 +1286,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_download_badges(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DOWNLOAD_LOG
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DOWNLOAD_LOG
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_download_log(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DOWNLOADED_GROUP
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_DOWNLOADED_GROUP
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_downloaded_group(void
@@ -1332,6 +1358,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_library(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_LOG_DOWNLOADS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_LOG_DOWNLOADS
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_log_downloads(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_LOGIN
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_LOGIN
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_login(void
@@ -1371,6 +1403,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_meta(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_MOVE_LIBRARY
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_MOVE_LIBRARY
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_move_library(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_NETWORK_CHANGED
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_NETWORK_CHANGED
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_network_changed(void
     
 );
 #endif
@@ -1587,6 +1625,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_online(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_PLAYING
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_PLAYING
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_playing(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_STOPPED_BY_SYSTEM
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_STOPPED_BY_SYSTEM
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_stopped_by_system(void
     
 );
 #endif
