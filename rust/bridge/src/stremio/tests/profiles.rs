@@ -685,10 +685,12 @@ fn what_began_in_one_profile_does_not_land_in_another() {
         std::thread::scope(|s| {
             let mark = s.spawn(|| run(app.mark_watched("tt-alex".to_owned(), "tt-alex".to_owned(), true)));
             let page = s.spawn(|| run(app.meta("movie".to_owned(), "tt-alex".to_owned())));
+            let ahead = s.spawn(|| run(app.look_ahead("movie".to_owned(), "tt-alex".to_owned())));
             std::thread::sleep(Duration::from_millis(200));
             app.switch(KIDS, None).unwrap();
-            assert!(mark.join().unwrap().is_err() && page.join().unwrap().is_err());
+            assert!(mark.join().unwrap().is_err() && page.join().unwrap().is_err() && ahead.join().unwrap().is_err());
         });
+        assert!(app.stremio.metas.any("tt-alex").is_none());
         app.is(KIDS);
         wait_until("the end of Home", Duration::from_secs(5), || matches!(home_events(1).last(), Some(CoreEvent::HomeFinished { .. })));
         assert_eq!(home_events(1).len(), 2);
@@ -716,6 +718,42 @@ fn what_began_in_one_profile_does_not_land_in_another() {
         app.switch(ALEX, None).unwrap();
         assert!(run(app.saved_home()).is_empty());
     }]);
+}
+
+#[test]
+fn the_rows_of_the_last_time_are_read_as_the_app_starts() {
+    fn names(app: &App) -> Vec<String> {
+        run(app.saved_home()).into_iter().map(|row| row.row.addon_name).collect()
+    }
+    fn load(app: &App, id: i64) {
+        app.request_home(id);
+        wait_until("Home", Duration::from_secs(5), || matches!(home_events(id).last(), Some(CoreEvent::HomeFinished { .. })));
+    }
+    alone("the_rows_of_the_last_time_are_read_as_the_app_starts", &[
+        |app| {
+            app.sign_in();
+            load(app, 1);
+        },
+        |app| {
+            app.start(false);
+            assert_eq!(names(app), ["Addon of alex", "Addon of alex"]);
+            // Read once more, from the file.
+            assert_eq!(names(app).len(), 2);
+        },
+        |app| {
+            app.start(true);
+            // Loaded before anybody asked for the saved ones: these are the ones that are given.
+            app.server.state.lock().unwrap().files.get_mut("/alex/catalog/movie/one.json").unwrap()["metas"][0]["name"] = json!("newer");
+            load(app, 1);
+            assert_eq!(run(app.saved_home())[0].row.items[0].name, "newer");
+        },
+        |app| {
+            app.start(true);
+            // Nobody asked for them, and now somebody else is there.
+            app.switch(KIDS, None).unwrap();
+            assert!(names(app).is_empty());
+        },
+    ]);
 }
 
 #[test]

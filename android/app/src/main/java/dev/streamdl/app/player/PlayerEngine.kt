@@ -1,7 +1,9 @@
 package dev.streamdl.app.player
 
 import android.content.Context
+import android.media.AudioTrack
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -29,6 +31,7 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.DefaultMediaCodecAdapterFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -47,6 +50,8 @@ import dev.streamdl.app.live.OpenedAs
 import dev.streamdl.app.live.PLAYLIST_TEXT_BYTES
 import dev.streamdl.app.live.openedAs
 import dev.streamdl.app.platform.HomeNetwork
+import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.torrents.isTorrentAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,6 +60,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -124,6 +130,14 @@ private class PlayerRenderers(
         if (ffmpeg) out += FfmpegAudioRenderer(eventHandler, eventListener, audioSink)
     }
 
+    /** As Media3 builds it, but for [SoonHeard]. */
+    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
+        DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .setAudioTrackProvider(SoonHeard)
+            .build()
+
     override fun buildVideoRenderers(
         context: Context,
         extensionRendererMode: Int,
@@ -161,6 +175,30 @@ private class PlayerRenderers(
     )
 }
 
+/**
+ * Sound that goes out as it is in the file (AC-3, DTS and their like, to a television or an amplifier) is heard as soon as some
+ * of it is there. Android waits until the whole buffer of the track is full, and Media3 makes that large enough for the most a
+ * format can ever have: 192 KB of E-AC-3, which is 2.4 s of a usual film. The film stands still that long at each start and after
+ * each jump, and for ever if the player's own part is full before.
+ * (What there must be to start with is the business of [FilmLoadControl]. Before Android 12 the system cannot be told.)
+ */
+@OptIn(UnstableApi::class)
+private object SoonHeard : DefaultAudioSink.AudioTrackProvider {
+    private const val BYTES = 4096
+
+    override fun getAudioTrack(
+        config: AudioSink.AudioTrackConfig,
+        audioAttributes: AudioAttributes,
+        audioSessionId: Int,
+        context: Context?,
+    ): AudioTrack = DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, audioAttributes, audioSessionId, context).also {
+        // (A frame of such a format is one byte.)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !Util.isEncodingLinearPcm(config.encoding) && !config.offload && !config.tunneling) {
+            it.startThresholdInFrames = minOf(BYTES, it.bufferSizeInFrames)
+        }
+    }
+}
+
 /** True if the FFmpeg decoder libraries of this build load on this device. */
 private fun ffmpegAvailable(): Boolean =
     try {
@@ -169,6 +207,29 @@ private fun ffmpegAvailable(): Boolean =
         // UnsatisfiedLinkError etc.: play with the device's decoders only.
         false
     }
+
+private val warmed = AtomicBoolean()
+
+/**
+ * What the first film of a process has to wait for is done before anybody asks for one: the system is asked what its decoders
+ * can do, the libraries and the settings are loaded. Once, on televisions only, beside whatever else there is to do.
+ */
+@OptIn(UnstableApi::class)
+internal fun warmPlayer(context: Context) {
+    if (!Platform.current.isTv || warmed.getAndSet(true)) return
+    val app = context.applicationContext
+    thread(name = "StreamDL:warm") {
+        // (Just above the background, which has one slow core to share: a film that is opened meanwhile can have to wait for this.)
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE)
+        runCatching {
+            SharedPrefsStore(app, "player").getString("")
+            listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_H264).forEach { MediaCodecSelector.DEFAULT.getDecoderInfos(it, false, false) }
+            takesBothLayers()
+        }
+        ffmpegAvailable()
+        FilmBytes.isAvailable
+    }
+}
 
 /**
  * Language codes for the track selector, best first: every language of the device, then
@@ -203,6 +264,8 @@ internal fun deviceLanguages(context: Context): List<String> {
  * - [backBufferMs]: how much of what was played stays in memory (the rule of that name).
  * - Audio focus and "headphones unplugged" are handled by the player itself: it pauses.
  * - [radio]: for sound only. Always the HTTP stack that also takes the "ICY 200 OK" of old radio servers.
+ * - [held]: asked by the player's threads; as long as it is true, nothing starts to play (what plays already goes on).
+ * - [onRate]: who puts the screen into the rate of the film ([ScreenRate.found]); null: nobody, or Android itself.
  */
 @OptIn(UnstableApi::class)
 internal fun buildPlayer(
@@ -214,6 +277,8 @@ internal fun buildPlayer(
     stream: OpenedStream?,
     backBufferMs: Int,
     radio: Boolean = false,
+    held: () -> Boolean = { false },
+    onRate: ((Float) -> Unit)? = null,
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
     // the text of a network error: none of them are printed. What failed is logged by the
@@ -235,7 +300,7 @@ internal fun buildPlayer(
             val video = media.createDataSource().let { if (stream != null && film != null) FilmDataSource(stream.uri, film, it) else it }
             SubtitleAwareDataSource(if (stream == null || film != null) ReadAhead(video) else video, plain.createDataSource(), subtitleLinks, silent, stream)
         },
-        FilmExtractors(oneLayer = !takesBothLayers()),
+        FilmExtractors(oneLayer = !takesBothLayers(), onRate),
     )
         .setSubtitleParserFactory(TextSubtitles())
         // The other languages of a film take a part of the buffer. Where that is large it is worth it: a change of the language needs no new request.
@@ -258,9 +323,11 @@ internal fun buildPlayer(
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
     return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders))
-        .setMediaSourceFactory(mediaSources)
+        .setMediaSourceFactory(if (radio) mediaSources else FilmSources(mediaSources, held))
         .setTrackSelector(selector)
-        .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }))
+        .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }, held = held))
+        // (One of the two asks for the rate of the screen.)
+        .setVideoChangeFrameRateStrategy(if (onRate != null) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,
@@ -272,6 +339,9 @@ internal fun buildPlayer(
         .setSeekForwardIncrementMs(SEEK_STEP_MS)
         .build()
 }
+
+/** The message for a video of 8K where nothing can decode it. */
+internal fun tooLargeMessage(onTv: Boolean): String = "This video is larger than 4K, and this ${if (onTv) "TV" else "device"} cannot play it. Choose another version."
 
 /**
  * The message for a stream that failed with [code] (a [PlaybackException] error code).
@@ -359,19 +429,35 @@ private fun streamHttp(headers: List<Pair<String, String>>, stream: OpenedStream
  * [stream] read by the core, which is asked for it now: the answer is there sooner than the player. null: not a film on a web
  * server, or the system has a proxy, which the core does not know.
  */
-@OptIn(UnstableApi::class)
 private fun filmReader(context: Context, headers: List<Pair<String, String>>, stream: OpenedStream): FilmReader? {
-    val scheme = stream.uri.scheme?.lowercase(Locale.US)
-    val ours = stream.isFilm && (scheme == "http" || scheme == "https") && !isTorrentAddress(stream.uri.toString()) &&
-        !isManifest(stream.uri.path.orEmpty(), null) && System.getProperty("$scheme.proxyHost").isNullOrEmpty()
-    if (!ours || !FilmBytes.isAvailable) return null
-    val named = if (headers.any { it.first.equals("User-Agent", ignoreCase = true) }) headers else headers + ("User-Agent" to System.getProperty("http.agent").orEmpty())
-    val app = context.applicationContext
-    val reader = FilmReader(stream.uri.toString(), named, isMemoryLow = { FilmMemory.of(app).lowMemory }) {
-        FilmMemory.of(app).let { filmRoomBytes(it.totalMem, it.availMem - it.threshold, Process.is64Bit()) }
-    }
+    val link = (if (stream.isFilm) filmLink(stream.uri.toString(), headers) else null) ?: return null
+    val reader = WarmFilms.take(link) ?: newReader(context, link)
     thread(name = "StreamDL:film") { reader.ask() }
     return reader
+}
+
+/** What the core asks a server for: the address, and all the headers. */
+internal data class FilmLink(val url: String, val headers: List<Pair<String, String>>) {
+    /** Both can hold a signature or credentials: never print them. */
+    override fun toString() = "FilmLink"
+}
+
+/** [url], if the core can read a film from there; [headers]: already made safe. */
+internal fun filmLink(url: String, headers: List<Pair<String, String>>): FilmLink? {
+    val uri = Uri.parse(url)
+    val scheme = uri.scheme?.lowercase(Locale.US)
+    val ours = (scheme == "http" || scheme == "https") && !isTorrentAddress(url) &&
+        !isManifest(uri.path.orEmpty(), null) && System.getProperty("$scheme.proxyHost").isNullOrEmpty()
+    if (!ours || !FilmBytes.isAvailable) return null
+    val named = headers.any { it.first.equals("User-Agent", ignoreCase = true) }
+    return FilmLink(url, if (named) headers else headers + ("User-Agent" to System.getProperty("http.agent").orEmpty()))
+}
+
+internal fun newReader(context: Context, link: FilmLink): FilmReader {
+    val app = context.applicationContext
+    return FilmReader(link.url, link.headers, isMemoryLow = { FilmMemory.of(app).lowMemory }, log = { Log.i(TAG, "player: $it") }) {
+        FilmMemory.of(app).let { filmRoomBytes(it.totalMem, it.availMem - it.threshold, Process.is64Bit()) }
+    }
 }
 
 /** What to open in the place of an address that turned out to be a playlist ([lookInside]). */

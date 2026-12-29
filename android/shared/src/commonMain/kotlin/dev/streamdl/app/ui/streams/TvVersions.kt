@@ -21,7 +21,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -68,13 +71,17 @@ import dev.streamdl.app.ui.theme.Stage
 import dev.streamdl.app.ui.theme.poster
 import dev.streamdl.app.ui.tv.TvStrip
 import dev.streamdl.app.ui.tv.pressed
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 
 /** One line of the list of versions on a television, and what can be done with it. */
 internal class Version(
     val stream: StreamItem, val addon: String, val words: StreamWords, val arrow: ArrowState, val downloads: Boolean, val whyNot: String?, val last: Boolean, val resolving: Boolean,
-    val onPlay: () -> Unit, val onDownload: () -> Unit, val elsewhere: RowAction?,
+    val onPlay: () -> Unit, val onDownload: () -> Unit, val elsewhere: RowAction?, val onRest: () -> Unit,
 )
+
+/** Who stays on a line for so long is not only passing by. */
+private const val REST_MS = 700L
 
 /** Something to know before choosing: that it is on the device already, that it is being fetched. */
 internal class VersionNote(val sign: String?, val icon: ImageVector, val title: String, val detail: String, val onClick: (() -> Unit)?, val actions: List<RowAction>)
@@ -169,6 +176,13 @@ private fun VersionRow(version: Version, modifier: Modifier) {
     val circle = remember { MutableInteractionSource() }
     val on = touches.hasRemote()
     val onCircle = circle.hasRemote()
+    val rests by rememberUpdatedState(version.onRest)
+    LaunchedEffect(on) {
+        if (on) {
+            delay(REST_MS)
+            rests()
+        }
+    }
     val (row, arrow) = remember { FocusRequester.createRefs() }
     val external = stream.source as? StreamSource.External
     val all = remember(stream) { listOfNotNull(stream.name, stream.description, stream.filename).joinToString(" ") }

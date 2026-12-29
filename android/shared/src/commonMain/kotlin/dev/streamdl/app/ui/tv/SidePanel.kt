@@ -65,8 +65,16 @@ import dev.streamdl.app.ui.theme.Stage
 import dev.streamdl.app.ui.theme.posterFor
 import kotlinx.coroutines.delay
 
-/** Solid where the list stands, and gone before the middle of the screen. */
-private val Beside = Brush.horizontalGradient(0f to Stage.Room.copy(alpha = 0f), 0.333f to Stage.Room.copy(alpha = 0f), 0.42f to Stage.Room.copy(alpha = 0.3f), 0.51f to Stage.Room.copy(alpha = 0.78f), 0.592f to Stage.Room.copy(alpha = 0.985f), 1f to Stage.Room)
+/** Solid where the list stands, and gone before the middle of the screen: how much of the room is where, from left to right. */
+internal val BesideStops = listOf(0f to 0f, 0.333f to 0f, 0.42f to 0.3f, 0.51f to 0.78f, 0.592f to 0.985f, 1f to 1f)
+
+/** All of the page is as much darker while the list is there. */
+internal const val DIMMED = 0.45f
+
+/** Both at once. (One over the other is the same, and the whole screen painted twice.) */
+internal fun besideAndDimmed(): List<Pair<Float, Color>> = BesideStops.map { (at, room) -> at to Stage.Room.copy(alpha = 1 - (1 - DIMMED) * (1 - room)) }
+
+private val Beside = Brush.horizontalGradient(*besideAndDimmed().toTypedArray())
 
 /** Over a film, which goes on beside it. */
 private val BesideFilm = Brush.horizontalGradient(0f to Color(0x00060504), 0.458f to Color(0x00060504), 0.54f to Color(0x7D060504), 0.625f to Color(0xF7060504), 1f to Color(0xF7060504))
@@ -100,10 +108,7 @@ fun SidePanel(title: String?, onDismiss: () -> Unit, facts: List<String> = empty
         val here = remember { Animatable(0f) }
         LaunchedEffect(Unit) { here.animateTo(1f, tween(220, easing = Settles)) }
         Box(
-            Modifier.fillMaxSize().graphicsLayer { alpha = here.value }.drawBehind {
-                if (!film) drawRect(Stage.Room, alpha = 0.45f)
-                drawRect(if (film) BesideFilm else Beside)
-            },
+            Modifier.fillMaxSize().graphicsLayer { alpha = here.value }.drawBehind { drawRect(if (film) BesideFilm else Beside) },
         ) {
             CompositionLocalProvider(LocalContentColor provides Stage.Paper) {
                 Column(Modifier.padding(start = 596.dp, top = 44.dp).width(308.dp).fillMaxHeight().graphicsLayer { translationX = (1 - here.value) * 24.dp.toPx() }.keepsRemote()) {

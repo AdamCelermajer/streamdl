@@ -71,7 +71,7 @@ internal fun TvGridPage(spotlight: Spotlight, strip: @Composable () -> Unit, cho
                 Box(Modifier.weight(1f).focusRequester(kinds)) { strip() }
                 choices()
             }
-            NameLine(spotlight.shown?.front, Modifier.padding(start = TvSide, end = TvSide, top = 122.dp))
+            NameLine({ spotlight.shown?.front }, Modifier.padding(start = TvSide, end = TvSide, top = 122.dp))
         }
     }
 }
@@ -83,8 +83,9 @@ internal val GridRoom = PaddingValues(start = 56.dp, end = 56.dp, top = 12.dp, b
 @Composable
 internal fun GridFrom(content: @Composable () -> Unit) = FromTop(12.dp, content)
 
+/** (It asks for the title itself: else all of the page would be composed again with every one.) */
 @Composable
-private fun NameLine(front: Front?, modifier: Modifier) = Swap(front, same = { _, _ -> false }, modifier.fillMaxWidth().height(32.dp), Alignment.CenterStart) {
+private fun NameLine(front: () -> Front?, modifier: Modifier) = Swap(front(), same = { _, _ -> false }, modifier.fillMaxWidth().height(32.dp), Alignment.CenterStart) {
     Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
         val name = (if (it.onAir) channelName(it.name).name else it.name).uppercase()
         Text(name, Modifier.widthIn(max = 420.dp), style = posterFor(name, poster(30, 32)), maxLines = 1, overflow = TextOverflow.Ellipsis)

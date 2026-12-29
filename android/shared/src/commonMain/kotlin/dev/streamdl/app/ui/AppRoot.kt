@@ -122,6 +122,8 @@ import dev.streamdl.app.ui.common.pictureLoader
 import dev.streamdl.app.ui.common.takesClearedFocus
 import dev.streamdl.app.ui.common.uriEncode
 import dev.streamdl.app.ui.detail.DetailScreen
+import dev.streamdl.app.ui.detail.TitleCache
+import dev.streamdl.app.ui.discover.ChosenList
 import dev.streamdl.app.ui.discover.DiscoverScreen
 import dev.streamdl.app.ui.discover.DiscoverViewModel
 import dev.streamdl.app.ui.downloads.DownloadsScreen
@@ -158,6 +160,7 @@ import dev.streamdl.app.ui.tv.TvNote
 import dev.streamdl.app.ui.tv.Watching
 import dev.streamdl.app.ui.tv.givesWay
 import dev.streamdl.app.ui.tv.isTelevision
+import dev.streamdl.app.ui.tv.resting
 import dev.streamdl.app.ui.tv.watched
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -222,6 +225,9 @@ private fun KeepUp(app: AppViewModel) {
 }
 
 private val CATCH_UP_EVERY = 3.minutes
+
+/** After so long Home has what it asked for at the start. */
+private const val WARMS_PLAYER_MS = 3_000L
 
 /** The whole app: theme, image cache, adaptive navigation (bottom bar on phones, rail on wide screens). [startRoute]: the
  * tab to open on (a route of [Routes] or "library", "downloads", "settings", or a detail page
@@ -295,12 +301,23 @@ fun StreamDlRoot(startRoute: String? = null) {
             if (onTv) {
                 Watching()
                 SceneLayer()
+                // What the remote rests on may be opened next.
+                LaunchedEffect(Unit) { resting.collect { if (it != null) TitleCache.askSoon(it.kind, it.id) } }
+                // Home stands there, and nobody has opened anything yet: time for what the first film needs.
+                val lifecycle = LocalLifecycleOwner.current.lifecycle
+                LaunchedEffect(lifecycle) {
+                    snapshotFlow { Start.over }.first { it }
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        delay(WARMS_PLAYER_MS)
+                        Platform.current.warmPlayer()
+                    }
+                }
             }
             val sizeClass = WindowSizeClass.calculateFromSize(DpSize(maxWidth, maxHeight))
             val wide = sizeClass.widthSizeClass != WindowWidthSizeClass.Compact
             val topLevel = Tab.entries.any { it.route == route }
             // The channels have a page of their own there, when an addon brings some.
-            val channels = if (onTv) viewModel(key = "live") { DiscoverViewModel(::isTelevision, waits = true) } else null
+            val channels = if (onTv) viewModel(key = "live") { DiscoverViewModel(::isTelevision, waits = true, chosen = ChosenList(Platform.current.settings("live"))) } else null
             // The tab a pushed page (a title, Search) was opened from: it stays marked in the
             // rail, and a tap on it goes back to it.
             var parentTab by rememberSaveable { mutableStateOf(start) }

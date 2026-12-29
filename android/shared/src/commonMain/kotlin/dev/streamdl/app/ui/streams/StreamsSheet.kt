@@ -287,6 +287,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         last = streamKey.isNotEmpty() && streamKey == state.lastKey && (state.lastSource == null || state.lastSource == stream.source), resolving = resolving,
                         onPlay = { if (resolving) vm.cancelPlay() else playStream(stream) }, onDownload = { fetchStream(stream, arrow, item) },
                         elsewhere = OtherPlayer.labelFor(stream)?.let { RowAction(it, icon = House.external) { vm.openElsewhere(stream) } },
+                        onRest = { vm.rest(stream) },
                     )
                 },
                 asking = if (!state.loading) null else if (rows.isEmpty()) "Asking your addons" else "Waiting for more addons", list = listState, remote = remote, first = firstStream,

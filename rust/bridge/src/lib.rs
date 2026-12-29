@@ -405,6 +405,13 @@ impl Bridge {
         on_runtime(async move { s.meta(kind, id).await }).await
     }
 
+    /// The same for a title the user may open next, so that `meta` has less to wait for. Nothing is saved of it, and no
+    /// event comes. It ends when nobody waits for it any more (a cancelled coroutine).
+    pub async fn look_ahead(&self, kind: String, id: String) -> Result<MetaDetail, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime_or_stop(async move { s.look_ahead(kind, id).await }).await
+    }
+
     /// The details of a title as they were when it was opened last, with the watch state of now:
     /// something to show while `meta` runs. No network. None: not opened lately.
     pub async fn saved_meta(&self, kind: String, id: String) -> Option<MetaDetail> {

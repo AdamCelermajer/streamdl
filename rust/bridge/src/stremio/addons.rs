@@ -20,6 +20,8 @@ const CHECKED_FOR: Duration = Duration::from_secs(30 * 60);
 /// The public list is asked for again after this long.
 const COLLECTION_FOR: Duration = Duration::from_secs(10 * 60);
 const COLLECTION_TIMEOUT: Duration = Duration::from_secs(25);
+/// The addons of this device are asked again after this long.
+const RENEW_AFTER: Duration = Duration::from_secs(60);
 const NAME_MAX: usize = 80;
 const DESCRIPTION_MAX: usize = 1000;
 
@@ -29,6 +31,8 @@ pub struct AddonState {
     /// The addons that `check_addon` looked at last.
     checked: Mutex<Vec<(Instant, Descriptor)>>,
     collection: Mutex<Option<(Instant, Vec<Addon>)>>,
+    /// When the addons of this device were asked last whether they changed.
+    pub(super) renewed: Mutex<Option<Instant>>,
 }
 
 // ---- texts and addresses of a manifest -------------------------------------------------------
@@ -325,6 +329,17 @@ pub(crate) fn is_local_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// Served by an app on this very device; not by the desktop app of Stremio.
+pub(super) fn is_of_the_device(url: &Url) -> bool {
+    let this = match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    this && !is_desktop_server(url)
+}
+
 // ---- requests -------------------------------------------------------------------------------
 
 /// Asks the address for its manifest and checks that it is one that can be installed.
@@ -520,6 +535,39 @@ impl Stremio {
             descriptor.flags = installed.flags.clone();
         }
         descriptor
+    }
+
+    /// An addon that an app on this device serves (127.0.0.1) has the lists of what its user has in
+    /// that app: they change, and what is installed is as they were. So it is asked, and installed
+    /// again where it changed. Returns at once; AddonsChanged comes where there is something new.
+    pub(super) fn renew_addons_of_the_device(self: &Arc<Self>) {
+        let here: Vec<Descriptor> = self.installed().into_iter().filter(|a| is_of_the_device(&a.transport_url) && !a.flags.protected).collect();
+        if here.is_empty() {
+            return;
+        }
+        {
+            let mut renewed = self.addon_state.renewed.lock().unwrap_or_else(|e| e.into_inner());
+            if renewed.is_some_and(|at| at.elapsed() < RENEW_AFTER) {
+                return;
+            }
+            *renewed = Some(Instant::now());
+        }
+        let this = self.clone();
+        runtime().spawn(async move {
+            for old in here {
+                // (Its app may be off.)
+                let Ok(new) = fetch_descriptor(&old.transport_url).await else { continue };
+                // Not for one that was removed or installed again meanwhile.
+                if new.manifest.id != old.manifest.id || new.manifest == old.manifest || !this.installed().contains(&old) {
+                    continue;
+                }
+                this.remember(&new);
+                match this.install_addon(new.transport_url.to_string()).await {
+                    Ok(_) => log::info!("stremio: an addon of this device has other lists now"),
+                    Err(e) => log::info!("stremio: an addon of this device has other lists, they could not be taken: {e}"),
+                }
+            }
+        });
     }
 
     /// stremio-core refuses every change while the account's addons could not be loaded, or for a

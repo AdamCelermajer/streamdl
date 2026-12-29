@@ -179,7 +179,7 @@ stored uncompressed. For arm64-v8a alone a release has about 27 MB, for both pro
 To compare sizes, delete `android/app/build/outputs/apk` first: an incremental build rewrites
 the APK in place, and the file does not shrink when libraries are removed.
 
-No baseline profile is generated. The final APKs are copied by hand to `dist/` (gitignored).
+No baseline profile is recorded: `android/app/src/main/baseline-prof.txt` is written by hand, and names whole packages. The final APKs are copied by hand to `dist/` (gitignored).
 
 ## Rust only
 

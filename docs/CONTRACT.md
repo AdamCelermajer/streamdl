@@ -342,6 +342,7 @@ while `has_more`.
 
 ```
 meta(kind: String, id: String) async -> MetaDetail          // the first addon's, in addon order, that has it. NotFound, Network
+look_ahead(kind: String, id: String) async -> MetaDetail    // the same for a title that may be opened next: nothing is saved, no MetaEarly; ends with its coroutine
 saved_meta(kind: String, id: String) async -> MetaDetail?   // as it was when it was opened last (the last 100, sealed); no network
 
 record MetaDetail {

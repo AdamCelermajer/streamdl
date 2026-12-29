@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.streams
 
+import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.ui.common.formatBytes
@@ -48,6 +49,19 @@ fun pickStreams(streams: List<StreamItem>, wish: SmartWish): List<StreamItem> {
     return ranked
         .filter { (stream, score) -> score >= bestScore - MUCH_WORSE && (needsPeople(best) || !needsPeople(stream)) }
         .take(1 + OTHERS).map { it.first }
+}
+
+/** It says that it is larger than 4K. */
+internal fun isLargerThan4K(stream: StreamItem, title: String): Boolean = (factsOf(stream, title).height ?: 0) > 2160
+
+/**
+ * What is watched in the place of an 8K file where the device cannot decode one: the best of [streams] up to 4K, of any size. To make
+ * the 8K picture smaller it would have to be decoded first. Null: there is no other one.
+ */
+fun upTo4K(streams: List<StreamItem>, video: MetaSnapshot): StreamItem? {
+    // (A stream that is only watched need not be one that can be saved.)
+    val usable = streams.filter { it.playable }.associateBy { it.copy(downloadable = true) }
+    return usable[pickStream(usable.keys.toList(), SmartPrefs().wishFor(video, runtime = null).copy(limitBytes = null, maxHeight = 2160))]
 }
 
 /** True if [stream] may be downloaded for [wish] at all. */
@@ -293,7 +307,7 @@ private fun heightIn(text: String): Int? {
 }
 
 private val HEIGHTS = listOf(
-    4320 to listOf(" 4320p "),
+    4320 to listOf(" 4320p ", "x4320 "),
     2160 to listOf(" 2160p ", " 2160i ", "x2160 "),
     1440 to listOf(" 1440p "),
     1080 to listOf(" 1080p ", " 1080i ", "x1080 "),
@@ -302,6 +316,7 @@ private val HEIGHTS = listOf(
     480 to listOf(" 480p ", " 480i "),
     360 to listOf(" 360p ", " 240p "),
     2160 to listOf(" 4k ", " uhd "),
+    4320 to listOf(" 8k "),
     1440 to listOf(" 2k ", " qhd "),
     1080 to listOf(" fhd ", " full hd "),
 )

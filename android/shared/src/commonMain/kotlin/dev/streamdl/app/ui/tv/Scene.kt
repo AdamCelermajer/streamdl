@@ -32,12 +32,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -59,12 +60,15 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Scale
-import coil3.size.Size
+import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.MenuBackHandler
+import dev.streamdl.app.ui.common.fitted
 import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.icons.Home
 import dev.streamdl.app.ui.icons.Search
@@ -143,14 +147,12 @@ object Scene {
     internal var signs by mutableIntStateOf(0)
     internal var swallowed = false
 
-    /** The player has the screen, and the memory: there is no picture until the pages are seen again. */
-    internal var left by mutableStateOf(false)
-
-    /** Called while the pages still compose: once they are out of sight, they no longer do. */
+    /**
+     * The player has the screen, and needs the memory. What the pages show stays theirs, and the cache still finds it: they
+     * are whole in the first moment they are seen again. All other pictures go.
+     */
     fun leaveTo(player: PlatformContext) {
-        if (!Platform.current.weak) return
-        left = true
-        SingletonImageLoader.get(player).memoryCache?.clear()
+        if (Platform.current.weak) SingletonImageLoader.get(player).memoryCache?.trimToSize(0)
     }
 
     /** Things over the page that must not go dark: a menu, a question. */
@@ -224,6 +226,12 @@ internal val Arrive = CubicBezierEasing(0f, 0f, 0f, 1f)
 internal val Leave = CubicBezierEasing(0.4f, 0f, 1f, 1f)
 private const val PICTURE_MS = 350
 
+/** No picture is wanted for so long before the one that is there goes. */
+private const val NOTHING_MS = 100L
+
+/** For so long a title has been looked at before its still is fetched in full size, where that is a file of its own. */
+private const val FINER_MS = 400L
+
 /** The picture: 16 to 9, up in the right corner, as wide as the page but for its margin. */
 private val PictureWidth = 896.dp
 private val PictureHeight = 504.dp
@@ -258,10 +266,6 @@ private object Shades {
 
 @Composable
 fun SceneLayer() {
-    LifecycleResumeEffect(Unit) {
-        Scene.left = false
-        onPauseOrDispose { }
-    }
     val plan = Scene.now
     val shade = Shades.of(plan, Scene.card?.shot?.bright == true)
     // The one that is needed first, the others when there is time.
@@ -274,10 +278,18 @@ fun SceneLayer() {
             alpha = if (Start.open) 1f else 0f
         },
     ) {
-        Pictures(if (plan == Plan.Dark || Scene.left) Shot.None else Scene.card?.shot ?: Shot.None, plan)
-        Shading(shade)
+        Pictures(if (plan == Plan.Dark) Shot.None else Scene.card?.shot ?: Shot.None, plan)
         TitleWords(Scene.card.takeIf { plan != Plan.Dark }, plan)
     }
+}
+
+/** Where a picture stands. Read while drawing only: it changes in every frame when a panel opens. */
+private class Place(private val open: State<Float>, private val aside: State<Float>, private val openTo: Float, private val asideTo: Float) {
+    /** From 1 to 0: the page stands before it, and it makes room for the words. */
+    val beside: Float get() = 1f - open.value
+    val scale: Float get() = 1f + open.value * (960f / 896f - 1f)
+    val left: Dp get() = aside.value.dp
+    val moves: Boolean get() = open.value != openTo || aside.value != asideTo
 }
 
 /** The new picture comes up over the one before, once it is there. */
@@ -287,79 +299,118 @@ private fun Pictures(wanted: Shot, plan: Plan) {
     val there = remember { mutableStateListOf<Shot>() }
     LaunchedEffect(wanted) {
         if (shots.lastOrNull()?.looksLike(wanted) == true) return@LaunchedEffect
-        // (One that never came up is not waited for.)
+        // (A page that opens has no card for a frame or two: the picture would go dark for a moment, and come back.)
+        if (wanted === Shot.None && plan != Plan.Dark && shots.isNotEmpty()) delay(NOTHING_MS)
+        // (One that never came up is not waited for. One that is up stays so when it is wanted again.)
         shots.removeAll { it !in there || it === wanted }
-        there.remove(wanted)
         shots += wanted
     }
     // Beside a panel the picture has all of the screen, with what is in it at the left.
-    val open by animateFloatAsState(if (plan == Plan.Aside || plan == Plan.Quiet) 1f else 0f, spring(1f, 260f))
-    val aside by animateFloatAsState(if (plan == Plan.Aside) (232f - 960f * wanted.subject).coerceIn(-430f, 0f) else 0f, spring(1f, 260f))
-    Box(
-        Modifier.fillMaxSize().graphicsLayer {
-            transformOrigin = TransformOrigin(1f, 0f)
-            scaleX = 1f + open * (960f / 896f - 1f)
-            scaleY = scaleX
-            translationX = aside.dp.toPx()
-        },
-    ) {
-        shots.forEach { shot ->
-            key(shot) {
-                OneShot(shot, still = 1f - open) {
-                    there += shot
-                    shots.removeAll { it !== shot && shots.indexOf(it) < shots.indexOf(shot) }
-                    there.removeAll { it !in shots }
-                }
+    val openTo = if (plan == Plan.Aside || plan == Plan.Quiet) 1f else 0f
+    val asideTo = if (plan == Plan.Aside) (232f - 960f * wanted.subject).coerceIn(-430f, 0f) else 0f
+    val open = animateFloatAsState(openTo, spring(1f, 260f))
+    val aside = animateFloatAsState(asideTo, spring(1f, 260f))
+    val place = remember(openTo, asideTo) { Place(open, aside, openTo, asideTo) }
+    shots.forEach { shot ->
+        key(shot) {
+            // (The same picture can come again, with more found in it.)
+            var bright by remember { mutableStateOf(shot.bright) }
+            if (shot.looksLike(wanted)) bright = wanted.bright
+            OneShot(shot, Shades.of(plan, bright), place) {
+                there += shot
+                shots.removeAll { it !== shot && shots.indexOf(it) < shots.indexOf(shot) }
+                there.removeAll { it !in shots }
             }
         }
     }
 }
 
-/** A still as large as it is shown; on a weak device half of that, which the shade over it hides. */
-internal fun stillRequest(context: PlatformContext, source: String, density: Density): ImageRequest = with(density) {
-    val size = if (Platform.current.weak) Size(1280, 720) else Size(PictureWidth.roundToPx(), PictureHeight.roundToPx())
-    ImageRequest.Builder(context).data(imageModel(source)).size(size).scale(Scale.FILL).precision(Precision.INEXACT).build()
+/** One at a time, and beside the posters: a row of them would stand before the still, or it before them. */
+private val StillLane = ioDispatcher.limitedParallelism(1)
+
+/**
+ * A still as large as it is shown. Where that is a file of several megabytes, the next smaller one comes first, unless the
+ * other is in memory already: a title is not to wait for it. [finerStill] takes its place.
+ */
+internal fun stillRequest(context: PlatformContext, source: String, density: Density): ImageRequest {
+    val quick = quickStill(source)
+    return still(context, if (quick == null || SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(source)) != null) source else quick, density)
 }
 
+/** What is to take the place of [first], the [stillRequest] of this [source]. Null: that is the best there is. */
+private fun finerStill(context: PlatformContext, first: ImageRequest, source: String, density: Density): ImageRequest? =
+    if (quickStill(source) == first.data) still(context, source, density) else null
+
+/** The address of a still that is there sooner, a little too small for its place. Null: there is none that is known. */
+internal fun quickStill(source: String): String? = fitted(source, 1280)
+
+private fun still(context: PlatformContext, source: String, density: Density): ImageRequest = with(density) {
+    // (It comes up with its shade, not by itself.)
+    ImageRequest.Builder(context).data(imageModel(source)).size(PictureWidth.roundToPx(), PictureHeight.roundToPx()).scale(Scale.FILL).precision(Precision.INEXACT)
+        .crossfade(false).decoderCoroutineContext(StillLane).build()
+}
+
+/**
+ * A picture with its shade over it. Whatever moves on a page has all of the screen drawn again, and these two are the
+ * largest things on it: so they are drawn into one picture of the size of the screen, and that is laid down in each frame.
+ * Nothing in here may change while the page rests, or it would be made anew each time. While the picture itself moves it
+ * is drawn as it is.
+ */
 @Composable
-private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
+private fun OneShot(shot: Shot, shade: Shade?, place: Place, onThere: () -> Unit) {
     val up = remember { Animatable(0f) }
+    var stands by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val show = { atOnce: Boolean ->
         if (shot !== Shot.None) Start.ready = true
         scope.launch {
             up.animateTo(1f, tween(if (atOnce) 200 else PICTURE_MS, easing = Arrive))
+            stands = true
             onThere()
         }
         Unit
     }
     var failed by remember { mutableStateOf(false) }
+    // The room alone: there is nothing to put a shade over, and one colour needs no picture.
+    val bare = !shot.pictured && shot.glow == null
+    val shading = rememberShading(shade)
     Box(
         Modifier.fillMaxSize().graphicsLayer {
             alpha = up.value
-            compositingStrategy = CompositingStrategy.ModulateAlpha
+            compositingStrategy = when {
+                bare -> CompositingStrategy.ModulateAlpha
+                // (Not before it is there, either: it would take the memory of a screen for nothing.)
+                up.value == 0f || (up.value == 1f && (place.moves || shading.turns)) -> CompositingStrategy.Auto
+                else -> CompositingStrategy.Offscreen
+            }
+        }.drawWithContent {
+            drawRect(Stage.Room)
+            drawContent()
+            if (!bare) shading.drawOn(this)
+        }.graphicsLayer {
+            transformOrigin = TransformOrigin(1f, 0f)
+            scaleX = place.scale
+            scaleY = scaleX
+            translationX = place.left.toPx()
         },
     ) {
         if (shot.channel != null) {
             LaunchedEffect(Unit) { show(false) }
             ChannelWindow(shot.channel, shot.poster)
         } else if (shot.source != null && !failed) {
-            val context = LocalPlatformContext.current
-            val density = LocalDensity.current
             // (Asked for a second time before it is there, it would be decoded twice.)
             var asks by remember { mutableStateOf(shot.coming?.isActive != true) }
             if (!asks) LaunchedEffect(Unit) {
                 shot.coming?.join()
                 asks = true
-            } else AsyncImage(
-                remember { stillRequest(context, shot.source, density) }, null, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * still).dp.toPx() },
-                contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = { show(false) }, onError = { failed = true },
+            } else Still(
+                shot.source, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * place.beside).dp.toPx() },
+                stands, onThere = { show(false) }, onFailed = { failed = true },
             )
         } else {
             // No still: the sharp poster stands in the room, in the light of its own colour.
             LaunchedEffect(Unit) { if (shot.poster == null) show(true) }
             Canvas(Modifier.fillMaxSize()) {
-                drawRect(Stage.Room)
                 val glow = shot.glow ?: return@Canvas
                 val middle = Offset(720.dp.toPx(), 180.dp.toPx())
                 val across = 430.dp.toPx()
@@ -375,25 +426,58 @@ private fun OneShot(shot: Shot, still: Float, onThere: () -> Unit) {
     }
 }
 
+/** The still itself. [stands]: it has come up, and if it is the small one the large one is fetched now. */
 @Composable
-private fun Shading(wanted: Shade?) {
-    var before by remember { mutableStateOf<Shade?>(null) }
-    var now by remember { mutableStateOf(wanted) }
-    val turn = remember { Animatable(1f) }
-    LaunchedEffect(wanted) {
-        if (wanted === now) return@LaunchedEffect
+private fun Still(source: String, modifier: Modifier, stands: Boolean, onThere: () -> Unit, onFailed: () -> Unit) {
+    val context = LocalPlatformContext.current
+    val density = LocalDensity.current
+    val first = remember { stillRequest(context, source, density) }
+    val finer = remember { finerStill(context, first, source, density) }
+    var looked by remember { mutableStateOf(false) }
+    var fine by remember { mutableStateOf(false) }
+    // There is no small one after all: it is up to the large one.
+    var alone by remember { mutableStateOf(false) }
+    if (!fine && !alone) AsyncImage(first, null, modifier, contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = { onThere() }, onError = { if (finer == null) onFailed() else alone = true })
+    if (finer == null) return
+    if (stands) LaunchedEffect(Unit) {
+        // (Not for one that is only passed.)
+        delay(FINER_MS)
+        looked = true
+    }
+    // Over the small one, which goes once this one is there.
+    if (looked || alone) AsyncImage(finer, null, modifier, contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = { if (alone) onThere() else fine = true }, onError = { if (alone) onFailed() })
+}
+
+/** The shade over a picture. On another page the one turns into the other. */
+private class Shading(first: Shade?) {
+    private var before by mutableStateOf<Shade?>(null)
+    private var now by mutableStateOf(first)
+    private val turn = Animatable(1f)
+    val turns: Boolean get() = before != null
+
+    suspend fun turnTo(wanted: Shade?) {
+        if (wanted === now) return
         before = now
         now = wanted
         turn.snapTo(0f)
         turn.animateTo(1f, tween(PICTURE_MS, easing = LinearEasing))
         before = null
     }
-    Box(
-        Modifier.fillMaxSize().drawBehind {
-            before?.drawOn(this, 1f - turn.value)
-            now?.drawOn(this, if (before == null) 1f else turn.value)
-        },
-    )
+
+    fun drawOn(scope: DrawScope) {
+        before?.drawOn(scope, 1f - turn.value)
+        now?.drawOn(scope, if (before == null) 1f else turn.value)
+    }
+}
+
+/** Where there is no picture none is wanted: the one that goes keeps its last. */
+@Composable
+private fun rememberShading(wanted: Shade?): Shading {
+    var last by remember { mutableStateOf(wanted) }
+    if (wanted != null) last = wanted
+    val shading = remember { Shading(last) }
+    LaunchedEffect(last) { shading.turnTo(last) }
+    return shading
 }
 
 /** The title, in its own lettering or in ours, and what there is to say of it. */
@@ -419,7 +503,6 @@ private fun ChannelWindow(name: String, logo: String?) {
     val letters = remember(name) { channelLetters(name) }
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
-            drawRect(Stage.Room)
             windowLight(Offset(712.dp.toPx(), 192.dp.toPx()), 330.dp.toPx(), 250.dp.toPx())
             translate(586.dp.toPx(), 44.dp.toPx()) { windowPane(6.2f.dp.toPx()) }
             if (lettering == null && looked.done) {

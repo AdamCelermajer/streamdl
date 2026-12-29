@@ -32,9 +32,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.unit.dp
@@ -43,8 +47,8 @@ import dev.streamdl.app.bridge.DiscoverCatalog
 import dev.streamdl.app.live.Kinds
 import dev.streamdl.app.player.MenuBackHandler
 import dev.streamdl.app.ui.common.Blank
-import dev.streamdl.app.ui.common.FromTop
 import dev.streamdl.app.ui.common.Button
+import dev.streamdl.app.ui.common.FromTop
 import dev.streamdl.app.ui.common.MessageBox
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.pulse
@@ -53,7 +57,6 @@ import dev.streamdl.app.ui.common.rememberRemotePlace
 import dev.streamdl.app.ui.common.remotePlace
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.discover.DiscoverViewModel
-import dev.streamdl.app.ui.discover.key
 import dev.streamdl.app.ui.icons.House
 import dev.streamdl.app.ui.theme.Stage
 import kotlinx.coroutines.launch
@@ -74,7 +77,8 @@ fun TvLive(vm: DiscoverViewModel, onOpen: (kind: String, id: String) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(vm) { vm.open() }
     val grid = rememberLazyGridState()
-    val remote = rememberRemotePlace(state.genre, state.catalog?.key())
+    // (Of the list that is there. For a moment after a choice it is still the last one: what the remote is put on there goes with it.)
+    val remote = rememberRemotePlace(state.lists)
     var row by rememberSaveable { mutableIntStateOf(0) }
     val spotlight = rememberSpotlight(state.items.firstOrNull()?.front(), if (row > 0 || state.items.isEmpty()) Plan.Dark else Plan.Live)
     LaunchedEffect(state.genre, state.catalog) {
@@ -83,7 +87,9 @@ fun TvLive(vm: DiscoverViewModel, onOpen: (kind: String, id: String) -> Unit) {
     }
     LaunchedEffect(state.loading) { if (state.loading) grid.scrollToItem(0) }
     val groups = remember(state.catalog) { state.catalog?.genres.orEmpty().distinct() }
-    val lower = if (groups.isEmpty()) 218f else 228f
+    // The line above the channels: the lists, and the groups of the one that is shown.
+    val line = groups.isNotEmpty() || state.catalogs.size > 1
+    val lower = if (line) 228f else 218f
     val low by animateFloatAsState(if (row > 0) 0f else lower, spring(1f, 500f))
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
@@ -98,7 +104,7 @@ fun TvLive(vm: DiscoverViewModel, onOpen: (kind: String, id: String) -> Unit) {
     if (state.ready && state.catalog == null) return MessageBox(House.live, "No channels", detail = state.error ?: "Addons bring the channels.", actionLabel = "Try again".takeIf { state.error != null }, onAction = vm::retry)
     CompositionLocalProvider(LocalSpotlight provides spotlight) {
         Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().graphicsLayer { translationY = low.dp.toPx() }.padding(top = if (groups.isEmpty()) 78.dp else 108.dp).clipToBounds()) {
+            Box(Modifier.fillMaxSize().graphicsLayer { translationY = low.dp.toPx() }.padding(top = if (line) 108.dp else 78.dp).clipToBounds()) {
                 // The groups and the other addons stay within reach.
                 if (state.error != null && state.items.isEmpty() && !state.loading) MessageBox(House.offline, "Could not load the channels", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
                 else if (state.items.isEmpty()) BlankChannels(state.loading || !state.ready)
@@ -130,18 +136,37 @@ fun TvLive(vm: DiscoverViewModel, onOpen: (kind: String, id: String) -> Unit) {
                 }
             }
             val catalogs = state.catalogs
-            Row(Modifier.graphicsLayer { translationY = low.dp.toPx() * 222f / 228f }.padding(top = 68.dp).height(36.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val name = remember(catalogs) { listNames(catalogs) }
+            Row(Modifier.graphicsLayer { translationY = low.dp.toPx() * 222f / 228f }.padding(top = 68.dp).height(36.dp).fillMaxWidth().underWords(), verticalAlignment = Alignment.CenterVertically) {
+                // First, not behind the groups: an addon can have a list for every country.
+                if (catalogs.size > 1) TvPick("Channels from", state.catalog?.let(name).orEmpty(), catalogs, name, { it == state.catalog }, vm::selectCatalog, Modifier.padding(start = TvSide))
                 if (groups.isNotEmpty()) Box(Modifier.weight(1f)) {
                     val all = if (state.catalog?.genreRequired == true) groups else listOf<String?>(null) + groups
-                    TvStrip(all, { it ?: "All" }, { it == state.genre }, { group -> if (group != state.genre) vm.selectGenre(group ?: state.genre!!) }, side = TvSide - 12.dp)
-                } else Spacer(Modifier.weight(1f))
-                if (catalogs.size > 1) TvPick("Channels from", state.catalog?.let(::listName).orEmpty(), catalogs, ::listName, { it == state.catalog }, vm::selectCatalog, Modifier.padding(start = 10.dp, end = TvSide))
+                    TvStrip(all, { it ?: "All" }, { it == state.genre }, { group -> if (group != state.genre) vm.selectGenre(group ?: state.genre!!) }, side = if (catalogs.size > 1) 10.dp else TvSide - 12.dp)
+                }
             }
         }
     }
 }
 
-private fun listName(catalog: DiscoverCatalog): String = listOf(catalog.addonName, catalog.name).filter { it.isNotBlank() && it != catalog.catalogId }.distinct().joinToString(", ").ifBlank { catalog.catalogId }
+/** The lit window ends behind the line of words: they are read on the dark of the room. */
+private fun Modifier.underWords(): Modifier = drawBehind {
+    // (It ends before the mark of the remote on the first channels.)
+    val above = 44.dp.toPx()
+    val below = 14.dp.toPx()
+    drawRect(Brush.verticalGradient(*UnderWords, startY = -above, endY = size.height + below), Offset(0f, -above), Size(size.width, above + size.height + below))
+}
+
+private val UnderWords = arrayOf(0f to 0f, 0.13f to 0.12f, 0.27f to 0.45f, 0.4f to 0.88f, 0.5f to 1f, 0.8f to 1f, 1f to 0f).map { (at, room) -> at to Stage.Room.copy(alpha = room) }.toTypedArray()
+
+/** What a list is called: "France", and where the lists are of several addons "France, IPTV". */
+internal fun listNames(catalogs: List<DiscoverCatalog>): (DiscoverCatalog) -> String {
+    val oneAddon = catalogs.distinctBy { it.addonUrl }.size < 2
+    return { catalog ->
+        val own = catalog.name.takeIf { it.isNotBlank() && it != catalog.catalogId }
+        listOfNotNull(own, catalog.addonName.takeIf { it.isNotBlank() && (own == null || !oneAddon) }).distinct().joinToString(", ").ifBlank { catalog.catalogId }
+    }
+}
 
 @Composable
 private fun BlankChannels(waiting: Boolean) {

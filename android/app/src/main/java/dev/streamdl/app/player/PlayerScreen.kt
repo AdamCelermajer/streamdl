@@ -245,7 +245,7 @@ internal fun keepControlsClear(playerView: View, side: Int) {
 /** Until the first picture: the lamp is on in the window, and under it stands what is coming. */
 @Composable
 private fun BoxScope.TvWaiting(state: PlayerUiState, hasOthers: Boolean, onOtherStreams: () -> Unit) {
-    Curtain(state.waiting) {
+    Curtain(state.waiting && !state.pictured) {
         Column(Modifier.fillMaxSize().padding(top = 352.dp, start = 160.dp, end = 160.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(state.title, style = posterFor(state.title, MaterialTheme.typography.headlineMedium), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
             state.subtitle?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, color = Stage.Mid, maxLines = 1, overflow = TextOverflow.Ellipsis) }

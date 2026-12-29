@@ -31,6 +31,20 @@ class PlayerRulesTest {
     }
 
     @Test
+    fun `the processor has 8K only where there is memory for it`() {
+        // A television of 2 GB: 4K is tried, in the shape of a cinema too, and what does not say how large it is.
+        assertTrue(fitsTheProcessor(3840, 2160, 2 * gb, is64Bit = false))
+        assertTrue(fitsTheProcessor(4096, 2160, 2 * gb, is64Bit = false))
+        assertTrue(fitsTheProcessor(-1, -1, 2 * gb, is64Bit = false))
+        assertFalse(fitsTheProcessor(7680, 4320, 2 * gb, is64Bit = false))
+        assertFalse(fitsTheProcessor(4320, 7680, 2 * gb, is64Bit = false))
+        assertFalse(fitsTheProcessor(7680, 3200, 4 * gb, is64Bit = true))
+        // Much memory is of no use to a process that cannot reach it.
+        assertTrue(fitsTheProcessor(7680, 4320, 12 * gb, is64Bit = true))
+        assertFalse(fitsTheProcessor(7680, 4320, 12 * gb, is64Bit = false))
+    }
+
+    @Test
     fun `a placeholder clip is known by its size or its name`() {
         // Far smaller than the addon said.
         assertTrue(isPlaceholderClip("video.mp4", 3 * mb, 2 * gb))
@@ -182,9 +196,9 @@ class PlayerRulesTest {
         val mib = 1024L * 1024
         assertEquals(150 * mib to 50 * mib, filmRoom(200 * mib, 0, 0.0))
         // 2 GB in two hours: not all of it for who looks in for a minute.
-        filmRoom(512 * mib, 2000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead in 45 * mib..55 * mib && behind in 34 * mib..40 * mib) }
+        filmRoom(512 * mib, 2000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead in 45 * mib..55 * mib && behind in 18 * mib..24 * mib) }
         // 60 GB in two hours: on a phone, and where there is little.
-        filmRoom(512 * mib, 60_000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead + behind == 512 * mib && behind in 150 * mib..165 * mib) }
+        filmRoom(512 * mib, 60_000 * mib, 7200.0).let { (ahead, behind) -> assertTrue("$ahead $behind", ahead + behind == 512 * mib && behind in 134 * mib..149 * mib) }
         assertEquals(150 * mib to 50 * mib, filmRoom(200 * mib, 60_000 * mib, 7200.0))
         filmRoom(32 * mib, 700 * mib, 7200.0).let { (ahead, _) -> assertEquals(24 * mib, ahead) }
     }

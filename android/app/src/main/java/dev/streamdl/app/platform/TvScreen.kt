@@ -3,15 +3,13 @@ package dev.streamdl.app.platform
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import androidx.activity.ComponentActivity
-import androidx.compose.runtime.CompositionContext
-import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import kotlin.math.roundToInt
 
-/** For an activity's pages on a weak device: everything there is at its end at once, as with the system's animations switched off. Null: as the system says. */
-internal fun ComponentActivity.still(): CompositionContext? =
-    if (Platform.current.weak) window.decorView.createLifecycleAwareWindowRecomposer(object : MotionDurationScale { override val scaleFactor = 0f }, lifecycle) else null
+/** The pages for a remote: on a television, and on a box that runs the Android of phones and has nothing to touch. (A computer has neither.) */
+internal fun isTelevision(context: Context): Boolean = with(context.packageManager) {
+    hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        !hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) && !hasSystemFeature(PackageManager.FEATURE_FAKETOUCH) && !hasSystemFeature(PackageManager.FEATURE_PC)
+}
 
 /** How wide the pages of a television are drawn, in dp. */
 private const val DRAWN_DP = 960
@@ -21,7 +19,7 @@ private const val DRAWN_DP = 960
  * attachBaseContext, so that its pages get the same picture, larger or smaller. Null: nothing.
  */
 internal fun tvScreen(context: Context): Configuration? {
-    if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return null
+    if (!isTelevision(context)) return null
     val now = context.resources.configuration
     val wide = maxOf(now.screenWidthDp, now.screenHeightDp)
     if (wide == Configuration.SCREEN_WIDTH_DP_UNDEFINED || wide in DRAWN_DP - 10..DRAWN_DP + 10) return null

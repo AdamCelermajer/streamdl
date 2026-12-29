@@ -7,7 +7,7 @@
 //! choice ([Room]): mpv has a reserve itself, on Android this is the reserve. Where it runs low because
 //! the server gives each connection little, more of them load at once ([Share]).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -58,6 +58,19 @@ const REST: Duration = Duration::from_millis(25);
 /// cost a slow processor a third of a core. The system keeps what comes meanwhile. Not for the first of a place: the picture waits for that.
 const GATHER: Duration = Duration::from_millis(4);
 const ENOUGH: u64 = 2 * MB;
+/// And not before the film can play: a fast line brings half as much while this sleeps, and of a very large film [ENOUGH] is not even a third of a second.
+const ENOUGH_S: f64 = 1.5;
+/// A connection can get stuck at a small part of what the line brings, for seconds (packets were lost at its start), while another one
+/// is as fast as ever. Where the player waits, one that has brought less than this part for so long, and for ten trips, is left.
+const STUCK: f64 = 0.25;
+const STUCK_FOR: Duration = Duration::from_millis(400);
+/// Where a link has led to is good for a while: who comes back to a film, or has only looked at it, need not wait for the link again.
+const LED_FOR: Duration = Duration::from_secs(2 * 3600);
+const LED_MOST: usize = 16;
+/// Not for a short one: a server that still has to get the film may send a clip that says so.
+const LED_LEAST: u64 = 100 * MB;
+/// Such an address may be gone: it is not waited for as long as the link would be.
+const LED_SILENCE: Duration = Duration::from_secs(4);
 /// Who has read nothing for so long is paused.
 const UNUSED: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 10;
@@ -125,6 +138,18 @@ pub(super) enum Answer {
     Failed,
 }
 
+/// How the index of an mkv, which comes beside its start, was asked for.
+#[derive(PartialEq, Clone, Copy)]
+enum Index {
+    Not,
+    /// As the last part of the film, however long that is.
+    Last,
+    /// The server does not know what that is, or only leads to the film: there, or by its place, as soon as the length is known.
+    Due,
+    /// By its place. If that is no use either, the player asks for it when it needs it.
+    Placed,
+}
+
 /// How many connections load at once.
 pub(super) struct Share {
     pub lines: usize,
@@ -165,6 +190,43 @@ impl Share {
     }
 }
 
+/// Where a link has led to, in this run of the app.
+struct Led {
+    link: Url,
+    to: Url,
+    /// How long the film was there: with another length it is another film, or none.
+    len: u64,
+    since: Instant,
+}
+
+fn led() -> MutexGuard<'static, VecDeque<Led>> {
+    static LED: Mutex<VecDeque<Led>> = Mutex::new(VecDeque::new());
+    LED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn forget(link: &Url) {
+    led().retain(|l| l.link != *link);
+}
+
+/// How it went, for the log. Never where.
+struct Tale {
+    born: Instant,
+    /// How often the link led on, when it did so last, when the film's own server answered, and when its first bytes were there.
+    steps: u32,
+    link: Duration,
+    answered: Option<Duration>,
+    first: Option<Duration>,
+    /// Where the link leads was known from before; or it was, and is no more.
+    known: bool,
+    old: bool,
+    /// All that has come, the most bytes per second over all connections, and the most of those.
+    got: u64,
+    best: f64,
+    most: usize,
+    /// Connections that were stuck.
+    left: u32,
+}
+
 struct State {
     answer: Answer,
     /// What went wrong last, and how often something did.
@@ -182,6 +244,9 @@ struct State {
     looked: bool,
     /// Where the link led to.
     at: Option<Url>,
+    /// That is known from before ([Led]), with this length, and nobody has answered there yet.
+    led: Option<u64>,
+    tale: Tale,
     len: Option<u64>,
     /// It sends any part of the film.
     ranges: bool,
@@ -196,8 +261,7 @@ struct State {
     closed: bool,
     /// Answers with the index that are on their way.
     index: usize,
-    /// It was asked for.
-    indexed: bool,
+    indexed: Index,
     pos: u64,
     /// When the player read last.
     used: Instant,
@@ -217,6 +281,8 @@ struct State {
     /// Bytes per second, and seconds until an answer begins.
     speed: f64,
     delay: f64,
+    /// As [speed], without the guess that one begins with; 0: nothing was measured yet.
+    measured: f64,
 }
 
 /// A stretch of the film, loaded piece by piece.
@@ -400,6 +466,16 @@ fn may_know(home: &Url, to: &Url) -> bool {
         }
 }
 
+/// The servers whose links to an mkv only lead to another server: asked for the index as well, they would say the same once more.
+fn leading() -> MutexGuard<'static, BTreeSet<String>> {
+    static LEADING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    LEADING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn server(of: &Url) -> String {
+    of.origin().ascii_serialization()
+}
+
 /// "bytes 5-9/100": where it starts, and of how much.
 fn content_range(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {
     let (range, len) = headers.get(CONTENT_RANGE)?.to_str().ok()?.trim().strip_prefix("bytes")?.trim().split_once('/')?;
@@ -441,6 +517,7 @@ impl Film {
         all.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
         all.remove(RANGE);
         let harmless = all.iter().filter(|(name, _)| HARMLESS.contains(&name.as_str())).map(|(n, v)| (n.clone(), v.clone())).collect();
+        let known = led().iter().find(|l| room.is_large() && l.link == home && l.since.elapsed() < LED_FOR).map(|l| (l.to.clone(), l.len));
         let film = Arc::new_cyclic(|me| Film {
             me: me.clone(),
             runtime: runtime(),
@@ -458,7 +535,21 @@ impl Film {
                 rate: 0.,
                 share: Share::new(),
                 looked: false,
-                at: None,
+                led: known.as_ref().map(|(_, len)| *len),
+                at: known.map(|(to, _)| to),
+                tale: Tale {
+                    born: Instant::now(),
+                    steps: 0,
+                    link: Duration::ZERO,
+                    answered: None,
+                    first: None,
+                    known: false,
+                    old: false,
+                    got: 0,
+                    best: 0.,
+                    most: 1,
+                    left: 0,
+                },
                 len: None,
                 ranges: false,
                 whole: false,
@@ -468,7 +559,7 @@ impl Film {
                 closes: false,
                 closed: false,
                 index: 0,
-                indexed: false,
+                indexed: Index::Not,
                 pos: 0,
                 used: Instant::now(),
                 calm: false,
@@ -480,6 +571,7 @@ impl Film {
                 patience: Instant::now(),
                 speed: 5e6,
                 delay: 0.2,
+                measured: 0.,
             }),
             moved: Condvar::new(),
         });
@@ -661,6 +753,9 @@ impl Film {
                             self.lock().warm[line] = false;
                             return self.stops_here(id);
                         }
+                        if from < end && self.is_stuck(id, from - first, begun) {
+                            return self.leave(id, line, (from - first) as f64 / begun.elapsed().as_secs_f64());
+                        }
                     }
                     let took = begun.elapsed().as_secs_f64();
                     if self.ends_here(id, from) {
@@ -682,7 +777,9 @@ impl Film {
                         self.is_warm(line);
                     }
                     if !waited && from - first >= 512 * KB && took > 0. {
-                        self.learn(|s| &mut s.speed, (from - first) as f64 / took, begun);
+                        let speed = (from - first) as f64 / took;
+                        self.learn(|s| &mut s.speed, speed, begun);
+                        self.learn(|s| &mut s.measured, speed, begun);
                     }
                 }
                 Err(problem) => {
@@ -690,7 +787,9 @@ impl Film {
                     tell = pause > 2 * shortly || !matches!(problem, Problem::Refused(429 | 503));
                     let mut s = self.lock();
                     s.problem = problem;
-                    if matches!(problem, Problem::Refused(_)) && (s.others(id) || s.answer == Answer::Waiting && s.places.len() > 1) {
+                    // (Refused beside the index, also if that was no use and is gone already.)
+                    let index = s.places.len() > 1 || s.indexed == Index::Due && !s.alone;
+                    if matches!(problem, Problem::Refused(_)) && (s.others(id) || s.answer == Answer::Waiting && index) {
                         (s.alone, s.alone_until) = (true, None);
                         (s.share.lines, s.share.before) = (1, None);
                         tell = pause > 2 * shortly && s.in_vain(id);
@@ -731,6 +830,7 @@ impl Film {
         if s.answer != Answer::Waiting {
             return Some(part);
         }
+        s.tale.first = Some(s.tale.born.elapsed());
         let headers = answer.headers();
         let length = headers.get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse().ok());
         if answer.status() == StatusCode::PARTIAL_CONTENT {
@@ -758,21 +858,51 @@ impl Film {
         }
         let film = s.answer == Answer::Film;
         // (Its address did not say that it is an mkv.)
-        let late = film && s.room.is_large() && s.ranges && !s.indexed && !s.alone && part.starts_with(&MKV);
+        let late = film && s.room.is_large() && s.ranges && s.indexed == Index::Not && !s.alone && part.starts_with(&MKV);
         if let Some(at) = s.at.clone().filter(|_| late && len.is_some_and(|len| len > FIRST + INDEX)) {
-            self.ask_index(&mut s, at);
+            self.ask_index(&mut s, at, None);
         }
+        self.ask_index_again(&mut s);
+        self.remember(&s);
         drop(s);
         self.moved.notify_all();
         film.then_some(part)
     }
 
+    /// Where the link has led to, for the next time.
+    fn remember(&self, s: &State) {
+        let (Some(at), Some(len)) = (&s.at, s.len) else { return };
+        if *at != self.home && s.answer == Answer::Film && s.room.is_large() && s.ranges && !s.whole && len >= LED_LEAST {
+            forget(&self.home);
+            let mut led = led();
+            led.truncate(LED_MOST - 1);
+            led.push_front(Led { link: self.home.clone(), to: at.clone(), len, since: Instant::now() });
+        }
+    }
+
     /// One answer with the bytes from `from` on, from wherever the link leads.
     /// `warm`: over a connection from before, of which nobody knows whether it still works.
     async fn request(&self, line: usize, from: u64, end: u64, warm: bool, limit: Duration) -> Result<Response, Problem> {
-        let known = self.lock().at.clone();
+        let (known, led) = {
+            let s = self.lock();
+            (s.at.clone(), s.led)
+        };
         if let Some(at) = known {
-            match self.follow(line, at.clone(), from, end, limit).await {
+            let mut answer = self.follow(line, at.clone(), from, end, if led.is_some() { limit.min(LED_SILENCE) } else { limit }).await;
+            if let Some(len) = led {
+                let same = |a: &Response| content_range(a.headers()).is_some_and(|(_, there)| there == Some(len));
+                answer = answer.and_then(|a| if same(&a) { Ok(a) } else { Err(Problem::Refused(a.status().as_u16())) });
+                let mut s = self.lock();
+                s.led = None;
+                (s.tale.known, s.tale.old) = (answer.is_ok(), answer.is_err());
+                if s.tale.old {
+                    s.tale.answered = None;
+                }
+            }
+            if answer.is_err() {
+                forget(&self.home);
+            }
+            match answer {
                 // Such addresses run out, and some are good for once only: the link leads to a new one.
                 Err(Problem::Refused(_)) if self.lock().at.take().is_some_and(|at| at != self.home) => {}
                 // That server is gone: the link may lead to another one now. (On a computer it is asked again as before.)
@@ -785,20 +915,40 @@ impl Film {
                 done => return done,
             }
         }
-        self.follow(line, self.home.clone(), from, end, limit).await
+        let answer = self.follow(line, self.home.clone(), from, end, limit).await;
+        if answer.is_ok() {
+            // (Before the first answer has begun nothing is known of the film: then it is remembered there.)
+            self.remember(&self.lock());
+        }
+        answer
     }
 
     async fn follow(&self, line: usize, mut to: Url, from: u64, end: u64, limit: Duration) -> Result<Response, Problem> {
         for _ in 0..=MAX_REDIRECTS {
-            let begins = |s: &State| s.answer == Answer::Waiting && !s.alone;
-            if from == 0 && to.path().ends_with(".mkv") && begins(&self.lock()) {
-                self.ask_index(&mut self.lock(), to.clone());
+            // (Where a link leads to, the address may say nothing.)
+            let is_mkv = to.path().ends_with(".mkv") || self.lock().indexed == Index::Due;
+            if from == 0 && is_mkv {
+                let mut s = self.lock();
+                if s.answer == Answer::Waiting && !s.alone {
+                    if leading().contains(&server(&to)) { s.indexed = Index::Due } else { self.ask_index(&mut s, to.clone(), None) }
+                }
             }
             let answer = self.send(line, &to, format!("bytes={from}-{}", end - 1), limit).await?;
             let status = answer.status();
             if status.is_redirection() {
                 let next = answer.headers().get(LOCATION).and_then(|v| to.join(std::str::from_utf8(v.as_bytes()).ok()?).ok());
-                to = next.filter(|u| matches!(u.scheme(), "http" | "https")).ok_or(Problem::Refused(status.as_u16()))?;
+                let next = next.filter(|u| matches!(u.scheme(), "http" | "https")).ok_or(Problem::Refused(status.as_u16()))?;
+                {
+                    let mut s = self.lock();
+                    if s.tale.answered.is_none() {
+                        s.tale.steps += 1;
+                        s.tale.link = s.tale.born.elapsed();
+                    }
+                }
+                if is_mkv && next.origin() != to.origin() {
+                    leading().insert(server(&to));
+                }
+                to = next;
                 continue;
             }
             let right = match status {
@@ -808,7 +958,15 @@ impl Film {
             if !right {
                 return Err(Problem::Refused(status.as_u16()));
             }
-            self.lock().at = Some(to);
+            if is_mkv {
+                // (Some have only a part of their films elsewhere.)
+                leading().remove(&server(&to));
+            }
+            let mut s = self.lock();
+            s.at = Some(to);
+            if s.tale.answered.is_none() {
+                s.tale.answered = Some(s.tale.born.elapsed());
+            }
             return Ok(answer);
         }
         // (It may want its cookies back.)
@@ -825,31 +983,51 @@ impl Film {
         })
     }
 
-    fn ask_index(&self, s: &mut State, at: Url) {
+    /// `len`: how long the film is, if that is to be said to the server.
+    fn ask_index(&self, s: &mut State, at: Url, len: Option<u64>) {
         let Some(me) = self.me.upgrade() else { return };
         s.index += 1;
-        s.indexed = true;
+        s.indexed = if len.is_some() { Index::Placed } else { Index::Last };
         let (tell, handle) = tokio::sync::oneshot::channel();
-        let _ = tell.send(self.runtime.spawn(me.load_index(at, handle)).abort_handle());
+        let _ = tell.send(self.runtime.spawn(me.load_index(at, len, handle)).abort_handle());
+    }
+
+    /// By its place, where that is due: what every server understands that sends parts at all. Once only, and not beside the start where that is refused.
+    fn ask_index_again(&self, s: &mut State) {
+        let (Some(at), Some(len)) = (s.at.clone(), s.len.filter(|len| *len > FIRST + INDEX)) else { return };
+        // (With two places it is there, or the player has asked for it itself.)
+        let helps = s.answer == Answer::Film && s.ranges && !s.whole && !s.alone && !s.closed && s.places.len() < PLACES;
+        if helps && s.indexed == Index::Due && s.index == 0 {
+            self.ask_index(s, at, Some(len));
+        }
     }
 
     /// The last part of the film. (If this does not work, the player asks for it when it needs it.)
-    async fn load_index(self: Arc<Self>, at: Url, handle: tokio::sync::oneshot::Receiver<AbortHandle>) {
+    async fn load_index(self: Arc<Self>, at: Url, len: Option<u64>, handle: tokio::sync::oneshot::Receiver<AbortHandle>) {
         let _one = self.lines[1].1.lock().await;
-        let answer = self.send(1, &at, format!("bytes=-{INDEX}"), 2 * SILENCE).await.ok().filter(|a| a.status() == StatusCode::PARTIAL_CONTENT);
-        let place = answer.as_ref().and_then(|a| content_range(a.headers()));
+        let range = len.map_or(format!("bytes=-{INDEX}"), |len| format!("bytes={}-{}", len - INDEX, len - 1));
+        let answer = self.send(1, &at, range, 2 * SILENCE).await.ok();
+        let status = answer.as_ref().map(Response::status);
+        let answer = answer.filter(|a| a.status() == StatusCode::PARTIAL_CONTENT);
+        // (Some send all of the film instead.)
+        let place = answer.as_ref().and_then(|a| content_range(a.headers())).and_then(|(from, len)| Some((from, len?))).filter(|(from, end)| end.checked_sub(*from).is_some_and(|n| n <= INDEX));
+        // (Whoever refuses it for another reason may do so because of the start beside it: that one is not asked again.)
+        let strange = place.is_none() && status.is_some_and(|s| s.is_success() || s.is_redirection() || matches!(s.as_u16(), 400 | 416 | 501));
         let handle = handle.await;
         let id = {
             let mut s = self.lock();
             s.index -= 1;
             let id = s.next_id;
             s.next_id += 1;
-            // (Some send all of the film instead.)
-            let place = place.and_then(|(from, len)| Some((from, len?))).filter(|(from, end)| end.checked_sub(*from).is_some_and(|n| n <= INDEX));
             if let (Some((from, end)), Ok(task), false) = (place, handle, s.closed || s.places.len() >= PLACES) {
                 let piece = Piece::new(id, 1, from, end, task, Arc::new(Notify::new()));
                 s.places.insert(0, Place { start: from, pieces: [piece].into(), asked: end });
             }
+            // (Where the link leads on, it may be on its way from there.)
+            if strange && s.indexed == Index::Last && s.index == 0 {
+                s.indexed = Index::Due;
+            }
+            self.ask_index_again(&mut s);
             id
         };
         self.moved.notify_all();
@@ -884,7 +1062,8 @@ impl Film {
     /// There is a large reserve to fill, and the player has more than the first of what it jumped to: the rest can come in larger parts.
     fn can_gather(&self) -> bool {
         let s = self.lock();
-        s.room.is_large() && s.places.last().is_some_and(|p| s.pos + p.ahead(s.pos) >= p.start + ENOUGH)
+        let enough = ENOUGH.max((s.rate * ENOUGH_S) as u64);
+        s.room.is_large() && s.places.last().is_some_and(|p| s.pos + p.ahead(s.pos) >= p.start + enough)
     }
 
     /// The whole thread sleeps, unless the player needs something: asleep in the runtime, each packet would wake it up.
@@ -901,7 +1080,7 @@ impl Film {
         let mut s = self.lock();
         if s.rested.is_none_or(|at| at < since) {
             let value = what(&mut s);
-            *value = (*value + new) / 2.;
+            *value = if *value == 0. { new } else { (*value + new) / 2. };
         }
     }
 
@@ -909,6 +1088,7 @@ impl Film {
     fn arrived(&self, id: u64, part: bytes::Bytes) -> u64 {
         let n = part.len() as u64;
         let mut s = self.lock();
+        s.tale.got += n;
         if s.share.since <= Instant::now() {
             if s.share.got == 0 {
                 s.share.since = Instant::now();
@@ -1009,6 +1189,33 @@ impl Film {
         !s.places.last().is_some_and(|p| p.pieces.iter().any(|p| p.id == id)) && Instant::now() > s.patience
     }
 
+    /// `got`: what has come since the answer `begun`.
+    fn is_stuck(&self, id: u64, got: u64, begun: Instant) -> bool {
+        let s = self.lock();
+        let took = begun.elapsed();
+        if !s.room.is_large() || s.calm || s.alone || s.closes || !s.ranges || took < STUCK_FOR.max(Duration::from_secs_f64(s.delay * 10.)) {
+            return false;
+        }
+        let Some(place) = s.places.last() else { return false };
+        let Some(piece) = place.pieces.back().filter(|p| p.id == id && p.left() > LET_END) else { return false };
+        // (Twice as fast as the film is fast enough, whatever the line can do.)
+        let slow = if s.rate > 0. { (s.measured * STUCK).min(s.rate * 2.) } else { s.measured * STUCK };
+        let little = ENOUGH.max((s.rate * 2.) as u64);
+        (got as f64) < slow * took.as_secs_f64() && piece.speed.is_some_and(|now| now < slow) && place.ahead(s.pos) < little
+    }
+
+    /// Another connection is asked for the rest of this piece.
+    fn leave(&self, id: u64, line: usize, speed: f64) {
+        self.stops_here(id);
+        let mut s = self.lock();
+        s.tale.left += 1;
+        s.warm[line] = false;
+        // (If it is the whole line that has become slow, that is known after two or three.)
+        s.speed = (s.speed + speed) / 2.;
+        s.measured = (s.measured + speed) / 2.;
+        self.load_on(&mut s);
+    }
+
     /// Where a piece ends now: it can be cut while it comes ([State::cut]).
     fn end_of(&self, id: u64) -> Option<u64> {
         self.lock().piece(id).map(|p| p.end)
@@ -1040,6 +1247,7 @@ impl State {
             return false;
         }
         let speed = self.share.got as f64 / took.as_secs_f64();
+        self.tale.best = self.tale.best.max(speed);
         if self.alone_until.is_some_and(|t| Instant::now() > t) {
             (self.alone, self.alone_until) = (false, None);
         }
@@ -1048,6 +1256,7 @@ impl State {
         self.share.measure();
         let more = self.share.judge(speed, may && low && speed < self.rate * TIGHT, Instant::now(), self.room.trial);
         if more {
+            self.tale.most = self.tale.most.max(self.share.lines);
             self.cut();
             // (It begins slowly, or with what the server had ready.)
             self.share.since += self.room.trial / 2;
@@ -1164,6 +1373,36 @@ impl Film {
     pub fn lasts(&self, secs: f64) {
         let mut s = self.lock();
         s.rate = s.len.filter(|_| secs > 0.).map_or(0., |len| len as f64 / secs);
+    }
+
+    /// How many times faster than the film plays its bytes came in, over one connection. 0: nothing was measured yet, or nobody knows how fast it plays.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn pace(&self) -> f64 {
+        let s = self.lock();
+        if s.rate > 0. { s.measured / s.rate } else { 0. }
+    }
+
+    /// In one line, for the log: how long the link took, then the server, how fast the film comes, and what went wrong. No address, no name.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn tale(&self) -> String {
+        let s = self.lock();
+        let (t, ms) = (&s.tale, |d: Duration| d.as_millis());
+        let link = match t.steps {
+            _ if t.known => "link known from before".to_owned(),
+            0 => "no link before it".to_owned(),
+            n => format!("link {} ms ({n} on)", ms(t.link)),
+        };
+        let old = if t.old { ", what was known of it was old" } else { "" };
+        let start = match (t.answered, t.first) {
+            (Some(answered), Some(first)) => format!("server {} ms, first bytes {} ms", ms(answered.saturating_sub(t.link)), ms(first.saturating_sub(answered))),
+            (Some(answered), None) => format!("server {} ms, no bytes", ms(answered.saturating_sub(t.link))),
+            _ => format!("no answer in {} ms", ms(t.born.elapsed())),
+        };
+        let mbit = |bytes: f64| bytes * 8. / 1e6;
+        format!(
+            "{link}{old}, {start}; {:.0} Mbit/s, at best {:.0}, needs {:.0}; {} at once, {} stuck, {} problems, {} MB",
+            mbit(s.measured), mbit(t.best.max(s.measured)), mbit(s.rate), t.most, t.left, s.problems, t.got / MB,
+        )
     }
 
     /// There is as much for the player as it plays in `secs`, or as much as can be. (Also where nobody knows how much that is.)

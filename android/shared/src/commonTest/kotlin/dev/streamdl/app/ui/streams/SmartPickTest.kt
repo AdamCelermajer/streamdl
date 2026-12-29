@@ -55,6 +55,29 @@ class SmartPickTest {
     }
 
     @Test
+    fun whatPlaysInThePlaceOf8K() {
+        val film = MetaSnapshot("tt1", "movie", "Some Film", null, null, null, null, "tt1", null, null, null, null, null)
+        val eight = examplio("4320p", "Some.Film.2021.4320p.AI.HDR.x265-X", "90 GB")
+        val four = examplio("4k HDR", "Some.Film.2021.2160p.UHD.BluRay.HDR.x265-GRP", "48 GB")
+        val full = examplio("1080p", "Some.Film.2021.1080p.BluRay.x264-GRP", "14 GB")
+        assertTrue(isLargerThan4K(eight, "Some Film"))
+        assertTrue(isLargerThan4K(examplio("8K", "Some.Film.2021.8K.AI.Upscale.x265-X", "90 GB"), "Some Film"))
+        assertFalse(isLargerThan4K(four, "Some Film"))
+        // (Scanned in 8K, and sold in 4K.)
+        assertFalse(isLargerThan4K(examplio("4k", "Some.Film.2021.8K.Remaster.2160p.WEB-DL.x265-GRP", "20 GB"), "Some Film"))
+        assertFalse(isLargerThan4K(stream("Some Film"), "Some Film"))
+        // The 4K one, however large it is and wherever it stands.
+        assertEquals(four, upTo4K(listOf(eight, full, four), film))
+        // One that is ready goes before one that has to be fetched first.
+        assertEquals(full, upTo4K(listOf(eight, examplio("4k HDR", "Some.Film.2021.2160p.UHD.BluRay.HDR.x265-GRP", "48 GB", cached = false), full), film))
+        // One that can only be watched is as good.
+        val watched = four.copy(downloadable = false)
+        assertEquals(watched, upTo4K(listOf(eight, watched), film))
+        // Never another one of 8K, nor one that does not play.
+        assertNull(upTo4K(listOf(eight, eight.copy(id = "2"), four.copy(playable = false)), film))
+    }
+
+    @Test
     fun theLimitCountsAsAddonsDo() {
         val two = SmartPrefs(episodeGb = 2).wishFor(MetaSnapshot("tt1", "series", "Some Show", null, null, null, null, "tt1:1:2", 1, 2, null, null, null), null, "en")
         assertNotNull(pickStream(listOf(examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL.H.264-GRP", "1.9 GB")), two))

@@ -71,15 +71,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.streamdl.app.bridge.CatalogRow
 import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.bridge.DiscoverQuery
+import dev.streamdl.app.bridge.HomeRow
 import dev.streamdl.app.bridge.LibraryItem
 import dev.streamdl.app.bridge.MetaPreview
 import dev.streamdl.app.bridge.PosterShape
 import dev.streamdl.app.core.CoreProvider
+import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.Routes
 import dev.streamdl.app.ui.account.AccountButton
@@ -141,10 +144,16 @@ import dev.streamdl.app.ui.tv.TvHome
 import dev.streamdl.app.ui.tv.TvTile
 import dev.streamdl.app.ui.tv.front
 import dev.streamdl.app.ui.tv.stillOf
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -170,6 +179,39 @@ data class HomeState(
     /** A pull-to-refresh is running (account sync, then the catalogs). */
     val refreshing: Boolean = false,
 )
+
+/** The rows Home had the last time. The app's first pictures are made of them before there is a Home: they are read once, for both. */
+object SavedRows {
+    private class Read(val user: String?, val at: Long, val rows: List<HomeRow>)
+
+    /** Home comes a second or two after the pictures, or much later. Then they are read anew: the addons can be others. */
+    private const val FRESH_MS = 20_000L
+
+    private val ahead = atomic<Deferred<Read>?>(null)
+
+    /** For the pictures. Read in [scope], not in that of the pictures: Home waits for the same ones. */
+    suspend fun readAhead(scope: CoroutineScope, core: StreamCore): List<HomeRow> {
+        val read = scope.async(ioDispatcher) {
+            val user = core.user()?.id
+            Read(user, monotonicMillis(), core.savedHome())
+        }
+        ahead.value = read
+        return read.await().rows
+    }
+
+    /** They are given away once, and only to the one they were read for. */
+    suspend fun forHome(core: StreamCore, now: Long = monotonicMillis()): List<HomeRow> {
+        val read = ahead.getAndSet(null)
+        val known = try {
+            read?.await()
+        } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        if (known != null && now - known.at < FRESH_MS && known.user == withContext(ioDispatcher) { core.user()?.id }) return known.rows
+        return core.savedHome()
+    }
+}
 
 class HomeViewModel : ViewModel() {
     private val _state = MutableStateFlow(HomeState())
@@ -273,7 +315,7 @@ class HomeViewModel : ViewModel() {
             val saved = if (board.isEmpty && Platform.current.isOnline()) {
                 viewModelScope.launch {
                     val rows = try {
-                        withTimeoutOrNull(SAVED_WAIT_MS) { core.savedHome() }
+                        withTimeoutOrNull(SAVED_WAIT_MS) { SavedRows.forHome(core) }
                     } catch (t: Throwable) {
                         if (t is CancellationException) throw t
                         null

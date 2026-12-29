@@ -462,6 +462,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
 
     /** As at a first start: nothing is saved. */
     override suspend fun savedHome(): List<HomeRow> = emptyList()
+    override suspend fun lookAhead(kind: String, id: String): MetaDetail = meta(kind, id)
     override suspend fun savedMeta(kind: String, id: String): MetaDetail? = null
 
     override fun discoverCatalogs(): List<DiscoverCatalog> = listOf(

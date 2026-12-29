@@ -950,6 +950,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_logout(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_look_ahead(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_mark_videos_watched(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_mark_watched(
@@ -1180,6 +1182,8 @@ internal object UniffiLib {
     external fun uniffi_stremio_bridge_fn_method_bridge_login(`ptr`: Long,`email`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_logout(`ptr`: Long,
+    ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_look_ahead(`ptr`: Long,`kind`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_mark_videos_watched(`ptr`: Long,`metaId`: RustBuffer.ByValue,`videoIds`: RustBuffer.ByValue,`watched`: Byte,
     ): Long
@@ -1543,6 +1547,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_logout() and 0xFFFF) != 14456) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_look_ahead() and 0xFFFF) != 4576) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_mark_videos_watched() and 0xFFFF) != 8573) {
@@ -2894,6 +2901,33 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The same for a title the user may open next, so that `meta` has less to wait for. Nothing is saved of it, and no
+     * event comes. It ends when nobody waits for it any more (a cancelled coroutine).
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `lookAhead`(`kind`: kotlin.String, `id`: kotlin.String) : MetaDetail {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_look_ahead(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`kind`),
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeMetaDetail.lift(it) },
         // Error FFI converter
         CoreExceptionErrorHandler,
     )
