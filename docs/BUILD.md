@@ -118,8 +118,8 @@ Differences from the debug build:
 
 - **ABI**: only arm64-v8a (every phone of the last years), which makes the APK half as large. It
   does not start on the x86_64 emulator: build it there with
-  `./gradlew assembleRelease -PrustAbis=x86_64`. With more than one, `-PrustAbis=arm64-v8a,armeabi-v7a`, one run makes
-  an APK for each (`app-<abi>-release.apk`); many televisions run 32-bit apps only.
+  `./gradlew assembleRelease -PrustAbis=x86_64`. What is published has two in one APK,
+  `-PrustAbis=arm64-v8a,armeabi-v7a`: many televisions run 32-bit apps only, and nobody has to know which one theirs is.
 - **Televisions**: the same app, which looks at the device and shows its pages for a remote. `-PtvBuild` gives it its own
   id (`.tv`), so that a build with another key installs beside the official one. `-PdebugSigned` signs with the debug key,
   `-PndkVersion=<version>` takes another NDK.
@@ -174,7 +174,7 @@ two ABIs). With the Media3 player, measured on 2026-12-15 (both ABIs in one APK)
 | Debug APK built with `-PskipRust` | 113.5 MB (113,483,472 bytes) | 58.1 MB (58,080,682 bytes) |
 
 About 30 MB of the APK is the FFmpeg decoder libraries (`nextlib-media3ext`) for the two ABIs,
-stored uncompressed. Since version 0.2.4 a release contains arm64-v8a only: 26.3 MB (26,300,299 bytes).
+stored uncompressed. For arm64-v8a alone a release has about 27 MB, for both processors of ARM about 45 MB.
 
 To compare sizes, delete `android/app/build/outputs/apk` first: an incremental build rewrites
 the APK in place, and the file does not shrink when libraries are removed.
@@ -209,8 +209,8 @@ a Kotlin component and JNI init). Every client must start from that builder.
 ### Without a signature, on GitHub (`.github/workflows/android.yml`)
 
 `./gradlew assembleRelease -Punsigned -PrustAbis=arm64-v8a,armeabi-v7a` on a free Linux runner, for pushes to `master` and
-branches `android-**`, for a version's tag, and by hand. Its artifact `StreamDL-android-unsigned` has both APKs. The key is
-not there and never goes there: `tools/release.sh sign` signs them (see "A release"). The Kotlin tests
+branches `android-**`, for a version's tag, and by hand. Its artifact `StreamDL-android-unsigned` has the APK. The key is
+not there and never goes there: `tools/release.sh sign` signs it (see "A release"). The Kotlin tests
 (`:shared:testAndroidHostTest`, `:app:testDebugUnitTest`) and the Rust tests run beside it. The finished Rust libraries are
 cached by the Rust code: when it has not changed, cargo does not run (`-PrustIsBuilt`).
 
@@ -403,7 +403,7 @@ without the key nobody can update an installed app.
 
 ## A release
 
-One release has the files of all systems: an APK for each kind of processor, the IPA, the Windows installer and zip, both disk images, and
+One release has the files of all systems: one APK for all phones and televisions, the IPA, the Windows installer and zip, both disk images, and
 `desktop.json` with its signature, by which the desktop app finds its updates. It is a draft, which nobody else sees, until
 all of them are there: `releases/latest` stays the version before until that moment. `tools/release.sh` leads through it; run
 it in a clean checkout of the commit, with `JAVA_HOME`, `ANDROID_HOME` and `RELEASE_WORDS` set (see the script).
@@ -415,8 +415,8 @@ it in a clean checkout of the commit, with `JAVA_HOME`, `ANDROID_HOME` and `RELE
    `desktop.yml` build side by side. The last two add their files to the draft. The tag builds without tests.
    For a tested release start `android.yml`, `ios.yml` and `desktop.yml` by hand on the commit first: when a run of the same
    commit has passed, the tag takes its files and builds nothing again (Android is built again, in minutes).
-4. `tools/release.sh sign <signing.properties>`, minutes later: fetches the unsigned APKs from GitHub's run of the tag, signs
-   them on this computer, checks them, and adds them to the draft. Try them on a device now. The key never leaves the computer.
+4. `tools/release.sh sign <signing.properties>`, minutes later: fetches the unsigned APK from GitHub's run of the tag, signs
+   it on this computer, checks it, and adds it to the draft. Try it on a device now. The key never leaves the computer.
 5. `tools/release.sh finish <key.pem>` fetches all files from the draft, checks them, makes and signs `desktop.json` from
    exactly these, and adds it. A list never comes before its files, and the key never leaves the computer.
 6. `tools/release.sh publish` compares everything with GitHub once more, shows the notes, and asks. Only then it is public.

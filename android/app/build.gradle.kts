@@ -14,7 +14,8 @@ composeCompiler {
 //                     uses the in-memory FakeCore (BuildConfig.FAKE_CORE = true). For UI work.
 // -PrustAbis=x86_64 : build the app only for these ABIs (default: arm64-v8a,x86_64; a release
 //                     only arm64-v8a: every phone of the last years, and half the size. The
-//                     emulator needs x86_64). A release for more than one makes an APK for each.
+//                     emulator needs x86_64). The one that is
+//                     published has arm64-v8a and armeabi-v7a in one APK, for every phone and television.
 val skipRust = providers.gradleProperty("skipRust").isPresent
 val releaseBuild = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
 val rustIsBuilt = providers.gradleProperty("rustIsBuilt").isPresent
@@ -27,7 +28,6 @@ val rustAbis = (providers.gradleProperty("rustAbis").orNull ?: if (releaseBuild)
 // -PrustIsBuilt     : the libraries and their Kotlin bindings of an earlier build of the same Rust
 //                     code are there (CI's cache): cargo does not run. The bindings are compared all the same.
 // -Punsigned        : a release APK without a signature, to be signed elsewhere (docs/BUILD.md).
-val apkPerAbi = releaseBuild && rustAbis.size > 1
 val rustProfile = providers.gradleProperty("rustProfile").orNull
     ?: if (releaseBuild) "android-release" else "android"
 
@@ -54,17 +54,9 @@ android {
         ndk {
             // What the Rust library is built for: an app without it for the phone's ABI cannot
             // start. Also the FFmpeg decoders' and JNA's libraries.
-            if (!apkPerAbi) abiFilters += rustAbis
+            abiFilters += rustAbis
         }
         buildConfigField("boolean", "FAKE_CORE", skipRust.toString())
-    }
-
-    splits {
-        abi {
-            isEnable = apkPerAbi
-            reset()
-            include(*rustAbis.toTypedArray())
-        }
     }
 
     signingConfigs {

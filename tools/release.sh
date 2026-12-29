@@ -3,7 +3,7 @@
 #
 #   tools/release.sh check   <notes.md>         changes nothing: versions, notes, commit
 #   tools/release.sh start   <notes.md>         makes the draft of the release, then the tag: GitHub builds everything
-#   tools/release.sh sign    <signing.properties>   when Android is built (minutes): fetches the APKs, signs them here, adds them
+#   tools/release.sh sign    <signing.properties>   when Android is built (minutes): fetches the APK, signs it here, adds it
 #   tools/release.sh finish  <key.pem>          when all is built: fetches all files, checks them, signs desktop.json, adds it
 #   tools/release.sh publish                    checks all once more, asks, and makes the draft public
 #
@@ -34,8 +34,8 @@ CODE=$(code_in < $GRADLE)
 TAG=v$VERSION
 COMMIT=$(git rev-parse HEAD)
 FOLDER=dist/$TAG
-# (With the processor in both names: Obtainium takes the one that fits by it.)
-APKS=("StreamDL-$VERSION-arm64-v8a.apk" "StreamDL-$VERSION-armeabi-v7a.apk")
+# (One for every phone and television: nobody has to know the processor.)
+APK=StreamDL-$VERSION-android.apk
 BUILT=("StreamDL-ios-$VERSION.ipa" "StreamDL-$VERSION-windows-x64-setup.exe" "StreamDL-$VERSION-windows-x64.zip"
     "StreamDL-$VERSION-macos-arm64.dmg" "StreamDL-$VERSION-macos-x64.dmg")
 SIGNED=(desktop.json desktop.json.sig)
@@ -44,8 +44,7 @@ SIGNED=(desktop.json desktop.json.sig)
 
 # What each file is for, in the order of the page: name|device|file type|what to know.
 FILES=(
-    "${APKS[0]}|Android phone or tablet|APK|Android 8 or newer. For updates, add this repository to Obtainium."
-    "${APKS[1]}|Android TV or TV box|APK|Android 8 or newer. Also for old 32-bit phones."
+    "$APK|Android phone, tablet or TV|APK|Android 8 or newer. For updates, add this repository to Obtainium."
     "StreamDL-ios-$VERSION.ipa|iPhone or iPad|IPA|iOS 16 or newer. Installs with SideStore, [step by step](https://github.com/$REPO/blob/master/docs/IOS_INSTALL.md). No torrents."
     "StreamDL-$VERSION-windows-x64-setup.exe|Windows|installer|Windows 10 or newer."
     "StreamDL-$VERSION-windows-x64.zip|Windows, without installing|ZIP|Unpack it and start StreamDL."
@@ -91,19 +90,17 @@ check_commit() {
     ok "version $VERSION ($CODE) after $before ($code), commit ${COMMIT:0:7} on master"
 }
 
-check_apk() { # <file> <processor>
+check_apk() {
     local tools about signed
     tools=$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)
-    about=$("$tools/aapt2" dump badging "$1")
+    about=$("$tools/aapt2" dump badging "$FOLDER/$APK")
     grep -q "^package: name='$APP' versionCode='$CODE' versionName='$VERSION'" <<< "$about" || fail "not this version: $(head -1 <<< "$about")"
     ! grep -q '^application-debuggable' <<< "$about" || fail "the APK is a debug build"
-    grep -qxF "native-code: '$2'" <<< "$about" || fail "the APK is not (only) for $2: $(grep '^native-code' <<< "$about")"
-    signed=$("$tools/apksigner" -J-enable-native-access=ALL-UNNAMED verify --print-certs "$1") || fail "the signature of the APK could not be verified"
+    grep -qxF "native-code: 'arm64-v8a' 'armeabi-v7a'" <<< "$about" || fail "the APK is not for both processors: $(grep '^native-code' <<< "$about")"
+    signed=$("$tools/apksigner" -J-enable-native-access=ALL-UNNAMED verify --print-certs "$FOLDER/$APK") || fail "the signature of the APK could not be verified"
     [ "$(sed -n 's/.*certificate SHA-256 digest: //p' <<< "$signed" | sort -u)" = "$CERTIFICATE" ] || fail "the APK is signed with another key"
-    ok "the APK for $2: $APP $VERSION ($CODE), signed with the usual key"
+    ok "the APK: $APP $VERSION ($CODE), signed with the usual key"
 }
-
-check_apks() { check_apk "$FOLDER/${APKS[0]}" arm64-v8a; check_apk "$FOLDER/${APKS[1]}" armeabi-v7a; }
 
 # The unsigned APK, signed as Gradle would do it. The passwords go neither to a command line nor to the output.
 sign_apk() ( # <unsigned> <signed> <signing.properties>
@@ -263,11 +260,11 @@ sign() { # <signing.properties>
     mkdir -p "$FOLDER"
     made=$(mktemp -d)
     gh run download "$run" -R $REPO -n StreamDL-android-unsigned -D "$made"
-    for name in "${APKS[@]}"; do sign_apk "$made/${name%.apk}-unsigned.apk" "$FOLDER/$name" "$1"; done
+    sign_apk "$made/${APK%.apk}-unsigned.apk" "$FOLDER/$APK" "$1"
     rm -r "$made"
-    check_apks
-    gh release upload "$TAG" -R $REPO "${APKS[@]/#/$FOLDER/}" --clobber
-    check_same "${APKS[@]}"
+    check_apk
+    gh release upload "$TAG" -R $REPO "$FOLDER/$APK" --clobber
+    check_same "$APK"
 }
 
 finish() { # <key>
@@ -275,21 +272,21 @@ finish() { # <key>
     check_draft
     check_runs
     mkdir -p "$FOLDER"
-    # Side by side; one that does not come, or is not whole, is found by check_same. The APKs stay those that were signed here.
+    # Side by side; one that does not come, or is not whole, is found by check_same. The APK stays the one that was signed here.
     local file
-    for file in "${APKS[@]}"; do [ -f "$FOLDER/$file" ] || gh release download "$TAG" -R $REPO -D "$FOLDER" -p "$file"; done
+    [ -f "$FOLDER/$APK" ] || gh release download "$TAG" -R $REPO -D "$FOLDER" -p "$APK"
     for file in "${BUILT[@]}"; do gh release download "$TAG" -R $REPO -D "$FOLDER" -p "$file" --clobber & done
     wait
     # A list from an earlier try goes: it may describe other files.
     for file in "${SIGNED[@]}"; do gh release delete-asset "$TAG" "$file" -R $REPO --yes 2>/dev/null || true; done
-    check_apks
-    check_same "${APKS[@]}" "${BUILT[@]}"
+    check_apk
+    check_same "$APK" "${BUILT[@]}"
     check_made "${BUILT[@]}"
     check_built
     python3 android/desktop/packaging/update.py "$FOLDER" "$1" >/dev/null
     check_signed
     gh release upload "$TAG" -R $REPO "${SIGNED[@]/#/$FOLDER/}"
-    check_same "${APKS[@]}" "${BUILT[@]}" "${SIGNED[@]}"
+    check_same "$APK" "${BUILT[@]}" "${SIGNED[@]}"
     name_files
     echo "All is there, and nobody sees it yet: $(gh release view "$TAG" -R $REPO --json url --jq .url)"
     echo "To make it public: tools/release.sh publish"
@@ -299,8 +296,8 @@ publish() {
     check_draft
     check_commit
     check_runs
-    check_same "${APKS[@]}" "${BUILT[@]}" "${SIGNED[@]}"
-    check_apks
+    check_same "$APK" "${BUILT[@]}" "${SIGNED[@]}"
+    check_apk
     check_made "${BUILT[@]}"
     check_built
     check_signed

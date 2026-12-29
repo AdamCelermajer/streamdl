@@ -34,7 +34,7 @@ env:
 
 jobs:
   apk:
-    name: The unsigned APKs
+    name: The unsigned APK
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -101,12 +101,10 @@ jobs:
         run: |
           VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)
           mkdir apk
-          for abi in arm64-v8a armeabi-v7a; do
-            cp "android/app/build/outputs/apk/release/app-$abi-release-unsigned.apk" "apk/StreamDL-$VERSION-$abi-unsigned.apk"
-          done
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk "apk/StreamDL-$VERSION-android-unsigned.apk"
           # Our FFmpeg must be in there, not the one that comes with nextlib.
-          for apk in apk/*; do
-            grep -aq -- '-streamdl' <(unzip -p "$apk" 'lib/*/libavcodec.so') || { echo "$apk has another FFmpeg"; exit 1; }
+          for abi in arm64-v8a armeabi-v7a; do
+            grep -aq -- '-streamdl' <(unzip -p apk/*.apk "lib/$abi/libavcodec.so") || { echo "another FFmpeg for $abi"; exit 1; }
           done
           ls -l apk
           sha256sum apk/*
