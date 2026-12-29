@@ -56,7 +56,7 @@ internal fun AccountCorner(app: AppViewModel, onSignIn: () -> Unit) {
     val current = user
     when {
         !known -> Spacer(Modifier.size(36.dp))
-        current == null -> WordButton("Sign in", Ph.Person, high = 42.dp, onClick = onSignIn)
+        current == null -> WordButton("Sign in", Ph.Person, Modifier.padding(start = 14.dp), high = 42.dp, onClick = onSignIn)
         else -> Circle(app, current)
     }
 }

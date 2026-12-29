@@ -233,7 +233,7 @@ internal fun TopBar(app: AppViewModel, onBack: (() -> Unit)?, onSignIn: () -> Un
     val desk = LocalDesk.current ?: return
     val narrow = windowDp().width <= 1000
     Row(
-        modifier.fillMaxWidth().height(TopHeight).padding(start = PageSide - 9.dp, end = 32.dp),
+        modifier.fillMaxWidth().height(TopHeight).padding(start = PageSide - 9.dp, end = PageSide),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(if (narrow) Modifier else Modifier.weight(1f)) {

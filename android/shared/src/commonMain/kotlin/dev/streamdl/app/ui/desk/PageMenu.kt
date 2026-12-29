@@ -58,9 +58,9 @@ internal class MenuLine(val text: String, val icon: ImageVector? = null, val cho
 private val LineHeight = 42.dp
 private val MostHeight = 520.dp
 
-/** Opens under what it stands in, at the line that is chosen. The arrow keys go through it. [title]: above the lines. */
+/** Opens under what it stands in, at the line that is chosen. The arrow keys go through it. [title]: above the lines. [start]: how far from the start of that. */
 @Composable
-internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, lines: () -> List<MenuLine>) {
+internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, start: Dp = 0.dp, lines: () -> List<MenuLine>) {
     if (!expanded) return
     val all = remember { lines() }
     val first = all.indexOfFirst { it.chosen }.coerceAtLeast(0)
@@ -68,7 +68,7 @@ internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? =
     val focus = remember { FocusRequester() }
     // (After a click of the mouse nothing takes the focus.)
     LaunchedEffect(focus) { if (all.isNotEmpty()) focus.requestFocus() }
-    MenuGround(onDismiss, scroll = scroll) {
+    MenuGround(onDismiss, scroll = scroll, start = start) {
         // A list of icons, or of what can be chosen: the text starts at the same place in all lines.
         val icons = all.any { it.icon != null }
         val choice = all.any { it.chosen }
@@ -92,8 +92,8 @@ internal fun DeskMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? =
 
 /** What a menu's lines are on. */
 @Composable
-internal fun MenuGround(onDismiss: () -> Unit, modifier: Modifier = Modifier.widthIn(min = 200.dp, max = 460.dp), scroll: ScrollState = rememberScrollState(), lines: @Composable ColumnScope.() -> Unit) = DropdownMenu(
-    expanded = true, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = MostHeight).then(modifier).padding(horizontal = 5.dp), offset = DpOffset(0.dp, 4.dp), scrollState = scroll,
+internal fun MenuGround(onDismiss: () -> Unit, modifier: Modifier = Modifier.widthIn(min = 200.dp, max = 460.dp), scroll: ScrollState = rememberScrollState(), start: Dp = 0.dp, lines: @Composable ColumnScope.() -> Unit) = DropdownMenu(
+    expanded = true, onDismissRequest = onDismiss, modifier = Modifier.heightIn(max = MostHeight).then(modifier).padding(horizontal = 5.dp), offset = DpOffset(start, 4.dp), scrollState = scroll,
     shape = RoundedCornerShape(12.dp), containerColor = Palette.Slate, border = BorderStroke(1.dp, Color(0x14F3F2EF)), shadowElevation = 12.dp, content = lines,
 )
 
@@ -152,6 +152,7 @@ internal fun Select(text: String, modifier: Modifier = Modifier, name: String? =
             Text(text, style = style, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).wrapContentHeight(unbounded = true).then(if (name == null) Modifier else Modifier.clearAndSetSemantics { }))
             Icon(Ph.Down, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
         }
-        DeskMenu(open, onDismiss = { open = false }, lines = lines)
+        // Its words are right under what is chosen.
+        DeskMenu(open, onDismiss = { open = false }, start = (-7).dp, lines = lines)
     }
 }

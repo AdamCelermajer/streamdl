@@ -45,6 +45,7 @@ import dev.streamdl.app.ui.desk.Fade
 import dev.streamdl.app.ui.desk.FilmArt
 import dev.streamdl.app.ui.desk.LocalGround
 import dev.streamdl.app.ui.desk.WordButton
+import dev.streamdl.app.ui.desk.WordGap
 import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.theme.Palette
 
@@ -112,8 +113,8 @@ internal fun runtimeText(runtime: String?): String? {
 internal fun WatchAndLibrary(
     kind: String, inLibrary: Boolean?, busy: Boolean, onOpen: () -> Unit, onLibrary: () -> Unit, modifier: Modifier = Modifier, watch: Modifier = Modifier, more: @Composable () -> Unit = {},
 ) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        DeskButton(if (Kinds.isSoundOnly(kind)) "Listen" else "Watch", watch.padding(end = 12.dp), icon = Ph.Play, main = true, onClick = onOpen)
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(WordGap), verticalAlignment = Alignment.CenterVertically) {
+        DeskButton(if (Kinds.isSoundOnly(kind)) "Listen" else "Watch", watch, icon = Ph.Play, main = true, onClick = onOpen)
         WordButton(
             if (inLibrary == true) "In library" else "Library", if (inLibrary == true) Ph.Check else Ph.Add,
             Modifier.semantics { if (inLibrary != null) stateDescription = if (inLibrary) "In your library" else "Not in your library" }, busy = busy, onClick = onLibrary,

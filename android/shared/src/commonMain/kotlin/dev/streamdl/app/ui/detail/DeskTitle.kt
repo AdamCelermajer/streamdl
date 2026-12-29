@@ -107,7 +107,8 @@ internal fun DeskTitle(app: AppViewModel, vm: DetailViewModel, streams: StreamsV
         Playable(app, vm, streams, series, onOpenDownloads, Modifier.weight(1.3f).fillMaxWidth())
     }
     val list = minOf(if (wide) 780.dp else 590.dp, room * 0.52f)
-    val end = if (wide) 32.dp else 24.dp
+    // (With what is around a line of the list it ends where every page does.)
+    val end = PageSide - 16.dp
     val free = room - PageSide - list - end - 16.dp
     Box(page) {
         Art(vm, state, meta, video, Modifier.width(window.width.dp - list - end + 72.dp).fillMaxHeight())

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -98,7 +99,8 @@ internal fun ProfileSheet(app: AppViewModel, profile: Profile?, onClose: () -> U
                     keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done), modifier = Modifier.weight(1f),
                 )
             }
-            FlowRow(Modifier.padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // (Around each there is room for the ring.)
+            FlowRow(Modifier.padding(horizontal = side).offset(x = (-5).dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Pictures.forEach { n ->
                     ProfileFace(
                         "", pictureOf(n), n, 46.dp,

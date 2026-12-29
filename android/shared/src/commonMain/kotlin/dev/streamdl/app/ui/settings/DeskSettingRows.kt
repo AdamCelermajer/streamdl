@@ -29,7 +29,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -39,13 +38,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.Select
 import dev.streamdl.app.ui.desk.press
+import dev.streamdl.app.ui.desk.reaches
 import dev.streamdl.app.ui.theme.Palette
 
 // What the pages of the settings, the addons and the downloads are made of on a computer.
@@ -73,13 +72,6 @@ internal fun WordOnly(text: String, modifier: Modifier = Modifier, enabled: Bool
     text, style = Name.copy(fontWeight = FontWeight.Bold), color = if (enabled) color else color.copy(alpha = 0.5f), maxLines = 1,
     modifier = modifier.reaches(12.dp).press(8.dp, enabled = enabled, onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
 )
-
-/** As much wider at both sides than the place it takes. */
-private fun Modifier.reaches(over: Dp): Modifier = layout { measurable, constraints ->
-    val more = over.roundToPx()
-    val placed = measurable.measure(constraints.offset(horizontal = 2 * more))
-    layout((placed.width - 2 * more).coerceAtLeast(0), placed.height) { placed.place(-more, 0) }
-}
 
 /** One of a few things of which one is shown: a group of settings, a kind of addon. */
 @Composable

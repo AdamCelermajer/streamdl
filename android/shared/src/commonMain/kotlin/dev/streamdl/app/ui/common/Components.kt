@@ -388,9 +388,11 @@ private fun MessageButton(text: String, onClick: () -> Unit, modifier: Modifier 
  */
 @Composable
 private fun CompactMessage(icon: ImageVector, title: String, modifier: Modifier, detail: String?, actionLabel: String?, onAction: (() -> Unit)?) {
+    // On a computer it is in a column of lines, and starts where these do.
+    val desk = LocalDesk.current != null
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+        modifier.fillMaxWidth().padding(horizontal = if (desk) 12.dp else 8.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp, if (desk) Alignment.Start else Alignment.CenterHorizontally),
     ) {
         Icon(icon, contentDescription = null, tint = Palette.TextFaint, modifier = Modifier.size(32.dp))
         Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

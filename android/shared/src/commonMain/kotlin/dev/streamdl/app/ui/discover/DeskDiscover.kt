@@ -65,6 +65,7 @@ import dev.streamdl.app.ui.desk.Select
 import dev.streamdl.app.ui.desk.SmallWait
 import dev.streamdl.app.ui.desk.SquareButton
 import dev.streamdl.app.ui.desk.TopHeight
+import dev.streamdl.app.ui.desk.reaches
 import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.detail.targetOf
 import dev.streamdl.app.ui.icons.Download
@@ -329,7 +330,7 @@ private fun More(app: AppViewModel, item: MetaPreview, meta: MetaDetail?, onOpen
     val uriHandler = LocalUriHandler.current
     val series = if (meta != null) meta.defaultVideoId == null && meta.videos.isNotEmpty() else item.kind == "series"
     val trailer = meta?.trailerUrl
-    Box {
+    Box(Modifier.reaches(15.dp)) {
         SquareButton(Ph.More, "More", size = 54.dp, enabled = meta != null && (!series || trailer != null)) { open = true }
         DeskMenu(open, onDismiss = { open = false }) {
             buildList {

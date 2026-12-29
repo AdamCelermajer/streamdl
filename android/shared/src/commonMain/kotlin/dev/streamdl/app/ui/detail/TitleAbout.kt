@@ -65,7 +65,9 @@ import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.Prose
 import dev.streamdl.app.ui.desk.SquareButton
 import dev.streamdl.app.ui.desk.WordButton
+import dev.streamdl.app.ui.desk.WordGap
 import dev.streamdl.app.ui.desk.press
+import dev.streamdl.app.ui.desk.reaches
 import dev.streamdl.app.ui.episodes.DeviceOffset
 import dev.streamdl.app.ui.episodes.longDate
 import dev.streamdl.app.ui.icons.Ph
@@ -225,14 +227,14 @@ private fun Actions(app: AppViewModel, vm: DetailViewModel, streams: StreamsView
     val offline = offlineFiles[offlineKey(meta.id, videoId)]
     val notOut = play != null && state.dates[play.id]?.notOut == true
     val started = !state.channel && meta.resumePositionMs > 0 && (!series || play?.id == meta.resumeVideoId)
-    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(WordGap), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (offline != null || (!state.fromDevice && !notOut)) DeskButton(
             when {
                 started -> "Resume"
                 Kinds.isSoundOnly(meta.kind) || LiveTitles.shared.of(meta.id)?.sound == true -> "Listen"
                 else -> "Watch"
             } + if (series && video == null) whichEpisode(play, state.season) else "",
-            Modifier.padding(end = 12.dp), icon = Ph.Play, main = true, busy = starting == videoId,
+            icon = Ph.Play, main = true, busy = starting == videoId,
         ) {
             val target = if (state.channel) channelTargetOf(meta) else targetOf(meta, play)
             // What it was last played with: known for what the page would go on with, and for the video whose streams are shown.
@@ -328,7 +330,7 @@ private fun More(app: AppViewModel, vm: DetailViewModel, streams: StreamsViewMod
         return all
     }
     if (remember(meta, video) { lines().isEmpty() }) return
-    Box {
+    Box(Modifier.reaches(15.dp)) {
         SquareButton(Ph.More, "More", size = 54.dp) { open = true }
         DeskMenu(open, onDismiss = { open = false }, lines = ::lines)
     }
