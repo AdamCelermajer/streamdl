@@ -492,7 +492,8 @@ sidestore.io if a step differs.
 - **UI tests** (`ios/StreamDLUITests`): every main screen on an iPhone and an iPad simulator, and
   the download path end to end: Settings -> "Download test clip" (a 1 MB Creative Commons clip),
   Rust resolves it, the background URLSession moves it, it is listed under "Downloaded" and
-  plays offline in VLCKit until the player closes at its end.
+  plays offline in VLCKit until the player closes at its end. Another one plays a torrent (Settings ->
+  "Play test torrent"), leaves the app for 45 s, and the film goes on when the app is back.
 - **Not done:** the loopback proxy for streams with headers beyond User-Agent and Referer. The
   player refuses them with a message instead.
 - **Known limitation (headers and other hosts):** for the streams it does play, VLC sends the

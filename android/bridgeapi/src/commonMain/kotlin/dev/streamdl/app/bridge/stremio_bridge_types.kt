@@ -2212,7 +2212,7 @@ data class TitleState (
 }
 
 /**
- * How the app gets the streams that are plain torrents (`StreamSource::Torrent`). Android only.
+ * How the app gets the streams that are plain torrents (`StreamSource::Torrent`).
  */
 data class TorrentOptions (
     /**
@@ -2943,7 +2943,7 @@ sealed class StreamSource {
     }
     
     /**
-     * Only a torrent: the app fetches it itself (Android, `TorrentOptions`).
+     * Only a torrent: the app fetches it itself (`TorrentOptions`).
      */
     data class Torrent(
         /**

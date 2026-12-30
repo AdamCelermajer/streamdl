@@ -277,7 +277,7 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
 - **Linux jobs, on every push to `master`:** the Rust tests, the C header and the split bindings
   against a fresh UniFFI run, and the Kotlin/Native and iOS-klib compiles.
 - **macOS jobs, side by side:** `Unsigned IPA` (its artifact is there as soon as that job is done), the
-  logic tests on the simulator, and the UI tests on an iPhone and on an iPad simulator. By hand
+  logic tests and the torrent engine's on the simulator, and the UI tests on an iPhone and on an iPad simulator. By hand
   (Actions -> iOS -> Run workflow). A version's tag (`v*`) runs no tests; pushes to `master` only
   compile, which also fills the caches other branches use.
 - **Quick, to try a change** (Run workflow with "quick", or `gh workflow run ios.yml -f quick=true`): the

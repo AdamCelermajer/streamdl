@@ -30,6 +30,8 @@ import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.Sample
+import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.player.PlayerPrefs
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.account.AccountSheet
@@ -124,6 +126,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                                 app.say(if (error == null) "Test clip queued. It is in the Downloads tab." else "The test clip was not queued: $error")
                             }
                         }) { Text("Download test clip") }
+                        if (Platform.current.hasTorrentEngine) OutlinedButton(onClick = { PlayerLauncher.play(testTorrent()) }) { Text("Play test torrent") }
                         result?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
                         }
                     }
@@ -162,6 +165,14 @@ private fun testClipStream() = StreamItem(
     playable = true,
     downloadable = true,
 )
+
+/** Tears of Steel (Creative Commons, Blender Foundation), from the people who share it. */
+private fun testTorrent(): PlayRequest {
+    val id = "streamdl-test-torrent"
+    val source = StreamSource.Torrent("209c8226b299b308beaf2b9cd3fb49212dbd13ec", fileIdx = null, trackers = listOf("udp://tracker.opentrackr.org:1337/announce"))
+    val stream = testClipStream().copy(id = id, name = "Test torrent", description = "Tears of Steel", source = source, filename = null, metaId = id, videoId = id)
+    return PlayRequest(url = "", title = "Tears of Steel", kind = stream.kind, metaId = id, videoId = id, stream = stream)
+}
 
 private fun testClipMeta() = MetaSnapshot(
     metaId = TEST_CLIP_ID,

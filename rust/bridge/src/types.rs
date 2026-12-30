@@ -57,7 +57,7 @@ pub struct BridgeConfig {
     pub library_roots: Vec<String>,
 }
 
-/// How the app gets the streams that are plain torrents (`StreamSource::Torrent`). Android only.
+/// How the app gets the streams that are plain torrents (`StreamSource::Torrent`).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct TorrentOptions {
     /// Torrents are played and downloaded, directly from the people who share them.
@@ -628,7 +628,7 @@ pub struct Video {
 pub enum StreamSource {
     /// A direct http(s) link. Play and download as is.
     Url { url: String },
-    /// Only a torrent: the app fetches it itself (Android, `TorrentOptions`).
+    /// Only a torrent: the app fetches it itself (`TorrentOptions`).
     Torrent {
         /// 40 hex characters, lowercase.
         info_hash: String,

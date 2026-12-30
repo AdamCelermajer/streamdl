@@ -349,6 +349,41 @@ jobs:
           echo "simulator: $SIM"
           bash ./gradlew --console=plain -PiosOnly -PrequireRustLib=aarch64-apple-ios-sim "-PiosSimulator=$SIM" :corebridge:iosSimulatorArm64Test :shared:iosSimulatorArm64Test
 
+  # The torrent engine has code of its own for iOS: an app that was stopped, its connections and its files.
+  ios-torrents:
+    name: Torrent tests on the iOS simulator
+    needs: earlier
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.quick }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Start the simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r,l in d.items() if 'iOS' in r for x in l if x['name'].startswith('iPhone')))")
+          echo "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER=xcrun simctl spawn $DEVICE" >> "$GITHUB_ENV"
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE"
+      - name: Build the tests
+        timeout-minutes: 25
+        working-directory: rust
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          cargo test --locked -p bridge --lib --target aarch64-apple-ios-sim --no-run
+      - name: The torrent engine
+        timeout-minutes: 10
+        working-directory: rust
+        run: |
+          xcrun simctl bootstatus "$DEVICE"
+          cargo test --locked -p bridge --lib --target aarch64-apple-ios-sim torrents::
+      - name: A freely licensed film, from the people who share it
+        timeout-minutes: 5
+        working-directory: rust
+        run: cargo test --locked -p bridge --lib --target aarch64-apple-ios-sim torrents::tests::a_real_film -- --ignored --exact --nocapture
+
   ios-ui:
     name: UI tests (${{ matrix.device }})
     needs: earlier
@@ -444,7 +479,7 @@ jobs:
 
   release:
     name: The IPA into the release
-    needs: [rust-linux, linux, earlier, ipa, ios-logic, ios-ui]
+    needs: [rust-linux, linux, earlier, ipa, ios-logic, ios-torrents, ios-ui]
     # Every job passed, or was not needed because an earlier run of the commit has them all.
     if: ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/tags/v') && needs.earlier.result == 'success' }}
     runs-on: ubuntu-24.04

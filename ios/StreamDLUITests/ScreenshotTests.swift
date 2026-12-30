@@ -103,6 +103,92 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "the app is not running after playback")
     }
 
+    /// A torrent, from real people: Settings -> "Play test torrent" (debug builds: a Creative Commons film). It plays; then
+    /// the app leaves the screen for long enough that iOS stops it, and the film goes on when the app is back.
+    func testTorrentPlaysAndGoesOn() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-startRoute", "settings"]
+        app.launch()
+        sleep(5)
+        let button = element(app, label: "Play test torrent")
+        var swipes = 0
+        while !(button.exists && button.isHittable) && swipes < 12 {
+            app.swipeUp()
+            swipes += 1
+        }
+        guard button.exists else { return XCTFail("no \"Play test torrent\" button (a debug build has one)") }
+        app.swipeUp()
+        app.swipeUp()
+        sleep(2)
+        button.tap()
+
+        let begun = Date()
+        guard let first = wait(app, until: 5, seconds: 180) else { return }
+        print("the film is at \(first) s after \(Int(Date().timeIntervalSince(begun))) s")
+        save(XCUIScreen.main.screenshot(), name: "torrent")
+
+        XCUIDevice.shared.press(.home)
+        sleep(45)
+        app.activate()
+        sleep(3)
+        save(XCUIScreen.main.screenshot(), name: "torrent-back")
+        // It was paused. A minute further on, where nothing is loaded yet: the people have to be found again.
+        guard let paused = wait(app, until: 0, seconds: 20) else { return }
+        for _ in 0..<6 { press(app, "Forward 10 seconds") }
+        press(app, "Play")
+        let back = Date()
+        guard let later = wait(app, until: paused + 65, seconds: 120) else { return }
+        print("back at \(paused) s, and at \(later) s after \(Int(Date().timeIntervalSince(back))) s")
+        save(XCUIScreen.main.screenshot(), name: "torrent-goes-on")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// Waits until the player's clock has come to [until]. Nil, and a failure that says what is on the screen: it did not.
+    private func wait(_ app: XCUIApplication, until: Int, seconds: TimeInterval) -> Int? {
+        let end = Date().addingTimeInterval(seconds)
+        var seen: [String] = []
+        while Date() < end {
+            seen = labels(app)
+            // The place in the film and its length: the smaller one is the place.
+            let clocks = seen.compactMap(clock)
+            if clocks.count > 1, let at = clocks.min(), at >= until { return at }
+            // The controls go after 5 s; a tap on the picture brings them back.
+            if clocks.isEmpty { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap() }
+            sleep(1)
+        }
+        save(XCUIScreen.main.screenshot(), name: "torrent-failed")
+        XCTFail("the film did not come to \(until) s within \(Int(seconds)) s; on the screen: \(seen.suffix(12))")
+        return nil
+    }
+
+    private func press(_ app: XCUIApplication, _ label: String) {
+        let button = element(app, label: label)
+        if !button.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            _ = button.waitForExistence(timeout: 5)
+        }
+        if button.exists { button.tap() } else { XCTFail("no \"\(label)\" button in the player") }
+    }
+
+    /// "1:05" is 65.
+    private func clock(_ label: String) -> Int? {
+        let parts = label.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+        guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
+        return parts.reduce(0) { $0 * 60 + ($1 ?? 0) }
+    }
+
+    /// All words on the screen, at one moment (what is asked for one by one can be gone meanwhile).
+    private func labels(_ app: XCUIApplication) -> [String] {
+        guard let all = try? app.snapshot() else { return [] }
+        var found: [String] = []
+        func look(_ e: XCUIElementSnapshot) {
+            if !e.label.isEmpty { found.append(e.label) }
+            e.children.forEach(look)
+        }
+        look(all)
+        return found
+    }
+
     private func element(_ app: XCUIApplication, label: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
