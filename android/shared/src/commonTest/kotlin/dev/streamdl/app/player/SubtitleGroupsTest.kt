@@ -20,6 +20,17 @@ class SubtitleGroupsTest {
     }
 
     @Test
+    fun byTheirOwnNames() {
+        val groups = subtitleGroups(listOf(track("und"), track("hun"), track("cze"), track("dan"), track("bul"), track("bul"), track("eng"), track("rum")), own = listOf("ro", "en")).byNativeName()
+        assertEquals(listOf("Română", "English", "Čeština", "Dansk", "Magyar", "Български", "Unknown language"), groups.map { it.native })
+    }
+
+    @Test
+    fun aNumberStandsApartFromTheName() {
+        assertEquals(listOf("Films v3 (1)", "Films v3 (2)"), subtitleGroups(listOf(track("eng", "Films v3"), track("eng", "Films v3")), own = emptyList()).single().versions.map { it.name })
+    }
+
+    @Test
     fun aVersionSaysWhereItIsFromAndWhatItIsFor() {
         val tracks = listOf(
             track("eng", "Films"), track("eng", "Archive", "Forced"), track("eng"), track("eng", "Films"), track("eng", label = "English SDH"), track("eng", label = "Commentary"), track("eng", label = "English"),

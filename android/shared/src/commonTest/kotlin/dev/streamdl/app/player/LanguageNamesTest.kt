@@ -35,6 +35,14 @@ class LanguageNamesTest {
     }
 
     @Test
+    fun aLanguageInItsOwnWords() {
+        assertEquals(listOf("Română", "Română", "Português (Brasil)", "English", "Klingon", null), listOf("rum", "ro", "pob", "en-US", "klingon", "und").map(::nativeLanguageName))
+        // Each one that can be asked for is known by its code, and has an English name to be found by.
+        for (code in subtitleLanguages) assertEquals(code, languageTag(code))
+        assertEquals(emptyList(), subtitleLanguages.filter { languageName(it).equals(it, ignoreCase = true) })
+    }
+
+    @Test
     fun theVariantsBelongToTheirLanguage() {
         assertEquals("pt-br", languageTag("pob"))
         assertEquals("zh-hant", languageTag("zht"))

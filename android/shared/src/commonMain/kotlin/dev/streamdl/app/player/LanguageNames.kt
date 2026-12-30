@@ -20,6 +20,19 @@ fun languageName(lang: String): String? {
     return VARIANTS.firstOrNull { it.tag == tag }?.name ?: NAME_OF[tag] ?: lang.trim().replaceFirstChar { it.titlecase() }
 }
 
+/** The language as those who speak it call it: "Română". Its English name where that is not known here; null: it is not said. */
+fun nativeLanguageName(lang: String): String? = NATIVE[languageTag(lang)] ?: languageName(lang)
+
+/** All that subtitles can be asked for in, by their own names. */
+val subtitleLanguages: List<String> by lazy { NATIVE_NAMES.split('|').map { it.substringBefore(' ') }.sortedBy { alphabetical(NATIVE.getValue(it)) } }
+
+/** For an order in which "Čeština" stands before "Dansk". */
+internal fun alphabetical(name: String): String = name.lowercase().replace('č', 'c').replace('í', 'i')
+
+/** Whether [lang], in an addon's words, is [wanted] or another kind of it ("pob" for "pt"). */
+fun isLanguage(lang: String, wanted: String): Boolean =
+    languageTag(lang).substringBefore('-').let { it.isNotEmpty() && it == languageTag(wanted).substringBefore('-') }
+
 private class Variant(val tag: String, val name: String, val words: Set<String>) {
     val of = tag.substringBefore('-')
 }
@@ -59,3 +72,13 @@ private val ALL by lazy { LANGUAGES.split('|').map { it.split(' ', limit = 3) } 
 private val NAME_OF by lazy { ALL.associate { (code, _, name) -> code to name } }
 private val CODES by lazy { ALL.flatMap { (code, long, _) -> (long.split(',') + code).map { it to code } }.toMap() }
 private val BY_NAME by lazy { ALL.associate { (code, _, name) -> name.lowercase() to code } }
+
+/** The languages films have subtitles in, by their own names. */
+private const val NATIVE_NAMES =
+    "af Afrikaans|ar العربية|az Azərbaycanca|be Беларуская|bg Български|bn বাংলা|bs Bosanski|ca Català|cs Čeština|cy Cymraeg|da Dansk|de Deutsch|el Ελληνικά|en English|eo Esperanto|" +
+        "es Español|es-419 Español (Latinoamérica)|et Eesti|eu Euskara|fa فارسی|fi Suomi|fil Filipino|fr Français|fr-ca Français (Canada)|ga Gaeilge|gl Galego|gu ગુજરાતી|he עברית|hi हिन्दी|hr Hrvatski|" +
+        "hu Magyar|hy Հայերեն|id Bahasa Indonesia|is Íslenska|it Italiano|ja 日本語|ka ქართული|kk Қазақша|km ខ្មែរ|kn ಕನ್ನಡ|ko 한국어|ku Kurdî|lo ລາວ|lt Lietuvių|lv Latviešu|me Crnogorski|mk Македонски|" +
+        "ml മലയാളം|mn Монгол|mr मराठी|ms Bahasa Melayu|my မြန်မာ|ne नेपाली|nl Nederlands|no Norsk|pa ਪੰਜਾਬੀ|pl Polski|pt Português|pt-br Português (Brasil)|ro Română|ru Русский|si සිංහල|sk Slovenčina|" +
+        "sl Slovenščina|so Soomaali|sq Shqip|sr Српски|sv Svenska|sw Kiswahili|ta தமிழ்|te తెలుగు|th ไทย|tl Tagalog|tr Türkçe|uk Українська|ur اردو|uz Oʻzbekcha|vi Tiếng Việt|zh-hans 简体中文|zh-hant 繁體中文"
+
+private val NATIVE by lazy { NATIVE_NAMES.split('|').associate { it.substringBefore(' ') to it.substringAfter(' ') } + ("zh" to "中文") }

@@ -245,6 +245,44 @@ class SmartPickTest {
     }
 
     @Test
+    fun subtitlesInAWantedLanguage() {
+        val plain = examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL.H.264-ONE", "3.2 GB", seeders = 120)
+        fun with(words: String) = examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL.H.264.$words-TWO", "3.2 GB", seeders = 100)
+        fun facts(words: String) = factsOf(with(words), "Some Show")
+        fun wins(words: String, vararg wanted: String) = pick(plain, with(words), wish = wish.copy(subtitles = wanted.toList()))!!.endsWith("TWO")
+        assertEquals(setOf("ro"), facts("RoSubbed.Rum.Subs").subtitles)
+        assertEquals(setOf("en", "it", "fr"), facts("Subs.ENG.ITA.FRE").subtitles)
+        assertEquals(setOf("en"), facts("ESub").subtitles)
+        assertTrue(facts("MSubs").severalSubtitles && facts("Multi.Subs").severalSubtitles)
+        assertTrue(wins("Romanian.Subs", "ro") && wins("MSubs", "ro") && wins("Eng.Subs", "ro", "en"))
+        // In another language they are no help, and they never decide over the quality.
+        assertFalse(wins("Eng.Subs", "ro") || wins("Eng.Subs"))
+        assertEquals(
+            "Some.Show.S01E02.1080p.WEB-DL.H.264-ONE",
+            pick(plain, examplio("720p", "Some.Show.S01E02.720p.WEB-DL.H.264.Romanian.Subs-TWO", "1.5 GB"), wish = wish.copy(subtitles = listOf("ro"))),
+        )
+    }
+
+    @Test
+    fun subtitlesInThePicture() {
+        val plain = examplio("720p", "Some.Show.S01E02.720p.WEB-DL.H.264-ONE", "1.5 GB")
+        val french = examplio("1080p", "Some.Show.S01E02.VOSTFR.1080p.WEB-DL.H.264-TWO", "3.2 GB")
+        assertEquals("fr", factsOf(french, "Some Show").burntIn)
+        assertEquals("Some.Show.S01E02.720p.WEB-DL.H.264-ONE", pick(plain, french))
+        assertEquals("Some.Show.S01E02.VOSTFR.1080p.WEB-DL.H.264-TWO", pick(plain, french, wish = wish.copy(subtitles = listOf("fr"))))
+    }
+
+    @Test
+    fun whichSubtitlesAreMissing() {
+        assertNull(missingSubtitles(listOf("ro", "en"), listOf("rum", "eng", "eng"), "S01E02"))
+        assertNull(missingSubtitles(listOf("pt-br"), listOf("por"), "S01E02"))
+        assertEquals("No Romanian subtitles found for S01E02", missingSubtitles(listOf("ro"), emptyList(), "S01E02"))
+        assertEquals("No Romanian or English subtitles found for S01E02", missingSubtitles(listOf("ro", "en"), emptyList(), "S01E02"))
+        assertEquals("No subtitles found for S01E02", missingSubtitles(listOf("ro", "en", "fr"), emptyList(), "S01E02"))
+        assertEquals("Only English subtitles found for S01E02", missingSubtitles(listOf("ro", "en"), listOf("eng"), "S01E02"))
+    }
+
+    @Test
     fun theSettingsAreKeptAndUsed() {
         val store = object : KeyValueStore {
             val values = HashMap<String, String?>()
@@ -255,9 +293,17 @@ class SmartPickTest {
         }
         val prefs = SmartPrefsStore(store)
         assertEquals(SmartPrefs(), prefs.load())
-        val mine = SmartPrefs(episodeGb = 0, movieGb = 10, maxHeight = 1080, subtitles = "")
+        val mine = SmartPrefs(episodeGb = 0, movieGb = 10, maxHeight = 1080, subtitles = emptyList())
         prefs.save(mine)
         assertEquals(mine, prefs.load())
+        val two = mine.copy(subtitles = listOf("ro", "pt-br"))
+        prefs.save(two)
+        assertEquals(two, prefs.load())
+        // As older versions wrote it, and with one that is not known any more.
+        store.values["smart_subtitles"] = "he"
+        assertEquals(listOf("he"), prefs.load().subtitles)
+        store.values["smart_subtitles"] = "xx,en"
+        assertEquals(listOf("en"), prefs.load().subtitles)
         store.values["smart_episode_gb"] = "77"
         assertEquals(2, prefs.load().episodeGb)
 
@@ -265,7 +311,7 @@ class SmartPickTest {
         assertNull(mine.wishFor(episode, "45 min", "PL").limitBytes)
         val movie = mine.wishFor(episode.copy(season = null, episode = null), null, "PL")
         assertEquals(10L shl 30, movie.limitBytes)
-        assertTrue(movie.movie && !movie.subtitles)
+        assertTrue(movie.movie && movie.subtitles.isEmpty())
         assertEquals(setOf("en", "pl"), movie.languages)
     }
 }

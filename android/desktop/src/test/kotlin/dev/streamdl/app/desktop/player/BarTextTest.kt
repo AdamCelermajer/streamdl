@@ -1,6 +1,7 @@
 package dev.streamdl.app.desktop.player
 
 import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.player.delayText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

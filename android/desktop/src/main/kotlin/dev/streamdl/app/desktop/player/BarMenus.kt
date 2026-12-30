@@ -81,6 +81,7 @@ import dev.streamdl.app.player.PlaybackSession
 import dev.streamdl.app.player.PlayerMenu
 import dev.streamdl.app.player.SubtitleSize
 import dev.streamdl.app.player.SubtitleStyle
+import dev.streamdl.app.player.delayText
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.PageSide
@@ -90,7 +91,6 @@ import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.icons.Ph
 import dev.streamdl.app.ui.streams.SmartPrefsStore
 import dev.streamdl.app.ui.theme.Palette
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -112,9 +112,6 @@ internal enum class BarMenu(val title: String, val icon: ImageVector, val iconOn
         Settings -> !session.live.live || !session.live.sound || next || session.request.stream != null
     }
 }
-
-/** "0.0 s", "-1.5 s". */
-internal fun delayText(ms: Int): String = "${if (ms < 0) "-" else ""}${abs(ms) / 1000}.${abs(ms) % 1000 / 100} s"
 
 /** "0.5", "1", "1.25". */
 internal fun speedText(speed: Float): String = if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()
@@ -211,8 +208,8 @@ private val MostHeight = 562.dp
 
 @Composable
 private fun Subtitles(player: DesktopPlayer, session: PlaybackSession, controls: ControlsWindow, first: FocusRequester) {
-    val language = remember { SmartPrefsStore(Platform.current.settings("downloads")).load().subtitles }
-    val (now, read) = lines(player) { session.subtitleGroups(language) to session.engine.currentSubtitle() }
+    val wanted = remember { SmartPrefsStore(Platform.current.settings("downloads")).load().subtitles }
+    val (now, read) = lines(player) { session.subtitleGroups(wanted) to session.engine.currentSubtitle() }
     val (groups, shown) = now
     val group = groups.firstOrNull { it.versions.any { version -> version.id == shown } }
     fun choose(id: Int) {

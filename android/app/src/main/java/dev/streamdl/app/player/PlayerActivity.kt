@@ -18,8 +18,11 @@ import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,6 +30,7 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.core.animate
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -185,6 +189,19 @@ internal class PlayerUiState {
      */
     var controlsAlpha by mutableFloatStateOf(0f)
     var subtitleStyle by mutableStateOf(SubtitleStyle())
+
+    /** Of this video: another one has files of its own. (Read by the player's own thread.) */
+    @Volatile
+    var subtitleDelay = 0
+        private set
+    var subtitleDelayMs by mutableIntStateOf(0)
+        private set
+    var subtitleHeight by mutableIntStateOf(0)
+
+    fun delaySubtitles(ms: Int) {
+        subtitleDelay = ms
+        subtitleDelayMs = ms
+    }
     var error by mutableStateOf<String?>(null)
 
     /** With [error]: "Try again" and "Other streams" make sense (a stream, not a downloaded file). */
@@ -197,6 +214,9 @@ internal class PlayerUiState {
     /** The player's own subtitle or settings menu, if one is open, and what it lists. */
     var menu by mutableStateOf<PlayerMenu?>(null)
     var menuContent by mutableStateOf(PlayerMenuContent())
+
+    /** So many pixels it covers from below. */
+    var menuCovers = 0
 
     /** What a finger that slides over the video changes right now. */
     var swipe by mutableStateOf<Swipe?>(null)
@@ -366,6 +386,7 @@ class PlayerActivity : ComponentActivity() {
         val prefs = PlayerPrefs(SharedPrefsStore(this, "player")).also { this.prefs = it }
         decodesSound = prefs.decodeSound
         ui.subtitleStyle = prefs.subtitleStyle
+        ui.subtitleHeight = prefs.subtitleHeight
         // Before the player: what the title had the last time is asked for at once.
         screen = ScreenRate(this, prefs, ::screenChanges)
         beginOnScreen(request)
@@ -418,6 +439,12 @@ class PlayerActivity : ComponentActivity() {
                 tv = if (onTv) tvDoes else null,
                 playingId = { this.request?.videoId.orEmpty() },
                 season = { this.request?.season },
+                onSubtitleDelay = ui::delaySubtitles,
+                onSubtitleHeight = ::setSubtitleHeight,
+                onMenuCovers = {
+                    ui.menuCovers = it
+                    placeSubtitles()
+                },
             )
         }
 
@@ -502,6 +529,7 @@ class PlayerActivity : ComponentActivity() {
         val player = buildPlayer(
             this, headers, prefs.subtitleLanguage, subtitleLinks, failedDecoders, stream, keepMs,
             held = { screen?.holds == true }, decodesSound = { decodesSound }, onRate = if (onTv && prefs.matchRate) screen?.let { it::found } else null,
+            subtitleDelayMs = { ui.subtitleDelay },
         )
         if (screen?.holds == true) player.setHandleAudioBecomingNoisy(false)
         this.player = player
@@ -661,6 +689,7 @@ class PlayerActivity : ComponentActivity() {
         // their last line.
         view.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)?.setOnClickListener { openMenu(PlayerMenu.SUBTITLES) }
         view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.setOnClickListener { openMenu(PlayerMenu.SETTINGS) }
+        if (!tv) addAudioButton(view)
         // The 10 s buttons show only "10": a screen reader names them by what they do.
         val step = (SEEK_STEP_MS / 1000).toInt()
         speakAs(view.findViewById(androidx.media3.ui.R.id.exo_rew_with_amount), "Rewind $step seconds")
@@ -668,10 +697,29 @@ class PlayerActivity : ComponentActivity() {
         // Media3 names the CC button "Enable/Disable subtitles" (a toggle); here it opens the
         // subtitle menu (tracks and style).
         speakAs(view.findViewById(androidx.media3.ui.R.id.exo_subtitle), "Subtitles")
-        speakAs(view.findViewById(androidx.media3.ui.R.id.exo_settings), "Audio and speed")
+        speakAs(view.findViewById(androidx.media3.ui.R.id.exo_settings), "Speed")
         applySubtitleStyle(ui.subtitleStyle)
         return view
     }
+
+    /** Between the controller's own ones for the subtitles and the settings, and like them. */
+    private fun addAudioButton(view: PlayerView) {
+        val settings = view.findViewById<ImageView>(androidx.media3.ui.R.id.exo_settings) ?: return
+        val row = settings.parent as? ViewGroup ?: return
+        audioButton = ImageButton(this).apply {
+            id = View.generateViewId()
+            setImageResource(R.drawable.audio_tracks)
+            background = settings.background?.constantState?.newDrawable(resources)
+            scaleType = settings.scaleType
+            setPadding(settings.paddingLeft, settings.paddingTop, settings.paddingRight, settings.paddingBottom)
+            contentDescription = "Audio"
+            visibility = View.GONE
+            setOnClickListener { openMenu(PlayerMenu.AUDIO) }
+            row.addView(this, row.indexOfChild(settings), ViewGroup.MarginLayoutParams(settings.layoutParams as ViewGroup.MarginLayoutParams))
+        }
+    }
+
+    private var audioButton: View? = null
 
     /**
      * Headset, Bluetooth and other media buttons, and the buttons of the picture-in-picture
@@ -1011,17 +1059,21 @@ class PlayerActivity : ComponentActivity() {
             waitMs > 0 -> withTimeoutOrNull(waitMs) { fromAddons.await() }
             else -> null
         }
-        return if (tracks.isNullOrEmpty()) own else addonSubtitles(tracks, preferred, savedSubtitles, ofStream)
+        return if (tracks.isNullOrEmpty()) own else addonSubtitles(tracks, preferred + downloadLanguages(), savedSubtitles, ofStream, mostOfOwn)
     }
+
+    /** So many of the addons' files in a language of the user's. A television has them in one long list. */
+    private val mostOfOwn get() = if (onTv) 2 else 6
 
     /** The video is being opened: whatever subtitle files the addons send now are [lateSubtitles]. */
     private suspend fun awaitLateSubtitles(request: PlayRequest, fromAddons: Deferred<List<SubtitleTrack>>) {
         val tracks = fromAddons.await()
         if (player == null || failed || ended || tracks.isEmpty()) return
         val known = subtitleFiles.map { it.uri }.toSet()
-        lateSubtitles = addonSubtitles(tracks, preferredSubtitleLanguages(), savedSubtitles, request.stream?.subtitles.orEmpty()).filter { it.uri !in known }
+        lateSubtitles = addonSubtitles(tracks, preferredSubtitleLanguages() + downloadLanguages(), savedSubtitles, request.stream?.subtitles.orEmpty(), mostOfOwn).filter { it.uri !in known }
         // Its subtitle button may have to be turned on (see [createView]), also when nothing moves.
         playerView?.invalidate()
+        refreshMenu()
         takeLateSubtitles()
     }
 
@@ -1054,8 +1106,8 @@ class PlayerActivity : ComponentActivity() {
         Log.i(TAG, "player: opened again for ${lateSubtitles.size} late subtitles (${if (subtitleId != null) "chosen by hand" else "in a better language"})")
         val item = mediaItem(request, subtitleFiles + lateSubtitles)
         lateSubtitles = emptyList()
-        // An open menu lists the tracks of before.
-        closePanels()
+        // An open menu lists the tracks of before. (On a phone it waits for the new ones: [refreshMenu].)
+        if (onTv) closePanels()
         // The picture stays on screen until the next one is there, instead of turning black.
         playerView?.setKeepContentOnPlayerReset(true)
         // Playing goes on by itself once it is loaded; a paused video stays paused.
@@ -1277,6 +1329,7 @@ class PlayerActivity : ComponentActivity() {
         ui.subtitle = next.subtitle
         ui.film.shows(next)
         closePanels()
+        ui.delaySubtitles(0)
         ui.error = null
         ui.waiting = true
         ui.pictured = false
@@ -1431,6 +1484,7 @@ class PlayerActivity : ComponentActivity() {
     private fun closeMenu() {
         val menu = ui.menu
         ui.menu = null
+        ui.menuCovers = 0
         placeSubtitles()
         if (!onTv || menu == null) return
         showControls(if (menu == PlayerMenu.SUBTITLES) TvKey.Subtitles else if (ui.film.forSpeed || !ui.film.sounds) TvKey.Speed else TvKey.Sound)
@@ -1585,6 +1639,23 @@ class PlayerActivity : ComponentActivity() {
         // The size chosen here counts, not the one a subtitle file asks for.
         subtitles.setApplyEmbeddedFontSizes(false)
         subtitles.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * style.size.scale)
+        subtitles.setBottomPaddingFraction(SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + ui.subtitleHeight / 100f)
+    }
+
+    private fun setSubtitleHeight(percent: Int) {
+        ui.subtitleHeight = percent
+        prefs?.subtitleHeight = percent
+        applySubtitleStyle(ui.subtitleStyle)
+        placeSubtitles()
+    }
+
+    /** So much higher the subtitles stand just above an open menu: what is changed in it is seen on them. */
+    private fun aboveMenu(subtitles: View): Float {
+        val view = playerView ?: return 0f
+        val picture = subtitles.parent as? View ?: return 0f
+        val covered = picture.bottom - (view.height - ui.menuCovers)
+        val free = subtitles.height * (SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + ui.subtitleHeight / 100f)
+        return (covered - free + 6 * resources.displayMetrics.density).coerceIn(0f, (subtitles.height * 0.92f - free).coerceAtLeast(0f))
     }
 
     /**
@@ -1594,7 +1665,11 @@ class PlayerActivity : ComponentActivity() {
     private fun placeSubtitles() {
         val subtitles = playerView?.subtitleView ?: return
         val raised = ui.controlsVisible && !ui.inPip && !failed
-        val target = if (raised) -(if (onTv) TV_SUBTITLE_LIFT_DP else SUBTITLE_LIFT_DP) * resources.displayMetrics.density else 0f
+        val target = when {
+            ui.menu == PlayerMenu.SUBTITLES && ui.menuCovers > 0 && !onTv && !ui.inPip -> -aboveMenu(subtitles)
+            raised -> -(if (onTv) TV_SUBTITLE_LIFT_DP else SUBTITLE_LIFT_DP) * resources.displayMetrics.density
+            else -> 0f
+        }
         if (onTv) playerView?.let { besidePanel(it, panel = ui.menu != null || ui.film.episodesOpen) }
         if (subtitles.translationY != target) subtitles.animate().translationY(target).setDuration(150).start()
     }
@@ -1640,6 +1715,11 @@ class PlayerActivity : ComponentActivity() {
         ui.menuContent = menuContent(player)
         ui.menu = menu
         if (onTv) hideControls() else playerView?.hideController()
+    }
+
+    /** What an open menu lists has changed. (A television's closes with each choice.) */
+    private fun refreshMenu() {
+        if (ui.menu != null && !onTv) player?.let { ui.menuContent = menuContent(it) }
     }
 
     /** The tracks of [type] a menu can offer: supported, and not forced (those are always shown). */
@@ -1696,7 +1776,16 @@ class PlayerActivity : ComponentActivity() {
                     MenuChoice(id, name, if (total > 1) "Track $n of $total" else null, chosenAudio && group.isTrackSelected(i))
                 }
         }
-        return PlayerMenuContent(subtitles = subtitleChoices, audio = audioChoices, speeds = if (ui.live) emptyList() else SPEEDS, speed = player.playbackParameters.speed)
+        val shown = subtitles.indexOfFirst { (group, i) -> group.isTrackSelected(i) }
+        return PlayerMenuContent(
+            subtitles = subtitleChoices, audio = if (onTv) audioChoices else soundLines(audio.mapIndexed(::soundTrack), audio.indexOfFirst { (group, i) -> group.isTrackSelected(i) }),
+            speeds = if (ui.live) emptyList() else SPEEDS, speed = player.playbackParameters.speed,
+            languages = if (onTv) emptyList() else subtitleGroups(infos.mapIndexed { id, info -> PlayerTrack(id, info.languageName.orEmpty(), info = info) }, listOfNotNull(prefs?.subtitleLanguage) + downloadLanguages() + preferredSubtitleLanguages()).byNativeName(), subtitle = shown,
+        )
+    }
+
+    private fun soundTrack(id: Int, track: Pair<Tracks.Group, Int>): SoundTrack = track.first.getTrackFormat(track.second).let { format ->
+        SoundTrack(id, format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }, format.label, format.channelCount.coerceAtLeast(0), soundFormat(format.sampleMimeType))
     }
 
     /** The languages the subtitle menu lists first: the one chosen last, then the device's, then English. */
@@ -1711,11 +1800,14 @@ class PlayerActivity : ComponentActivity() {
     private fun subtitleInfo(format: Format): SubtitleTrackInfo = subtitleInfo(
         format.language, format.label,
         fromAddon = format.id?.contains("addon:") == true || format.roleFlags and C.ROLE_FLAG_SUPPLEMENTARY != 0,
+        // (Text that was unpacked on the way says so, and what it was before.)
+        type = if (format.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) format.codecs else format.sampleMimeType,
+        hearing = format.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0,
     )
 
-    private fun subtitleInfo(file: MediaItem.SubtitleConfiguration): SubtitleTrackInfo = subtitleInfo(file.language, file.label, fromAddon = true)
+    private fun subtitleInfo(file: MediaItem.SubtitleConfiguration): SubtitleTrackInfo = subtitleInfo(file.language, file.label, fromAddon = true, type = file.mimeType)
 
-    private fun subtitleInfo(language: String?, label: String?, fromAddon: Boolean): SubtitleTrackInfo {
+    private fun subtitleInfo(language: String?, label: String?, fromAddon: Boolean, type: String?, hearing: Boolean = false): SubtitleTrackInfo {
         val code = language?.trim()?.takeIf { it.isNotEmpty() && it != C.LANGUAGE_UNDETERMINED }
         val normalized = code?.let(Util::normalizeLanguageCode)
         val name = normalized?.let { lang ->
@@ -1726,15 +1818,17 @@ class PlayerActivity : ComponentActivity() {
         return SubtitleTrackInfo(
             language = normalized,
             languageName = name,
-            label = if (fromAddon) null else label,
-            addon = if (fromAddon) label?.takeIf { it.isNotBlank() } ?: "Subtitle addon" else null,
+            // (An addon's own name for the file stands before the addon's: [addonSubtitles].)
+            label = if (fromAddon) label?.substringBeforeLast(LABEL_AND_ADDON, "")?.ifBlank { null } else label,
+            addon = if (fromAddon) label?.substringAfterLast(LABEL_AND_ADDON)?.takeIf { it.isNotBlank() } ?: "Subtitle addon" else null,
+            kind = subtitleKind(label) ?: if (hearing) SubtitleKind.Hearing else null,
+            format = subtitleFormat(type),
         )
     }
 
     /** A line of the subtitle menu: -1 is "Off" (only forced subtitles are shown). */
     private fun chooseSubtitle(id: Int) {
-        ui.menu = null
-        placeSubtitles()
+        chosenInMenu { it.copy(subtitle = id) }
         val player = player ?: return
         menuLateSubtitles.getOrNull(id - menuSubtitles.size)?.let { file ->
             // Remembered as any other choice ([noteSubtitleChoice] sees it when it is made below).
@@ -1758,8 +1852,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** A line of the audio menu: -1 is "Auto" (the device's languages first). */
     private fun chooseAudio(id: Int) {
-        ui.menu = null
-        placeSubtitles()
+        chosenInMenu { menu -> menu.copy(audio = menu.audio.map { it.copy(selected = it.id == id) }) }
         val player = player ?: return
         val parameters = player.trackSelectionParameters.buildUpon()
         val track = menuAudio.getOrNull(id)
@@ -1773,9 +1866,18 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun chooseSpeed(speed: Float) {
-        ui.menu = null
-        placeSubtitles()
+        chosenInMenu { it.copy(speed = speed) }
         player?.setPlaybackSpeed(speed)
+    }
+
+    /** A television's menu closes with a choice. That of a phone shows it at once, and closes by itself where it is done with it. */
+    private fun chosenInMenu(shows: (PlayerMenuContent) -> PlayerMenuContent) {
+        if (onTv) {
+            ui.menu = null
+            placeSubtitles()
+        } else {
+            ui.menuContent = shows(ui.menuContent)
+        }
     }
 
     // ------------------------------------------------------------------------------------
@@ -1914,6 +2016,7 @@ class PlayerActivity : ComponentActivity() {
             if (failed || ended || tracks.isEmpty) return
             chooseAfterReopening(tracks)
             chooseAsBefore(tracks)
+            refreshMenu()
             val chapters = chaptersOf(tracks)
             nextUp.onChapters(chapters)
             skipIntro.onChapters(chapters)
@@ -2195,8 +2298,9 @@ class PlayerActivity : ComponentActivity() {
             ui.unseekable = !seeks
             player?.currentTracks?.let(::noteTracks)
         }
-        // Its menu has the speed, the sound tracks and "Open in another app": it can have none of them.
-        val settings = !ui.live || request?.let(OtherPlayer::labelFor) != null || player?.let { menuTracks(it.currentTracks, C.TRACK_TYPE_AUDIO).size > 1 } == true
+        audioButton?.visibility = if (player?.let { menuTracks(it.currentTracks, C.TRACK_TYPE_AUDIO).isNotEmpty() } == true) View.VISIBLE else View.GONE
+        // Its menu has the speed and "Open in another app": it can have none of them.
+        val settings = !ui.live || request?.let(OtherPlayer::labelFor) != null
         view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility = if (settings) View.VISIBLE else View.GONE
     }
 

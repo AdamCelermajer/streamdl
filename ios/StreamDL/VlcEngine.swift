@@ -92,7 +92,13 @@ final class VlcEngine: NSObject, SharedVideoEngine {
     func setRate(rate: Float) { player.rate = rate }
 
     func audioTracks() -> [SharedEngineTrack] {
-        tracks(player.audioTrackIndexes, player.audioTrackNames)
+        let known = (player.media?.tracksInformation as? [[String: Any]]) ?? []
+        return tracks(player.audioTrackIndexes, player.audioTrackNames).map { track in
+            guard let sound = known.first(where: { ($0[VLCMediaTracksInformationId] as? NSNumber)?.int32Value == track.id }) else { return track }
+            let codec = (sound[VLCMediaTracksInformationCodec] as? NSNumber)?.uint32Value ?? 0
+            let channels = (sound[VLCMediaTracksInformationAudioChannelsNumber] as? NSNumber)?.int32Value ?? 0
+            return SharedEngineTrack(id: track.id, name: track.name, codec: Int32(bitPattern: codec), channels: channels)
+        }
     }
 
     func currentAudio() -> Int32 { player.currentAudioTrackIndex }
@@ -106,6 +112,9 @@ final class VlcEngine: NSObject, SharedVideoEngine {
     func currentSubtitle() -> Int32 { player.currentVideoSubTitleIndex }
 
     func selectSubtitle(id: Int32) { player.currentVideoSubTitleIndex = id }
+
+    /// (VLC counts in microseconds.)
+    func delaySubtitles(ms: Int32) { player.currentVideoSubTitleDelay = Int(ms) * 1000 }
 
     func chapters() -> [SharedEngineChapter] {
         // (-1: of the title that plays.)
@@ -124,7 +133,7 @@ final class VlcEngine: NSObject, SharedVideoEngine {
         for (i, value) in ids.enumerated() {
             guard let id = (value as? NSNumber)?.int32Value else { continue }
             let name = i < names.count ? ((names[i] as? String) ?? "Track \(i + 1)") : "Track \(i + 1)"
-            out.append(SharedEngineTrack(id: id, name: name))
+            out.append(SharedEngineTrack(id: id, name: name, codec: 0, channels: 0))
         }
         return out
     }

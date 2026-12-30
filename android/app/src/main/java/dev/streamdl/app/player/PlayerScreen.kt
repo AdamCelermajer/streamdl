@@ -105,6 +105,10 @@ internal fun PlayerScreen(
     onHideControls: () -> Unit = {},
     playingId: () -> String = { "" },
     season: () -> Int? = { null },
+    onSubtitleDelay: (Int) -> Unit = {},
+    onSubtitleHeight: (Int) -> Unit = {},
+    /** An open menu covers so many pixels of the screen from below. */
+    onMenuCovers: (Int) -> Unit = {},
 ) {
     val next by nextUp.state.collectAsState()
     // The app's own theme (charcoal and amber), also for the menus and the error screen.
@@ -196,12 +200,12 @@ internal fun PlayerScreen(
                 PlayerMenuPanel(
                     menu = menu,
                     content = state.menuContent,
+                    look = SubtitleLook(state.subtitleStyle, onSubtitleStyle, background = true, state.subtitleDelayMs, onSubtitleDelay, state.subtitleHeight, onSubtitleHeight),
                     onSubtitle = onSubtitleChoice,
                     onAudio = onAudioChoice,
                     onSpeed = onSpeedChoice,
                     onDismiss = onCloseMenu,
-                    subtitleStyle = state.subtitleStyle,
-                    onSubtitleStyle = onSubtitleStyle,
+                    onCovers = onMenuCovers,
                     otherPlayer = otherPlayer,
                     onOtherPlayer = onOtherPlayer,
                 )

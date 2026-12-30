@@ -43,6 +43,7 @@ import dev.streamdl.app.ui.desk.DeskText
 import dev.streamdl.app.ui.desk.MenuLine
 import dev.streamdl.app.ui.desk.PageSide
 import dev.streamdl.app.ui.desk.Select
+import dev.streamdl.app.ui.desk.SelectButton
 import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.desk.reaches
 import dev.streamdl.app.ui.theme.Palette
@@ -108,6 +109,10 @@ internal fun Said(text: String, modifier: Modifier = Modifier, color: Color = Pa
 internal fun <T> Choice(name: String, choices: List<T>, chosen: T, label: (T) -> String, onChoose: (T) -> Unit) = Setting(name) {
     Select(label(chosen), Modifier.reaches(12.dp), name = name, style = Value) { choices.map { choice -> MenuLine(label(choice), chosen = choice == chosen) { onChoose(choice) } } }
 }
+
+/** The same for what has a list of its own: [onOpen] shows it. */
+@Composable
+internal fun Choice(name: String, chosen: String, onOpen: () -> Unit) = Setting(name) { SelectButton(chosen, Modifier.reaches(12.dp), name = name, style = Value, onClick = onOpen) }
 
 /** On or off. */
 @Composable

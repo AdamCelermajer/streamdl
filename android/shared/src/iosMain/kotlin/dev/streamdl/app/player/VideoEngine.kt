@@ -21,7 +21,7 @@ interface VideoEngine {
      */
     fun open(url: String, userAgent: String?, referrer: String?, startMs: Long, subtitleScale: Int)
 
-    /** Adds a subtitle file (an addon's, http(s)) to the open video; [select] shows it at once. */
+    /** Adds a subtitle file (an addon's, http(s), or a saved one) to the open video; [select] shows it at once. */
     fun addSubtitle(url: String, select: Boolean)
 
     fun play()
@@ -65,6 +65,9 @@ interface VideoEngine {
     fun currentSubtitle(): Int
     fun selectSubtitle(id: Int)
 
+    /** Subtitles are shown so much later than their file says; below 0: earlier. Of the open video only. */
+    fun delaySubtitles(ms: Int)
+
     /** The chapters of the file; empty while they are not known, or when it has none. */
     fun chapters(): List<EngineChapter>
 }
@@ -72,8 +75,8 @@ interface VideoEngine {
 /** A chapter as VLC lists it. */
 class EngineChapter(val startMs: Long, val name: String?)
 
-/** A track as VLC lists it. */
-class EngineTrack(val id: Int, val name: String)
+/** A track as VLC lists it. Of a sound track also its codec, as VLC's four letters in a number, and its channels; 0: not said. */
+class EngineTrack(val id: Int, val name: String, val codec: Int, val channels: Int)
 
 /** Makes a fresh [VideoEngine] for each player screen (Swift: `VlcEngineFactory`). */
 interface VideoEngineFactory {
@@ -84,6 +87,19 @@ interface VideoEngineFactory {
 internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
     val view: UIView get() = vlc.view
     private val place = SoughtPlace()
+    private val files = OfferedSubtitles(object : OfferedSubtitles.Tracks {
+        override fun ids() = vlc.subtitleTracks().map { it.id }
+        override fun current() = vlc.currentSubtitle()
+        override fun select(id: Int) = vlc.selectSubtitle(id)
+        override fun load(file: SubtitleFile) {
+            (if (file.local) fileLink(file.url) else file.url)?.let { vlc.addSubtitle(it, true) }
+        }
+        override fun shownLanguage() = vlc.subtitleTracks().firstOrNull { it.id == vlc.currentSubtitle() }?.let { languageOfName(it.name) }
+        override fun isOpen() = open
+    })
+    private var open = false
+    private var delayMs = 0
+    private var delayed = 0
 
     /**
      * VLC sends only a User-Agent and a Referer: a stream that needs more (a cookie, a token
@@ -94,6 +110,10 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
 
     override fun open(video: EngineVideo) {
         place.forget()
+        files.forget()
+        open = false
+        delayMs = 0
+        delayed = 0
         vlc.open(
             if (video.local) fileLink(video.url) ?: video.url else video.url,
             video.headers.firstOrNull { it.first.equals("user-agent", true) }?.second,
@@ -103,9 +123,8 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
         )
     }
 
-    override fun addSubtitle(file: SubtitleFile, select: Boolean) {
-        (if (file.local) fileLink(file.url) else file.url)?.let { vlc.addSubtitle(it, select) }
-    }
+    override fun addSubtitle(file: SubtitleFile, select: Boolean) = files.add(file, select)
+    override val takesAllSubtitles: Boolean get() = true
 
     private fun fileLink(path: String): String? = NSURL.fileURLWithPath(path).absoluteString
 
@@ -124,7 +143,18 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
     override fun durationMs() = vlc.durationMs()
 
     /** VLCMediaPlayerState values. */
-    override fun state(): EngineState = when (vlc.state()) {
+    override fun state(): EngineState {
+        if (!open) open = vlc.isPlaying() && (vlc.audioTracks().isNotEmpty() || vlc.hasPicture())
+        files.look()
+        // (VLC keeps it with the video, and knows that only once it plays.)
+        if (delayed != delayMs && vlc.isPlaying()) {
+            delayed = delayMs
+            vlc.delaySubtitles(delayMs)
+        }
+        return stateOf(vlc.state())
+    }
+
+    private fun stateOf(vlc: Int): EngineState = when (vlc) {
         0 -> EngineState.STOPPED
         1 -> EngineState.OPENING
         2 -> EngineState.BUFFERING
@@ -138,12 +168,29 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
     override fun isPlaying() = vlc.isPlaying()
     override fun hasPicture() = vlc.hasPicture()
     override fun setRate(rate: Float) = vlc.setRate(rate)
-    override fun audioTracks() = vlc.audioTracks().map { PlayerTrack(it.id, it.name) }
+    override fun audioTracks() = vlc.audioTracks().map { PlayerTrack(it.id, it.name, info = infoOf(it.name), channels = it.channels, format = soundFormat(it.codec)) }
     override fun currentAudio() = vlc.currentAudio()
     override fun selectAudio(id: Int) = vlc.selectAudio(id)
-    override fun subtitleTracks() = vlc.subtitleTracks().map { PlayerTrack(it.id, it.name) }
-    override fun currentSubtitle() = vlc.currentSubtitle()
-    override fun selectSubtitle(id: Int) = vlc.selectSubtitle(id)
+
+    override fun subtitleTracks(): List<PlayerTrack> {
+        val inside = files.inside()
+        return vlc.subtitleTracks().filter { it.id in inside }.map { PlayerTrack(it.id, it.name, info = infoOf(it.name)) } + files.files.map { (id, file) ->
+            val kind = subtitleKind(file.label) ?: subtitleKind(file.lang)
+            PlayerTrack(id, file.lang, info = SubtitleTrackInfo(languageCode(file.lang), languageName(file.lang), file.label, file.addon.ifBlank { "Subtitle addon" }, kind))
+        }
+    }
+
+    private fun infoOf(name: String): SubtitleTrackInfo {
+        val (said, own) = trackOfName(name)
+        val language = said ?: languageOfName(name)
+        return SubtitleTrackInfo(language?.let(::languageCode), language?.let(::languageName), own, addon = null, subtitleKind(own))
+    }
+
+    override fun currentSubtitle() = files.current()
+    override fun selectSubtitle(id: Int) = files.select(id)
+    override fun delaySubtitles(ms: Int) {
+        delayMs = ms
+    }
 
     /** VLC takes the size when the video is opened, and draws no box behind the text. */
     override fun setSubtitleStyle(style: SubtitleStyle) = false

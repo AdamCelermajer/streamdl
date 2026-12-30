@@ -144,15 +144,19 @@ internal fun Modifier.pressWithMenu(
 internal fun Select(text: String, modifier: Modifier = Modifier, name: String? = null, quiet: Boolean = false, style: TextStyle = DeskText.Strong, gap: Dp = 6.dp, lines: () -> List<MenuLine>) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        Row(
-            Modifier.height(42.dp).press(8.dp, role = Role.DropdownList) { open = true }.padding(horizontal = 12.dp)
-                .then(if (name == null) Modifier else Modifier.semantics { contentDescription = "$name: $text" }),
-            horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text, style = style, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).wrapContentHeight(unbounded = true).then(if (name == null) Modifier else Modifier.clearAndSetSemantics { }))
-            Icon(Ph.Down, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
-        }
+        SelectButton(text, name = name, quiet = quiet, style = style, gap = gap) { open = true }
         // Its words are right under what is chosen.
         DeskMenu(open, onDismiss = { open = false }, start = (-7).dp, lines = lines)
     }
+}
+
+/** What is chosen, and the arrow that says there is more. */
+@Composable
+internal fun SelectButton(text: String, modifier: Modifier = Modifier, name: String? = null, quiet: Boolean = false, style: TextStyle = DeskText.Strong, gap: Dp = 6.dp, onClick: () -> Unit) = Row(
+    modifier.height(42.dp).press(8.dp, role = Role.DropdownList, onClick = onClick).padding(horizontal = 12.dp)
+        .then(if (name == null) Modifier else Modifier.semantics { contentDescription = "$name: $text" }),
+    horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(text, style = style, color = if (quiet) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).wrapContentHeight(unbounded = true).then(if (name == null) Modifier else Modifier.clearAndSetSemantics { }))
+    Icon(Ph.Down, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
 }

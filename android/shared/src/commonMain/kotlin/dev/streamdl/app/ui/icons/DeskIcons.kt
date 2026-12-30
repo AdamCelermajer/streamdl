@@ -23,3 +23,4 @@ val Icons.Rounded.DragHandle: ImageVector by drawn(
     "M9 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6-12a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
 )
 val Icons.Rounded.Remove: ImageVector by drawn("Remove", "M5 11h14v2H5z")
+val Icons.Rounded.GraphicEq: ImageVector by drawn("GraphicEq", "M7 18h2V6H7zm4 4h2V2h-2zM3 14h2v-4H3zm12 4h2V6h-2zm4-8v4h2v-4z")

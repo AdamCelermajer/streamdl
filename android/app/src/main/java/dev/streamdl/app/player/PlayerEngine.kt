@@ -27,6 +27,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
@@ -107,6 +108,7 @@ private class PlayerRenderers(
     private val ffmpeg: Boolean,
     failedDecoders: Set<String>,
     private val decodesSound: () -> Boolean,
+    private val subtitleDelayMs: () -> Int,
 ) : DefaultRenderersFactory(app) {
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
@@ -170,7 +172,7 @@ private class PlayerRenderers(
     /** Subtitles that are pictures come as they are in the file ([TextSubtitles]): the renderer unpacks them, on a thread of its own. */
     @Suppress("DEPRECATION")
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
-        out += TextRenderer(output, outputLooper).apply { experimentalSetLegacyDecodingEnabled(true) }
+        out += LateText(TextRenderer(output, outputLooper).apply { experimentalSetLegacyDecodingEnabled(true) }, subtitleDelayMs)
     }
 
     /** The threads that carry a film to the chip and back go before those that load, unpack and check: each picture waits for them. */
@@ -179,6 +181,12 @@ private class PlayerRenderers(
         { HandlerThread("StreamDL:decoded", Process.THREAD_PRIORITY_AUDIO) },
         { HandlerThread("StreamDL:decode", Process.THREAD_PRIORITY_AUDIO) },
     )
+}
+
+/** Subtitles that are [delayMs] behind what their file says: for them it is that much earlier. */
+@OptIn(UnstableApi::class)
+internal class LateText(text: Renderer, private val delayMs: () -> Int) : ForwardingRenderer(text) {
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) = super.render(positionUs - delayMs() * 1000L, elapsedRealtimeUs)
 }
 
 /**
@@ -304,6 +312,7 @@ internal fun buildPlayer(
     held: () -> Boolean = { false },
     decodesSound: () -> Boolean = { false },
     onRate: ((Float) -> Unit)? = null,
+    subtitleDelayMs: () -> Int = { 0 },
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
     // the text of a network error: none of them are printed. What failed is logged by the
@@ -347,7 +356,7 @@ internal fun buildPlayer(
     val ffmpeg = ffmpegAvailable()
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
-    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, decodesSound))
+    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, decodesSound, subtitleDelayMs))
         .setMediaSourceFactory(if (radio) mediaSources else FilmSources(mediaSources, held))
         .setTrackSelector(selector)
         .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }, held = held))
@@ -731,9 +740,9 @@ private class SubtitleAwareDataSource(
     }
 }
 
-/** At most this many of the addons' subtitle files of one language are offered, and this many in all. */
+/** At most this many of the addons' subtitle files are offered of one language, and in all. (Each is loaded only when it is shown.) */
 private const val MAX_SUBTITLES_PER_LANGUAGE = 2
-private const val MAX_ADDON_SUBTITLES = 40
+private const val MAX_ADDON_SUBTITLES = 60
 
 /**
  * Subtitle files as extra subtitle tracks of the video: those saved with a download ([saved];
@@ -741,8 +750,8 @@ private const val MAX_ADDON_SUBTITLES = 40
  * file, so all of them, and first) and those the subtitle addons have for it ([tracks]).
  *
  * Addons return long lists (every language, several files each). So: the languages in
- * [preferred] come first, then the others in the addon's order; a few files per language, the
- * saved ones first. Each is labelled with its addon's name (and the addon's own label for the
+ * [preferred] come first, then the others in the addon's order; a few files per language ([mostOfOwn]
+ * in one of [preferred]), the saved ones first. Each is labelled with its addon's name (and the addon's own label for the
  * file, if any), and has an id that starts with "addon:": the player's subtitle menu names it
  * by language and addon from that ([subtitleMenu]). They are also marked "supplementary".
  * The file type is taken from the link (WebVTT, SSA/ASS, TTML), else SubRip, what addons serve.
@@ -753,11 +762,13 @@ internal fun addonSubtitles(
     preferred: List<String>,
     saved: List<SubtitleTrack> = emptyList(),
     ofStream: List<SubtitleTrack> = emptyList(),
+    mostOfOwn: Int = MAX_SUBTITLES_PER_LANGUAGE,
 ): List<MediaItem.SubtitleConfiguration> {
     data class Kept(val language: String, val track: SubtitleTrack, val uri: Uri)
 
     fun languageOf(track: SubtitleTrack) = Util.normalizeLanguageCode(addonLanguage(track.lang)).ifBlank { C.LANGUAGE_UNDETERMINED }
 
+    val wanted = preferred.map { Util.normalizeLanguageCode(it) }
     val perLanguage = HashMap<String, Int>()
     val kept = ArrayList<Kept>()
     for (track in saved) {
@@ -774,12 +785,11 @@ internal fun addonSubtitles(
         val language = languageOf(track)
         if (at >= ofStream.size) {
             val count = perLanguage[language] ?: 0
-            if (count >= MAX_SUBTITLES_PER_LANGUAGE) continue
+            if (count >= if (language in wanted) mostOfOwn else MAX_SUBTITLES_PER_LANGUAGE) continue
             perLanguage[language] = count + 1
         }
         kept += Kept(language, track, uri)
     }
-    val wanted = preferred.map { Util.normalizeLanguageCode(it) }
     val ordered = kept.sortedBy { wanted.indexOf(it.language).let { at -> if (at < 0) Int.MAX_VALUE else at } }
     return ordered.take(MAX_ADDON_SUBTITLES).map { (language, track, uri) ->
         MediaItem.SubtitleConfiguration.Builder(uri)
@@ -787,7 +797,7 @@ internal fun addonSubtitles(
             .setLanguage(language)
             .setLabel(
                 listOfNotNull(ownLabel(track), track.addonName.ifBlank { null })
-                    .joinToString(" · ")
+                    .joinToString(LABEL_AND_ADDON)
                     .ifEmpty { "Subtitle addon" },
             )
             .setRoleFlags(C.ROLE_FLAG_SUPPLEMENTARY)
@@ -795,6 +805,8 @@ internal fun addonSubtitles(
             .build()
     }
 }
+
+internal const val LABEL_AND_ADDON = " · "
 
 /** What tells the file from the others in its language: the addon's label, or more than a name in the language ("English (SDH)"). */
 private fun ownLabel(track: SubtitleTrack): String? =
@@ -830,4 +842,39 @@ internal fun subtitleMimeType(url: String): String {
         ASS_IN_QUERY.containsMatchIn(query) -> MimeTypes.TEXT_SSA
         else -> MimeTypes.APPLICATION_SUBRIP
     }
+}
+
+/** "SRT": what a menu calls the type of a subtitle track. */
+internal fun subtitleFormat(type: String?): String? = when (type) {
+    MimeTypes.APPLICATION_SUBRIP -> "SRT"
+    MimeTypes.TEXT_SSA -> "ASS"
+    MimeTypes.TEXT_VTT, MimeTypes.APPLICATION_MP4VTT -> "VTT"
+    MimeTypes.APPLICATION_TTML -> "TTML"
+    MimeTypes.APPLICATION_TX3G -> "TX3G"
+    MimeTypes.APPLICATION_PGS -> "PGS"
+    MimeTypes.APPLICATION_VOBSUB -> "VOB"
+    MimeTypes.APPLICATION_DVBSUBS -> "DVB"
+    MimeTypes.APPLICATION_CEA608, MimeTypes.APPLICATION_CEA708, MimeTypes.APPLICATION_MP4CEA608 -> "CC"
+    else -> null
+}
+
+/** The same for a sound track: "E-AC3". */
+internal fun soundFormat(type: String?): String? = when (type) {
+    MimeTypes.AUDIO_AAC -> "AAC"
+    MimeTypes.AUDIO_AC3 -> "AC3"
+    MimeTypes.AUDIO_E_AC3 -> "E-AC3"
+    MimeTypes.AUDIO_E_AC3_JOC -> "Atmos"
+    MimeTypes.AUDIO_AC4 -> "AC4"
+    MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+    MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+    MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+    MimeTypes.AUDIO_DTS_X -> "DTS:X"
+    MimeTypes.AUDIO_MPEG -> "MP3"
+    MimeTypes.AUDIO_MPEG_L2 -> "MP2"
+    MimeTypes.AUDIO_OPUS -> "Opus"
+    MimeTypes.AUDIO_VORBIS -> "Vorbis"
+    MimeTypes.AUDIO_FLAC -> "FLAC"
+    MimeTypes.AUDIO_ALAC -> "ALAC"
+    MimeTypes.AUDIO_RAW -> "PCM"
+    else -> null
 }

@@ -3,6 +3,7 @@ package dev.streamdl.app.ui.streams
 import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
+import dev.streamdl.app.player.languageTag
 import dev.streamdl.app.ui.common.formatBytes
 
 // The choice behind the download button of an episode or a movie: which of the addons' streams
@@ -24,8 +25,8 @@ data class SmartWish(
     val minutes: Int? = null,
     /** Languages (2-letter codes) the user understands: a dub in another one is the last choice. */
     val languages: Set<String> = setOf("en"),
-    /** Prefer files that bring subtitles: inside, or sent by the addon. */
-    val subtitles: Boolean = true,
+    /** Prefer files that bring subtitles in one of these languages: inside, or sent by the addon. (Those of the subtitle addons go with any file.) */
+    val subtitles: List<String> = listOf("en"),
     /** `StreamItem.bingeGroup` of what was downloaded of this show before: more of the same is preferred. */
     val worked: String? = null,
     /** A torrent only when no link is acceptable: it is downloaded only while the app is on screen ([dev.streamdl.app.platform.AppPlatform.torrentsNeedApp]). */
@@ -160,7 +161,7 @@ private fun score(facts: StreamFacts, wish: SmartWish): Int {
     if (facts.av1) points -= 40
     // Without a basis every other screen can show, its colours are wrong there.
     if (facts.onlyDolbyVision) points -= 60
-    if (wish.subtitles && facts.subtitles) points += 20
+    if (wish.subtitles.any { facts.severalSubtitles || it.substringBefore('-') in facts.subtitles }) points += 20
     when (facts.cached) {
         true -> points += 40
         false -> points -= 150
@@ -171,7 +172,7 @@ private fun score(facts: StreamFacts, wish: SmartWish): Int {
         if (facts.seeders == 0) points -= 100 else if (facts.seeders < 4) points -= 40
     }
     if (facts.isForeignDub(wish.languages)) points -= 250
-    if (facts.burntInSubtitles) points -= 200
+    if (facts.burntIn != null && facts.burntIn !in wish.languages && wish.subtitles.none { it.substringBefore('-') == facts.burntIn }) points -= 200
     return points
 }
 
@@ -232,8 +233,11 @@ internal class StreamFacts(
     /** The file is ready (true) or has to be fetched first (false); null: not said. */
     val cached: Boolean?,
     val seeders: Int?,
-    val subtitles: Boolean,
-    val burntInSubtitles: Boolean,
+    /** The languages of its subtitles, as far as it names them. */
+    val subtitles: Set<String>,
+    val severalSubtitles: Boolean,
+    /** The language of subtitles that are part of the picture; "?": not said. Null: there are none. */
+    val burntIn: String?,
     /** Audio languages it names (2-letter codes; "?" for one not known here). */
     val audio: Set<String>,
     /** "Dual audio", "Multi": the original sound is most likely among them. */
@@ -274,8 +278,9 @@ internal fun factsOf(stream: StreamItem, title: String): StreamFacts {
         onlyDolbyVision = dolbyVision && !says("hdr", "hdr10", "hdr10plus", "hdr10p"),
         cached = cachedIn(name, titleWords) ?: cachedIn(description, titleWords),
         seeders = SEEDERS.firstNotNullOfOrNull { it.find(description)?.groupValues?.get(1)?.toIntOrNull() },
-        subtitles = stream.subtitles.isNotEmpty() || SUBTITLES.any { " $it " in all },
-        burntInSubtitles = BURNT_IN.any { " $it " in text },
+        subtitles = stream.subtitles.mapTo(HashSet()) { languageTag(it.lang).substringBefore('-') } + subtitlesIn(all),
+        severalSubtitles = SEVERAL_SUBTITLES.any { " $it " in all },
+        burntIn = BURNT_IN.entries.firstOrNull { " ${it.key} " in text }?.value,
         audio = flagsIn(description) + flagsIn(name) + LANGUAGE_WORDS.filterKeys { " $it " in text }.values,
         severalLanguages = says("multi", "dual", "dual audio", "multi audio", "multi5", "multi6"),
         words = all,
@@ -327,11 +332,26 @@ private val OFF_SCREEN = listOf(
     "cam", "camrip", "hdcam", "ts", "hdts", "telesync", "tc", "hdtc", "telecine", "scr", "screener", "dvdscr", "webscreener",
     "predvd", "predvdrip", "r5",
 )
-private val SUBTITLES = listOf(
-    "multi sub", "multi subs", "multisub", "multisubs", "msub", "msubs", "esub", "esubs", "engsub", "engsubs",
-    "eng sub", "eng subs", "english sub", "english subs",
-)
-private val BURNT_IN = listOf("korsub", "hc", "hardsub", "hardsubs", "hardsubbed", "hardcoded", "vostfr", "subfrench")
+private val SEVERAL_SUBTITLES = listOf("multi sub", "multi subs", "multisub", "multisubs", "msub", "msubs", "multiple subs", "multiple subtitles", "multi subtitles")
+private val BURNT_IN = mapOf("korsub" to "ko", "vostfr" to "fr", "subfrench" to "fr", "hc" to "?", "hardsub" to "?", "hardsubs" to "?", "hardsubbed" to "?", "hardcoded" to "?")
+private val SUBTITLE_WORDS = setOf("sub", "subs", "subtitle", "subtitles", "softsub", "softsubs")
+
+/** The languages that stand beside a word for subtitles: "eng subs", "Sub Ita", "Romanian subtitles". */
+private fun subtitlesIn(words: String): Set<String> {
+    val out = HashSet<String>()
+    val all = words.trim().split(' ')
+    for ((at, word) in all.withIndex()) {
+        if (word == "esub" || word == "esubs" || word == "engsub" || word == "engsubs") out += "en"
+        if (word !in SUBTITLE_WORDS) continue
+        // (A code of two letters can be any word.)
+        fun language(at: Int) = all.getOrNull(at)?.takeIf { it.length > 2 }?.let { languageTag(it).substringBefore('-') }?.takeIf { it.length == 2 }
+        language(at - 1)?.let(out::add)
+        // ("Subs: ENG ITA FRE")
+        var after = at + 1
+        while (true) out += language(after++) ?: break
+    }
+    return out
+}
 
 private val SEEDERS = listOf(
     Regex("(?:👤|👥|🌱)\\s*(\\d+)"),

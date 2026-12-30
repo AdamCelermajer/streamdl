@@ -12,7 +12,7 @@
 - **Smart download**: the arrow on an episode (and the Download button of a movie) picks the
   stream itself: the best quality within your limits, and English subtitles are saved with it.
   The limits are in Settings -> Downloads: largest episode (2 GB to begin with) and movie
-  (3 GB), highest resolution, subtitle language. When nothing fits, the stream sheet opens and
+  (3 GB), highest resolution, and the languages of the subtitles, as many as you like. When nothing fits, the stream sheet opens and
   says why. To pick a stream yourself, tap the episode.
   A stream that turns out to be of no use (a clip in place of the video, a dead link, a server that
   cannot be reached) is replaced by the next best one. A stream you picked yourself never is.
@@ -32,7 +32,7 @@
   (AC-3, E-AC-3, DTS, TrueHD, HEVC 10-bit and the like). Seek bar, 10 s back/forward, double-tap
   seek, slide a finger left or right to move the time, up or down for the brightness (left half) and
   the volume (right half; on the iPhone the brightness everywhere), playback speed, audio track, subtitles inside the video, sent along
-  with the stream and from subtitle addons (named by language and addon), subtitle size and background, picture-in-picture,
+  with the stream and from subtitle addons (named by language and addon), subtitle delay, size, height and background (on the iPhone delay and size), picture-in-picture,
   headset and Bluetooth buttons, a loading spinner until the first picture, Try again (with a
   fresh link from the addon) / Other streams on errors. Progress is reported back for continue watching.
 - **Player on Windows, Mac and Linux**: mpv, with the graphics card where it can decode the video. Audio track, subtitles
@@ -128,8 +128,8 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 
 ## Known limitations
 
-- Subtitles saved with a download are in one language (Settings -> Downloads), at most three
-  files. Downloads made before version 0.2.4 have only the subtitles inside their file when offline.
+- At most three subtitle files of each chosen language are saved with a download. They do not decide which
+  stream is picked: of two that are alike, the one that names a chosen language is taken. Downloads made before version 0.2.4 have only the subtitles inside their file when offline.
 - Smart download reads size, resolution and language from the text the addons write about a
   stream. A stream that does not say its size is never picked while a size limit is set.
 - **Slow first picture for remote streams on the emulator**: 5 to 20 s from tapping a stream to
@@ -146,10 +146,10 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
   has no encrypted ones, so a network that blocks torrents blocks it.
 - YouTube and other non-HTTP stream types are not played. Streams that are a web page open in
   the browser.
-- Subtitles from subtitle addons: at most two files per language; a file is read as SubRip unless
+- Subtitles from subtitle addons: at most twelve files per language (on Android two, and six of those you use); a file is read as SubRip unless
   its link names another type (`.vtt`, `.ass`/`.ssa`, `.ttml`). They are asked for by the video's id
   only (no file hash), so a file may be out of sync: pick the other one. ASS/SSA subtitles are
-  shown with basic styling only; there is no subtitle delay setting.
+  shown with basic styling only.
 - No casting. On a phone, videos do not play in the background, except in Android's small window.
 - Live TV and radio were tested on simulated Android with made-up servers and a few public streams,
   not yet on a phone. There is no switching from channel to channel in the player, and no programme

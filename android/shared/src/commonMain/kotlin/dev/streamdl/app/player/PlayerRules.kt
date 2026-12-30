@@ -163,6 +163,8 @@ class SubtitleTrackInfo(
     /** The subtitle addon the file comes from; null for a track inside the video. */
     val addon: String?,
     val kind: SubtitleKind? = null,
+    /** "SRT", "PGS": how it is written down. Null where that is not known. */
+    val format: String? = null,
 )
 
 /** A line of the subtitle menu: [index] is the track's place in the list given to [subtitleMenu]. */

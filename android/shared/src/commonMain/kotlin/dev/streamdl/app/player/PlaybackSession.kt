@@ -25,6 +25,7 @@ import dev.streamdl.app.torrents.isTorrentAddress
 import dev.streamdl.app.torrents.releaseTorrent
 import dev.streamdl.app.torrents.torrentErrorMessage
 import dev.streamdl.app.torrents.torrentStatusText
+import dev.streamdl.app.ui.streams.SmartPrefsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -114,6 +115,10 @@ internal object CoreSessionSource : SessionSource {
 internal interface PlayerHost {
     /** The user's languages as 2-letter codes ("en", "pl"), the most wanted first. */
     fun languages(): List<String>
+
+    /** The languages of the subtitles that go with downloads: the person reads these, too. */
+    fun downloadLanguages(): List<String> = emptyList()
+
     fun fileExists(path: String): Boolean
 
     /** The player can be seen: a film that gets ready while it cannot does not start. */
@@ -195,6 +200,7 @@ internal class PlaybackSession(
     suspend fun load(startMs: Long?) {
         opening++
         subtitleChosen = false
+        shownBefore = null
         ui.error = null
         ui.waiting = true
         failed = false
@@ -221,6 +227,7 @@ internal class PlaybackSession(
         if (closed) return
         openLink(resumedAtMs)
         if (speed != 1f) engine.setRate(speed)
+        if (subtitleDelayMs != 0) engine.delaySubtitles(subtitleDelayMs)
     }
 
     /** The player opened before there was a link ([opensAtOnce]). False: there is none, or the player was closed. */
@@ -362,6 +369,7 @@ internal class PlaybackSession(
             EngineState.STOPPED -> if (started && (stoppedTicks >= 2 && atTheEnd() || stoppedTicks >= 8 && live.live)) onEnded()
             else -> if (state == EngineState.PLAYING || playing) onPlaying()
         }
+        if (shownBefore != null && (playing || state == EngineState.PAUSED)) showAsBefore()
         if (started && choosingTicks > 0) chooseAsBefore()
         if (started && chapterTicks > 0) lookForChapters()
     }
@@ -607,7 +615,15 @@ internal class PlaybackSession(
     fun menuContent(menu: PlayerMenu): PlayerMenuContent = when (menu) {
         PlayerMenu.SUBTITLES -> {
             val current = engine.currentSubtitle()
-            PlayerMenuContent(subtitles = listOf(MenuChoice(-1, "Off", null, current < 0)) + subtitleLines(engine.subtitleTracks(), current))
+            val tracks = engine.subtitleTracks()
+            PlayerMenuContent(
+                subtitles = listOf(MenuChoice(-1, "Off", null, current < 0)) + subtitleLines(tracks, current),
+                languages = subtitleGroups(tracks, listOfNotNull(prefs.subtitleLanguage) + host.downloadLanguages() + host.languages() + "en").byNativeName(), subtitle = current,
+            )
+        }
+        PlayerMenu.AUDIO -> {
+            val tracks = engine.audioTracks().filter { it.id >= 0 }.map { SoundTrack(it.id, it.info?.language, if (it.info != null) it.info.label else it.name, it.channels, it.format) }
+            PlayerMenuContent(audio = soundLines(tracks, engine.currentAudio()))
         }
         PlayerMenu.SETTINGS -> {
             val current = engine.currentAudio()
@@ -619,8 +635,8 @@ internal class PlaybackSession(
         }
     }
 
-    /** For a menu that has the languages apart from their tracks. [chosen]: the language set in the settings, if any. */
-    fun subtitleGroups(chosen: String): List<SubtitleGroup> = subtitleGroups(engine.subtitleTracks(), listOf(chosen) + host.languages())
+    /** For a menu that has the languages apart from their tracks. [chosen]: those set in the settings. */
+    fun subtitleGroups(chosen: List<String>): List<SubtitleGroup> = subtitleGroups(engine.subtitleTracks(), chosen + host.languages())
 
     /** By language and where they come from, the wanted languages first; as they are where the engine knows names only. */
     private fun subtitleLines(tracks: List<PlayerTrack>, current: Int): List<MenuChoice> {
@@ -649,6 +665,15 @@ internal class PlaybackSession(
         engine.setRate(value)
     }
 
+    /** Of this video: another one has files of its own. */
+    var subtitleDelayMs = 0
+        private set
+
+    fun delaySubtitles(ms: Int) {
+        subtitleDelayMs = ms
+        engine.delaySubtitles(ms)
+    }
+
     /** A new subtitle style. VLC takes it when the video is opened, so it is opened again there. */
     suspend fun setSubtitleStyle(style: SubtitleStyle) {
         if (style == prefs.subtitleStyle) return
@@ -656,11 +681,27 @@ internal class PlaybackSession(
         if (engine.setSubtitleStyle(style) || failed || !started) return
         val at = engine.positionMs()
         val wasPlaying = engine.isPlaying()
+        // (Asked for again before it is back from the last time: what was shown then.)
+        val shown = shownBefore ?: Shown(engine.currentAudio(), engine.currentSubtitle())
         engine.stop()
         resumeChecked = true
         load(at)
+        shownBefore = shown
         if (!wasPlaying) engine.pause()
         attachSubtitles()
+    }
+
+    /** The tracks of a video that was opened again: it has the same ones, with the same ids. */
+    private class Shown(val audio: Int, val subtitle: Int)
+
+    private var shownBefore: Shown? = null
+
+    private fun showAsBefore() {
+        val shown = shownBefore ?: return
+        if (engine.audioTracks().none { it.id == shown.audio } && shown.audio >= 0) return
+        shownBefore = null
+        if (engine.currentAudio() != shown.audio) engine.selectAudio(shown.audio)
+        if (engine.currentSubtitle() != shown.subtitle) engine.selectSubtitle(shown.subtitle)
     }
 
     // ---- A torrent the app fetches itself ----------------------------------------------------
@@ -744,5 +785,8 @@ internal class PlaybackSession(
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
     }
 }
+
+/** [PlayerHost.downloadLanguages] as they are set. */
+fun downloadLanguages(): List<String> = SmartPrefsStore(Platform.current.settings("downloads")).load().subtitles
 
 fun isWebLink(url: String): Boolean = url.substringBefore(':', "").lowercase().let { it == "http" || it == "https" }

@@ -127,9 +127,9 @@ private fun Downloads(app: AppViewModel, storage: StorageStats?) {
     Choice("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, ::heightLabel) { app.setSmartPrefs(smart.copy(maxHeight = it)) }
     Choice("Largest movie", SmartPrefs.MOVIE_CHOICES, smart.movieGb, ::sizeLabel) { app.setSmartPrefs(smart.copy(movieGb = it)) }
     Choice("Largest episode", SmartPrefs.EPISODE_CHOICES, smart.episodeGb, ::sizeLabel) { app.setSmartPrefs(smart.copy(episodeGb = it)) }
-    Choice("Subtitles with it", SmartPrefs.SUBTITLE_CHOICES, SmartPrefs.SUBTITLE_CHOICES.firstOrNull { it.first == smart.subtitles }, { it?.second.orEmpty() }) {
-        if (it != null) app.setSmartPrefs(smart.copy(subtitles = it.first))
-    }
+    var languages by remember { mutableStateOf(false) }
+    Choice("Subtitles with it", languagesLabel(smart.subtitles)) { languages = true }
+    if (languages) SubtitlePicker(smart.subtitles, onChange = { app.setSmartPrefs(smart.copy(subtitles = it)) }) { languages = false }
     val clipboard = LocalClipboardManager.current
     Setting("Download log") { WordOnly("Copy") { app.withDownloadLog { clipboard.setText(AnnotatedString(it)); app.say("Copied") } } }
 }

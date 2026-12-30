@@ -105,7 +105,7 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
         Setting(Part.Downloads, name, label(chosen), House.updown) { choice = Choice(name, options.map { option -> MenuItem(label(option), option == chosen) { onChoose(option) } }) }
 
     val gigabytes = { gb: Int -> if (gb == 0) "No limit" else "$gb GB" }
-    val languages = remember { SmartPrefs.SUBTITLE_CHOICES.toMap() }
+    var languages by remember { mutableStateOf(false) }
     val rows = listOfNotNull(
         if (user != null) Setting(Part.Account, user.email, null, House.right, onAccount) else Setting(Part.Account, "Sign in", "Not signed in", House.right, onSignIn),
         Setting(Part.Addons, "Addons", if (addons == 0) "None" else "$addons installed", House.right) { AppLinks.browseAddons() },
@@ -122,7 +122,7 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
         pick("Largest episode", SmartPrefs.EPISODE_CHOICES, smart.episodeGb, gigabytes) { app.setSmartPrefs(smart.copy(episodeGb = it)) },
         pick("Largest movie", SmartPrefs.MOVIE_CHOICES, smart.movieGb, gigabytes) { app.setSmartPrefs(smart.copy(movieGb = it)) },
         pick("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, { if (it == 2160) "4K" else "${it}p" }) { app.setSmartPrefs(smart.copy(maxHeight = it)) },
-        pick("Subtitles", SmartPrefs.SUBTITLE_CHOICES.map { it.first }, smart.subtitles, { languages[it].orEmpty() }) { app.setSmartPrefs(smart.copy(subtitles = it)) },
+        Setting(Part.Downloads, "Subtitles", languagesLabel(smart.subtitles), House.updown) { languages = true },
         Setting(Part.Player, "Play next episode automatically", if (autoplay) "On" else "Off", null) {
             autoplay = !autoplay
             prefs.autoplayNext = autoplay
@@ -218,6 +218,7 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
             }
         }
     }
+    if (languages) SubtitlePicker(smart.subtitles, onChange = { app.setSmartPrefs(smart.copy(subtitles = it)) }) { languages = false }
     if (licences) SidePanel("Licences", { licences = false }) {
         Text(Platform.current.licenceNotice.orEmpty(), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = Stage.Read)
         Spacer(Modifier.height(16.dp))

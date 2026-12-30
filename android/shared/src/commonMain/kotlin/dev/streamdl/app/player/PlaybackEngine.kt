@@ -57,6 +57,9 @@ internal interface PlaybackEngine {
     fun currentSubtitle(): Int
     fun selectSubtitle(id: Int)
 
+    /** Subtitles come so much later than their file says; below 0: earlier. */
+    fun delaySubtitles(ms: Int) {}
+
     /** False: it takes the style only when a video is opened. */
     fun setSubtitleStyle(style: SubtitleStyle): Boolean
 
@@ -89,13 +92,16 @@ internal class EngineVideo(
 internal class SubtitleFile(val url: String, val local: Boolean, val lang: String, val label: String?, val addon: String)
 
 /** A track as the engine lists it. */
-internal class PlayerTrack(
+class PlayerTrack(
     /** Below 0: a line of the engine's own ("Disable"). */
     val id: Int,
     val name: String,
     val detail: String? = null,
     /** What the file says of it. Null: the engine has only the [name], and the language is read from that. */
     val info: SubtitleTrackInfo? = null,
+    /** Of a sound track: how many channels it has (0: not known), and "E-AC3". */
+    val channels: Int = 0,
+    val format: String? = null,
 ) {
     val choice: TrackChoice get() = if (info != null) TrackChoice(info.language?.let(::languageCode), info.label) else TrackChoice(languageOfName(name), name)
 }

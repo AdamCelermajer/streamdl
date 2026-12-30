@@ -52,6 +52,7 @@ import dev.streamdl.app.live.clockText
 import dev.streamdl.app.platform.Awake
 import dev.streamdl.app.ui.icons.ArrowBack
 import dev.streamdl.app.ui.icons.Forward10
+import dev.streamdl.app.ui.icons.GraphicEq
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Pause
 import dev.streamdl.app.ui.icons.PlayArrow
@@ -183,6 +184,7 @@ private fun deviceLanguages(): List<String> =
 /** The iPhone around the player. */
 private object IosHost : PlayerHost {
     override fun languages() = deviceLanguages()
+    override fun downloadLanguages() = dev.streamdl.app.player.downloadLanguages()
     override fun fileExists(path: String) = NSFileManager.defaultManager.fileExistsAtPath(path)
     override fun onScreen() = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground
     override fun keepScreenOn(on: Boolean) = Awake.watching(on)
@@ -367,32 +369,36 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
                     onBack = { session.close() },
                 )
             }
+            // VLC takes a new size only when the video is opened again: once, after the last tap.
+            var style by remember { mutableStateOf(session.prefs.subtitleStyle) }
+            LaunchedEffect(style) {
+                delay(900)
+                // (Not cut off by the next tap.)
+                scope.launch { session.setSubtitleStyle(style) }
+            }
             ui.menu?.let { menu ->
+                // Tracks are found, and loaded, a little at a time.
+                LaunchedEffect(menu) {
+                    while (true) {
+                        delay(500)
+                        if (!ui.waiting) ui.menuContent = session.menuContent(menu)
+                    }
+                }
+                var delayMs by remember { mutableStateOf(session.subtitleDelayMs) }
                 PlayerMenuPanel(
                     menu = menu,
                     content = ui.menuContent,
+                    look = SubtitleLook(style, onStyle = { style = it }, background = false, delayMs, onDelay = {
+                        delayMs = it
+                        session.delaySubtitles(it)
+                    }),
                     onSubtitle = {
                         session.chooseSubtitle(it)
-                        ui.menu = null
+                        ui.menuContent = session.menuContent(menu)
                     },
-                    onAudio = {
-                        session.chooseAudio(it)
-                        ui.menu = null
-                    },
-                    onSpeed = {
-                        session.chooseSpeed(it)
-                        ui.menu = null
-                    },
+                    onAudio = session::chooseAudio,
+                    onSpeed = session::chooseSpeed,
                     onDismiss = { ui.menu = null },
-                    // The subtitle size is in the subtitle menu, as on Android. VLC takes a new
-                    // size when the video is opened again, so a choice closes the menu; VLC draws
-                    // no box behind the text here (no background switch).
-                    subtitleStyle = session.prefs.subtitleStyle,
-                    onSubtitleStyle = { style ->
-                        ui.menu = null
-                        scope.launch { session.setSubtitleStyle(style) }
-                    },
-                    styleBackground = false,
                 )
             }
         }
@@ -425,9 +431,14 @@ private fun Controls(request: PlayRequest, ui: PlayerUi, session: PlaybackSessio
             }) { Icon(Icons.Rounded.Subtitles, contentDescription = "Subtitles", tint = Color.White) }
             IconButton(onClick = {
                 onTouch()
+                ui.menuContent = session.menuContent(PlayerMenu.AUDIO)
+                ui.menu = PlayerMenu.AUDIO
+            }) { Icon(Icons.Rounded.GraphicEq, contentDescription = "Audio", tint = Color.White) }
+            if (!session.live.live) IconButton(onClick = {
+                onTouch()
                 ui.menuContent = session.menuContent(PlayerMenu.SETTINGS)
                 ui.menu = PlayerMenu.SETTINGS
-            }) { Icon(Icons.Rounded.Settings, contentDescription = "Audio and speed", tint = Color.White) }
+            }) { Icon(Icons.Rounded.Settings, contentDescription = "Speed", tint = Color.White) }
         }
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!session.live.live) SkipButton(Icons.Rounded.Replay10, "Back 10 seconds") {

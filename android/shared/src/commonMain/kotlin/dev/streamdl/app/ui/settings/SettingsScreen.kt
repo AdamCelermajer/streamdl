@@ -85,8 +85,9 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     ChoiceRow("Largest episode", SmartPrefs.EPISODE_CHOICES, smart.episodeGb, ::sizeLabel) { app.setSmartPrefs(smart.copy(episodeGb = it)) }
                     ChoiceRow("Largest movie", SmartPrefs.MOVIE_CHOICES, smart.movieGb, ::sizeLabel) { app.setSmartPrefs(smart.copy(movieGb = it)) }
                     ChoiceRow("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, ::heightLabel) { app.setSmartPrefs(smart.copy(maxHeight = it)) }
-                    val languages = remember { SmartPrefs.SUBTITLE_CHOICES.toMap() }
-                    ChoiceRow("Subtitles", SmartPrefs.SUBTITLE_CHOICES.map { it.first }, smart.subtitles, { languages[it].orEmpty() }) { app.setSmartPrefs(smart.copy(subtitles = it)) }
+                    var languages by remember { mutableStateOf(false) }
+                    PageRow("Subtitles", languagesLabel(smart.subtitles)) { languages = true }
+                    if (languages) SubtitlePicker(smart.subtitles, onChange = { app.setSmartPrefs(smart.copy(subtitles = it)) }) { languages = false }
                     val clipboard = LocalClipboardManager.current
                     PageRow("Copy download log") { app.withDownloadLog { clipboard.setText(AnnotatedString(it)); app.say("Copied") } }
                 }

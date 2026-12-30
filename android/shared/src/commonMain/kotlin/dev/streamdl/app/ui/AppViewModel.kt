@@ -34,6 +34,7 @@ import dev.streamdl.app.ui.streams.SmartPrefsStore
 import dev.streamdl.app.ui.streams.describePick
 import dev.streamdl.app.ui.streams.gatherStreams
 import dev.streamdl.app.ui.streams.isAcceptable
+import dev.streamdl.app.ui.streams.missingSubtitles
 import dev.streamdl.app.ui.streams.pickStreams
 import dev.streamdl.app.ui.streams.whyNothingFits
 import dev.streamdl.app.torrents.Torrents
@@ -446,18 +447,18 @@ class AppViewModel : ViewModel() {
     }
 
     /**
-     * The subtitles that go with a download, in the language chosen in Settings. When there are
+     * The subtitles that go with a download, in the languages chosen in Settings. For one with
      * none the core asks once more at the end of the download; the file can have its own, too.
      */
     private suspend fun saveSubtitles(core: StreamCore, downloadId: String, stream: StreamItem, video: MetaSnapshot, quiet: Boolean = false) {
-        val language = _smartPrefs.value.subtitles
+        val languages = _smartPrefs.value.subtitles
         // No addon: the developer's test clip.
-        if (language.isEmpty() || stream.addonUrl.isEmpty()) return
+        if (languages.isEmpty() || stream.addonUrl.isEmpty()) return
         try {
-            if (core.saveSubtitles(downloadId, language) == 0 && !quiet) {
-                val name = SmartPrefs.SUBTITLE_CHOICES.firstOrNull { it.first == language }?.second ?: return
-                say("No $name subtitles found for ${episodeCode(video.season, video.episode) ?: video.name}")
-            }
+            core.saveSubtitles(downloadId, languages.joinToString(","))
+            if (quiet) return
+            val saved = withContext(ioDispatcher) { core.savedSubtitles(video.metaId, video.videoId) }
+            missingSubtitles(languages, saved.map { it.lang }, episodeCode(video.season, video.episode) ?: video.name)?.let(::say)
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
         }
