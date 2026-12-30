@@ -299,7 +299,7 @@ class FilmPeriodTest {
     @Test
     fun `while it is held it says that it loads`() {
         var held = true
-        val period = FilmPeriod(merged(film)) { held }
+        val period = FilmPeriod(merged(film), held = { held })
         assertTrue(period.isLoading)
         held = false
         assertFalse(period.isLoading)
