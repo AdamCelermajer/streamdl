@@ -1,6 +1,7 @@
 /* What libmpv asks of the system's Wayland and PipeWire and Ubuntu 22.04 and Debian 12 do not have yet.
    Where the system has it, its own is called. Linked into libmpv, and seen by nothing else. */
 #define _GNU_SOURCE
+#include <X11/Xlib.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdint.h>
@@ -31,4 +32,17 @@ int pw_stream_get_time_n(struct pw_stream *stream, struct pw_time *time, size_t 
     int (*older)(struct pw_stream *, struct pw_time *) = (int (*)(struct pw_stream *, struct pw_time *))dlsym(RTLD_NEXT, "pw_stream_get_time");
     memset(time, 0, size);
     return older ? older(stream, time) : -ENOSYS;
+}
+
+/* While it draws, mpv hears of the errors of X11 in place of the program around it. After that it goes back to the way of Xlib itself,
+   which ends the program at the next error, however small. That of the program was there before: it is put back.
+   (mpv calls this in place of XSetErrorHandler: libmpv.sh links it so.) */
+XErrorHandler __real_XSetErrorHandler(XErrorHandler handler);
+
+XErrorHandler __wrap_XSetErrorHandler(XErrorHandler handler) {
+    static XErrorHandler before;
+    if (!handler) return __real_XSetErrorHandler(before);
+    XErrorHandler last = __real_XSetErrorHandler(handler);
+    if (last != handler) before = last;
+    return last;
 }

@@ -6,7 +6,7 @@ set -euo pipefail
 if [ -z "${INSIDE:-}" ]; then
     [ $# -ge 2 ] || { sed -n '2,4p' "$0"; exit 1; }
     MORE=(); [ -z "${3:-}" ] || MORE=(-v "$(realpath "$3"):/video.mkv:ro")
-    exec docker run --rm --init --memory 2g -e INSIDE=1 -v "$(realpath "$0"):/check.sh:ro" -v "$(realpath "$2"):/package.${2##*.}:ro" "${MORE[@]}" "$1" bash /check.sh
+    exec docker run --rm --init --memory 2g -e INSIDE=1 -v "$(realpath "$0"):/check.sh:ro" -v "$(realpath "$(dirname "$0")/errors.py"):/errors.py:ro" -v "$(realpath "$2"):/package.${2##*.}:ro" "${MORE[@]}" "$1" bash /check.sh
 fi
 say() { echo "== $(. /etc/os-release; echo "$PRETTY_NAME"): $*"; }
 fail() { say "STOP: $*"; exit 1; }
@@ -51,6 +51,9 @@ if [ -e /video.mkv ]; then
     DRAWN=$(grep -aoE '^VIDEO .* vo=[a-z0-9-]+' /tmp/app.txt | sed 's/.*vo=//' | tail -1)
     [ -n "$DRAWN" ] && [ "$DRAWN" != "-" ] || { grep -a VIDEO /tmp/app.txt | tail -3; fail "it draws nothing"; }
     say "it plays a video ($DRAWN)"
+    get python3
+    DISPLAY=:9 timeout 60 python3 -I /errors.py "$(find /opt/StreamDL -name libmpv.so)" /video.mkv > /tmp/app.txt 2>&1 || { tail -5 /tmp/app.txt; fail "an error of the screen after a film ends the app"; }
+    say "an error of the screen after a film does not end the app"
 fi
 
 # A later version in the user's own folder is started in place of the package's; one that does not start gives way to it.
