@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -31,6 +32,7 @@ import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.Sample
 import dev.streamdl.app.ui.common.formatEta
 import dev.streamdl.app.ui.common.isInMemory
+import dev.streamdl.app.ui.common.smallOf
 import dev.streamdl.app.ui.episodes.newEpisodesText
 import dev.streamdl.app.ui.theme.Letters
 import dev.streamdl.app.ui.theme.brightnessOf
@@ -248,7 +250,8 @@ private suspend fun shotOf(front: Front): Shot {
     val key = "${front.still}|${front.poster}"
     shots[key]?.let { return it }
     kept.get(key)?.let { shotFrom(front, it) }?.let { return it.also { shots[key] = it } }
-    val still = front.still?.let(::quickStill)?.let { sample(it, 32, 18) } ?: sample(front.still, 32, 18)
+    // (The smallest there is: a title waits for what is found in it.)
+    val still = front.still?.let { source -> listOfNotNull(smallOf(source), quickStill(source), source).firstNotNullOfOrNull { sample(it, 32, 18) } }
     // (No still, or an address where there is none.)
     val shot = if (still != null) withContext(Dispatchers.Default) { shotOf(front, still) } else Shot(null, front.poster, glow = if (front.poster == null) inkOf(front.name).window else sample(front.poster, 32, 32)?.let { withContext(Dispatchers.Default) { glowOf(it.pixels) } })
     // (Not when there was a still and it did not come: next time it may.)
@@ -260,6 +263,13 @@ internal suspend fun cardOf(front: Front): Card = coroutineScope {
     val lettering = async { if (front.onAir) null else letteringOf(front.logo) }
     val shot = shotOf(front)
     Card(front, shot, lettering.await())
+}
+
+/** What a title shows first when the remote comes to it: its lettering, a small still, and what is to be found in them. */
+private suspend fun prepare(context: PlatformContext, front: Front) {
+    if (front.onAir) return
+    cardOf(front)
+    front.still?.let { glanceRequest(context, it) }?.let { SingletonImageLoader.get(context).execute(it) }
 }
 
 /** The title that has the screen. One for each page, and still the same when the page is come back to. */
@@ -283,13 +293,18 @@ class Spotlight : ViewModel() {
 
     var shown by mutableStateOf<Card?>(null)
         internal set
+
+    private val ready = HashSet<String>()
+
+    /** What [titles] show first is fetched, once, also when the remote has gone on: it may come to them all the same. */
+    internal fun makeReady(context: PlatformContext, titles: List<Front>) = titles.forEach { if (ready.add(it.id)) viewModelScope.launch { prepare(context, it) } }
 }
 
 /** While a row runs past under the remote the title stays: it changes when the remote stops. */
 private const val SETTLED_MS = 160L
 
-/** After so long on a title those around it are fetched, and after so long it may be the one that is opened. */
-private const val NEAR_MS = 400L
+/** After so long on a title the stills around it are fetched whole, and after so long it may be the one that is opened. */
+internal const val NEAR_MS = 400L
 private const val RESTS_MS = 500L
 
 private val rests = MutableStateFlow<Front?>(null)
@@ -336,10 +351,14 @@ private fun Follows(spotlight: Spotlight, first: Front?, plan: Plan) {
     LaunchedEffect(on) {
         if (on == null) return@LaunchedEffect
         launch {
+            val shown = snapshotFlow { spotlight.shown }.first { it?.front == on && it.shot !== Shot.None }
+            val next = inTravel(spotlight.near(), on, spotlight.from)
+            // (Little, and for all of them: the next one is there when the remote is.)
+            spotlight.makeReady(context, next)
             delay(NEAR_MS)
             // (Its own still goes before.)
-            snapshotFlow { spotlight.shown }.first { it?.front == on && it.shot !== Shot.None }?.shot?.coming?.join()
-            fetchStills(context, density, inTravel(spotlight.near(), on, spotlight.from))
+            shown?.shot?.coming?.join()
+            fetchStills(context, density, next)
         }
         if (on.onAir) return@LaunchedEffect
         delay(RESTS_MS)

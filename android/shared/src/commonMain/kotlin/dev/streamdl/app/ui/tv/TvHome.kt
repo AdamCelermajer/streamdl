@@ -71,6 +71,7 @@ import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.ui.home.HomeState
 import dev.streamdl.app.ui.icons.House
 import dev.streamdl.app.ui.theme.poster
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -198,6 +199,13 @@ internal fun TitleRow(row: CatalogRow, list: LazyListState, remote: RemotePlace,
         val context = LocalPlatformContext.current
         val density = LocalDensity.current
         if (!channels) RowAhead(across, row.items.size) { at -> row.items.getOrNull(at)?.let { posterOf(it, context, density) } }
+        // The remote comes down to its first title.
+        val begins = row.items.firstOrNull()
+        val spotlight = LocalSpotlight.current
+        LaunchedEffect(begins?.id) {
+            delay(NEAR_MS)
+            if (begins != null) spotlight?.makeReady(context, listOf(begins.front()))
+        }
         LazyRow(
             (if (top != null) Modifier.focusRequester(top) else Modifier).focusRestorer(), across, contentPadding = PaddingValues(start = TvSide, end = TvSide, bottom = if (channels) 30.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(if (channels) TileGap else 14.dp),

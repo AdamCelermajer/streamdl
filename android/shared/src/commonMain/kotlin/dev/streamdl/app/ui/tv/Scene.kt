@@ -70,6 +70,8 @@ import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.MenuBackHandler
 import dev.streamdl.app.ui.common.fitted
 import dev.streamdl.app.ui.common.imageModel
+import dev.streamdl.app.ui.common.isInMemory
+import dev.streamdl.app.ui.common.smallOf
 import dev.streamdl.app.ui.icons.Home
 import dev.streamdl.app.ui.icons.Search
 import dev.streamdl.app.ui.theme.Shade
@@ -224,7 +226,7 @@ fun Modifier.givesWay(): Modifier {
 
 internal val Arrive = CubicBezierEasing(0f, 0f, 0f, 1f)
 internal val Leave = CubicBezierEasing(0.4f, 0f, 1f, 1f)
-private const val PICTURE_MS = 350
+private const val PICTURE_MS = 250
 
 /** No picture is wanted for so long before the one that is there goes. */
 private const val NOTHING_MS = 100L
@@ -344,6 +346,10 @@ private fun finerStill(context: PlatformContext, first: ImageRequest, source: St
 /** The address of a still that is there sooner, a little too small for its place. Null: there is none that is known. */
 internal fun quickStill(source: String): String? = fitted(source, 1280)
 
+/** A thirtieth of the bytes: it stands there, soft, until the still itself has come. Null: that is in memory, or no small one is known. */
+internal fun glanceRequest(context: PlatformContext, source: String): ImageRequest? =
+    if (isInMemory(context, source)) null else smallOf(source)?.let { ImageRequest.Builder(context).data(it).crossfade(false).build() }
+
 private fun still(context: PlatformContext, source: String, density: Density): ImageRequest = with(density) {
     // (It comes up with its shade, not by itself.)
     ImageRequest.Builder(context).data(imageModel(source)).size(PictureWidth.roundToPx(), PictureHeight.roundToPx()).scale(Scale.FILL).precision(Precision.INEXACT)
@@ -361,12 +367,17 @@ private fun OneShot(shot: Shot, shade: Shade?, place: Place, onThere: () -> Unit
     val up = remember { Animatable(0f) }
     var stands by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var comes by remember { mutableStateOf(false) }
     val show = { atOnce: Boolean ->
         if (shot !== Shot.None) Start.ready = true
-        scope.launch {
-            up.animateTo(1f, tween(if (atOnce) 200 else PICTURE_MS, easing = Arrive))
-            stands = true
-            onThere()
+        // (The small picture and the large one both say that they are there.)
+        if (!comes) {
+            comes = true
+            scope.launch {
+                up.animateTo(1f, tween(if (atOnce) 200 else PICTURE_MS, easing = Arrive))
+                stands = true
+                onThere()
+            }
         }
         Unit
     }
@@ -398,14 +409,28 @@ private fun OneShot(shot: Shot, shade: Shade?, place: Place, onThere: () -> Unit
             LaunchedEffect(Unit) { show(false) }
             ChannelWindow(shot.channel, shot.poster)
         } else if (shot.source != null && !failed) {
+            val context = LocalPlatformContext.current
+            val still = Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * place.beside).dp.toPx() }
+            var glance by remember { mutableStateOf(glanceRequest(context, shot.source)) }
+            var glanced by remember { mutableStateOf(false) }
+            glance?.let {
+                AsyncImage(it, null, still, contentScale = ContentScale.Crop, alignment = UpperPart, onSuccess = {
+                    glanced = true
+                    show(false)
+                })
+            }
             // (Asked for a second time before it is there, it would be decoded twice.)
             var asks by remember { mutableStateOf(shot.coming?.isActive != true) }
             if (!asks) LaunchedEffect(Unit) {
                 shot.coming?.join()
                 asks = true
             } else Still(
-                shot.source, Modifier.align(Alignment.TopEnd).size(PictureWidth, PictureHeight).graphicsLayer { translationX = (shot.shift * place.beside).dp.toPx() },
-                stands, onThere = { show(false) }, onFailed = { failed = true },
+                shot.source, still, stands,
+                onThere = {
+                    glance = null
+                    show(false)
+                },
+                onFailed = { if (!glanced) failed = true },
             )
         } else {
             // No still: the sharp poster stands in the room, in the light of its own colour.
