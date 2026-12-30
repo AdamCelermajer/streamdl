@@ -67,7 +67,7 @@ if windows:
     user = ctypes.windll.user32
     user.SetProcessDPIAware()
     SCREEN = (0, 0, user.GetSystemMetrics(0), user.GetSystemMetrics(1))
-    KEYS = {"space": 0x20, "escape": 0x1B, "f": 0x46, "c": 0x43, "right": 0x27, "m": 0x4D}
+    KEYS = {"space": 0x20, "escape": 0x1B, "f": 0x46, "c": 0x43, "right": 0x27, "m": 0x4D, "p": 0x50}
     EACH = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def shown_windows():
@@ -118,7 +118,7 @@ else:
         const b = $.CGDisplayBounds($.CGMainDisplayID());
         JSON.stringify({screen: [0, 0, b.size.width, b.size.height], windows: all.filter(w => w.kCGWindowOwnerName == 'StreamDL' && w.kCGWindowLayer < 20)
             .map(w => [w.kCGWindowLayer, w.kCGWindowNumber, [w.kCGWindowBounds.X, w.kCGWindowBounds.Y, w.kCGWindowBounds.Width, w.kCGWindowBounds.Height]])})"""
-    CODES = {"space": 49, "escape": 53, "f": 3, "c": 8, "right": 124, "m": 46}
+    CODES = {"space": 49, "escape": 53, "f": 3, "c": 8, "right": 124, "m": 46, "p": 35}
 
     def look():
         text = ask("osascript", "-l", "JavaScript", "-e", LIST)
@@ -204,6 +204,79 @@ def minimised_from_full(name, code):
     key("f")
     until("it leaves full screen after that", 5, lambda: framed() == before)
     print("  before:", before, "after:", framed())
+
+
+def is_small():
+    """Without a title bar, over all others, in the shape of the film (16:9), and all of it on the screen."""
+    (left, top, width, height), title, large, over = framed()
+    return not title and not large and over and width < SCREEN[2] // 2 and abs(width / height - 16 / 9) < 0.03 \
+        and left >= 0 and top >= 0 and left + width <= SCREEN[2] and top + height <= SCREEN[3]
+
+
+def drag(x, y, by_x, by_y):
+    mouse(x, y)
+    time.sleep(0.2)
+    user.mouse_event(2, 0, 0, 0, 0)
+    for step in range(1, 11):
+        mouse(x + by_x * step // 10, y + by_y * step // 10)
+        time.sleep(0.03)
+    user.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(0.7)
+
+
+def small(how):
+    """The small window and back: the window is after it what it was before, and the film goes on."""
+    before = framed()
+    key("p")
+    until(f"P makes it small, {how}", 5, is_small)
+    until(f"the picture moves in the small window, {how}", 5, moves)
+    print("  small:", framed())
+    shot(f"play-small-{how}")
+    key("p")
+    until(f"the small window becomes what it was, {how}", 5, lambda: framed() == before)
+    print("  before:", before, "after:", framed())
+    until(f"the picture moves after the small window, {how}", 5, moves)
+    shot(f"play-small-back-{how}")
+
+
+def small_with_the_mouse():
+    """Moved, pulled at a corner, over another program that is used, and made large by two clicks."""
+    before = framed()
+    key("p")
+    until("P makes it small, for the mouse", 5, is_small)
+    left, top, width, height = place()
+    mouse(left + width // 2, top + height // 3)
+    until("the mouse brings the controls of the small window", 3, controls)
+    until("they lie exactly over it", 1, fits)
+    shot("play-small-controls")
+    drag(left + width // 2, top + height // 3, -300, -200)
+    until("the mouse moves it", 2, lambda: place() == (left - 300, top - 200, width, height))
+    print("  moved:", framed(), "from", (left, top, width, height))
+    left, top, width, height = place()
+    drag(left + 5, top + 5, -160, -90)
+    until("a corner makes it larger, the other one stays", 2, lambda: is_small() and place()[2] > width + 100 and abs(sum(place()[::2]) - left - width) < 3 and abs(sum(place()[1::2]) - top - height) < 3)
+    until("the controls lie exactly over the larger one", 2, fits)
+    print("  larger:", framed())
+    shot("play-small-larger")
+    until("the film goes on after that", 5, moves)
+    left, top, width, height = place()
+    other = subprocess.Popen(["notepad.exe"])
+    until("another program is in front of the small window's", 10, lambda: not in_front())
+    time.sleep(1)
+    user.MoveWindow(user.GetForegroundWindow(), left - 100, top - 100, width + 200, height + 200, True)
+    time.sleep(0.5)
+    until("it lies over that program", 5, lambda: moves() and not in_front())
+    shot("play-small-over-another")
+    mouse(left + width // 2, top + height // 3)
+    click(2)
+    until("two clicks make it what it was", 5, lambda: framed() == before)
+    until("the app is in front again", 3, in_front)
+    other.kill()
+    print("  before:", before, "after:", framed())
+    key("p")
+    until("it has its last place and size", 5, lambda: place() == (left, top, width, height))
+    key("escape")
+    until("Escape makes it large again", 5, lambda: framed() == before)
 
 
 def clicked_from_behind():
@@ -306,10 +379,20 @@ def player():
         until("two clicks bring it back", 5, lambda: not full())
         until("the video still plays", 5, moves)
         there_and_back("normal")
+        small("normal")
+        small_with_the_mouse()
         normal = framed()
         user.ShowWindow(main_window()[1], 3)
         time.sleep(1)
         there_and_back("maximised")
+        small("maximised")
+        key("f")
+        until("full screen, to be made small", 5, full)
+        time.sleep(1)
+        small("full")
+        until("it is full screen again", 3, full)
+        key("f")
+        until("it leaves full screen after the small window", 5, lambda: not full())
         minimised_from_full("Down", 0x28)
         user.ShowWindow(main_window()[1], 9)
         time.sleep(1)
