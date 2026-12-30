@@ -41,7 +41,7 @@ pub struct BridgeConfig {
     /// Android: false (fastdl downloads in this process).
     #[uniffi(default = false)]
     pub external_transfers: bool,
-    /// What Settings say about torrents. None (iOS): torrents are not supported.
+    /// What Settings say about torrents. None: torrents are not supported.
     #[uniffi(default = None)]
     pub torrents: Option<TorrentOptions>,
     /// The network is a metered one (mobile data) when the bridge is created. `set_metered`

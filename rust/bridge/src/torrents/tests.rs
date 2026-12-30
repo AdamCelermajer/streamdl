@@ -13,7 +13,7 @@ use librqbit::{CreateTorrentOptions, ListenerOptions};
 
 use super::*;
 use crate::downloads::{Downloads, Refetch};
-use crate::offline::tests::{snapshot, test_ctx, Events};
+use crate::offline::tests::{snapshot, test_ctx, test_ctx_full, Events};
 use crate::offline::Offline;
 
 #[cfg(target_os = "linux")]
@@ -207,7 +207,10 @@ fn options() -> TorrentOptions {
 }
 
 fn app(root: &Path, rules: Rules) -> App {
-    let (ctx, events) = test_ctx(root);
+    app_on(test_ctx(root), rules)
+}
+
+fn app_on((ctx, events): (Arc<Ctx>, Events), rules: Rules) -> App {
     ctx.set_torrent_options(options());
     let offline = Offline::open(ctx.clone()).unwrap();
     let downloads = Downloads::with_rules(ctx.clone(), offline.clone(), Arc::new(NoAddon), rules).unwrap();
@@ -438,9 +441,83 @@ fn a_paused_player_needs_nobody() {
     app.close();
 }
 
+/// An iPhone stops the app and takes its connections. The player and a download go on where they were.
+#[test]
+fn it_goes_on_after_the_app_was_stopped() {
+    let seeder = Seeder::new(FILES, Some(1_500_000));
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), rules());
+    let s = seeder.stream("Show.S01E02.mkv", "tt1:1:2");
+    let url = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+    let id = app.start(&seeder.stream("Show.S01E01.mkv", "tt1:1:1"), 1);
+    assert_eq!(get(&url, "GET", Some("bytes=0-99999")).2, content(1, 5_000_003)[..100_000]);
+    wait_for("the download has begun", || app.item(&id).is_some_and(|i| i.downloaded_bytes > 0));
+    let session = || block_on(async { app.torrents().session.lock().await.as_ref().map(Arc::as_ptr) });
+    let before = session();
+
+    // Nothing has happened: nothing is made anew.
+    block_on(app.torrents().wake_up());
+    assert_eq!(session(), before);
+
+    // As if nobody had looked for a minute, in the middle of an answer.
+    let answer = std::thread::spawn({
+        let url = url.clone();
+        move || get(&url, "GET", Some("bytes=100000-")).2
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let naps = app.torrents().lock().naps;
+    app.torrents().lock().naps += 1;
+    block_on(app.torrents().wake_up());
+    assert_eq!(app.torrents().lock().naps, naps + 1);
+    assert_ne!(session(), before, "the library was started anew");
+    let part = answer.join().unwrap();
+    assert!(part.len() < 4_900_003, "the old connection has ended");
+    assert!(part == content(1, 5_000_003)[100_000..100_000 + part.len()]);
+    let (code, _, rest) = get(&url, "GET", Some(&format!("bytes={}-", 100_000 + part.len())));
+    assert!(code == 206 && rest == content(1, 5_000_003)[100_000 + part.len()..]);
+    wait_for("the download is finished", || app.finished("tt1:1:1").is_some());
+    assert!(std::fs::read(app.finished("tt1:1:1").unwrap()).unwrap() == content(0, 3_000_001));
+    app.close();
+}
+
+/// Time that passed while the app was stopped is not time in which nobody answered.
+#[test]
+fn a_stopped_app_notices_that_time_has_passed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), Rules { asleep: Duration::from_secs(5), ..rules() });
+    let t = app.torrents();
+    assert_eq!((t.naps(), t.naps()), (0, 0));
+    // (Without a torrent nobody looks, and nothing has to go on.)
+    t.lock().looked -= Duration::from_secs(60);
+    assert_eq!(t.naps(), 0);
+    {
+        let mut st = t.lock();
+        st.kept = true;
+        st.looked -= Duration::from_secs(60);
+    }
+    assert_eq!((t.naps(), t.naps()), (1, 1));
+    app.close();
+}
+
+/// The system has closed the port of the server on this device: the player finds it at the same address again.
+#[test]
+fn the_address_of_a_video_stays() {
+    let seeder = Seeder::new(FILES, None);
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), rules());
+    let url = block_on(app.downloads.resolve_stream(seeder.stream("Show.S01E03.mkv", "tt1:1:3"))).unwrap().url;
+    let server = app.torrents().server.get().unwrap();
+    assert!(block_on(server.is_there()));
+    assert!(!block_on(server.open_again()));
+    assert!(block_on(server.is_there()));
+    let (code, _, body) = get(&url, "GET", None);
+    assert!(code == 200 && body == content(2, 2_000_005));
+    app.close();
+}
+
 /// The player of a computer takes the bytes without the server on this device.
 #[test]
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn a_player_without_the_server() {
     let seeder = Seeder::new(FILES, None);
     let tmp = tempfile::tempdir().unwrap();
@@ -480,7 +557,7 @@ fn a_player_without_the_server() {
 
 /// Whoever sends goes away: at the start that is an error, in the middle the player waits until it is closed.
 #[test]
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn a_player_without_the_server_waits() {
     let seeder = Seeder::new(&[("Movie.mkv", 40_000_000)], Some(3_000_000));
     let tmp = tempfile::tempdir().unwrap();
@@ -650,6 +727,24 @@ fn downloads_end_in_the_library() {
 }
 
 /// Large pieces on a slow line: nothing is finished for seconds, but it is seen that it arrives.
+/// An iPhone downloads links in a session of the system, and torrents here.
+#[test]
+fn an_iphone_downloads_both() {
+    let seeder = Seeder::new(FILES, None);
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(test_ctx_full(tmp.path(), true, Some(vec![7u8; 32]), true), rules());
+    // (Nobody answers there: it stays in the queue.)
+    let link = StreamItem { source: StreamSource::Url { url: "http://127.0.0.1:9/film.mkv".into() }, ..seeder.stream("Show.S01E01.mkv", "tt1:1:1") };
+    let linked = app.start(&link, 1);
+    let id = app.start(&seeder.stream("Show.S01E02.mkv", "tt1:1:2"), 2);
+    wait_for("the torrent's download", || app.finished("tt1:1:2").is_some());
+    assert!(std::fs::read(app.finished("tt1:1:2").unwrap()).unwrap() == content(1, 5_000_003));
+    assert!(app.item(&id).is_none() && app.item(&linked).is_some());
+    assert!(app.downloads.active_transfers().iter().all(|t| t.download_id != id));
+    app.downloads.cancel(linked);
+    app.close();
+}
+
 #[test]
 fn how_far_the_start_is() {
     let seeder = Seeder::with_pieces(&[("Film.mkv", 12_000_000)], Some(1_500_000), 4 << 20);

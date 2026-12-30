@@ -26,7 +26,7 @@ enum class TorrentAnswer { YES, NO }
 /**
  * What stands between a tap on a torrent stream and the app fetching it: with
  * [dev.streamdl.app.Offered.wifiOnlyTorrents] a question before one is watched on mobile data. Nothing is asked for other
- * streams, and where the app has no torrent engine (iOS).
+ * streams, and where the app has no torrent engine.
  */
 class TorrentGate(
     private val store: TorrentPrefsStore,
@@ -34,6 +34,8 @@ class TorrentGate(
     private val isMetered: () -> Boolean,
     /** Tells the core. */
     private val apply: suspend (TorrentOptions) -> Unit,
+    /** Torrents are downloaded only while the app is on screen. */
+    private val needsApp: Boolean = false,
 ) {
     private val _prefs = MutableStateFlow(store.load())
     val prefs: StateFlow<TorrentPrefs> = _prefs
@@ -56,6 +58,13 @@ class TorrentGate(
 
     /** A download of this stream has to wait for Wi-Fi now. */
     fun waitsForWifi(stream: StreamItem): Boolean = fetches(stream) && !_prefs.value.mobileData && isMetered()
+
+    /** What is said when [stream] of [name] is downloaded now. */
+    fun startText(name: String, stream: StreamItem): String = when {
+        waitsForWifi(stream) -> "$name waits for Wi-Fi"
+        needsApp && fetches(stream) -> "$name downloads while the app is open"
+        else -> "Downloading $name"
+    }
 
     /** Changes the settings and tells the core. Both or neither: also when the caller is cancelled. */
     suspend fun set(prefs: TorrentPrefs) = withContext(NonCancellable) {
@@ -94,6 +103,7 @@ object Torrents {
         TorrentGate(
             TorrentPrefsStore(platform.settings(TorrentPrefsStore.NAME)), platform.hasTorrentEngine, platform::isMetered,
             apply = { options -> CoreProvider.await().let { withContext(ioDispatcher) { it.setTorrentOptions(options) } } },
+            needsApp = platform.torrentsNeedApp,
         )
     }
 }

@@ -45,7 +45,7 @@ SIGNED=(desktop.json desktop.json.sig)
 # What each file is for, in the order of the page: name|device|file type|what to know.
 FILES=(
     "$APK|Android phone, tablet or TV|APK|Android 8 or newer. For updates, add this repository to Obtainium."
-    "StreamDL-ios-$VERSION.ipa|iPhone or iPad|IPA|iOS 16 or newer. Installs with SideStore, [step by step](https://github.com/$REPO/blob/master/docs/IOS_INSTALL.md). No torrents."
+    "StreamDL-ios-$VERSION.ipa|iPhone or iPad|IPA|iOS 16 or newer. Installs with SideStore, [step by step](https://github.com/$REPO/blob/master/docs/IOS_INSTALL.md)."
     "StreamDL-$VERSION-windows-x64-setup.exe|Windows|installer|Windows 10 or newer."
     "StreamDL-$VERSION-windows-x64.zip|Windows, without installing|ZIP|Unpack it and start StreamDL."
     "StreamDL-$VERSION-macos-arm64.dmg|Mac with an Apple chip|DMG|[Step by step](https://github.com/$REPO/blob/master/docs/DESKTOP_INSTALL.md)."

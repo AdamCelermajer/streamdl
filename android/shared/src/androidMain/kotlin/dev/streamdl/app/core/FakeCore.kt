@@ -953,6 +953,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
     override fun setOnline(online: Boolean) {}
     override fun setMetered(metered: Boolean) {}
     override fun networkChanged() {}
+    override fun wokeUp() {}
     override fun setStoppedBySystem(stopped: Boolean) {}
     override fun logDownloads(what: String) {}
     override fun downloadLog(): String = "sample"

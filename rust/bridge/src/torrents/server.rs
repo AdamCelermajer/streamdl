@@ -10,6 +10,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::tcp::{ReadHalf, WriteHalf};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 use super::watch::{unless_silent, Watch};
 use super::Torrents;
@@ -24,11 +25,32 @@ pub(super) const SILENT_WAIT: Duration = Duration::from_secs(10);
 pub(super) struct Address {
     port: u16,
     secret: String,
+    /// The server opens its port once more.
+    again: Arc<Notify>,
 }
 
 impl Address {
     pub fn url(&self, watch: u64, name: &str) -> String {
         format!("http://127.0.0.1:{}/{}/{watch}/{name}", self.port, self.secret)
+    }
+
+    /// Whether a player would get an answer.
+    pub async fn is_there(&self) -> bool {
+        let connect = TcpStream::connect(("127.0.0.1", self.port));
+        matches!(tokio::time::timeout(Duration::from_secs(1), connect).await, Ok(Ok(_)))
+    }
+
+    /// The system has closed the port (`Torrents::wake_up`): it is opened again, the same one, as players have
+    /// the address. False, as it was gone.
+    pub async fn open_again(&self) -> bool {
+        self.again.notify_one();
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if self.is_there().await {
+                break;
+            }
+        }
+        false
     }
 
     /// The watch an address of this server belongs to.
@@ -47,16 +69,35 @@ pub(super) async fn start(torrents: Arc<Torrents>) -> std::io::Result<Address> {
     let mut secret = [0u8; 16];
     ring::rand::SystemRandom::new().fill(&mut secret).map_err(|_| std::io::Error::other("no random numbers"))?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let address = Address { port: listener.local_addr()?.port(), secret: hex::encode(secret) };
+    let port = listener.local_addr()?.port();
+    let address = Address { port, secret: hex::encode(secret), again: Arc::default() };
+    let again = address.again.clone();
     // (Weak: the server must not keep the engine alive.)
     let weak = Arc::downgrade(&torrents);
     let places = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     runtime().spawn(async move {
+        let mut listener = Some(listener);
+        let mut failures = 0;
         loop {
-            let Ok((sock, _)) = listener.accept().await else {
-                tokio::time::sleep(Duration::from_millis(200)).await;
+            let (accepted, gone) = match &listener {
+                Some(l) => tokio::select! {
+                    r = l.accept() => (r.ok(), false),
+                    _ = again.notified() => (None, true),
+                },
+                None => (None, true),
+            };
+            let Some((sock, _)) = accepted else {
+                failures += 1;
+                if gone || failures > 1 {
+                    drop(listener.take());
+                    listener = TcpListener::bind(("127.0.0.1", port)).await.ok();
+                }
+                if !gone || listener.is_none() {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
                 continue;
             };
+            failures = 0;
             let Some(torrents) = weak.upgrade() else { return };
             // (Another app on this device can connect too, and say nothing.)
             let Ok(place) = places.clone().try_acquire_owned() else { continue };
@@ -147,6 +188,7 @@ impl Torrents {
         let mut ended = watch.ended.subscribe();
         tokio::select! {
             _ = ended.wait_for(|e| *e) => Ok(()),
+            _ = watch.anew.notified() => Ok(()),
             r = self.send(&watch, &request, &mut input, &mut out) => r,
         }
     }
@@ -252,7 +294,7 @@ mod tests {
 
     #[test]
     fn addresses() {
-        let a = Address { port: 7, secret: "abc".into() };
+        let a = Address { port: 7, secret: "abc".into(), again: Arc::default() };
         assert_eq!(a.watch_in(&a.url(12, "video.mkv")), Some(12));
         assert_eq!(a.watch_in("http://127.0.0.1:7/abd/12/video.mkv"), None);
         assert_eq!(a.watch_in("http://127.0.0.1:8/abc/12/video.mkv"), None);

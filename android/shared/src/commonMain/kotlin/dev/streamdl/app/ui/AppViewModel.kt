@@ -428,6 +428,7 @@ class AppViewModel : ViewModel() {
                 }
                 val id = queue(core) { startDownload(stream, meta) }
                 onResult(null)
+                if (Platform.current.torrentsNeedApp && Torrents.gate.fetches(stream)) say(Torrents.gate.startText(episodeCode(meta.season, meta.episode) ?: meta.name, stream))
                 saveSubtitles(core, id, stream, meta)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -502,7 +503,7 @@ class AppViewModel : ViewModel() {
             try {
                 val core = CoreProvider.await()
                 val worked = withContext(ioDispatcher) { core.downloadedGroup(video.metaId) }
-                val wish = _smartPrefs.value.wishFor(video, runtime).copy(worked = worked)
+                val wish = _smartPrefs.value.wishFor(video, runtime).copy(worked = worked, linksFirst = Platform.current.torrentsNeedApp)
                 val (streams, picked) = pickingSlots.withPermit {
                     val streams = withContext(Dispatchers.Default) {
                         gatherStreams(
@@ -520,7 +521,7 @@ class AppViewModel : ViewModel() {
                 if (!Torrents.gate.before(stream, watching = false)) return@launch
                 val id = queue(core) { startBestDownload(picked, video) }
                 _picking.update { it - key }
-                val what = if (Torrents.gate.waitsForWifi(stream)) "$name waits for Wi-Fi" else "Downloading $name"
+                val what = Torrents.gate.startText(name, stream)
                 if (!quiet) say(listOf(what, describePick(stream, video.name)).filter { it.isNotEmpty() }.joinToString(": "))
                 saveSubtitles(core, id, stream, video, quiet)
             } catch (t: Throwable) {

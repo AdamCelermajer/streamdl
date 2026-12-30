@@ -829,6 +829,11 @@ void uniffi_stremio_bridge_fn_method_bridge_transfer_progress(uint64_t ptr, Rust
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_user(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_WOKE_UP
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_WOKE_UP
+void uniffi_stremio_bridge_fn_method_bridge_woke_up(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_CLONE_PICKEDFOLDERS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_CLONE_PICKEDFOLDERS
 uint64_t uniffi_stremio_bridge_fn_clone_pickedfolders(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -1738,6 +1743,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_transfer_progress(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_USER
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_USER
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_user(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_WOKE_UP
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_WOKE_UP
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_woke_up(void
     
 );
 #endif

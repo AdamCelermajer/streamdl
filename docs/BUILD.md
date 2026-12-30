@@ -391,7 +391,7 @@ rust/
   bridge/               the cdylib (libstremio_bridge.so): lib.rs (API), types.rs, ctx.rs,
                         stremio/, downloads/, offline/, torrents/
   fastdl/               the downloader
-  librqbit/             the torrent engine (a changed copy, Android only); librqbit-sha1/: its hashing; librqbit-trackers/: its tracker client
+  librqbit/             the torrent engine (a changed copy); librqbit-sha1/: its hashing; librqbit-sockets/: its sockets; librqbit-trackers/: its tracker client
   uniffi-bindgen/       host tool for the Kotlin bindings
 android/
   app/src/main/java/dev/streamdl/app/

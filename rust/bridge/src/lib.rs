@@ -21,7 +21,6 @@ pub mod offline;
 #[cfg(not(target_os = "ios"))]
 pub mod play;
 pub mod stremio;
-#[cfg_attr(target_os = "ios", path = "torrents/none.rs")]
 mod torrents;
 pub mod types;
 
@@ -65,12 +64,16 @@ pub fn init_logging(verbose: bool) {
     #[cfg(target_os = "ios")]
     {
         // stderr: the Xcode console and the device log. The same filter as on Android: only the
-        // app's own crates log below warnings (other crates print URLs, which can be secret).
+        // app's own crates log below warnings (other crates print URLs, which can be secret), and
+        // the torrent library nothing.
         static LOGGER: StderrLogger = StderrLogger;
         static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         struct StderrLogger;
         impl log::Log for StderrLogger {
             fn enabled(&self, m: &log::Metadata) -> bool {
+                if m.target().starts_with("librqbit") {
+                    return false;
+                }
                 let own = m.target().starts_with("stremio_bridge") || m.target().starts_with("fastdl");
                 let verbose = VERBOSE.load(std::sync::atomic::Ordering::Relaxed);
                 m.level() <= if own { if verbose { log::Level::Debug } else { log::Level::Info } } else { log::Level::Warn }
@@ -815,6 +818,12 @@ impl Bridge {
     /// connections that are silent since are opened anew.
     pub fn network_changed(&self) {
         self.downloads.network_changed();
+    }
+
+    /// The app is on screen again. The system may have stopped it meanwhile and taken its connections
+    /// (iOS): those of torrents are made anew if they are gone.
+    pub fn woke_up(&self) {
+        self.downloads.woke_up();
     }
 
     /// The system has ended the background work that the downloads need (Android). They wait, with

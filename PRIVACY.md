@@ -38,9 +38,8 @@ The folder of the downloads has the names and descriptions of the videos, no lin
   data, use Stremio's own site.
 - **Servers of videos, pictures and subtitles:** a normal request for the file.
 - **GitHub**, only on Windows, macOS and Linux: once an hour the app asks there whether it has a new version, and gets it when you want it.
-- **Torrents** (Android, Windows, Mac and Linux), only if you play or download one: everybody who shares or gets the same
-  torrent, and the public servers and directory through which they find each other (trackers, DHT), can see your internet
-  address, and parts of the video are sent to them while it arrives.
+- **Torrents**, only if you play or download one: everybody who shares or gets the same torrent, and the public servers and
+  directory through which they find each other (trackers, DHT), can see your internet address, and parts of the video are sent to them while it arrives.
 
 Everybody the app talks to sees your internet address, as with any app or browser, and many also the name and version of
 the app and the kind of system.

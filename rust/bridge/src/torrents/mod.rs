@@ -1,6 +1,6 @@
 //! The torrent engine: plain torrents (an info hash from an addon). The
 //! work with other people's devices is done by `rust/librqbit`; here is what StreamDL needs
-//! around it. Android only (docs/CONTRACT.md 5.4).
+//! around it (docs/CONTRACT.md 5.4).
 //!
 //! - `mod.rs`: which torrents are open. A torrent is opened for its first user (somebody watches
 //!   it, or downloads a file of it) and closed when the last one is gone: right after a
@@ -18,7 +18,7 @@
 
 mod engine;
 mod pick;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod read;
 mod server;
 mod store;
@@ -34,7 +34,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use fastdl::torrent::TorrentRequest;
 use futures::FutureExt;
@@ -53,7 +53,7 @@ use crate::types::*;
 
 pub(crate) use engine::{TorrentEngine, FIRST_ID};
 use pick::TorrentFile;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) use read::{is_ours, read};
 use store::{Folders, HaveFiles, Store};
 
@@ -94,6 +94,8 @@ pub(crate) struct Rules {
     pub idle_session: Duration,
     /// How often all that is looked at.
     pub tick: Duration,
+    /// Nothing was looked at for this long: the system had stopped the app meanwhile (`naps`).
+    pub asleep: Duration,
     /// What was watched, not to its end, stays this long...
     pub keep_watched: Duration,
     /// ...and at most this much of it, the newest first.
@@ -112,6 +114,7 @@ impl Default for Rules {
             idle_player: Duration::from_secs(300),
             idle_session: Duration::from_secs(300),
             tick: Duration::from_secs(5),
+            asleep: Duration::from_secs(20),
             keep_watched: Duration::from_secs(24 * 3600),
             keep_bytes: 4096 * MB,
             spare_bytes: 300 * MB,
@@ -189,6 +192,8 @@ enum Stage {
     Ready(Arc<Ready>),
     /// It cannot be used (the reason, for the user).
     Failed(String),
+    /// It is closed. Whoever still needs it opens it again.
+    Closed,
 }
 
 struct Users {
@@ -220,8 +225,12 @@ impl Slot {
         match &*self.stage.borrow() {
             Stage::Looking => false,
             Stage::Ready(r) => r.handle.with_state(|s| matches!(s, ManagedTorrentState::Error(_))),
-            Stage::Failed(_) => true,
+            Stage::Failed(_) | Stage::Closed => true,
         }
+    }
+
+    fn is_closed(&self) -> bool {
+        matches!(*self.stage.borrow(), Stage::Closed)
     }
 }
 
@@ -265,7 +274,7 @@ async fn when_ready(mut stage: signal::Receiver<Stage>, limit: Duration) -> Resu
         Err(_) | Ok(Ok(Stage::Looking)) => Err(NotReady::Nobody),
         Ok(Ok(Stage::Ready(r))) => Ok(r),
         Ok(Ok(Stage::Failed(m))) => Err(NotReady::Failed(m)),
-        Ok(Err(_)) => Err(NotReady::Failed("The torrent was closed".into())),
+        Ok(Ok(Stage::Closed) | Err(_)) => Err(NotReady::Failed("The torrent was closed".into())),
     }
 }
 
@@ -280,6 +289,11 @@ struct State {
     /// `keep_house` runs.
     kept: bool,
     last_used: Instant,
+    /// When `keep_house` last looked, by the clock on the wall: the other one can stop with the app.
+    looked: SystemTime,
+    /// How often the system had stopped the app since, and what `wake_up` has seen of that.
+    naps: u32,
+    woken: u32,
 }
 
 type InQueue = Box<dyn Fn() -> Option<HashSet<String>> + Send + Sync>;
@@ -303,6 +317,19 @@ pub(crate) fn hash_of(info_hash: &str) -> Option<String> {
     Id20::from_str(h).or_else(|_| Id20::from_str(&h.to_ascii_uppercase())).ok().map(|id| id.as_string())
 }
 
+/// An app on iOS begins with room for 256 files and connections, and up to 60 people send for each torrent.
+#[cfg(target_os = "ios")]
+fn room_for_connections() {
+    // SAFETY: plain numbers, in a struct that is here.
+    unsafe {
+        let mut room: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut room) == 0 && room.rlim_cur < 4096 {
+            room.rlim_cur = room.rlim_max.min(4096);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &room);
+        }
+    }
+}
+
 fn internal(what: &str) -> CoreError {
     CoreError::internal(format!("the torrent engine failed: {what}"))
 }
@@ -324,6 +351,9 @@ impl Torrents {
                 next_watch: 1,
                 kept: false,
                 last_used: Instant::now(),
+                looked: SystemTime::now(),
+                naps: 0,
+                woken: 0,
             }),
             session: tokio::sync::Mutex::new(None),
             server: tokio::sync::OnceCell::new(),
@@ -376,6 +406,7 @@ impl Torrents {
         st.last_used = Instant::now();
         if !st.kept {
             st.kept = true;
+            st.looked = SystemTime::now();
             runtime().spawn(me.keep_house());
         }
         Lease { owner: self.me.clone(), slot, linger }
@@ -458,6 +489,8 @@ impl Torrents {
             return Ok(s.clone());
         }
         std::fs::create_dir_all(self.folders.root())?;
+        #[cfg(target_os = "ios")]
+        room_for_connections();
         let options = SessionOptions {
             dht: self.rules.public.then(|| directory(&self.ctx.data_dir)),
             // No door is opened: the app connects to others, nobody connects to it. (The directory
@@ -512,6 +545,7 @@ impl Torrents {
     /// Closes a torrent (with the state locked): it leaves the list now, the rest follows.
     fn close(self: &Arc<Self>, st: &mut State, hash: &str) {
         let Some(slot) = st.slots.remove(hash) else { return };
+        slot.stage.send_replace(Stage::Closed);
         let (me, hash) = (self.clone(), hash.to_string());
         self.shut(st, &hash.clone(), async move {
             let opening = slot.opening.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -523,7 +557,7 @@ impl Torrents {
             if let (Some(session), Ok(id)) = (session, Id20::from_str(&hash)) {
                 let _ = session.delete(TorrentIdOrHash::Hash(id), false).await;
             }
-            slot.stage.send_replace(Stage::Failed("The torrent was closed".into()));
+            slot.stage.send_replace(Stage::Closed);
             drop(slot);
             let me2 = me.clone();
             let _ = tokio::task::spawn_blocking(move || {
@@ -561,6 +595,7 @@ impl Torrents {
                 _ = self.wake.notified() => {}
                 _ = tokio::time::sleep(self.rules.tick) => {}
             }
+            self.naps();
             let idle = {
                 let mut st = self.lock();
                 for w in st.watches.values() {
@@ -601,6 +636,50 @@ impl Torrents {
             let me = self.clone();
             let _ = tokio::task::spawn_blocking(move || me.sweep(me.rules.keep_bytes)).await;
             return;
+        }
+    }
+
+    // ---- after the system had stopped the app (iOS) ------------------------------------------
+
+    /// How often the system had stopped the app while torrents were open. When this number has changed, time that
+    /// has passed says nothing about the people who share.
+    fn naps(&self) -> u32 {
+        let mut st = self.lock();
+        if st.kept && st.looked.elapsed().is_ok_and(|gap| gap >= self.rules.asleep) {
+            st.naps += 1;
+        }
+        st.looked = SystemTime::now();
+        st.naps
+    }
+
+    /// The app is on screen again. An iPhone stops an app soon after another one is opened, and may take its
+    /// connections, also the server's on this device: then all are made anew. Videos and downloads go on
+    /// where they were.
+    pub async fn wake_up(self: &Arc<Self>) {
+        let served = match self.server.get() {
+            Some(server) => server.is_there().await || server.open_again().await,
+            None => true,
+        };
+        let naps = self.naps();
+        let napped = std::mem::replace(&mut self.lock().woken, naps) != naps;
+        if napped || !served {
+            self.connect_anew().await;
+        }
+    }
+
+    async fn connect_anew(self: &Arc<Self>) {
+        // (Held to the end: what is opened again meanwhile waits for the new one.)
+        let mut session = self.session.lock().await;
+        let watches: Vec<_> = {
+            let mut st = self.lock();
+            for hash in st.slots.keys().cloned().collect::<Vec<_>>() {
+                self.close(&mut st, &hash);
+            }
+            st.watches.values().cloned().collect()
+        };
+        watches.iter().for_each(|w| w.connect_anew());
+        if let Some(s) = session.take() {
+            s.stop().await;
         }
     }
 

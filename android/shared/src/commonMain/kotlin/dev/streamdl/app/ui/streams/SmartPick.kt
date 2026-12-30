@@ -28,6 +28,8 @@ data class SmartWish(
     val subtitles: Boolean = true,
     /** `StreamItem.bingeGroup` of what was downloaded of this show before: more of the same is preferred. */
     val worked: String? = null,
+    /** A torrent only when no link is acceptable: it is downloaded only while the app is on screen ([dev.streamdl.app.platform.AppPlatform.torrentsNeedApp]). */
+    val linksFirst: Boolean = false,
 )
 
 /** The best of [streams] for [wish], or null when none is acceptable. The first of equals wins (the addons' own order). */
@@ -44,7 +46,7 @@ fun pickStreams(streams: List<StreamItem>, wish: SmartWish): List<StreamItem> {
         val people = if (needsPeople(stream)) peoplePoints(facts.seeders) else 0
         val worked = if (wish.worked != null && stream.bingeGroup == wish.worked) WORKED_POINTS else 0
         stream to score(facts, wish) + people + worked
-    }.sortedByDescending { it.second }
+    }.sortedByDescending { it.second }.let { all -> if (wish.linksFirst) all.filterNot { needsPeople(it.first) }.ifEmpty { all } else all }
     val (best, bestScore) = ranked.firstOrNull() ?: return emptyList()
     return ranked
         .filter { (stream, score) -> score >= bestScore - MUCH_WORSE && (needsPeople(best) || !needsPeople(stream)) }

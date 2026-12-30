@@ -114,6 +114,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_transfer_finished(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_transfer_finished().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_transfer_progress(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_transfer_progress().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_user(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_user().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_woke_up(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_woke_up().toInt()
     fun uniffi_stremio_bridge_checksum_method_pickedfolders_list(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_list().toInt()
     fun uniffi_stremio_bridge_checksum_method_pickedfolders_read(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_read().toInt()
     fun uniffi_stremio_bridge_checksum_method_pickedfolders_write(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_pickedfolders_write().toInt()
@@ -237,6 +238,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_transfer_finished(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_transfer_finished(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_bridge_transfer_progress(p0: Long, p1: RustBufferByValue, p2: Long, p3: RustBufferByValue, p4: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_transfer_progress(p0.toULong(), p1, p2, p3, p4)
     fun uniffi_stremio_bridge_fn_method_bridge_user(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_user(p0.toULong(), p1)
+    fun uniffi_stremio_bridge_fn_method_bridge_woke_up(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_woke_up(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_clone_pickedfolders(p0: Long, p1: UniffiStatus): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_clone_pickedfolders(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_free_pickedfolders(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_free_pickedfolders(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_pickedfolders_list(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_pickedfolders_list(p0.toULong(), p1, p2)
@@ -606,6 +608,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_user() and 0xFFFF) != 8256) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_woke_up() and 0xFFFF) != 21322) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_list() and 0xFFFF) != 22644) {
@@ -2716,6 +2721,22 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     }
     )
     }
+    
+
+    
+    /**
+     * The app is on screen again. The system may have stopped it meanwhile and taken its connections
+     * (iOS): those of torrents are made anew if they are gone.
+     */override fun `wokeUp`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_woke_up(
+        it,
+        _status)
+}
+    }
+    
     
 
     

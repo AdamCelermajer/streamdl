@@ -10,9 +10,7 @@ use std::time::{Duration, Instant};
 use fastdl::engine::NO_ANSWER;
 use fastdl::manager::{ItemId, ItemView, Manager, Mode, Settings, Status};
 
-#[cfg(not(target_os = "ios"))]
-use super::engine::Router;
-use super::engine::{Engine, ExternalEngine};
+use super::engine::{Engine, ExternalEngine, Router};
 use fastdl::progress::Phase as NetPhase;
 use sha2::{Digest, Sha256};
 
@@ -515,15 +513,14 @@ impl Downloads {
         // fastdl's activity log names the links (signed, some carry a key): read and dropped.
         let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let torrents = Torrents::new(ctx.clone(), torrent_rules);
-        let (manager, external): (Arc<dyn Engine>, _) = if ctx.config.external_transfers {
+        let (links, external): (Arc<dyn Engine>, _) = if ctx.config.external_transfers {
             let e = ExternalEngine::new(ctx.clone())?;
             (e.clone() as Arc<dyn Engine>, Some(e))
         } else {
             let m = Manager::new(Settings { mode: Mode::InOrder { files: PARALLEL, connections: CONNECTIONS }, retries: RETRIES }, client, log_tx);
-            #[cfg(not(target_os = "ios"))]
-            let m = Router::new(m, torrents::TorrentEngine::new(torrents.clone()));
             (m as Arc<dyn Engine>, None)
         };
+        let manager = Router::new(links, torrents::TorrentEngine::new(torrents.clone()));
         let rows = offline.db().queue()?;
         let ctx_dir = ctx.data_dir.clone();
         let me = Arc::new_cyclic(|weak| Downloads {

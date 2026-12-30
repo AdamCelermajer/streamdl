@@ -751,6 +751,12 @@ public interface BridgeInterface {
      */
     fun `user`(): User?
     
+    /**
+     * The app is on screen again. The system may have stopped it meanwhile and taken its connections
+     * (iOS): those of torrents are made anew if they are gone.
+     */
+    fun `wokeUp`()
+    
     companion object
 }
 
@@ -1052,7 +1058,7 @@ data class BridgeConfig (
     var `externalTransfers`: kotlin.Boolean = false 
     , 
     /**
-     * What Settings say about torrents. None (iOS): torrents are not supported.
+     * What Settings say about torrents. None: torrents are not supported.
      */
     var `torrents`: TorrentOptions? = null 
     , 

@@ -112,7 +112,7 @@ record BridgeConfig {     // the comments: Android; the desktop's values are in 
   online: bool            // Connectivity.isOnline when the bridge is created; set_online updates it
   storage_key: bytes?     // exactly 32 bytes from SecureStore.storageKey (desktop: StorageKey.get); Rust keeps it in memory only
   external_transfers: bool    // iOS (3.13); default false
-  torrents: TorrentOptions?   // Android, desktop: as chosen in Settings (3.12); null (default): no torrents
+  torrents: TorrentOptions?   // as chosen in Settings (3.12); null (default): no torrents
   metered: bool               // the network is a metered one (mobile data) when the bridge is created; default false
   library_dir: String?        // where finished downloads go: a plain path or a picked folder (content://...); null (default): downloads_dir
   library_roots: [String]     // the folders it was before; default []
@@ -398,7 +398,7 @@ last_stream(meta_id, video_id: String) -> StreamItem?        // the stream last 
 
 enum StreamSource {
   Url { url: String }                                              // direct https: play/download as is
-  Torrent { info_hash: String, file_idx: i32?, trackers: [String] } // fetched by the app itself (not on iOS)
+  Torrent { info_hash: String, file_idx: i32?, trackers: [String] } // fetched by the app itself
   External { url: String }                                         // open in browser only
   Unsupported { reason: String }
 }
@@ -693,6 +693,7 @@ progress as usual with the entry's `meta_id`/`video_id`.
 
 ```
 set_online(online: bool)                      // from ConnectivityManager; the start value is BridgeConfig.online
+woke_up()                                     // on screen again after the system may have stopped the app (iOS): torrents connect anew if they have to
 network_changed()                             // another network, or another address on it: old connections get 2 s to show that they live
 set_metered(metered: bool)                    // the same for "mobile data"; call it before set_online when both change
 set_playing(playing: Playing)                 // from the player: Nothing | Film (no finished file is copied) | NeedsAll (downloads wait too: "Goes on after the film")
@@ -905,8 +906,7 @@ pub fn parse_magnet(link: &str) -> Option<TorrentRequest>;
 
 ### 5.4 The built-in torrent engine (`rust/bridge/src/torrents`)
 
-Not on iOS: `mod torrents` is `torrents/none.rs` there, and `librqbit` is a dependency only for
-other targets. It is used when `Ctx::torrents_on()` (on and accepted).
+It is used when `Ctx::torrents_on()` (on and accepted).
 
 - **Open torrents** (`mod.rs`): one per info hash, opened for its first user (a watch or a download)
   and closed after the last one: right away after a download, 30 s after watching. Closed: nothing is
@@ -920,13 +920,16 @@ other targets. It is used when `Ctx::torrents_on()` (on and accepted).
   5 min (paused) lets the torrent be closed; its next request opens it again.
 - **Downloading** (`engine.rs`): `TorrentEngine` is an `Engine` of the queue. `Router`
   (`downloads/engine.rs`) sends magnet links to it, ids from `FIRST_ID` on, everything else to
-  fastdl. Three at once. No byte for 10 min: failed. Torrents turned off in Settings: unfinished ones
+  fastdl, or on iOS to the app's own transfers. Three at once. No byte for 10 min: failed. Torrents turned off in Settings: unfinished ones
   fail with "Torrents are off" and go on by themselves when they are on again; a paused one stays
   paused.
 - **Files** (`store.rs`): `<downloads_dir>/.torrents/<info hash>/`. A finished file is moved to the
   staging folder and goes on like any other download. What was only watched is deleted when the
   video was watched to its end (`release_stream(url, finished = true)`), else after 24 h, and at most
   4 GB of it stay. It counts in `StorageStats.downloads_bytes`. 300 MB of the disk always stay free.
+- **After the system had stopped the app** (iOS; `Torrents::wake_up`, from `woke_up()`): when nothing was looked at for
+  20 s, or the server's port is gone, the library is started anew and the port, the same one, is opened again. The player asks
+  again from where it was, and a download begins again with what it has.
 - **Which file** (`pick.rs`): the addon's file index, else its file name, else season and episode,
   else the largest video.
 - Never logged: names, info hashes, addresses. `librqbit`'s own log lines are switched off.

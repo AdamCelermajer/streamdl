@@ -1074,6 +1074,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_user(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_woke_up(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_pickedfolders_list(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_pickedfolders_read(
@@ -1317,6 +1319,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_user(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_woke_up(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_stremio_bridge_fn_clone_pickedfolders(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_stremio_bridge_fn_free_pickedfolders(`handle`: Long,uniffi_out_err: Pointer, 
@@ -1753,6 +1757,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_user() and 0xFFFF) != 8256) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_woke_up() and 0xFFFF) != 21322) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_pickedfolders_list() and 0xFFFF) != 22644) {
@@ -4246,6 +4253,22 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     }
     )
     }
+    
+
+    
+    /**
+     * The app is on screen again. The system may have stopped it meanwhile and taken its connections
+     * (iOS): those of torrents are made anew if they are gone.
+     */override fun `wokeUp`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_woke_up(
+        it,
+        _status)
+}
+    }
+    
     
 
     

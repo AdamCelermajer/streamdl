@@ -11,7 +11,7 @@ crate-type = ["cdylib", "lib"]
 
 [dependencies]
 uniffi = { version = "0.33" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util", "net"] }
 futures = "0.3"
 async-trait = "0.1"
 
@@ -53,16 +53,18 @@ base64 = "0.23"
 enclose = "1.1"
 itertools = "0.15"
 
-# The torrent engine (`src/torrents`). Not on iOS: the app may not run in the background there.
-[target.'cfg(not(target_os = "ios"))'.dependencies]
+# The torrent engine (`src/torrents`).
 librqbit = { path = "../librqbit" }
 bitvec = "1"
-tokio = { version = "1", features = ["net"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # `play/android.rs`: the player's own array is filled from here.
 jni-sys = "0.4"
 android_logger = "0.15"
+libc = "0.2"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# `torrents/mod.rs`: more connections than an app begins with.
 libc = "0.2"
 
 [dev-dependencies]

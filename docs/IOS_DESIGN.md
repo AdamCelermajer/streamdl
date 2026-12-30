@@ -247,7 +247,7 @@ running. What changes:
 | Step | Android today | iOS |
 |---|---|---|
 | Queue, state, SQLite rows, `DownloadsChanged` events | Rust | Rust (unchanged) |
-| Torrents | Rust (librqbit) | not on iOS |
+| Torrents | Rust (librqbit) | the same, while the app is on screen (4.3) |
 | Direct links (`StreamSource::Url`), expired-link refetch from the addon | Rust | Rust (unchanged) |
 | Byte transfer of the resolved link | fastdl `Manager`, segmented | `URLSessionDownloadTask` in a **background** session (Swift) |
 | Moving the finished file into the layout, offline library row, poster | Rust | Rust (unchanged; Swift hands over the file) |
@@ -308,6 +308,8 @@ fn active_transfers() -> Vec<TransferReady>    // after a relaunch: what Rust st
 
 - **Speed:** one connection per file instead of FastDL's segments. Expect lower speeds on
   servers that limit each connection.
+- **Torrents in the background:** they come from many people at once, over connections of the app's own, which end when iOS
+  stops the app. The screen stays on while one is downloaded, and it goes on when the app is opened again.
 
 ## 5. Storage and key storage
 

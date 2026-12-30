@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use fastdl::torrent::TorrentRequest;
 use librqbit::FileStream;
 use tokio::io::AsyncReadExt;
-use tokio::sync::watch as signal;
+use tokio::sync::{watch as signal, Notify};
 
 use super::{hash_of, internal, pick, server, when_ready, Lease, NotReady, Ready, Stage, Torrents, NOBODY};
 use crate::ctx::runtime;
@@ -41,10 +41,12 @@ pub(super) struct Watch {
     /// The start of the video, asked for until the player reads by itself.
     head: Mutex<Option<FileStream>>,
     /// The video, while the player reads it without the server.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     reader: Mutex<Option<super::read::Open>>,
     /// True: it was given back.
     pub ended: signal::Sender<bool>,
+    /// The player's connections end, and it asks again (`connect_anew`).
+    pub anew: Notify,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -69,7 +71,7 @@ impl Watch {
         lock(&self.head).take();
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn reader(&self) -> MutexGuard<'_, Option<super::read::Open>> {
         lock(&self.reader)
     }
@@ -77,7 +79,7 @@ impl Watch {
     /// Nothing is read of it any more.
     fn close(&self) {
         self.started();
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.reader().take();
         lock(&self.lease).take();
     }
@@ -86,6 +88,12 @@ impl Watch {
     pub fn end(&self) {
         self.ended.send_replace(true);
         self.close();
+    }
+
+    /// The torrent is closed, and opened again when the player asks for more.
+    pub fn connect_anew(&self) {
+        self.close();
+        self.anew.notify_waiters();
     }
 
     /// A player that is paused for long needs nobody to be connected meanwhile.
@@ -161,6 +169,17 @@ impl Torrents {
     /// An address for the player. Returns when the first bytes of the video are there, or with
     /// the reason why it cannot be watched. Dropping the future stops the search.
     pub async fn watch(self: &Arc<Self>, req: &TorrentRequest) -> CoreResult<PlayableStream> {
+        loop {
+            let naps = self.naps();
+            let found = self.find_video(req).await;
+            // (It may only look as if nobody had answered.)
+            if found.is_ok() || self.naps() == naps || !self.ctx.torrents_on() {
+                return found;
+            }
+        }
+    }
+
+    async fn find_video(self: &Arc<Self>, req: &TorrentRequest) -> CoreResult<PlayableStream> {
         let hash = hash_of(&req.info_hash).ok_or_else(|| CoreError::unsupported("This torrent link is not valid"))?;
         let lease = self.lease(&hash, &req.trackers, self.rules.linger);
         let ready = lease.ready(self.rules.silence).await.map_err(NotReady::error)?;
@@ -175,7 +194,7 @@ impl Torrents {
             Some(Ok(_)) => {}
         }
         let start = || async {
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             super::read::serves(self);
             server::start(self.clone()).await
         };
@@ -194,9 +213,10 @@ impl Torrents {
             from: AtomicU64::new(0),
             silent: AtomicBool::new(false),
             head: Mutex::new(Some(head)),
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             reader: Mutex::new(None),
             ended: signal::channel(false).0,
+            anew: Notify::new(),
         });
         let id = {
             let mut st = self.lock();

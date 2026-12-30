@@ -38,7 +38,7 @@ class TorrentGateTest {
     // Everything runs at once, up to the question.
     private val scope = CoroutineScope(Dispatchers.Unconfined)
 
-    private fun gate(hasEngine: Boolean = true) = TorrentGate(store, hasEngine, { metered }, { told += it })
+    private fun gate(hasEngine: Boolean = true, needsApp: Boolean = false) = TorrentGate(store, hasEngine, { metered }, { told += it }, needsApp)
 
     private fun stream(source: StreamSource) = StreamItem(
         id = "1", name = "1080p", description = null, source = source, filename = null, sizeBytes = 1_000_000_000, headers = emptyMap(),
@@ -104,10 +104,21 @@ class TorrentGateTest {
     fun otherStreamsAndPlatformsAreNotAsked() {
         metered = true
         assertTrue(ask(link).getCompleted())
-        val ios = gate(hasEngine = false)
-        assertFalse(ios.enabled)
-        assertTrue(ask(of = ios).getCompleted())
+        val none = gate(hasEngine = false)
+        assertFalse(none.enabled)
+        assertTrue(ask(of = none).getCompleted())
         assertTrue(told.isEmpty())
+    }
+
+    @Test
+    fun whatIsSaidWhenADownloadBegins() {
+        assertEquals("Downloading S1E2", gate.startText("S1E2", torrent))
+        val iphone = gate(needsApp = true)
+        assertEquals("S1E2 downloads while the app is open", iphone.startText("S1E2", torrent))
+        assertEquals("Downloading S1E2", iphone.startText("S1E2", link))
+        wifiOnly()
+        metered = true
+        assertEquals("S1E2 waits for Wi-Fi", gate.startText("S1E2", torrent))
     }
 
     @Test

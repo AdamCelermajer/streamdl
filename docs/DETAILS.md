@@ -58,11 +58,11 @@
   screen off, with controls in the notification, on the lock screen and on a headset, and with a bar
   in the app; a podcast can be wound back, sped up and resumed. On iOS they play in the player, also
   with the screen locked, and on Windows, Mac and Linux in the player's window.
-- **Torrents** (Android, Windows, Mac and Linux): torrent streams of an addon play and download
-  without any account. The app gets the video from the people who share it, in the order the
-  player needs it, and stops when the download is finished or the player is closed. Everybody who
+- **Torrents**: torrent streams of an addon play and download without any account. The app gets
+  the video from the people who share it, in the order the player needs it, and stops when the download is finished or the player is closed. Everybody who
   shares the same video can see the device's internet address. On a phone, mobile data is used like for any other
-  stream.
+  stream. On iOS they are downloaded only while the app is on screen, which stays on for that: iOS stops an app soon after
+  another one is opened, and the download goes on when StreamDL is opened again.
 
 ## Where downloads are
 
@@ -144,7 +144,6 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
   a phone. How fast one starts depends on the people who share it: with one or two of them it
   can stop to load, and with none it does not start. The app takes no incoming connections and
   has no encrypted ones, so a network that blocks torrents blocks it.
-- No torrents on iOS: streams that are torrents only cannot be played there.
 - YouTube and other non-HTTP stream types are not played. Streams that are a web page open in
   the browser.
 - Subtitles from subtitle addons: at most two files per language; a file is read as SubRip unless
@@ -183,7 +182,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 The app is under the GNU General Public License, version 3 ([LICENSE](../LICENSE)), except for the parts
 below, which keep their own licence:
 
-- `rust/librqbit`, `rust/librqbit-sha1`, `rust/librqbit-trackers`: changed copies of parts of
+- `rust/librqbit`, `rust/librqbit-sha1`, `rust/librqbit-sockets`, `rust/librqbit-trackers`: changed copies of parts of
   [librqbit](https://github.com/ikatson/rqbit) by Igor Katson, Apache-2.0
   ([licence](../rust/librqbit/LICENSE), [changes](../rust/librqbit/CHANGES.md)).
 

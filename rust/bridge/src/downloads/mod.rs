@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 
-use crate::ctx::Ctx;
+use crate::ctx::{runtime, Ctx};
 use crate::offline::Offline;
 use crate::stremio::Stremio;
 use crate::torrents::Torrents;
@@ -221,6 +221,12 @@ impl Downloads {
     pub fn network_changed(&self) {
         self.note("another network");
         self.manager.network_changed();
+    }
+
+    /// See `Bridge::woke_up`.
+    pub fn woke_up(&self) {
+        let torrents = self.torrents.clone();
+        runtime().spawn(async move { torrents.wake_up().await });
     }
 
     /// See `Bridge::log_downloads`.

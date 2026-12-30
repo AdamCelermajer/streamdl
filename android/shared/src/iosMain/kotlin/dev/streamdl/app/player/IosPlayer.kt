@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -41,12 +42,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import androidx.compose.ui.window.ComposeUIViewController
 import dev.streamdl.app.live.clockText
+import dev.streamdl.app.platform.Awake
 import dev.streamdl.app.ui.icons.ArrowBack
 import dev.streamdl.app.ui.icons.Forward10
 import dev.streamdl.app.ui.icons.Icons
@@ -111,7 +114,7 @@ object IosPlayer {
         host.presentViewController(controller, animated = true) {
             // Only once it is on screen, and only if it was not closed meanwhile: a player that
             // could not be shown never leaves the screen lock off.
-            UIApplication.sharedApplication.idleTimerDisabled = current === controller && controller.presentingViewController != null
+            Awake.watching(current === controller && controller.presentingViewController != null)
         }
     }
 
@@ -122,7 +125,7 @@ object IosPlayer {
 
     private fun dismiss(controller: UIViewController) {
         if (current === controller) current = null
-        UIApplication.sharedApplication.idleTimerDisabled = false
+        Awake.watching(false)
         // Never shown, already gone, or already being dismissed: nothing to wait for.
         if (controller.presentingViewController == null || dismissing.any { it === controller }) return
         dismissing += controller
@@ -182,9 +185,7 @@ private object IosHost : PlayerHost {
     override fun languages() = deviceLanguages()
     override fun fileExists(path: String) = NSFileManager.defaultManager.fileExistsAtPath(path)
     override fun onScreen() = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground
-    override fun keepScreenOn(on: Boolean) {
-        UIApplication.sharedApplication.idleTimerDisabled = on
-    }
+    override fun keepScreenOn(on: Boolean) = Awake.watching(on)
 
     override fun nowPlaying(request: PlayRequest, live: Boolean, onPlay: () -> Unit, onPause: () -> Unit) = IosNowPlaying(request, live, onPlay, onPause)
 }
@@ -230,6 +231,7 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
         session.load(null)
         session.attachSubtitles()
     }
+    LaunchedEffect(Unit) { session.followTorrent { false } }
     LaunchedEffect(Unit) {
         // The controls (title, time) stay 5 s after the player opens, then go while it plays.
         ui.lastTouch = dev.streamdl.app.platform.monotonicMillis()
@@ -328,6 +330,17 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Palette.Amber)
                 if (session.live.reconnecting) ReconnectingText()
                 else if (request.stream != null && !session.localFile) OthersAfterAWhile { session.otherStreams() }
+            }
+            val loadingText = ui.loadingText
+            if (loadingText != null && (ui.waiting || ui.buffering) && ui.error == null) {
+                // Under the spinner, which is in the middle.
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.5f).padding(top = 48.dp, start = 32.dp, end = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ui.loadingProgress?.let { StartBar(it) }
+                    Text(loadingText, color = Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                }
             }
             if (ui.controls && ui.error == null && !ui.over) {
                 Controls(request, ui, session, onTouch = ::touched, onSeekTo = session::seekTo, onNext = if (next.next != null) nextUp::next else null)

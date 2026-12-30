@@ -257,12 +257,9 @@ impl Ctx {
         let _ = self.playing.subscribe().wait_for(|p| *p == Playing::Nothing).await;
     }
 
-    /// What Settings say about torrents. None where the app has no torrent engine (iOS, or an app
-    /// that hands the transfers over): torrent streams can be neither played nor downloaded.
+    /// What Settings say about torrents. None where the app has said nothing about them: torrent
+    /// streams can be neither played nor downloaded.
     pub fn torrent_options(&self) -> Option<TorrentOptions> {
-        if cfg!(target_os = "ios") || self.config.external_transfers {
-            return None;
-        }
         self.torrents.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 

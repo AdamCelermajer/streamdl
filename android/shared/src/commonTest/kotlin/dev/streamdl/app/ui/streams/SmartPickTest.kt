@@ -100,6 +100,11 @@ class SmartPickTest {
         val torrent = examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL", "3 GB").copy(source = StreamSource.Torrent("a".repeat(40), null, emptyList()))
         assertEquals(listOf(best), pickStreams(listOf(best, dub, torrent.copy(name = "x\n720p")), wish))
         assertTrue(pickStreams(emptyList(), wish).isEmpty())
+        // Where a torrent is downloaded only while the app is on screen, any link that fits comes first.
+        val shared = torrent.copy(name = "x\n2160p", description = "👤 500 💾 4 GB")
+        assertEquals(shared, pickStream(listOf(shared, dub), wish))
+        assertEquals(listOf(dub), pickStreams(listOf(shared, dub), wish.copy(linksFirst = true)))
+        assertEquals(shared, pickStream(listOf(shared), wish.copy(linksFirst = true)))
     }
 
     @Test

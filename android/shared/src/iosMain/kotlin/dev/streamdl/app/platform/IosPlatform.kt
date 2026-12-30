@@ -8,6 +8,8 @@ import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import dev.streamdl.app.bridge.BridgeConfig
 import dev.streamdl.app.bridge.BridgeInterface
+import dev.streamdl.app.bridge.CoreEvent
+import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.EventListener
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.RustCore
@@ -15,6 +17,7 @@ import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.player.IosPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.VideoEngineFactory
+import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.ui.common.uriEncode
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +25,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -32,6 +38,7 @@ import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSTimeZone
 import platform.Foundation.NSURL
@@ -42,6 +49,7 @@ import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.dateWithTimeIntervalSince1970
 import platform.Foundation.localTimeZone
 import platform.Network.nw_path_get_status
+import platform.Network.nw_path_is_expensive
 import platform.Network.nw_path_monitor_create
 import platform.Network.nw_path_monitor_set_queue
 import platform.Network.nw_path_monitor_set_update_handler
@@ -49,6 +57,7 @@ import platform.Network.nw_path_monitor_start
 import platform.Network.nw_path_status_satisfied
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIDevice
 import platform.UIKit.popoverPresentationController
 import platform.UserNotifications.UNAuthorizationOptionAlert
@@ -88,7 +97,12 @@ class IosPlatform private constructor(
     override val isDebug: Boolean = kotlin.native.Platform.isDebugBinary
     override val name: String = "iOS"
 
+    override val hasTorrentEngine: Boolean = true
+    override val torrentsNeedApp: Boolean = true
+
     private val online = MutableStateFlow(true)
+    @kotlin.concurrent.Volatile
+    private var metered = false
     private val openDownloads = MutableStateFlow(false)
     // Whether the core of this run has the storage key (set when the core is made, before the
     // transfers look at the queue): without it, downloads whose stream is sealed are not in the
@@ -99,6 +113,7 @@ class IosPlatform private constructor(
 
     override fun isOnline(): Boolean = online.value
     override fun observeOnline(): Flow<Boolean> = online.asStateFlow()
+    override fun isMetered(): Boolean = metered
 
     // The background URLSession runs by itself.
     override fun ensureDownloadsRunning() {}
@@ -158,7 +173,7 @@ class IosPlatform private constructor(
     // The player library is LGPL: dynamically linked (its own framework in the app), and said here.
     override val licenceNotice: String =
         "Player: MobileVLCKit 3.7.5 by VideoLAN (LGPL 2.1), code.videolan.org/videolan/VLCKit. " +
-            "stremio-core (MIT). Kotlin, Compose Multiplatform (Apache 2.0)."
+            "librqbit by Igor Katson, modified (Apache 2.0). stremio-core (MIT). Kotlin, Compose Multiplatform (Apache 2.0)."
 
     override fun settings(name: String): KeyValueStore = UserDefaultsStore(name)
 
@@ -177,6 +192,8 @@ class IosPlatform private constructor(
             online = online.value,
             storageKey = storageKey,
             externalTransfers = true,
+            torrents = TorrentPrefsStore(settings(TorrentPrefsStore.NAME)).load().options(),
+            metered = metered,
         )
         return RustCore.create { listener -> newBridge(config, listener) }
     }
@@ -185,11 +202,31 @@ class IosPlatform private constructor(
         val monitor = nw_path_monitor_create()
         nw_path_monitor_set_update_handler(monitor) { path ->
             networks++
+            val expensive = nw_path_is_expensive(path)
+            if (expensive != metered) {
+                metered = expensive
+                appScope.launch { runCatching { CoreProvider.await().setMetered(expensive) } }
+            }
             online.value = nw_path_get_status(path) == nw_path_status_satisfied
         }
         nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
         nw_path_monitor_start(monitor)
         this.monitor = monitor
+    }
+
+    /** iOS stops the app soon after it has left the screen, and may take its connections. */
+    private fun watchScreen() {
+        NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationWillEnterForegroundNotification, null, null) { _ ->
+            appScope.launch { runCatching { CoreProvider.await().wokeUp() } }
+        }
+    }
+
+    /** What the app downloads by itself, not through [transfers]: torrents. */
+    private suspend fun watchTorrents(core: StreamCore) {
+        core.events.filterIsInstance<CoreEvent.DownloadsChanged>().map { event ->
+            val going = event.items.filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.PREPARING }.map { it.id }
+            going.isNotEmpty() && (going - core.activeTransfers().map { it.downloadId }.toSet()).isNotEmpty()
+        }.distinctUntilChanged().collect { on -> withContext(Dispatchers.Main) { Awake.downloading(on) } }
     }
 
     private var monitor: Any? = null
@@ -220,9 +257,11 @@ class IosPlatform private constructor(
             Platform.current = platform
             CoreProvider.factory = platform::createCore
             platform.watchNetwork()
+            platform.watchScreen()
             platform.transfers.start(appScope)
             appScope.launch {
                 val core = CoreProvider.await()
+                launch { platform.watchTorrents(core) }
                 platform.online.collect { runCatching { core.setOnline(it) } }
             }
             return platform
@@ -256,7 +295,7 @@ internal object IosFolders {
     val resumeDataDir: String by lazy { "$data/transfers" }
 
     // Rust's layout under the downloads folder (rust/bridge/src/offline/paths.rs).
-    val downloadFolders: List<String> by lazy { listOf("Movies", "Shows", ".staging").map { "$downloads/$it" } }
+    val downloadFolders: List<String> by lazy { listOf("Movies", "Shows", ".staging", ".torrents").map { "$downloads/$it" } }
 
     /**
      * Creates the folders and keeps the big and the private ones out of iCloud and computer

@@ -1,0 +1,21 @@
+# Takes the place of librqbit-dualstack-sockets 0.7.0 (Cargo.toml of the workspace, [patch.crates-io]):
+# a copy of it (https://github.com/ikatson/librqbit-dualstack-sockets, Copyright Igor Katson,
+# Apache-2.0: LICENSE) with one change: it is also compiled for iOS (`bind_sref` in src/bind_device.rs).
+# Left out: multicast, axum, and the tests of the sockets.
+[package]
+name = "librqbit-dualstack-sockets"
+version = "0.7.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "librqbit_dualstack_sockets"
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+socket2 = { version = "0.6", features = ["all"] }
+thiserror = "2"
+tokio = { version = "1", features = ["net"] }
+tracing = "0.1"

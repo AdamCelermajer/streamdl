@@ -1,11 +1,12 @@
 //! What moves the bytes of a download. The queue (`queue.rs`) drives an `Engine`:
-//! - Android: `Router`. It gives torrents to the torrent engine (`crate::torrents`), and links to
-//!   fastdl's `Manager` (segmented downloads in this process).
-//! - iOS (`BridgeConfig.external_transfers`): `ExternalEngine`, links only. Rust still resolves the
+//! - `Router` gives torrents to the torrent engine (`crate::torrents`), and links to one of these:
+//! - fastdl's `Manager` (segmented downloads in this process);
+//! - iOS (`BridgeConfig.external_transfers`): `ExternalEngine`. Rust still resolves the
 //!   link (redirects, the same-server header rule), then hands the final URL to
 //!   the app (`CoreEvent::TransferReady`), which downloads it in a background URLSession and
 //!   reports back (`transfer_progress`, `transfer_finished`, `transfer_failed`). iOS suspends
-//!   the app in the background, so an in-process download would stop there.
+//!   the app in the background, so an in-process download stops there: a torrent's goes on when
+//!   the app is opened again (`Torrents::wake_up`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Relaxed, SeqCst}};
@@ -86,19 +87,17 @@ impl Engine for Manager {
     }
 }
 
-// ---- torrents or links (Android) ---------------------------------------------------------------
+// ---- torrents or links -------------------------------------------------------------------------
 
 /// Two engines as one. An item stays with the engine it was added to; the ids tell which one
 /// that is (`torrents::FIRST_ID`).
-#[cfg(not(target_os = "ios"))]
 pub(crate) struct Router {
-    links: Arc<Manager>,
+    links: Arc<dyn Engine>,
     torrents: Arc<crate::torrents::TorrentEngine>,
 }
 
-#[cfg(not(target_os = "ios"))]
 impl Router {
-    pub(crate) fn new(links: Arc<Manager>, torrents: Arc<crate::torrents::TorrentEngine>) -> Arc<Router> {
+    pub(crate) fn new(links: Arc<dyn Engine>, torrents: Arc<crate::torrents::TorrentEngine>) -> Arc<Router> {
         Arc::new(Router { links, torrents })
     }
 
@@ -108,13 +107,12 @@ impl Router {
 
 }
 
-#[cfg(not(target_os = "ios"))]
 impl Engine for Router {
     fn add(&self, download_id: &str, link: &str, out_dir: &Path, headers: &[(String, String)]) -> Option<ItemId> {
         if parse_magnet(link).is_some() {
             return self.torrents.add(download_id, link, out_dir, headers);
         }
-        Engine::add(&*self.links, download_id, link, out_dir, headers)
+        self.links.add(download_id, link, out_dir, headers)
     }
     fn replace_link_with(&self, id: ItemId, link: &str, headers: &[(String, String)], paused: bool) -> bool {
         // (The addon may offer a torrent now where it had a direct link: a new item then.)
@@ -136,7 +134,7 @@ impl Engine for Router {
         self.torrents.set_order(&torrents);
     }
     fn connections(&self) -> (usize, u64) {
-        Engine::connections(&*self.links)
+        self.links.connections()
     }
     fn pause(&self, ids: &[ItemId]) {
         let (links, torrents) = Self::split(ids);

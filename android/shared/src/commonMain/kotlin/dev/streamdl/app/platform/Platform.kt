@@ -70,8 +70,11 @@ interface AppPlatform {
     /** Whether the network in use costs money by the byte (mobile data, a phone's hotspot). Asked only with [hasTorrentEngine]. */
     fun isMetered(): Boolean = false
 
-    /** The core can fetch torrents here (Android). False: torrent streams cannot be used. */
+    /** The core can fetch torrents here. False: torrent streams cannot be used. */
     val hasTorrentEngine: Boolean get() = false
+
+    /** Torrents are downloaded only while the app is on screen (iOS stops it otherwise). */
+    val torrentsNeedApp: Boolean get() = false
 
     /** A download was started or resumed: keep the platform's background work running for it. */
     fun ensureDownloadsRunning()

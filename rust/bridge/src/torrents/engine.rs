@@ -220,7 +220,13 @@ impl TorrentEngine {
     }
 
     async fn run(self: Arc<Self>, job: Job) {
-        let end = self.fetch(&job).await;
+        let end = loop {
+            match self.fetch(&job).await {
+                Ok(Some(name)) => break Ok(name),
+                Ok(None) => {}
+                Err(reason) => break Err(reason),
+            }
+        };
         self.change(&job, |i| {
             i.progress.set_resolving(false);
             i.progress.set_note("");
@@ -240,22 +246,28 @@ impl TorrentEngine {
         self.pump();
     }
 
-    /// Fetches the job's file. Returns its name in the staging folder, or the reason why not.
+    /// Fetches the job's file. Returns its name in the staging folder, or the reason why not. None: the torrent
+    /// was closed under it, or the system had stopped the app (`Torrents::wake_up`): it has to begin again.
     /// (May be dropped at every `await`: what has arrived stays.)
-    async fn fetch(&self, job: &Job) -> Result<String, String> {
+    async fn fetch(&self, job: &Job) -> Result<Option<String>, String> {
         if let Some((name, len)) = staged_file(&job.out_dir) {
             job.progress.set_size(Some(len));
             job.progress.received.store(len, Relaxed);
-            return Ok(name);
+            return Ok(Some(name));
         }
         let rules = &self.torrents.rules;
         let hash = hash_of(&job.req.info_hash).ok_or("This torrent link is not valid")?;
         let lease = self.torrents.lease(&hash, &job.req.trackers, Duration::ZERO);
+        let naps = self.torrents.naps();
+        let begins_again = || lease.slot.is_closed() || self.torrents.naps() != naps;
         let mut ready = lease.ready(rules.silence).await;
         if matches!(ready, Err(NotReady::Nobody)) {
             self.wait(job, true);
             ready = lease.ready(rules.give_up.saturating_sub(rules.silence)).await;
             self.wait(job, false);
+        }
+        if ready.is_err() && begins_again() {
+            return Ok(None);
         }
         let ready = ready.map_err(|e| match e {
             NotReady::Nobody => NOBODY.to_string(),
@@ -281,6 +293,9 @@ impl TorrentEngine {
         let mut since = Instant::now();
         while have < len {
             tokio::time::sleep(LOOK).await;
+            if begins_again() {
+                return Ok(None);
+            }
             let stats = ready.handle.stats();
             if stats.error.is_some() {
                 // The library stops a torrent only when it cannot write or read its files.
@@ -333,7 +348,7 @@ impl TorrentEngine {
         }
         let _ = ready.handle.forget_files(&HashSet::from([file]));
         drop(chosen);
-        Ok(name)
+        Ok(Some(name))
     }
 }
 
