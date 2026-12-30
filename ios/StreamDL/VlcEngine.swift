@@ -9,7 +9,7 @@ final class VlcEngineFactory: NSObject, SharedVideoEngineFactory {
         super.init()
     }
 
-    func screen() -> SharedVideoScreen { VlcScreen() }
+    func screen(small: Bool) -> SharedVideoScreen { VlcScreen(small: small) }
 }
 
 /// VLCKit (MobileVLCKit 3) behind Kotlin's `VideoEngine`: the Compose player screen

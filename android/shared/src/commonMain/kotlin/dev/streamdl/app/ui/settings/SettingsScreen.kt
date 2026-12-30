@@ -101,6 +101,13 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         autoplay = it
                         prefs.autoplayNext = it
                     }
+                    if (Platform.current.asksForSmallWindow) {
+                        var small by remember { mutableStateOf(prefs.smallWindow) }
+                        SwitchRow("Picture in picture (beta)", small) {
+                            small = it
+                            prefs.smallWindow = it
+                        }
+                    }
                 }
             }
             item(key = "about") {

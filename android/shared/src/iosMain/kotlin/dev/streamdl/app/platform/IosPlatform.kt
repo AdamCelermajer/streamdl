@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import platform.AVKit.AVPictureInPictureController
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSBundle
 import platform.Foundation.NSCachesDirectory
@@ -99,6 +100,7 @@ class IosPlatform private constructor(
 
     override val hasTorrentEngine: Boolean = true
     override val torrentsNeedApp: Boolean = true
+    override val asksForSmallWindow: Boolean by lazy { AVPictureInPictureController.isPictureInPictureSupported() }
 
     private val online = MutableStateFlow(true)
     @kotlin.concurrent.Volatile

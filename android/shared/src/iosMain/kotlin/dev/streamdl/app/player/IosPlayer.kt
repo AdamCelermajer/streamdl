@@ -49,6 +49,7 @@ import androidx.compose.ui.viewinterop.UIKitView
 import androidx.compose.ui.window.ComposeUIViewController
 import dev.streamdl.app.live.clockText
 import dev.streamdl.app.platform.Awake
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.icons.ArrowBack
 import dev.streamdl.app.ui.icons.Forward10
 import dev.streamdl.app.ui.icons.GraphicEq
@@ -241,7 +242,7 @@ internal class OpenPlayer(
     private val onEnd: (OpenPlayer) -> Unit,
 ) {
     val scope = MainScope()
-    val screen = engines.screen()
+    val screen = engines.screen(small = Platform.current.run { asksForSmallWindow && PlayerPrefs(settings("player")).smallWindow })
 
     /** What the system's buttons do with the video of now. */
     private var keys: PlayerKeys? = null

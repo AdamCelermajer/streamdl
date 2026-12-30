@@ -83,7 +83,8 @@ class EngineTrack(val id: Int, val name: String, val codec: Int, val channels: I
 
 /** Makes a [VideoScreen] for each player (Swift: `VlcEngineFactory`). */
 interface VideoEngineFactory {
-    fun screen(): VideoScreen
+    /** [small]: the videos can be shown in the small window. They are drawn in another way then. */
+    fun screen(small: Boolean): VideoScreen
 }
 
 /**

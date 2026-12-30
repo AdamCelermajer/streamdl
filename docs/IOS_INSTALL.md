@@ -164,8 +164,8 @@ you want to keep out of Files -> On My iPhone -> StreamDL first.
   is opened again; they then go on from where they stopped if the server supports resuming.
 - **The player is VLC (MobileVLCKit 3).** It plays almost every format, with audio and subtitle
   track choice, addon subtitles, subtitle size and playback speed.
-- **Picture in picture** begins when you leave the app while a film plays, or with the button in the player. The film stops
-  when you lock the screen.
+- **Picture in picture (beta)** is off until you turn it on in Settings. It begins when you leave the app while a film plays, or
+  with the button in the player. The film stops when you lock the screen.
 - **Control Center, the lock screen and AirPods** show what plays, with play, pause and 10 s back and forward. Taking the
   AirPods out pauses. Play on the lock screen goes on with the sound of a film alone.
 - **iPad:** the same screens with a side rail instead of the bottom bar, and wider grids; all

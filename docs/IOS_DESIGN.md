@@ -474,6 +474,7 @@ sidestore.io if a step differs.
   its own display draws with OpenGL, which an app may not do in the background. So the app gives VLC a display of its
   own: it hands each decoded picture as it is, without a copy, to an `AVSampleBufferDisplayLayer`, and the same layer
   is what `AVPictureInPictureController` shows in the small window. Nothing is opened again on the way there and back.
+  It is off until it is turned on in Settings (`PlayerPrefs.smallWindow`): VLC draws with OpenGL then, as before.
   Subtitles are layers over the picture; in the small window they are drawn into it. What the display does not take
   (turned and 360 degree videos, 4:2:2 and 4:4:4 from the processor) goes to VLC's OpenGL display as before, and the player has no button
   for the small window then. The headers in `ios/vlc` belong to exactly the VLC inside MobileVLCKit 3.7.5: change both together.

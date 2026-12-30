@@ -38,12 +38,21 @@ final class ScreenshotTests: XCTestCase {
         app.launch()
         sleep(5)
 
+        // Where there is a small window (simulated: on the iPad only) the clip is drawn in the way for it, else as before.
+        let small = element(app, label: "Picture in picture (beta)")
+        var isSmall = false
+        func turnOn() {
+            if !isSmall && small.exists && small.isHittable { small.tap(); isSmall = true }
+        }
+        turnOn()
         let button = element(app, label: "Download test clip")
         var swipes = 0
         while !(button.exists && button.isHittable) && swipes < 12 {
             app.swipeUp()
             swipes += 1
+            turnOn()
         }
+        XCTAssertEqual(isSmall, UIDevice.current.userInterfaceIdiom == .pad, "the switch for picture in picture")
         guard button.exists else {
             save(XCUIScreen.main.screenshot(), name: "settings-bottom")
             XCTFail("no \"Download test clip\" button (a debug build has one)")
@@ -87,7 +96,9 @@ final class ScreenshotTests: XCTestCase {
         row.tap()
         // The controls (title, clock) show for the first 5 s.
         sleep(3)
+        let hasSmall = element(app, label: "Picture in picture").exists
         save(XCUIScreen.main.screenshot(), name: "player-offline")
+        XCTAssertEqual(hasSmall, isSmall, "the player's button for the small window")
         let failure = app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@ OR label CONTAINS[c] %@",
             "could not be played", "moved or deleted", "stopped before the end"))
@@ -107,7 +118,8 @@ final class ScreenshotTests: XCTestCase {
     /// the app leaves the screen for long enough that iOS stops it, and the film goes on when the app is back.
     func testTorrentPlaysAndGoesOn() {
         let app = XCUIApplication()
-        app.launchArguments = ["-startRoute", "settings"]
+        // (Without the small window, which it would go on in.)
+        app.launchArguments = ["-startRoute", "settings", "-player.small_window", "NO"]
         app.launch()
         sleep(5)
         let button = element(app, label: "Play test torrent")

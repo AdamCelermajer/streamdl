@@ -26,6 +26,12 @@ final class VlcScreen: NSObject, SharedVideoScreen {
     private var goesBack = false
     private var bar: Timer?
 
+    /// `small`: its videos can be shown in the small window.
+    init(small: Bool) {
+        surface.takes = small
+        super.init()
+    }
+
     var view: UIView { surface }
 
     func engine() -> SharedVideoEngine { VlcEngine(box: surface.newBox()) }

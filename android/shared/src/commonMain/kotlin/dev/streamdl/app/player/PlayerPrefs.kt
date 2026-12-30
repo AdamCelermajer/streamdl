@@ -62,6 +62,13 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putBoolean(KEY_AUTOPLAY, value)
         }
 
+    /** Settings, on the iPhone and iPad only: films can go on in the small window over other apps. Off until it has been seen on a real one. */
+    var smallWindow: Boolean
+        get() = prefs.getBoolean(KEY_SMALL, false)
+        set(value) {
+            prefs.putBoolean(KEY_SMALL, value)
+        }
+
     /** Settings, on televisions only: the screen goes to the rate of the film. Off until it has been measured on one. */
     var matchRate: Boolean
         get() = prefs.getBoolean(KEY_MATCH_RATE, false)
@@ -92,6 +99,7 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
 
     private companion object {
         const val KEY_AUTOPLAY = "autoplay_next"
+        const val KEY_SMALL = "small_window"
         const val KEY_MATCH_RATE = "match_rate"
         const val KEY_DECODE_SOUND = "decode_sound"
         const val KEY_RATES = "rates"

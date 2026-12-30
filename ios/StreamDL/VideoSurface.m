@@ -602,7 +602,7 @@ static int Open(vlc_object_t *object) {
         if (![drawable isKindOfClass:VideoBox.class]) return VLC_EGENERIC;
         VideoBox *box = drawable;
         VideoSurface *surface = box.surface;
-        const vlc_fourcc_t chroma = surface ? ChromaFor(&vd->source) : 0;
+        const vlc_fourcc_t chroma = surface.takes ? ChromaFor(&vd->source) : 0;
         [surface taken:chroma != 0 by:box];
         if (!chroma) return VLC_EGENERIC;
         VideoDisplay *display = [VideoDisplay new];

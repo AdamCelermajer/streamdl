@@ -32,7 +32,7 @@
   (AC-3, E-AC-3, DTS, TrueHD, HEVC 10-bit and the like). Seek bar, 10 s back/forward, double-tap
   seek, slide a finger left or right to move the time, up or down for the brightness (left half) and
   the volume (right half; on the iPhone the brightness everywhere), playback speed, audio track, sound delay, subtitles inside the video, sent along
-  with the stream and from subtitle addons (named by language and addon), subtitle delay, size, height and background (on the iPhone delay and size), picture-in-picture (it begins when you leave the app; on the iPhone and iPad also with a button),
+  with the stream and from subtitle addons (named by language and addon), subtitle delay, size, height and background (on the iPhone delay and size), picture-in-picture (it begins when you leave the app; on the iPhone and iPad also with a button, once it is turned on in Settings),
   headset and Bluetooth buttons (on the iPhone also Control Center and the lock screen), a loading spinner until the first picture, Try again (with a
   fresh link from the addon) / Other streams on errors. Progress is reported back for continue watching.
 - **Player on Windows, Mac and Linux**: mpv, with the graphics card where it can decode the video. Audio track, sound delay, subtitles
@@ -140,7 +140,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
   build servers that have no real graphics card.
 - **Linux** is a beta: tried with an Intel graphics chip only, not yet with cards of AMD or NVIDIA, nor on a screen in HDR.
   No picture-in-picture.
-- **Picture-in-picture on the iPhone and iPad** was tested on simulated ones, not yet on a real one. A video that is stored turned
+- **Picture-in-picture on the iPhone and iPad** is a beta, and off until it is turned on in Settings: it was tested on simulated ones, not yet on a real one. A video that is stored turned
   by 90 degrees and a 360 degree video have none.
 - **Windows and Mac**: not signed with a certificate, so both ask before the first start ([what to click](DESKTOP_INSTALL.md)).
   Radio and podcasts stop when their player is closed. Media keys on Linux only.

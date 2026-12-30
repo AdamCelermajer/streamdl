@@ -13,6 +13,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, readonly) AVSampleBufferDisplayLayer *videoLayer;
 
+/// Videos are to be on `videoLayer`. Without this VLC draws them all as before.
+@property (atomic) BOOL takes;
+
 /// The video of now is on `videoLayer`.
 @property (atomic, readonly) BOOL draws;
 

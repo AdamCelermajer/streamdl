@@ -73,6 +73,9 @@ interface AppPlatform {
     /** The core can fetch torrents here. False: torrent streams cannot be used. */
     val hasTorrentEngine: Boolean get() = false
 
+    /** Settings asks whether films may go on in a small window over other apps: there is one, but it is new here. */
+    val asksForSmallWindow: Boolean get() = false
+
     /** Torrents are downloaded only while the app is on screen (iOS stops it otherwise). */
     val torrentsNeedApp: Boolean get() = false
 
