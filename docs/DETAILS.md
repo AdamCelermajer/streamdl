@@ -32,13 +32,14 @@
   (AC-3, E-AC-3, DTS, TrueHD, HEVC 10-bit and the like). Seek bar, 10 s back/forward, double-tap
   seek, slide a finger left or right to move the time, up or down for the brightness (left half) and
   the volume (right half; on the iPhone the brightness everywhere), playback speed, audio track, sound delay, subtitles inside the video, sent along
-  with the stream and from subtitle addons (named by language and addon), subtitle delay, size, height and background (on the iPhone delay and size), picture-in-picture (not on the iPhone),
+  with the stream and from subtitle addons (named by language and addon), subtitle delay, size, height and background (on the iPhone delay and size), picture-in-picture (it begins when you leave the app; on the iPhone and iPad also with a button),
   headset and Bluetooth buttons (on the iPhone also Control Center and the lock screen), a loading spinner until the first picture, Try again (with a
   fresh link from the addon) / Other streams on errors. Progress is reported back for continue watching.
 - **Player on Windows, Mac and Linux**: mpv, with the graphics card where it can decode the video. Audio track, sound delay, subtitles
   (the same three kinds, with delay, size, height and background), playback speed, volume with the wheel, and full screen. Keys: space for pause, left and
   right for 10 s, up and down for the volume, F for full screen, M for mute, N for the next episode, C for the subtitles, A for the sound,
-  Escape to go back. No picture-in-picture.
+  Escape to go back. On Windows and Mac P or a button makes the window a small one over all other programs, without a stop: move it with
+  the mouse, pull at a corner for its size; P, Escape or a double click makes it large again.
 - **Next episode**: a button in the player, and near the end a card with a countdown. It plays the
   download if there is one, else the stream of the same addon and quality (`bingeGroup`); if there
   is neither, the stream sheet opens for that episode. Also from a headset and in
@@ -138,8 +139,11 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 - Tested on the Android emulator (Android 8 and 17); not yet on many real phones. The app for Windows and Mac is tested on
   build servers that have no real graphics card.
 - **Linux** is a beta: tried with an Intel graphics chip only, not yet with cards of AMD or NVIDIA, nor on a screen in HDR.
+  No picture-in-picture.
+- **Picture-in-picture on the iPhone and iPad** was tested on simulated ones, not yet on a real one. A video that is stored turned
+  by 90 degrees and a 360 degree video have none. On Windows it is not tested yet.
 - **Windows and Mac**: not signed with a certificate, so both ask before the first start ([what to click](DESKTOP_INSTALL.md)).
-  Radio and podcasts stop when their player is closed. No picture-in-picture, and media keys on Linux only.
+  Radio and podcasts stop when their player is closed. Media keys on Linux only.
 - **Torrents** were tested on Linux with made-up seeders and with freely licensed films, not yet on
   a phone. How fast one starts depends on the people who share it: with one or two of them it
   can stop to load, and with none it does not start. The app takes no incoming connections and
@@ -150,7 +154,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
   its link names another type (`.vtt`, `.ass`/`.ssa`, `.ttml`). They are asked for by the video's id
   only (no file hash), so a file may be out of sync: pick the other one. ASS/SSA subtitles are
   shown with basic styling only.
-- No casting. On a phone, videos do not play in the background, except in Android's small window; on the iPhone their sound can go on from the lock screen.
+- No casting. On a phone, videos do not play in the background, except in the small window; on the iPhone their sound can go on from the lock screen.
 - Live TV and radio were tested on simulated Android with made-up servers and a few public streams,
   not yet on a phone. There is no switching from channel to channel in the player, and no programme
   guide beyond what an addon puts on a channel's page.
@@ -187,6 +191,7 @@ below, which keep their own licence:
   ([licence](../rust/librqbit/LICENSE), [changes](../rust/librqbit/CHANGES.md)).
 
 - `android/app/src/main/cpp/ffmpeg`: headers of [FFmpeg](https://ffmpeg.org), LGPL-2.1 or later.
+- `ios/vlc`: headers of [VLC](https://www.videolan.org), LGPL-2.1 or later ([which version](../ios/vlc/README.md)).
 
 Used, not copied: [stremio-core](https://github.com/Stremio/stremio-core) (MIT; the code taken from it is
 MIT too), AndroidX Media3 and Compose (Apache-2.0),

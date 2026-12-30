@@ -11,7 +11,7 @@
 - **Your files.** On Android, Windows, Mac and Linux, downloads are normal videos in the folder `StreamDL` of your downloads, or in any folder you choose.
 - **One tap.** The arrow on an episode picks a good version within your size limit, and saves the subtitles too.
 - **Your addons.** Sign in with Stremio to bring them along, or start as a guest.
-- **A real player.** Subtitles, sound tracks, speed, skip intro, next episode, picture-in-picture (Android). On a phone, slide a finger for the time, brightness and volume; on a computer, use the keyboard.
+- **A real player.** Subtitles, sound tracks, speed, skip intro, next episode, picture-in-picture (not on Linux). On a phone, slide a finger for the time, brightness and volume; on a computer, use the keyboard.
 - **Also** torrents, live TV, radio and podcasts.
 
 <img src="docs/images/screens.webp" alt="Three screens of the app: a film, the home page and the downloads">

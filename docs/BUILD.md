@@ -228,7 +228,7 @@ framework.
 | `android/corebridge` | Kotlin/Native binding: cinterop on UniFFI's C header (`src/nativeInterop/cinterop/stremio_bridgeFFI.h`, committed) and the generated `Bridge`. | linuxX64 only |
 | `android/shared` | The UI, view models and player rules (Compose Multiplatform); `iosMain`: the iOS platform (Keychain, NSUserDefaults, NWPathMonitor, background URLSession) and the player screen. | yes (iOS klibs) |
 | `android/iosframework` | `StreamDLShared.framework` = `:shared` + `:corebridge` + the Rust static library; the Swift app's entry points. | no (macOS) |
-| `ios/` | XcodeGen project, `AppDelegate.swift`, `VlcEngine.swift` (MobileVLCKit), the UI tests. | no (macOS) |
+| `ios/` | XcodeGen project, `AppDelegate.swift`, `VlcEngine.swift` (MobileVLCKit), `VideoSurface.m` (its display, with VLC's headers in `vlc/`: they change with MobileVLCKit), the UI tests. | no (macOS) |
 
 ### Checks that run here (Windows) and on the Linux CI job
 

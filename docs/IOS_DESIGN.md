@@ -207,8 +207,7 @@ New API is additive. Android regenerates its bindings and does not call it.
 - **Background audio and PiP:**
   - Audio keeps playing in the background with `AVAudioSession` category `.playback` and the
     `audio` background mode.
-  - Picture in Picture needs VLCKit 4's PiP support. VLCKit 3 has none, so this is a risk
-    (section 9).
+  - Picture in Picture: VLCKit 3 has none; the app shows the pictures itself for it (section 10).
 - **Downloaded files** are opened as `file://` URLs from `Documents/`.
 
 ### 3.2 Request headers (the Android rule, and VLC's gap)
@@ -470,11 +469,20 @@ sidestore.io if a step differs.
 - **Player:** Kotlin's `VideoEngine` interface is implemented in Swift with MobileVLCKit 3.7.5;
   the controls, menus, error screen and progress reports are Compose (`IosPlayer.kt`). VLCKit
   takes the subtitle size when a video opens, so a new size opens the video again at the same
-  position. **No picture-in-picture:** VLCKit 3 has no PiP API (VLCKit 4 has one, but it is
-  still alpha).
+  position.
+- **Picture in picture** (`VideoSurface.m`, `VlcScreen.swift`, the rules in `PlayerPlace.kt`): VLCKit 3 has no API for it, and
+  its own display draws with OpenGL, which an app may not do in the background. So the app gives VLC a display of its
+  own: it hands each decoded picture as it is, without a copy, to an `AVSampleBufferDisplayLayer`, and the same layer
+  is what `AVPictureInPictureController` shows in the small window. Nothing is opened again on the way there and back.
+  Subtitles are layers over the picture; in the small window they are drawn into it. What the display does not take
+  (turned and 360 degree videos, 4:2:2 and 4:4:4 from the processor) goes to VLC's OpenGL display as before, and the player has no button
+  for the small window then. The headers in `ios/vlc` belong to exactly the VLC inside MobileVLCKit 3.7.5: change both together.
+  The small window opens from the button, and when the app is left while a film plays. It has play, pause and 10 s
+  back and forward; the next episode starts in it. No entitlement is needed, only the background mode `audio`.
 - **Control Center, lock screen and headsets** (`IosNowPlaying.kt`): title, picture, place, play, pause, 10 s back and
-  forward. A headset that is taken off and a call pause the player. A film stops when the app leaves the screen; played
-  again from the lock screen, only its sound goes on (an app may not draw there), and the picture is back with the app.
+  forward. A headset that is taken off and a call pause the player. A film goes on in the small window when
+  the app leaves the screen, and stops where there is none (the screen is locked, or the window was closed); played again from the lock screen, only its
+  sound goes on, and the picture is back with the app.
 - **Live streams and radio** (`LivePlayback.kt`): opened again when they break off; sound goes on with
   the screen locked while the player is open. No bar while the app shows something else, and no
   names of songs yet.
