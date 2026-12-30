@@ -129,16 +129,24 @@ final class ScreenshotTests: XCTestCase {
 
         XCUIDevice.shared.press(.home)
         sleep(45)
+        let stopped = app.state == .runningBackgroundSuspended
+        print("away for 45 s; stopped by iOS: \(stopped), state \(app.state.rawValue)")
         app.activate()
         sleep(3)
         save(XCUIScreen.main.screenshot(), name: "torrent-back")
-        // It was paused. A minute further on, where nothing is loaded yet: the people have to be found again.
+        // It was paused, and is moved while it is.
         guard let paused = wait(app, until: 0, seconds: 20) else { return }
-        for _ in 0..<6 { press(app, "Forward 10 seconds") }
+        for _ in 0..<3 { press(app, "Forward 10 seconds") }
+        guard let moved = wait(app, until: paused + 30, seconds: 10) else { return }
+        XCTAssertLessThan(moved, paused + 32, "it is paused")
+        // To the middle, where nothing is loaded yet: the people have to be found again.
+        guard let place = clocks(app).min(by: { $0.seconds < $1.seconds }) else { return XCTFail("the player's clock is gone") }
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width / 2, dy: place.frame.minY - 22)).tap()
+        guard let middle = wait(app, until: 300, seconds: 10) else { return }
         press(app, "Play")
         let back = Date()
-        guard let later = wait(app, until: paused + 65, seconds: 120) else { return }
-        print("back at \(paused) s, and at \(later) s after \(Int(Date().timeIntervalSince(back))) s")
+        guard let later = wait(app, until: middle + 5, seconds: 60) else { return }
+        print("stopped at \(paused) s, sent to \(middle) s, and at \(later) s after \(Int(Date().timeIntervalSince(back))) s")
         save(XCUIScreen.main.screenshot(), name: "torrent-goes-on")
         XCTAssertEqual(app.state, .runningForeground)
     }
@@ -146,18 +154,16 @@ final class ScreenshotTests: XCTestCase {
     /// Waits until the player's clock has come to [until]. Nil, and a failure that says what is on the screen: it did not.
     private func wait(_ app: XCUIApplication, until: Int, seconds: TimeInterval) -> Int? {
         let end = Date().addingTimeInterval(seconds)
-        var seen: [String] = []
         while Date() < end {
-            seen = labels(app)
             // The place in the film and its length: the smaller one is the place.
-            let clocks = seen.compactMap(clock)
-            if clocks.count > 1, let at = clocks.min(), at >= until { return at }
+            let found = clocks(app).map(\.seconds)
+            if found.count > 1, let at = found.min(), at >= until { return at }
             // The controls go after 5 s; a tap on the picture brings them back.
-            if clocks.isEmpty { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap() }
+            if found.isEmpty { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap() }
             sleep(1)
         }
         save(XCUIScreen.main.screenshot(), name: "torrent-failed")
-        XCTFail("the film did not come to \(until) s within \(Int(seconds)) s; on the screen: \(seen.suffix(12))")
+        XCTFail("the film did not come to \(until) s within \(Int(seconds)) s; on the screen: \(labels(app).map(\.label).suffix(12))")
         return nil
     }
 
@@ -170,19 +176,21 @@ final class ScreenshotTests: XCTestCase {
         if button.exists { button.tap() } else { XCTFail("no \"\(label)\" button in the player") }
     }
 
-    /// "1:05" is 65.
-    private func clock(_ label: String) -> Int? {
-        let parts = label.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
-        guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
-        return parts.reduce(0) { $0 * 60 + ($1 ?? 0) }
+    /// The player's times: "1:05" is 65.
+    private func clocks(_ app: XCUIApplication) -> [(seconds: Int, frame: CGRect)] {
+        labels(app).compactMap { e -> (seconds: Int, frame: CGRect)? in
+            let parts = e.label.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+            guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
+            return (parts.reduce(0) { $0 * 60 + ($1 ?? 0) }, e.frame)
+        }
     }
 
-    /// All words on the screen, at one moment (what is asked for one by one can be gone meanwhile).
-    private func labels(_ app: XCUIApplication) -> [String] {
+    /// All that has words on the screen, at one moment (what is asked for one by one can be gone meanwhile).
+    private func labels(_ app: XCUIApplication) -> [XCUIElementSnapshot] {
         guard let all = try? app.snapshot() else { return [] }
-        var found: [String] = []
+        var found: [XCUIElementSnapshot] = []
         func look(_ e: XCUIElementSnapshot) {
-            if !e.label.isEmpty { found.append(e.label) }
+            if !e.label.isEmpty { found.append(e) }
             e.children.forEach(look)
         }
         look(all)
