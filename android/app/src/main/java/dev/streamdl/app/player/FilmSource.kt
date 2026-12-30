@@ -4,14 +4,17 @@ import android.media.MediaCodecInfo.CodecProfileLevel
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.DiscardingTrackOutput
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.ExtractorsFactory
@@ -37,9 +40,39 @@ internal class TextSubtitles : SubtitleParser.Factory {
     override fun supportsFormat(format: Format) = format.sampleMimeType !in PICTURES && all.supportsFormat(format)
     override fun getCueReplacementBehavior(format: Format) = all.getCueReplacementBehavior(format)
     override fun create(format: Format): SubtitleParser = all.create(format)
+}
 
-    private companion object {
-        val PICTURES = setOf(MimeTypes.APPLICATION_PGS, MimeTypes.APPLICATION_VOBSUB, MimeTypes.APPLICATION_DVBSUBS)
+private val PICTURES = setOf(MimeTypes.APPLICATION_PGS, MimeTypes.APPLICATION_VOBSUB, MimeTypes.APPLICATION_DVBSUBS)
+
+/**
+ * What is kept of a film while it is read: the tracks that are chosen, and all that is only text. The sound of the other languages
+ * and subtitles that are pictures would take a large part of the memory; text takes next to none, and is there at once when it is
+ * chosen. (Media3 can leave out all that is not chosen. Then it begins the picture anew for each other subtitle, and shows none at
+ * all where the film is loaded already: it takes the new one for loaded too.)
+ *
+ * One for each player. A track is known by its place in the file.
+ */
+@OptIn(UnstableApi::class)
+internal class KeptTracks {
+    /** Null: nothing is chosen yet, and all is kept. */
+    @Volatile private var chosen: Set<Int>? = null
+
+    fun keeps(track: Int): Boolean = chosen?.contains(track) != false
+
+    /** Another film. */
+    fun forget() {
+        chosen = null
+    }
+
+    /** From now on these. True: one of them was left out until now, and is missing in what is loaded. */
+    fun choose(tracks: Map<Int, Format>): Boolean {
+        val before = chosen
+        chosen = tracks.keys.toSet()
+        return before != null && tracks.any { (track, format) -> track !in before && isLarge(format) }
+    }
+
+    companion object {
+        fun isLarge(format: Format) = MimeTypes.isAudio(format.sampleMimeType) || MimeTypes.isVideo(format.sampleMimeType) || format.sampleMimeType in PICTURES
     }
 }
 
@@ -68,9 +101,10 @@ private val BOTH_LAYERS = Regex("dv(he|h1)\\.0?7(\\..*)?")
  * Media3's readers of files, with [firstLayer] in place of a disc's two where the device needs that ([oneLayer]).
  * [onRate] is told once for a file, from a thread that loads, how many pictures a second its video has, if they come steadily:
  * as soon as the file says it, else after some pictures. Not for a short one: a screen is not changed for a few minutes.
+ * [kept] says which tracks are passed on (null: all).
  */
 @OptIn(UnstableApi::class)
-internal class FilmExtractors(private val oneLayer: Boolean, private val onRate: ((Float) -> Unit)? = null) : ExtractorsFactory {
+internal class FilmExtractors(private val oneLayer: Boolean, private val onRate: ((Float) -> Unit)? = null, private val kept: KeptTracks? = null) : ExtractorsFactory {
     private val all = DefaultExtractorsFactory()
 
     // What [all] makes its reader of Matroska files with: [FilmMatroska] gets the same.
@@ -110,13 +144,14 @@ internal class FilmExtractors(private val oneLayer: Boolean, private val onRate:
         val reader = this[it]
         when {
             onRate != null -> FilmExtractor(if (reader is MatroskaExtractor) FilmMatroska(subtitles, matroskaFlags) else reader)
-            oneLayer -> FilmExtractor(reader)
+            oneLayer || kept != null -> FilmExtractor(reader)
             else -> reader
         }
     }
 
     private inner class FilmExtractor(private val reader: Extractor) : Extractor by reader {
         private val rate = onRate?.let(::Rate)
+        private val checked = ArrayList<Kept>()
 
         override fun getSniffFailureDetails() = reader.sniffFailureDetails
         override fun getUnderlyingImplementation(): Extractor = reader.underlyingImplementation
@@ -125,8 +160,10 @@ internal class FilmExtractors(private val oneLayer: Boolean, private val onRate:
             object : ExtractorOutput by output {
                 private val tracks = HashMap<Int, TrackOutput>()
 
-                override fun track(id: Int, type: Int): TrackOutput =
-                    if (type == C.TRACK_TYPE_VIDEO) tracks.getOrPut(id) { Video(output.track(id, type), rate) { (reader as? FilmMatroska)?.rates?.get(id) } } else output.track(id, type)
+                override fun track(id: Int, type: Int): TrackOutput = tracks.getOrPut(id) {
+                    val track = output.track(id, type).let { if (kept != null) Kept(it, tracks.size, kept).also(checked::add) else it }
+                    if (type == C.TRACK_TYPE_VIDEO) Video(track, rate) { (reader as? FilmMatroska)?.rates?.get(id) } else track
+                }
 
                 override fun seekMap(seekMap: SeekMap) {
                     output.seekMap(seekMap)
@@ -138,6 +175,40 @@ internal class FilmExtractors(private val oneLayer: Boolean, private val onRate:
         override fun seek(position: Long, timeUs: Long) {
             reader.seek(position, timeUs)
             rate?.pictures?.jumped()
+            checked.forEach(Kept::jumped)
+        }
+    }
+
+    /** Passes on what [kept] keeps, whole samples only. */
+    private class Kept(private val track: TrackOutput, private val place: Int, private val kept: KeptTracks) : TrackOutput {
+        private val nowhere = DiscardingTrackOutput()
+        private var large = false
+
+        /** Where the sample goes that is read now. */
+        private var to: TrackOutput? = null
+
+        fun jumped() {
+            to = null
+        }
+
+        private fun to(): TrackOutput = to ?: (if (large && !kept.keeps(place)) nowhere else track).also { to = it }
+
+        override fun durationUs(durationUs: Long) = track.durationUs(durationUs)
+
+        override fun format(format: Format) {
+            large = KeptTracks.isLarge(format)
+            track.format(format)
+        }
+
+        override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int =
+            to().sampleData(input, length, allowEndOfInput, sampleDataPart)
+
+        override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) = to().sampleData(data, length, sampleDataPart)
+
+        override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+            to().sampleMetadata(timeUs, flags, size, offset, cryptoData)
+            // (With an offset: a part of the next one is here already.)
+            if (offset == 0) to = null
         }
     }
 

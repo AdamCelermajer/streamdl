@@ -19,16 +19,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
@@ -46,9 +44,6 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.VideoRendererEventListener
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
 import dev.streamdl.app.bridge.SubtitleTrack
 import dev.streamdl.app.live.OpenedAs
 import dev.streamdl.app.live.PLAYLIST_TEXT_BYTES
@@ -56,15 +51,17 @@ import dev.streamdl.app.live.openedAs
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.torrents.isTorrentAddress
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
 import java.io.File
 import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -85,8 +82,13 @@ private const val HTTP_TIMEOUT_MS = 30_000
 /** A server that is there accepts the connection in a moment. */
 private const val CONNECT_TIMEOUT_MS = 10_000
 
-/** For subtitle files: the video waits for the one that is shown. */
-private const val SUBTITLE_TIMEOUT_MS = 5_000
+/** For subtitle files. */
+private const val SUBTITLE_TIMEOUT_MS = 8_000
+
+/** For a file with subtitles, on the device or on a web server. */
+@OptIn(UnstableApi::class)
+internal fun subtitleSource(context: Context): DataSource =
+    DefaultDataSource.Factory(context, httpFactory(SUBTITLE_TIMEOUT_MS).setConnectTimeoutMs(SUBTITLE_TIMEOUT_MS)).createDataSource()
 
 /**
  * The same for a torrent the app fetches itself (an address on this device): the core answers
@@ -110,6 +112,7 @@ private class PlayerRenderers(
     private val decodesSound: () -> Boolean,
     private val subtitleDelayMs: () -> Int,
     private val soundDelayMs: () -> Int,
+    private val side: SideSubtitles,
 ) : DefaultRenderersFactory(app) {
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
@@ -176,7 +179,8 @@ private class PlayerRenderers(
     /** Subtitles that are pictures come as they are in the file ([TextSubtitles]): the renderer unpacks them, on a thread of its own. */
     @Suppress("DEPRECATION")
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
-        out += LateText(TextRenderer(output, outputLooper).apply { experimentalSetLegacyDecodingEnabled(true) }, subtitleDelayMs)
+        out += LateText(TextRenderer(side.own(output), outputLooper).apply { experimentalSetLegacyDecodingEnabled(true) }, subtitleDelayMs)
+        out += side.renderer(output, outputLooper, subtitleDelayMs)
     }
 
     /** The threads that carry a film to the chip and back go before those that load, unpack and check: each picture waits for them. */
@@ -318,9 +322,7 @@ internal fun deviceLanguages(context: Context): List<String> {
  * - Subtitles: [subtitleLanguage] is what the user chose last: null = never chosen (the device's
  *   languages, then English), "" = off (only forced subtitles are shown), else a language code,
  *   tried before the device's languages.
- * - [subtitleLinks]: the addresses of the subtitle files that go with the video ([addonSubtitles]:
- *   an addon's links, files saved with a download), filled in before the video is opened with
- *   them. They are fetched without [headers] and cannot stop the video.
+ * - [side]: shows a subtitle file in the place of the video's own subtitles.
  * - [stream]: the stream being played, null for a downloaded file. An addon's placeholder
  *   clip in its place is not opened: the player fails with a [PlaceholderClipException].
  * - [backBufferMs]: how much of what was played stays in memory (the rule of that name).
@@ -335,7 +337,6 @@ internal fun buildPlayer(
     context: Context,
     headers: List<Pair<String, String>>,
     subtitleLanguage: String?,
-    subtitleLinks: Set<String>,
     failedDecoders: Set<String>,
     stream: OpenedStream?,
     backBufferMs: Int,
@@ -345,6 +346,7 @@ internal fun buildPlayer(
     onRate: ((Float) -> Unit)? = null,
     subtitleDelayMs: () -> Int = { 0 },
     soundDelayMs: () -> Int = { 0 },
+    side: SideSubtitles = SideSubtitles(),
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
     // the text of a network error: none of them are printed. What failed is logged by the
@@ -357,21 +359,19 @@ internal fun buildPlayer(
     val film = if (closed || radio) null else stream?.let { filmReader(context, headers, it) }
     // DefaultDataSource: http(s) through the factory above, file paths and content: directly.
     val media = DefaultDataSource.Factory(context, http)
-    val plain = DefaultDataSource.Factory(context, httpFactory(SUBTITLE_TIMEOUT_MS).setConnectTimeoutMs(SUBTITLE_TIMEOUT_MS))
-    val silent = ConcurrentHashMap.newKeySet<String>()
     val bufferBytes = playerBufferBytes(Runtime.getRuntime().maxMemory(), memory.totalMem)
     val little = bufferBytes < LITTLE_BUFFER
+    // The other languages of a film take a part of the buffer. Where that is large it is worth it: a change of the language needs no new request.
+    // (Nor does it where the core has the reserve: that has all of them.)
+    val kept = if (!radio && (little || film != null)) KeptTracks() else null
     val mediaSources = DefaultMediaSourceFactory(
         DataSource.Factory {
             val video = media.createDataSource().let { if (stream != null && film != null) FilmDataSource(stream.uri, film, it) else it }
-            SubtitleAwareDataSource(if (stream == null || film != null) ReadAhead(video) else video, plain.createDataSource(), subtitleLinks, silent, stream)
+            (if (stream == null || film != null) ReadAhead(video) else video).let { if (stream != null) VideoDataSource(it, stream) else it }
         },
-        FilmExtractors(oneLayer = !takesBothLayers(), onRate),
+        FilmExtractors(oneLayer = !takesBothLayers(), onRate, kept),
     )
         .setSubtitleParserFactory(TextSubtitles())
-        // The other languages of a film take a part of the buffer. Where that is large it is worth it: a change of the language needs no new request.
-        // (Nor does it where the core has the reserve: that has all of them.)
-        .setLoadOnlySelectedTracks(little || film != null)
         .setLoadErrorHandlingPolicy(SomeAreFinal(closed))
 
     val languages = deviceLanguages(context).toTypedArray()
@@ -388,8 +388,8 @@ internal fun buildPlayer(
     val ffmpeg = ffmpegAvailable()
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
-    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, decodesSound, subtitleDelayMs, soundDelayMs))
-        .setMediaSourceFactory(if (radio) mediaSources else FilmSources(mediaSources, held))
+    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, decodesSound, subtitleDelayMs, soundDelayMs, side))
+        .setMediaSourceFactory(if (radio) mediaSources else FilmSources(mediaSources, held, kept))
         .setTrackSelector(selector)
         .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }, held = held))
         // (One of the two asks for the rate of the screen.)
@@ -678,56 +678,22 @@ private fun IOException.isSilence(): Boolean = this is HttpDataSource.HttpDataSo
     this !is HttpDataSource.InvalidResponseCodeException && this !is HttpDataSource.InvalidContentTypeException
 
 /**
- * The data source of everything the player reads. It stops a placeholder clip that is sent in
- * the place of the video ([PlaceholderClipException]), and it opens the subtitle files that go
- * with it ([subtitleLinks]) apart from everything else:
- * - through [plain], so the stream's request headers (which can hold its credentials) never go
- *   to a subtitle server;
- * - a subtitle file that cannot be fetched reads as an empty file. Without this a dead subtitle
- *   link would end the playback of a video that is fine. One whose server does not answer in time
- *   is not asked again ([silent]): the video would wait for it after every jump.
+ * [media] for an addon's stream: a placeholder clip that is sent in the place of the video is stopped
+ * ([PlaceholderClipException]).
  */
 @OptIn(UnstableApi::class)
-private class SubtitleAwareDataSource(
-    private val media: DataSource,
-    private val plain: DataSource,
-    private val subtitleLinks: Set<String>,
-    private val silent: MutableSet<String>,
-    private val stream: OpenedStream?,
-) : DataSource {
-    private var open: DataSource? = null
-    private var subtitle = false
-    private var uri: Uri? = null
-
-    override fun addTransferListener(transferListener: TransferListener) {
-        media.addTransferListener(transferListener)
-    }
-
+private class VideoDataSource(private val media: DataSource, private val stream: OpenedStream) : DataSource by media {
     override fun open(dataSpec: DataSpec): Long {
-        uri = dataSpec.uri
-        subtitle = dataSpec.uri.toString() in subtitleLinks
-        if (!subtitle) {
-            open = media
-            val length = media.open(dataSpec)
-            if (stream != null && isPlaceholder(stream, dataSpec, length)) {
-                // Decided here, before a byte of it is read: nothing of the clip is shown or played.
-                runCatching { media.close() }
-                open = null
-                throw PlaceholderClipException()
-            }
-            return length
+        val length = media.open(dataSpec)
+        if (isPlaceholder(stream, dataSpec, length)) {
+            // Decided here, before a byte of it is read: nothing of the clip is shown or played.
+            runCatching { media.close() }
+            throw PlaceholderClipException()
         }
-        if (dataSpec.uri.toString() in silent) return 0L
-        return try {
-            open = plain
-            plain.open(dataSpec)
-        } catch (e: IOException) {
-            if ((e as? DataSourceException)?.reason == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) silent += dataSpec.uri.toString()
-            runCatching { plain.close() }
-            open = null
-            0L
-        }
+        return length
     }
+
+    override fun getResponseHeaders(): Map<String, List<String>> = media.responseHeaders
 
     /**
      * [media] has just answered [dataSpec] with [length] bytes: is that a placeholder clip in the
@@ -748,28 +714,6 @@ private class SubtitleAwareDataSource(
         )
         return whole && isPlaceholderClip(resolved?.lastPathSegment.orEmpty(), length, stream.expectedBytes)
     }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val source = open ?: return C.RESULT_END_OF_INPUT
-        if (!subtitle) return source.read(buffer, offset, length)
-        return try {
-            source.read(buffer, offset, length)
-        } catch (e: IOException) {
-            // The rest of the subtitle file is lost; what was read is shown.
-            C.RESULT_END_OF_INPUT
-        }
-    }
-
-    override fun getUri(): Uri? = open?.uri ?: uri
-
-    override fun getResponseHeaders(): Map<String, List<String>> = open?.responseHeaders ?: emptyMap()
-
-    override fun close() {
-        val source = open
-        open = null
-        uri = null
-        source?.close()
-    }
 }
 
 /** At most this many of the addons' subtitle files are offered of one language, and in all. (Each is loaded only when it is shown.) */
@@ -777,15 +721,14 @@ private const val MAX_SUBTITLES_PER_LANGUAGE = 2
 private const val MAX_ADDON_SUBTITLES = 60
 
 /**
- * Subtitle files as extra subtitle tracks of the video: those saved with a download ([saved];
+ * The subtitle files of a video: those saved with a download ([saved];
  * their `url` is a path on the device), those that came with its stream ([ofStream]: made for this
  * file, so all of them, and first) and those the subtitle addons have for it ([tracks]).
  *
  * Addons return long lists (every language, several files each). So: the languages in
  * [preferred] come first, then the others in the addon's order; a few files per language ([mostOfOwn]
  * in one of [preferred]), the saved ones first. Each is labelled with its addon's name (and the addon's own label for the
- * file, if any), and has an id that starts with "addon:": the player's subtitle menu names it
- * by language and addon from that ([subtitleMenu]). They are also marked "supplementary".
+ * file, if any): the player's subtitle menu names it by language and addon from that ([subtitleMenu]).
  * The file type is taken from the link (WebVTT, SSA/ASS, TTML), else SubRip, what addons serve.
  */
 @OptIn(UnstableApi::class)
@@ -832,8 +775,7 @@ internal fun addonSubtitles(
                     .joinToString(LABEL_AND_ADDON)
                     .ifEmpty { "Subtitle addon" },
             )
-            .setRoleFlags(C.ROLE_FLAG_SUPPLEMENTARY)
-            .setId("addon:${track.id}")
+            .setId(track.id)
             .build()
     }
 }

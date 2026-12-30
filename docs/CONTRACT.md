@@ -428,8 +428,8 @@ record TorrentStatus {
 
 // Subtitle files from the installed subtitle addons (their `subtitles` resource), in addon order.
 // Never fails: what has not answered within 4 s is left out; no subtitle addon -> [].
-// Asked when the streams sheet opens; the player waits less than a second more for the answer and
-// adds the files later if it has to (`player/AddonSubtitles.kt`).
+// Asked when the streams sheet opens (`player/AddonSubtitles.kt`). A film on Android does not wait for the answer:
+// the files are shown beside it, not as tracks of it, whenever they come (`player/SideSubtitles.kt`).
 subtitles(kind, video_id: String) async -> [SubtitleTrack]
 record SubtitleTrack {
   id: String (unique in its list)

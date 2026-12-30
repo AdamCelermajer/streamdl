@@ -2,6 +2,7 @@ package dev.streamdl.app.player
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -204,7 +205,7 @@ class PlayerRulesTest {
     }
 
     @Test
-    fun `late subtitles are worth an interruption only in a better language`() {
+    fun `a subtitle file is shown by itself only in a better language`() {
         val preferred = listOf("pl", "en")
         assertTrue(lateSubtitlesHelp(null, listOf("de", "en"), preferred))
         assertTrue(lateSubtitlesHelp("en", listOf("pl"), preferred))
@@ -213,6 +214,9 @@ class PlayerRulesTest {
         assertFalse(lateSubtitlesHelp("pl", listOf("en"), preferred))
         assertFalse(lateSubtitlesHelp(null, listOf("de", null), preferred))
         assertFalse(lateSubtitlesHelp(null, emptyList(), preferred))
+        // The best of them, and of two that are as good the first.
+        assertEquals(2, bestSubtitle(listOf("de", "en", "pl-PL", "pl"), preferred))
+        assertNull(bestSubtitle(emptyList(), preferred))
     }
 
     @Test

@@ -251,19 +251,20 @@ private val SMALL_FORMAT = Regex("\\b(480|576|720|1080)p", RegexOption.IGNORE_CA
 private val LARGE_FORMAT = Regex("2160p|\\b4k\\b|\\buhd\\b|remux", RegexOption.IGNORE_CASE)
 
 /**
- * Subtitle files came after the video had started: is it worth opening the video again for
- * them (it stops for a moment)? Only if the best of them ([late], language codes) is in a
- * language the user prefers ([preferred], best first) over the one shown now ([shown]; null:
- * none is shown).
+ * Is one of the subtitle files ([files], language codes) in a language the user prefers ([preferred], best first) to
+ * the one shown now ([shown]; null: none is shown)?
  */
-fun lateSubtitlesHelp(shown: String?, late: List<String?>, preferred: List<String>): Boolean {
-    val wanted = preferred.map { it.lowercase().substringBefore('-') }
-    fun rank(code: String?): Int {
-        val language = code?.lowercase()?.substringBefore('-') ?: return Int.MAX_VALUE
-        return wanted.indexOf(language).let { if (it < 0) Int.MAX_VALUE else it }
-    }
-    val best = late.minOfOrNull(::rank) ?: return false
-    return best < rank(shown)
+fun lateSubtitlesHelp(shown: String?, files: List<String?>, preferred: List<String>): Boolean {
+    val best = bestSubtitle(files, preferred) ?: return false
+    return rank(files[best], preferred) < rank(shown, preferred)
+}
+
+/** Which of the [files] is in the language the user prefers most: the first of them. Null: there is none. */
+fun bestSubtitle(files: List<String?>, preferred: List<String>): Int? = files.indices.minByOrNull { rank(files[it], preferred) }
+
+private fun rank(code: String?, preferred: List<String>): Int {
+    val language = code?.lowercase()?.substringBefore('-') ?: return Int.MAX_VALUE
+    return preferred.indexOfFirst { it.lowercase().substringBefore('-') == language }.let { if (it < 0) Int.MAX_VALUE else it }
 }
 
 /**

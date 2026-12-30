@@ -87,11 +87,11 @@ import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.live.continuesAsSound
 import dev.streamdl.app.platform.HomeNetwork
 import dev.streamdl.app.platform.Platform
-import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.platform.fileAddress
 import dev.streamdl.app.platform.isDownloadedFile
 import dev.streamdl.app.platform.isFileThere
+import dev.streamdl.app.platform.tvScreen
 import dev.streamdl.app.torrents.StartProgress
 import dev.streamdl.app.torrents.Torrents
 import dev.streamdl.app.torrents.askTorrentStatus
@@ -119,7 +119,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The way of the progress reports to the core: one after the other, in the order the players
@@ -288,24 +287,26 @@ class PlayerActivity : ComponentActivity() {
     private var choicesMade = false   // [choices] were made in the tracks of this video
     private var loading: Job? = null  // the video is being opened
 
-    /** The addresses of the subtitle files that were added to the video (read by loader threads). */
-    private val subtitleLinks: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
     /** The subtitle files saved with the download that is played. */
     private var savedSubtitles: List<SubtitleTrack> = emptyList()
 
-    /** The subtitle files the video was opened with. */
-    private var subtitleFiles: List<MediaItem.SubtitleConfiguration> = emptyList()
+    /** The subtitle files there are for the video: saved with it, sent with its stream, or from the addons. The menu lists them after the video's own. */
+    private var files: List<MediaItem.SubtitleConfiguration> = emptyList()
+    private val subtitleFiles by lazy { SubtitleFiles(this, lifecycleScope) }
 
-    /**
-     * Subtitle files the addons sent after the video was opened. Media3 takes subtitle files
-     * only with the video: they are in the subtitle menu, and the video is opened again with
-     * them when one is chosen, or at once if they bring what the user wants ([takeLateSubtitles]).
-     */
-    private var lateSubtitles: List<MediaItem.SubtitleConfiguration> = emptyList()
+    /** Shows one of them ([shownFile]) in the place of the video's own subtitles. A new one for each player. */
+    private var side = SideSubtitles()
+    private var shownFile: MediaItem.SubtitleConfiguration? = null
 
-    /** What to choose once the video is open again with [lateSubtitles]; null: nothing. */
-    private var afterReopening: Reopened? = null
+    /** It is on its way, and takes the place of what is shown when it is here. */
+    private var wantedFile: MediaItem.SubtitleConfiguration? = null
+    private var fetchingFile: Job? = null
+
+    /** The file was chosen in the menu or in the episode before, and not because of its language. */
+    private var fileByHand = false
+
+    /** They did not come: not taken again by themselves. */
+    private val deadFiles = HashSet<Uri>()
 
     /**
      * The device decoders that started on this video and then failed (read by the player's
@@ -529,6 +530,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** The player for [request]'s video, not opened yet. */
     private fun newPlayer(request: PlayRequest, prefs: PlayerPrefs): ExoPlayer {
+        side = SideSubtitles()
         // Addon-supplied headers: names checked, line breaks and control characters removed.
         val headers = if (localFile) emptyList() else sanitizeHeaders(request.headers)
         failedDecoders += decoderBans.leftOutFor(videoKey(request))
@@ -541,9 +543,9 @@ class PlayerActivity : ComponentActivity() {
         )
         val screen = screen
         val player = buildPlayer(
-            this, headers, prefs.subtitleLanguage, subtitleLinks, failedDecoders, stream, keepMs,
+            this, headers, prefs.subtitleLanguage, failedDecoders, stream, keepMs,
             held = { screen?.holds == true }, decodesSound = { decodesSound }, onRate = if (onTv && prefs.matchRate) screen?.let { it::found } else null,
-            subtitleDelayMs = { ui.subtitleDelay }, soundDelayMs = { ui.soundDelay },
+            subtitleDelayMs = { ui.subtitleDelay }, soundDelayMs = { ui.soundDelay }, side = side,
         )
         if (screen?.holds == true) player.setHandleAudioBecomingNoisy(false)
         this.player = player
@@ -688,8 +690,8 @@ class PlayerActivity : ComponentActivity() {
         val subtitleButton = view.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)
         view.viewTreeObserver.addOnPreDrawListener {
             // The controller turns its subtitle button off, at every change of tracks, when the
-            // video has no subtitles. The menu behind it lists [lateSubtitles] too.
-            if (lateSubtitles.isNotEmpty() && subtitleButton?.isEnabled == false) {
+            // video has no subtitles. The menu behind it lists the [files] too.
+            if (files.isNotEmpty() && subtitleButton?.isEnabled == false) {
                 subtitleButton.isEnabled = true
                 subtitleButton.alpha = 1f
             }
@@ -878,19 +880,12 @@ class PlayerActivity : ComponentActivity() {
         loading = lifecycleScope.launch {
             // (Most often it is there already: the streams sheet and the title's page ask early.)
             val fromAddons = AddonSubtitles.request(request.kind, request.videoId)
-            val subtitlesJob = async { subtitlesAtStart(request, fromAddons) }
+            launch { gatherSubtitles(request, fromAddons) }
             val resumeMs = if (startMs >= 0) startMs else resumesAt?.await() ?: 0L
             startProgress.resumes = resumeMs > 0
             val player = player ?: return@launch
             if (failed) return@launch
-            val waitsSince = SystemClock.elapsedRealtime()
-            val subtitles = subtitlesJob.await()
-            if (fromAddons != null) {
-                val said = if (fromAddons.isCompleted) "they have answered" else "they have not answered yet"
-                Log.i(TAG, "player: the video waited ${SystemClock.elapsedRealtime() - waitsSince} ms for the subtitles of the addons, $said")
-            }
-            if (this@PlayerActivity.player !== player || failed) return@launch
-            val item = mediaItem(request, subtitles, RESUME_BACK_MS)
+            val item = mediaItem(request, RESUME_BACK_MS)
             resumedAtMs = resumeMs.coerceAtLeast(0)
             if (resumeMs > 0) player.setMediaItem(item, resumeMs) else player.setMediaItem(item)
             // Left while it was still loading (Home during the spinner): nothing is opened and
@@ -900,7 +895,6 @@ class PlayerActivity : ComponentActivity() {
             player.playWhenReady = foreground && !staysPaused
             staysPaused = false
             if (foreground) openVideo(player) else pendingPrepare = true
-            if (fromAddons != null) awaitLateSubtitles(request, fromAddons)
         }
     }
 
@@ -1029,28 +1023,23 @@ class PlayerActivity : ComponentActivity() {
         // reachable meanwhile.
     }
 
-    /** [request]'s video with [subtitles] as extra tracks. It may begin up to [backMs] before the place it is opened at: see [FilmPeriod]. */
-    private fun mediaItem(request: PlayRequest, subtitles: List<MediaItem.SubtitleConfiguration>, backMs: Long = REOPEN_BACK_MS): MediaItem {
-        subtitleFiles = subtitles
-        subtitles.forEach { subtitleLinks += it.uri.toString() }
+    /** [request]'s video. It may begin up to [backMs] before the place it is opened at: see [FilmPeriod]. */
+    private fun mediaItem(request: PlayRequest, backMs: Long = REOPEN_BACK_MS): MediaItem {
         return MediaItem.Builder()
             .setUri(if (localFile) fileAddress(request.url) else reopening?.uri ?: Uri.parse(request.url))
             .setMimeType(reopening?.mimeType)
             .setTag(StartsBefore(backMs))
             // For the media session (a headset's display, the system's media controls): names only.
             .setMediaMetadata(MediaMetadata.Builder().setTitle(request.title).setSubtitle(request.subtitle).build())
-            .setSubtitleConfigurations(subtitles)
             .build()
     }
 
     /**
-     * The subtitle files to open the video with: those saved with a download, those that came with
-     * the stream, and those the installed subtitle addons (e.g. OpenSubtitles) have for it
-     * ([fromAddons]; null: they cannot be asked). The addons' are an extra the video hardly waits for: not at all when
-     * it is on the device, or the user has subtitles off or one of the first two in the language they want, else a
-     * moment ([STREAM_SUBTITLES_WAIT_MS]). What comes later is [lateSubtitles].
+     * Looks for the subtitle files of the video: those saved with a download, those that came with the stream, and
+     * those the installed subtitle addons (e.g. OpenSubtitles) have for it ([fromAddons]; null: they cannot be asked).
+     * The video waits for none of it.
      */
-    private suspend fun subtitlesAtStart(request: PlayRequest, fromAddons: Deferred<List<SubtitleTrack>>?): List<MediaItem.SubtitleConfiguration> {
+    private suspend fun gatherSubtitles(request: PlayRequest, fromAddons: Deferred<List<SubtitleTrack>>?) {
         if (localFile) {
             try {
                 savedSubtitles = withContext(Dispatchers.IO) { CoreProvider.get().savedSubtitles(request.metaId, request.videoId) }
@@ -1059,91 +1048,91 @@ class PlayerActivity : ComponentActivity() {
                 Log.w(TAG, "player: no saved subtitles (${t.javaClass.simpleName})")
             }
         }
-        val preferred = preferredSubtitleLanguages()
-        val ofStream = request.stream?.subtitles.orEmpty()
-        val own = addonSubtitles(emptyList(), preferred, savedSubtitles, ofStream)
-        val waitMs = when {
-            localFile || fromAddons == null || fromAddons.isCompleted || prefs?.subtitleLanguage == "" -> 0L
-            own.any { it.language == preferred.firstOrNull() } -> 0L
-            else -> STREAM_SUBTITLES_WAIT_MS
-        }
-        val tracks = when {
-            fromAddons == null -> null
-            fromAddons.isCompleted -> fromAddons.await()
-            waitMs > 0 -> withTimeoutOrNull(waitMs) { fromAddons.await() }
-            else -> null
-        }
-        return if (tracks.isNullOrEmpty()) own else addonSubtitles(tracks, preferred + downloadLanguages(), savedSubtitles, ofStream, mostOfOwn)
+        offerSubtitles(request, emptyList())
+        val tracks = fromAddons?.await()
+        if (!tracks.isNullOrEmpty()) offerSubtitles(request, tracks)
     }
 
     /** So many of the addons' files in a language of the user's. A television has them in one long list. */
     private val mostOfOwn get() = if (onTv) 2 else 6
 
-    /** The video is being opened: whatever subtitle files the addons send now are [lateSubtitles]. */
-    private suspend fun awaitLateSubtitles(request: PlayRequest, fromAddons: Deferred<List<SubtitleTrack>>) {
-        val tracks = fromAddons.await()
-        if (player == null || failed || ended || tracks.isEmpty()) return
-        val known = subtitleFiles.map { it.uri }.toSet()
-        lateSubtitles = addonSubtitles(tracks, preferredSubtitleLanguages() + downloadLanguages(), savedSubtitles, request.stream?.subtitles.orEmpty(), mostOfOwn).filter { it.uri !in known }
+    /** They are in the menu, and one is shown if it is what the user wants. */
+    private fun offerSubtitles(request: PlayRequest, fromAddons: List<SubtitleTrack>) {
+        if (player == null || failed || ended) return
+        val preferred = preferredSubtitleLanguages()
+        files = addonSubtitles(fromAddons, preferred + downloadLanguages(), savedSubtitles, request.stream?.subtitles.orEmpty(), mostOfOwn)
+        if (files.isEmpty()) return
+        // Those that are the most likely to be asked for are here before they are.
+        if (prefs?.subtitleLanguage != "") files.filter { it.language == preferred.firstOrNull() }.take(FILES_AHEAD).forEach(subtitleFiles::get)
         // Its subtitle button may have to be turned on (see [createView]), also when nothing moves.
         playerView?.invalidate()
         refreshMenu()
-        takeLateSubtitles()
+        chooseFileAsBefore()
+        showBestFile()
     }
+
+    private fun ownSubtitleChosen(player: ExoPlayer) = player.trackSelectionParameters.overrides.values.any { it.type == C.TRACK_TYPE_TEXT }
 
     /**
-     * [lateSubtitles] are there and the video plays: it is opened again with them if they are in
-     * a language the user prefers to what is shown now. Not when subtitles are off, and not when
-     * a track was chosen by hand in this video.
+     * A file is shown by itself if it is in a language the user prefers to what is shown now. Not when subtitles are off,
+     * not when something was chosen by hand in this video, and not before the video's own subtitles are known.
      */
-    private fun takeLateSubtitles() {
+    private fun showBestFile() {
         val player = player ?: return
-        if (lateSubtitles.isEmpty() || !started || failed || ended || prefs?.subtitleLanguage == "") return
-        if (player.trackSelectionParameters.overrides.values.any { it.type == C.TRACK_TYPE_TEXT }) return
+        if (failed || ended || fileByHand || prefs?.subtitleLanguage == "" || player.currentTracks.isEmpty || ownSubtitleChosen(player)) return
+        val there = files.filter { it.uri !in deadFiles }
+        val preferred = preferredSubtitleLanguages()
         val shown = menuTracks(player.currentTracks, C.TRACK_TYPE_TEXT).firstOrNull { (group, i) -> group.isTrackSelected(i) }
         // A track with no language counts as one that is not known, not as "none".
-        val language = shown?.let { (group, i) -> group.getTrackFormat(i).language ?: C.LANGUAGE_UNDETERMINED }
-        if (lateSubtitlesHelp(language, lateSubtitles.map { it.language }, preferredSubtitleLanguages())) reopenWithLateSubtitles(null)
+        val language = (wantedFile ?: shownFile)?.let { it.language ?: C.LANGUAGE_UNDETERMINED }
+            ?: shown?.let { (group, i) -> group.getTrackFormat(i).language ?: C.LANGUAGE_UNDETERMINED }
+        if (!lateSubtitlesHelp(language, there.map { it.language }, preferred)) return
+        bestSubtitle(there.map { it.language }, preferred)?.let { showFile(there[it], byHand = false) }
     }
 
-    /** What the user had chosen when the video was opened again, by place: its tracks are new ones then. */
-    private class Reopened(val subtitleId: String?, val audio: Int?)
-
-    /** Opens the video again where it is, now with [lateSubtitles] too, and shows the one with [subtitleId] (null: the best by language). */
-    private fun reopenWithLateSubtitles(subtitleId: String?) {
-        val player = player ?: return
-        val request = request ?: return
-        val parameters = player.trackSelectionParameters
-        val audio = menuTracks(player.currentTracks, C.TRACK_TYPE_AUDIO)
-            .indexOfFirst { (group, i) -> parameters.overrides[group.mediaTrackGroup]?.trackIndices?.contains(i) == true }
-        afterReopening = Reopened(subtitleId, audio.takeIf { it >= 0 })
-        Log.i(TAG, "player: opened again for ${lateSubtitles.size} late subtitles (${if (subtitleId != null) "chosen by hand" else "in a better language"})")
-        val item = mediaItem(request, subtitleFiles + lateSubtitles)
-        lateSubtitles = emptyList()
-        // An open menu lists the tracks of before. (On a phone it waits for the new ones: [refreshMenu].)
-        if (onTv) closePanels()
-        // The picture stays on screen until the next one is there, instead of turning black.
-        playerView?.setKeepContentOnPlayerReset(true)
-        // Playing goes on by itself once it is loaded; a paused video stays paused.
-        player.setMediaItem(item, player.currentPosition.coerceAtLeast(0))
-        if (player.playbackState == Player.STATE_IDLE) {
-            if (foreground) player.prepare() else pendingPrepare = true
+    /** What is shown stays until [file] is here. */
+    private fun showFile(file: MediaItem.SubtitleConfiguration, byHand: Boolean) {
+        fetchingFile?.cancel()
+        wantedFile = file
+        fileByHand = byHand
+        fetchingFile = lifecycleScope.launch {
+            val lines = subtitleFiles.get(file).await()
+            val player = player
+            if (player == null || wantedFile !== file) return@launch
+            wantedFile = null
+            if (lines == null) {
+                Log.w(TAG, "player: a subtitle file is not to be had")
+                deadFiles += file.uri
+                fileByHand = fileByHand && shownFile != null
+                if (!byHand) showBestFile()
+            } else {
+                shownFile = file
+                side.show(player, lines)
+                // (Not even the forced ones of the video: two would stand in one place.)
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).setIgnoredTextSelectionFlags(0).build()
+            }
+            noteTracks(player.currentTracks)
+            refreshMenu()
         }
     }
 
-    /** The tracks of the video that was opened again are known: [afterReopening] is chosen in them. */
-    private fun chooseAfterReopening(tracks: Tracks) {
-        val wanted = afterReopening ?: return
-        val player = player ?: return
-        afterReopening = null
-        val parameters = player.trackSelectionParameters.buildUpon()
-        wanted.audio?.let { menuTracks(tracks, C.TRACK_TYPE_AUDIO).getOrNull(it) }?.let { (group, i) ->
-            parameters.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i))
-        }
-        // Media3 puts the number of the source before the id it was given ("1:addon:...").
-        wanted.subtitleId?.let { id -> menuTracks(tracks, C.TRACK_TYPE_TEXT).firstOrNull { (group, i) -> group.getTrackFormat(i).id?.endsWith(id) == true } }
-            ?.let { (group, i) -> parameters.showSubtitle(group, i) }
-        player.trackSelectionParameters = parameters.build()
+    /** The video's own subtitles have their place again. */
+    private fun hideFile() {
+        fetchingFile?.cancel()
+        wantedFile = null
+        shownFile = null
+        fileByHand = false
+        player?.let { side.show(it, null) }
+    }
+
+    /** Nothing of the video before. */
+    private fun forgetFiles() {
+        hideFile()
+        savedSubtitles = emptyList()
+        files = emptyList()
+        deadFiles.clear()
+        subtitleFiles.forget()
     }
 
     private fun TrackSelectionParameters.Builder.showSubtitle(group: Tracks.Group, track: Int) =
@@ -1299,11 +1288,7 @@ class PlayerActivity : ComponentActivity() {
         askAhead(next)
 
         // As in a new activity.
-        subtitleLinks.clear()
-        savedSubtitles = emptyList()
-        subtitleFiles = emptyList()
-        lateSubtitles = emptyList()
-        afterReopening = null
+        forgetFiles()
         failedDecoders.clear()
         blamedDecoders.clear()
         decoderRetries = 0
@@ -1409,7 +1394,7 @@ class PlayerActivity : ComponentActivity() {
         return PlayerChoices(
             speed = player.playbackParameters.speed,
             audio = chosen(C.TRACK_TYPE_AUDIO) ?: choices.audio,
-            subtitle = chosen(C.TRACK_TYPE_TEXT) ?: choices.subtitle,
+            subtitle = (wantedFile ?: shownFile)?.takeIf { fileByHand }?.let { TrackChoice(it.language, it.label) } ?: chosen(C.TRACK_TYPE_TEXT) ?: choices.subtitle,
         )
     }
 
@@ -1434,6 +1419,15 @@ class PlayerActivity : ComponentActivity() {
         }
         val made = parameters.build()
         if (made != player.trackSelectionParameters) player.trackSelectionParameters = made
+        chooseFileAsBefore()
+    }
+
+    /** The same for the [files], which can come later. */
+    private fun chooseFileAsBefore() {
+        val player = player ?: return
+        val wanted = choices.subtitle ?: return
+        if (!choicesMade || fileByHand || prefs?.subtitleLanguage == "" || ownSubtitleChosen(player)) return
+        sameTrack(wanted, files.map { TrackChoice(it.language, it.label) })?.let { showFile(files[it], byHand = true) }
     }
 
     /** Anything that is touched or pressed says that somebody is watching. */
@@ -1698,18 +1692,18 @@ class PlayerActivity : ComponentActivity() {
         val prefs = prefs ?: return
         val chosen = parameters.overrides.values.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.trackIndices.isNotEmpty() }
         if (chosen != null) {
-            val language = chosen.mediaTrackGroup.getFormat(chosen.trackIndices[0]).language
-                ?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }
-            // A track with no language says nothing about the next video, except "subtitles on".
-            if (language != null) {
-                prefs.subtitleLanguage = language
-            } else if (prefs.subtitleLanguage == "") {
-                prefs.subtitleLanguage = null
-            }
+            noteSubtitleLanguage(chosen.mediaTrackGroup.getFormat(chosen.trackIndices[0]).language)
         } else if (parameters.ignoredTextSelectionFlags and C.SELECTION_FLAG_DEFAULT != 0) {
             // "None" in the menu.
             prefs.subtitleLanguage = ""
         }
+    }
+
+    private fun noteSubtitleLanguage(of: String?) {
+        val prefs = prefs ?: return
+        val language = of?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }
+        // A track with no language says nothing about the next video, except "subtitles on".
+        if (language != null) prefs.subtitleLanguage = language else if (prefs.subtitleLanguage == "") prefs.subtitleLanguage = null
     }
 
     // ------------------------------------------------------------------------------------
@@ -1719,8 +1713,8 @@ class PlayerActivity : ComponentActivity() {
     /** The subtitle tracks the open menu lists, by [MenuChoice.id]: (track group, track index). */
     private var menuSubtitles: List<Pair<Tracks.Group, Int>> = emptyList()
 
-    /** The [lateSubtitles] it lists after them: their ids go on from there. */
-    private var menuLateSubtitles: List<MediaItem.SubtitleConfiguration> = emptyList()
+    /** The [files] it lists after them: their ids go on from there. */
+    private var menuFiles: List<MediaItem.SubtitleConfiguration> = emptyList()
     private var menuAudio: List<Pair<Tracks.Group, Int>> = emptyList()
     private val trackNames by lazy { DefaultTrackNameProvider(resources) }
 
@@ -1757,18 +1751,14 @@ class PlayerActivity : ComponentActivity() {
 
         val subtitles = menuTracks(tracks, C.TRACK_TYPE_TEXT)
         menuSubtitles = subtitles
-        val subtitleOn = subtitles.any { (group, i) -> group.isTrackSelected(i) }
+        menuFiles = files
+        val file = wantedFile ?: shownFile
+        val shown = if (file != null) files.indexOf(file).let { if (it < 0) -1 else subtitles.size + it } else subtitles.indexOfFirst { (group, i) -> group.isTrackSelected(i) }
         // Each line by its language and where it comes from (the controller would call every
         // addon file "<Language>, Supplementary"), the preferred languages first.
-        // After them the files that came too late to be opened with the video ([chooseSubtitle]).
-        val late = lateSubtitles
-        menuLateSubtitles = late
-        val infos = subtitles.map { (group, i) -> subtitleInfo(group.getTrackFormat(i)) } + late.map { subtitleInfo(it) }
-        val subtitleChoices = listOf(MenuChoice(-1, "Off", null, !subtitleOn)) +
-            subtitleMenu(infos, preferredSubtitleLanguages()).map { line ->
-                val selected = subtitles.getOrNull(line.index)?.let { (group, i) -> group.isTrackSelected(i) } ?: false
-                MenuChoice(line.index, line.title, line.detail, selected)
-            }
+        val infos = subtitles.map { (group, i) -> subtitleInfo(group.getTrackFormat(i)) } + files.map { subtitleInfo(it) }
+        val subtitleChoices = listOf(MenuChoice(-1, "Off", null, shown < 0)) +
+            subtitleMenu(infos, preferredSubtitleLanguages()).map { MenuChoice(it.index, it.title, it.detail, it.index == shown) }
 
         val audio = menuTracks(tracks, C.TRACK_TYPE_AUDIO)
         menuAudio = audio
@@ -1791,7 +1781,6 @@ class PlayerActivity : ComponentActivity() {
                     MenuChoice(id, name, if (total > 1) "Track $n of $total" else null, chosenAudio && group.isTrackSelected(i))
                 }
         }
-        val shown = subtitles.indexOfFirst { (group, i) -> group.isTrackSelected(i) }
         return PlayerMenuContent(
             subtitles = subtitleChoices, audio = if (onTv) audioChoices else soundLines(audio.mapIndexed(::soundTrack), audio.indexOfFirst { (group, i) -> group.isTrackSelected(i) }),
             speeds = if (ui.live) emptyList() else SPEEDS, speed = player.playbackParameters.speed,
@@ -1808,13 +1797,11 @@ class PlayerActivity : ComponentActivity() {
         (listOfNotNull(prefs?.subtitleLanguage?.takeIf { it.isNotEmpty() }) + deviceLanguages(this)).map(Util::normalizeLanguageCode)
 
     /**
-     * What the subtitle menu says about a track. A subtitle addon's file ([addonSubtitles]: its
-     * id starts with "addon:", its label is the addon's name) is told from a track inside the
-     * video by that.
+     * What the subtitle menu says about a track inside the video. A subtitle file ([addonSubtitles]) has the
+     * addon's name in its label.
      */
     private fun subtitleInfo(format: Format): SubtitleTrackInfo = subtitleInfo(
-        format.language, format.label,
-        fromAddon = format.id?.contains("addon:") == true || format.roleFlags and C.ROLE_FLAG_SUPPLEMENTARY != 0,
+        format.language, format.label, fromAddon = false,
         // (Text that was unpacked on the way says so, and what it was before.)
         type = if (format.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) format.codecs else format.sampleMimeType,
         hearing = format.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0,
@@ -1845,11 +1832,12 @@ class PlayerActivity : ComponentActivity() {
     private fun chooseSubtitle(id: Int) {
         chosenInMenu { it.copy(subtitle = id) }
         val player = player ?: return
-        menuLateSubtitles.getOrNull(id - menuSubtitles.size)?.let { file ->
-            // Remembered as any other choice ([noteSubtitleChoice] sees it when it is made below).
-            if (file in lateSubtitles) reopenWithLateSubtitles(file.id)
+        menuFiles.getOrNull(id - menuSubtitles.size)?.let { file ->
+            noteSubtitleLanguage(file.language)
+            showFile(file, byHand = true)
             return
         }
+        hideFile()
         val parameters = player.trackSelectionParameters.buildUpon()
         val track = menuSubtitles.getOrNull(id)
         if (track == null) {
@@ -1859,10 +1847,12 @@ class PlayerActivity : ComponentActivity() {
                 .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv())
                 .setPreferredTextLanguage(null)
                 .setPreferredTextRoleFlags(0)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         } else {
             parameters.showSubtitle(track.first, track.second)
         }
         player.trackSelectionParameters = parameters.build()
+        noteTracks(player.currentTracks)
     }
 
     /** A line of the audio menu: -1 is "Auto" (the device's languages first). */
@@ -2037,8 +2027,8 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onTracksChanged(tracks: Tracks) {
             if (failed || ended || tracks.isEmpty) return
-            chooseAfterReopening(tracks)
             chooseAsBefore(tracks)
+            showBestFile()
             refreshMenu()
             val chapters = chaptersOf(tracks)
             nextUp.onChapters(chapters)
@@ -2118,7 +2108,6 @@ class PlayerActivity : ComponentActivity() {
             report(PlaybackEvent.STARTED)
         }
         rememberStream()
-        takeLateSubtitles()
         if (blamedDecoders.isNotEmpty()) {
             // The video plays with another decoder: it was the decoder, not the video, or the two
             // together. It is not tried on this video again; on other videos it is left out once
@@ -2269,7 +2258,7 @@ class PlayerActivity : ComponentActivity() {
                 return@launch
             }
             reopening = found
-            player.setMediaItem(mediaItem(request, subtitleFiles), /* resetPosition = */ false)
+            player.setMediaItem(mediaItem(request), /* resetPosition = */ false)
             if (foreground) openVideo(player) else pendingPrepare = true
         }
         return true
@@ -2329,7 +2318,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun noteTracks(tracks: Tracks) {
         ui.film.sounds = menuTracks(tracks, C.TRACK_TYPE_AUDIO).isNotEmpty()
-        ui.film.subtitlesOn = menuTracks(tracks, C.TRACK_TYPE_TEXT).any { (group, i) -> group.isTrackSelected(i) }
+        ui.film.subtitlesOn = wantedFile != null || shownFile != null || menuTracks(tracks, C.TRACK_TYPE_TEXT).any { (group, i) -> group.isTrackSelected(i) }
     }
 
     /** There is no picture: it goes on as sound, also when the app is left. True: this player closes. */
@@ -2562,12 +2551,8 @@ class PlayerActivity : ComponentActivity() {
         /** The next episode, asked for ahead, waits so long for the end of this one, or for somebody who paused it there. */
         private const val NEXT_KEPT_MS = 10 * 60_000L
 
-        /**
-         * The video does not wait longer than this for the subtitle addons (they get 4 s from
-         * the core, `SUBTITLES_TIMEOUT` in stremio/mod.rs, and are most often asked well before
-         * the player opens). A stream takes a moment to open anyway; a downloaded file does not.
-         */
-        private const val STREAM_SUBTITLES_WAIT_MS = 700L
+        /** So many files in the language of the user are fetched before one is asked for. */
+        private const val FILES_AHEAD = 3
 
         /** So much of what was seen before is shown again when a film is opened where it was left, and when it is only opened anew. */
         private const val RESUME_BACK_MS = 5_000L
