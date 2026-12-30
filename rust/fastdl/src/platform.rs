@@ -11,6 +11,14 @@ mod imp;
 
 pub use imp::*;
 
+/// Writes a small file that takes the place of another by a rename next. It is on the disk after this: else a
+/// power cut can leave zeros in that place.
+pub fn write_synced(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    file.sync_all()
+}
+
 /// Renames a file, over the one that is there. On Windows another program can have either of them
 /// open for a moment (a virus scanner looks at every new file): it is tried again for a second.
 pub fn rename(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {

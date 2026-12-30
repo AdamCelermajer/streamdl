@@ -313,7 +313,7 @@ fn write_value(ctx: &Ctx, memory: &Memory, path: &Path, json: Option<Vec<u8>>) -
     let tmp = path.with_extension("json.tmp");
     // A write that fails (a full disk) leaves no temporary file behind, and the file that was
     // there before stays as it was.
-    if let Err(e) = std::fs::write(&tmp, &sealed).and_then(|()| fastdl::platform::rename(&tmp, path)) {
+    if let Err(e) = fastdl::platform::write_synced(&tmp, &sealed).and_then(|()| fastdl::platform::rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }

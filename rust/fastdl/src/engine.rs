@@ -1225,7 +1225,7 @@ fn write_meta(path: &Path, meta: &Meta) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, serde_json::to_vec(meta).map_err(io::Error::other)?)?;
+    platform::write_synced(&tmp, &serde_json::to_vec(meta).map_err(io::Error::other)?)?;
     rename_with_retry(&tmp, path)
 }
 
