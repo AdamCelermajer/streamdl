@@ -5,9 +5,12 @@ package dev.streamdl.app.platform
  * that they can be tested anywhere ([SecretStore] is the Keychain on iOS, a map in the tests).
  *
  * The storage key seals the app's secrets on disk: losing it loses them. So a read that fails
- * for any reason other than "there is no such item" (the phone is still locked after a restart,
- * `errSecInteractionNotAllowed`; the Keychain is busy) never leads to a new key or to a write:
- * the run goes on without the key, and the item stays as it is for the next run.
+ * for the moment (the phone is still locked after a restart, `errSecInteractionNotAllowed`; the
+ * Keychain is busy) never leads to a new key or to a write: the run goes on without the key, and
+ * the item stays as it is for the next run.
+ *
+ * An app that was signed without the right to a Keychain never gets one, however often it starts.
+ * Its key is kept in a file of its own ([SpareKey]): else the login would end with the app.
  */
 object SecretRules {
     /** `errSecSuccess`. */
@@ -19,26 +22,43 @@ object SecretRules {
     /** `errSecDuplicateItem`. */
     const val DUPLICATE = -25299
 
+    /** `errSecMissingEntitlement`: the app was signed without the right to a Keychain. */
+    const val NO_RIGHT = -34018
+
+    /** `errSecInteractionNotAllowed`: the phone was not unlocked yet since it started. */
+    const val LOCKED = -25308
+
     const val STORAGE_KEY_SIZE = 32
 
     /**
-     * The storage key: the stored one; a new one ([newKey], random bytes) only when there is no
-     * item at all. Null when the Keychain cannot be read now, the stored item is not a key, or
-     * a new key could not be stored and read back.
+     * The storage key: the one in [spare] if there is one, else the Keychain's, else a new one ([newKey],
+     * random bytes). [sealedBefore]: something on the disk was sealed with a key of an earlier run.
+     *
+     * A new key goes into the Keychain. It goes into [spare] when the Keychain does not take it, or
+     * has lost the one of before. Without a [spare] it is the Keychain or nothing. Null: there is a
+     * key that cannot be read now, or no place takes one.
      */
-    fun storageKey(store: SecretStore, account: String, newKey: () -> ByteArray?): ByteArray? =
-        when (val read = store.read(account)) {
-            is SecretRead.Found -> read.bytes.takeIf { it.size == STORAGE_KEY_SIZE }
-            is SecretRead.Failed -> null
-            SecretRead.NotFound -> {
-                val key = newKey()?.takeIf { it.size == STORAGE_KEY_SIZE }
-                if (key == null || !write(store, account, key)) {
-                    null
-                } else {
-                    (store.read(account) as? SecretRead.Found)?.bytes?.takeIf { it.contentEquals(key) }
-                }
-            }
+    fun storageKey(store: SecretStore, account: String, spare: SpareKey? = null, sealedBefore: () -> Boolean = { false }, newKey: () -> ByteArray?): ByteArray? {
+        when (val kept = spare?.read()) {
+            // (Of another size it opens nothing: it is written anew.)
+            is SecretRead.Found -> if (kept.bytes.size == STORAGE_KEY_SIZE) return kept.bytes
+            is SecretRead.Failed -> return null
+            SecretRead.NotFound, null -> {}
         }
+        val inKeychain = when (val read = store.read(account)) {
+            is SecretRead.Found -> return read.bytes.takeIf { it.size == STORAGE_KEY_SIZE }
+            is SecretRead.Failed -> when {
+                spare == null -> return null
+                read.status == NO_RIGHT -> false
+                read.status == LOCKED || sealedBefore() -> return null
+                else -> false
+            }
+            SecretRead.NotFound -> !sealedBefore()
+        }
+        val key = newKey()?.takeIf { it.size == STORAGE_KEY_SIZE } ?: return null
+        if (inKeychain && write(store, account, key) && (store.read(account) as? SecretRead.Found)?.bytes.contentEquals(key)) return key
+        return key.takeIf { spare != null && spare.write(it) && (spare.read() as? SecretRead.Found)?.bytes.contentEquals(it) }
+    }
 
     /**
      * Stores [value] under [account], or removes the item (null). An existing item is updated in
@@ -78,6 +98,13 @@ interface SecretStore {
     fun update(account: String, value: ByteArray): Int
     fun add(account: String, value: ByteArray): Int
     fun delete(account: String): Int
+}
+
+/** The storage key in a file of the app, for an app that has no Keychain. */
+interface SpareKey {
+    /** [SecretRead.Failed]: there is a file, and it cannot be read now. */
+    fun read(): SecretRead
+    fun write(key: ByteArray): Boolean
 }
 
 /**

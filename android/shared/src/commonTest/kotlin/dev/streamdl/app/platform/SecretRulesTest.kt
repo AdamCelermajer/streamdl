@@ -45,45 +45,139 @@ class SecretRulesTest {
         }
     }
 
+    /** The key file; [locked]: it is there, and cannot be read. */
+    private class FakeFile(var bytes: ByteArray? = null) : SpareKey {
+        var locked = false
+        var full = false
+        override fun read(): SecretRead = if (locked) SecretRead.Failed(1) else bytes?.let { SecretRead.Found(it.copyOf()) } ?: SecretRead.NotFound
+        override fun write(key: ByteArray): Boolean {
+            if (!full) bytes = key.copyOf()
+            return !full
+        }
+    }
+
     private val errSecInteractionNotAllowed = -25308
     private fun key(b: Int) = ByteArray(32) { b.toByte() }
+
+    /** One start of the app. */
+    private fun start(store: SecretStore, file: SpareKey = FakeFile(), sealed: Boolean = false, newKey: () -> ByteArray? = { error("no new key") }) =
+        SecretRules.storageKey(store, "storage_key", file, { sealed }, newKey)
 
     @Test
     fun aNewKeyIsMadeOnlyWhenThereIsNone() {
         val store = FakeStore()
-        val made = SecretRules.storageKey(store, "storage_key") { key(7) }
-        assertContentEquals(key(7), made)
+        val file = FakeFile()
+        assertContentEquals(key(7), start(store, file) { key(7) })
         assertContentEquals(key(7), store.items["storage_key"])
+        assertNull(file.bytes, "the Keychain has it: it is in no file")
         // The next run reads the same key and makes no new one.
-        val again = SecretRules.storageKey(store, "storage_key") { error("no new key when there is one") }
-        assertContentEquals(key(7), again)
+        assertContentEquals(key(7), start(store, file, sealed = true))
     }
 
     @Test
     fun aLockedKeychainNeverReplacesTheKey() {
-        val store = FakeStore()
-        store.items["storage_key"] = key(1)
-        store.readStatus = errSecInteractionNotAllowed // the phone was not unlocked since it started
-        val got = SecretRules.storageKey(store, "storage_key") { error("no new key on a failed read") }
-        assertNull(got)
-        assertEquals(listOf("read"), store.calls, "nothing is written or deleted")
-        assertContentEquals(key(1), store.items["storage_key"])
+        for (sealed in listOf(true, false)) {
+            val store = FakeStore()
+            val file = FakeFile()
+            store.items["storage_key"] = key(1)
+            store.readStatus = errSecInteractionNotAllowed // the phone was not unlocked since it started
+            assertNull(start(store, file, sealed))
+            assertEquals(listOf("read"), store.calls, "nothing is written or deleted")
+            assertContentEquals(key(1), store.items["storage_key"])
+            assertNull(file.bytes)
+        }
     }
 
     @Test
     fun aStoredItemThatIsNotAKeyIsLeftAlone() {
         val store = FakeStore()
         store.items["storage_key"] = ByteArray(5)
-        assertNull(SecretRules.storageKey(store, "storage_key") { error("not replaced") })
+        assertNull(start(store))
         assertEquals(5, store.items["storage_key"]?.size)
+    }
+
+    @Test
+    fun anAppWithoutAKeychainKeepsItsKeyInAFile() {
+        val store = FakeStore()
+        val file = FakeFile()
+        store.readStatus = SecretRules.NO_RIGHT
+        store.addStatus = SecretRules.NO_RIGHT
+        assertContentEquals(key(2), start(store, file) { key(2) })
+        // Every later start has the same key, also one that could use the Keychain.
+        assertContentEquals(key(2), start(store, file, sealed = true))
+        store.readStatus = null
+        store.items["storage_key"] = key(9)
+        assertContentEquals(key(2), start(store, file, sealed = true), "what is on the disk was sealed with the one in the file")
+    }
+
+    @Test
+    fun anAppThatLostTheRightToTheKeychainStartsAnew() {
+        val store = FakeStore()
+        val file = FakeFile()
+        store.readStatus = SecretRules.NO_RIGHT
+        assertContentEquals(key(3), start(store, file, sealed = true) { key(3) }, "the old key is never coming back")
+        assertContentEquals(key(3), start(store, file, sealed = true))
+    }
+
+    @Test
+    fun aKeychainThatTakesNoKeyOrForgetsItIsNotReliedOn() {
+        val refuses = FakeStore().apply { addStatus = SecretRules.NO_RIGHT }
+        val file = FakeFile()
+        assertContentEquals(key(4), start(refuses, file) { key(4) })
+        assertContentEquals(key(4), file.bytes)
+        // It took the key of the last run, and has none now.
+        val forgets = FakeStore()
+        val other = FakeFile()
+        assertContentEquals(key(5), start(forgets, other, sealed = true) { key(5) })
+        assertContentEquals(key(5), other.bytes)
+        assertEquals(listOf("read"), forgets.calls)
+    }
+
+    @Test
+    fun aKeychainThatIsOutOfOrderKeepsWhatWasSealed() {
+        val store = FakeStore()
+        val file = FakeFile()
+        store.readStatus = -25291 // errSecNotAvailable
+        assertNull(start(store, file, sealed = true))
+        assertNull(file.bytes)
+        assertContentEquals(key(6), start(store, file) { key(6) }, "nothing can be lost yet")
+        assertContentEquals(key(6), file.bytes)
     }
 
     @Test
     fun aKeyThatCannotBeStoredIsNotUsed() {
         val store = FakeStore()
-        store.addStatus = -34018 // errSecMissingEntitlement
-        assertNull(SecretRules.storageKey(store, "storage_key") { key(2) })
-        assertNull(SecretRules.storageKey(FakeStore(), "storage_key") { null })
+        store.addStatus = SecretRules.NO_RIGHT
+        assertNull(start(store, FakeFile().apply { full = true }) { key(2) })
+        assertNull(start(FakeStore()) { null })
+    }
+
+    @Test
+    fun withoutAFileItIsTheKeychainOrNothing() {
+        fun start(store: SecretStore, newKey: () -> ByteArray? = { error("no new key") }) = SecretRules.storageKey(store, "storage_key", newKey = newKey)
+        val store = FakeStore()
+        assertContentEquals(key(1), start(store) { key(1) })
+        assertContentEquals(key(1), start(store))
+        for (status in listOf(SecretRules.NO_RIGHT, SecretRules.LOCKED, -25291)) {
+            store.readStatus = status
+            assertNull(start(store))
+        }
+        assertContentEquals(key(1), store.items["storage_key"])
+        assertNull(start(FakeStore().apply { addStatus = -25291 }) { key(2) })
+    }
+
+    @Test
+    fun aFileThatCannotBeReadNowIsNotReplaced() {
+        val store = FakeStore()
+        val file = FakeFile(key(8)).apply { locked = true }
+        assertNull(start(store, file, sealed = true))
+        assertEquals(emptyList<String>(), store.calls)
+        file.locked = false
+        assertContentEquals(key(8), start(store, file, sealed = true))
+        // A broken one opens nothing, and gives way.
+        val broken = FakeFile(ByteArray(3))
+        assertContentEquals(key(9), start(FakeStore().apply { readStatus = SecretRules.NO_RIGHT }, broken) { key(9) })
+        assertContentEquals(key(9), broken.bytes)
     }
 
     @Test

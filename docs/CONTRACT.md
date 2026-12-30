@@ -130,7 +130,7 @@ an offline launch burned the downloads' retries).
 and addon URLs, the picked stream of an unfinished download, the last played streams). Rules,
 the same for every module:
 - All encryption goes through `Ctx::seal` / `Ctx::open` (5.1). No module has its own format.
-- Where the key is: Android wraps it with the Keystore, iOS and macOS keep it in the Keychain, Windows has it in a file
+- Where the key is: Android wraps it with the Keystore, iOS and macOS keep it in the Keychain (iOS in a file of the app where it was signed without one), Windows has it in a file
   locked with DPAPI for this user. One that is there and cannot be read is never replaced by a new one on the desktop.
 - No key (`null`, or not 32 bytes: the Keystore failed, or the user of a Mac did not allow it): `seal` returns None and the module
   does **not** write the secret; it keeps it in memory for this run. Plain text is never the

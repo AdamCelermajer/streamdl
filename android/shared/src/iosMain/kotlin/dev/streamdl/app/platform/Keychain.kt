@@ -19,10 +19,15 @@ import platform.CoreFoundation.CFTypeRefVar
 import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
+import platform.Foundation.NSDataWritingAtomic
+import platform.Foundation.NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
+import platform.Foundation.NSFileManager
 import platform.Foundation.NSMutableDictionary
 import platform.Foundation.NSNumber
 import platform.Foundation.NSString
 import platform.Foundation.create
+import platform.Foundation.dataWithContentsOfFile
+import platform.Foundation.writeToFile
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
@@ -53,11 +58,11 @@ internal object Keychain : SecretStore {
     private const val STORAGE = "storage_key"
 
     /**
-     * The app's data key (32 random bytes), made once ([SecretRules.storageKey]: a new one only
-     * when there is no item). Null when the Keychain cannot be used now: then nothing secret is
+     * The app's data key (32 random bytes), made once ([SecretRules.storageKey]). An app that is signed
+     * without a Keychain has it in [KeyFile]. Null when it cannot be read now: then nothing secret is
      * written to disk in this run (Rust's `Ctx::seal`), and the stored key stays for the next.
      */
-    fun storageKey(): ByteArray? = SecretRules.storageKey(this, STORAGE) {
+    fun storageKey(): ByteArray? = SecretRules.storageKey(this, STORAGE, KeyFile, KeyFile::sealedBefore) {
         val key = ByteArray(SecretRules.STORAGE_KEY_SIZE)
         val ok = key.usePinned { SecRandomCopyBytes(kSecRandomDefault, key.size.toULong(), it.addressOf(0)) } == errSecSuccess
         key.takeIf { ok }
@@ -126,6 +131,27 @@ internal object Keychain : SecretStore {
         for ((key, value) in pairs) d.setObject(value, forKey = ns(key))
         return CFBridgingRetain(d)!!.reinterpret()
     }
+}
+
+/**
+ * The storage key beside the data it seals. Only this app can read the folder, the phone encrypts it until
+ * the first unlock, and no backup has it ([IosFolders.create]).
+ */
+internal object KeyFile : SpareKey {
+    private val path get() = "${IosFolders.data}/storage.key"
+
+    override fun read(): SecretRead {
+        if (!NSFileManager.defaultManager.fileExistsAtPath(path)) return SecretRead.NotFound
+        return NSData.dataWithContentsOfFile(path)?.let { SecretRead.Found(it.toByteArray()) } ?: SecretRead.Failed(0)
+    }
+
+    override fun write(key: ByteArray): Boolean = key.toNSData().writeToFile(
+        path, NSDataWritingAtomic or NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication, error = null,
+    )
+
+    /** The login and the library are files only where there was a key (rust/bridge/src/stremio/env.rs). */
+    fun sealedBefore(): Boolean =
+        NSFileManager.defaultManager.contentsOfDirectoryAtPath("${IosFolders.data}/stremio", error = null).orEmpty().any { (it as? String)?.endsWith(".json") == true }
 }
 
 internal fun NSData.toByteArray(): ByteArray {
