@@ -1608,6 +1608,35 @@ fn missing_subtitles_are_asked_for_again_when_the_download_is_finished() {
     d.shutdown();
 }
 
+/// Several languages: each has its files, and the one that was not there at first is looked for again at the end.
+#[test]
+fn each_language_has_its_own_subtitles() {
+    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let video = serve(test_content(2 * 1024 * 1024), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let addon = fresh(None);
+    let english = (1..6).map(|i| subtitle("eng", subs.url(&format!("/live/en{i}.srt"))));
+    *addon.subtitles.lock().unwrap() = english.clone().collect();
+    addon.hold(true);
+    addon.set(Reply::Link(video.url("/live/a.mkv")));
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), addon.clone()).unwrap();
+    let id = start(&d, url_stream(&video.url("/dead/a.mkv")), snapshot("tt68", "movie", "Two Languages", None, None, None)).unwrap();
+    let save = || crate::ctx::runtime().block_on(d.save_subtitles(&id, "ro,en")).unwrap();
+    assert_eq!(save(), 3);
+    let mut all: Vec<_> = english.collect();
+    all.extend(["por", "rum", "Romanian"].map(|lang| subtitle(lang, subs.url(&format!("/live/{lang}.srt")))));
+    *addon.subtitles.lock().unwrap() = all;
+    addon.hold(false);
+    let langs = || offline.saved_subtitles("tt68", "tt68").into_iter().map(|t| t.lang).collect::<Vec<_>>();
+    wait_for("the subtitles", 60, || d.list().is_empty() && langs() == ["eng", "eng", "eng", "rum", "Romanian"]);
+    assert!(offline.saved_subtitles("tt68", "tt68").iter().all(|t| std::fs::read(&t.url).unwrap() == SRT));
+    // Nothing is missing: nothing is fetched twice.
+    assert_eq!(save(), 5);
+    d.shutdown();
+}
+
 /// The stream's own files come before the addons', and a link with them keeps them in the queue.
 #[test]
 fn the_subtitles_of_a_stream_are_saved_first() {

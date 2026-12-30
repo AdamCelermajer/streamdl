@@ -648,10 +648,10 @@ impl Bridge {
         self.downloads.downloaded_group(&meta_id)
     }
 
-    /// Saves subtitles in `language` ("en", "es", ...) from the subtitle addons next to this
-    /// download (queued or finished), so that they are there with no connection. Returns how
-    /// many files the download has now (0: the addons have none, or could not be asked: then it
-    /// is tried once more when the download finishes). They go when the download is removed.
+    /// Saves subtitles in `language` ("en", or several: "ro,en") from the subtitle addons next to
+    /// this download (queued or finished), so that they are there with no connection. Returns how
+    /// many files the download has now (0: the addons have none, or could not be asked). What is
+    /// missing is looked for once more when the download finishes. They go when the download is removed.
     /// Errors: `NotFound` (no such download).
     pub async fn save_subtitles(&self, download_id: String, language: String) -> Result<i32, CoreError> {
         let d = self.downloads.clone();

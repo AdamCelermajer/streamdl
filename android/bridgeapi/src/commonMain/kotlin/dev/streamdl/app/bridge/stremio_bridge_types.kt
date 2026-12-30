@@ -580,10 +580,10 @@ public interface BridgeInterface {
     suspend fun `saveProfile`(`id`: kotlin.String?, `draft`: ProfileDraft)
     
     /**
-     * Saves subtitles in `language` ("en", "es", ...) from the subtitle addons next to this
-     * download (queued or finished), so that they are there with no connection. Returns how
-     * many files the download has now (0: the addons have none, or could not be asked: then it
-     * is tried once more when the download finishes). They go when the download is removed.
+     * Saves subtitles in `language` ("en", or several: "ro,en") from the subtitle addons next to
+     * this download (queued or finished), so that they are there with no connection. Returns how
+     * many files the download has now (0: the addons have none, or could not be asked). What is
+     * missing is looked for once more when the download finishes. They go when the download is removed.
      * Errors: `NotFound` (no such download).
      */
     suspend fun `saveSubtitles`(`downloadId`: kotlin.String, `language`: kotlin.String): kotlin.Int

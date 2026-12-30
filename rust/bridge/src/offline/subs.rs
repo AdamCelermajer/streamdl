@@ -14,7 +14,7 @@ const INDEX: &str = "index.json";
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Index {
-    /// The language that was asked for ("en"). With no `files` the subtitles are still missing.
+    /// The languages that were asked for ("ro,en"). The subtitles of one with no file in `files` are still missing.
     pub language: String,
     pub files: Vec<SavedFile>,
 }
@@ -31,6 +31,12 @@ pub struct SavedFile {
 }
 
 impl Index {
+    /// The languages there is no file for.
+    pub fn missing(&self, dir: &Path) -> Vec<String> {
+        let there: Vec<_> = self.files.iter().filter(|f| dir.join(&f.file).is_file()).collect();
+        languages(&self.language).into_iter().filter(|wanted| !there.iter().any(|f| closeness(&f.lang, wanted).is_some())).collect()
+    }
+
     /// The files that are really there, as the player gets them.
     pub fn tracks(&self, dir: &Path) -> Vec<SubtitleTrack> {
         self.files
@@ -71,33 +77,106 @@ pub fn forget_stream(dir: &Path) {
     }
 }
 
-/// The languages Settings offers, with the ways addons name them (ISO 639-2 codes, words,
-/// OpenSubtitles' own codes).
-const LANGUAGES: &[(&str, &[&str])] = &[
-    ("en", &["eng", "english"]),
-    ("es", &["spa", "spl", "spn", "ea", "spanish"]),
-    ("fr", &["fre", "fra", "french"]),
-    ("de", &["ger", "deu", "german"]),
-    ("it", &["ita", "italian"]),
-    ("pt", &["por", "pob", "pb", "portuguese"]),
-    ("pl", &["pol", "polish"]),
-    ("nl", &["dut", "nld", "dutch"]),
-    ("he", &["heb", "iw", "hebrew"]),
-    ("ar", &["ara", "arabic"]),
-    ("ru", &["rus", "russian"]),
-    ("tr", &["tur", "turkish"]),
+/// Each language: its 2-letter code, its 3-letter ones, its name (`LanguageNames.kt` has the same list).
+const LANGUAGES: &str = "\
+    af afr Afrikaans|am amh Amharic|an arg Aragonese|ar ara Arabic|as asm Assamese|ast ast Asturian|\
+    az aze Azerbaijani|be bel Belarusian|bg bul Bulgarian|bn ben Bengali|bo bod,tib Tibetan|\
+    br bre Breton|bs bos Bosnian|ca cat Catalan|cs ces,cze Czech|cy cym,wel Welsh|da dan Danish|\
+    de deu,ger German|dz dzo Dzongkha|el ell,gre Greek|en eng English|eo epo Esperanto|es spa Spanish|\
+    et est Estonian|eu eus,baq Basque|fa fas,per Persian|fi fin Finnish|fil fil Filipino|fo fao Faroese|\
+    fr fra,fre French|fy fry Frisian|ga gle Irish|gd gla Scottish Gaelic|gl glg Galician|\
+    gu guj Gujarati|ha hau Hausa|he heb Hebrew|hi hin Hindi|hr hrv Croatian|ht hat Haitian Creole|\
+    hu hun Hungarian|hy hye,arm Armenian|ia ina Interlingua|id ind Indonesian|ig ibo Igbo|\
+    is isl,ice Icelandic|it ita Italian|ja jpn Japanese|jv jav Javanese|ka kat,geo Georgian|\
+    kk kaz Kazakh|kl kal Greenlandic|km khm Khmer|kn kan Kannada|ko kor Korean|ku kur Kurdish|\
+    ky kir Kyrgyz|la lat Latin|lb ltz Luxembourgish|lo lao Lao|lt lit Lithuanian|lv lav Latvian|\
+    me mne Montenegrin|mg mlg Malagasy|mi mri,mao Maori|mk mkd,mac Macedonian|ml mal Malayalam|\
+    mn mon Mongolian|mni mni Manipuri|mr mar Marathi|ms msa,may Malay|mt mlt Maltese|my mya,bur Burmese|\
+    ne nep Nepali|nl nld,dut Dutch|nn nno Norwegian Nynorsk|no nor Norwegian|nv nav Navajo|\
+    oc oci Occitan|or ori Odia|pa pan Punjabi|pl pol Polish|ps pus Pashto|pt por Portuguese|\
+    qu que Quechua|rm roh Romansh|ro ron,rum Romanian|ru rus Russian|rw kin Kinyarwanda|sa san Sanskrit|\
+    sat sat Santali|sd snd Sindhi|se sme Northern Sami|si sin Sinhala|sk slk,slo Slovak|\
+    sl slv Slovenian|sm smo Samoan|so som Somali|sq sqi,alb Albanian|sr srp Serbian|su sun Sundanese|\
+    sv swe Swedish|sw swa Swahili|syr syr Syriac|ta tam Tamil|te tel Telugu|tg tgk Tajik|th tha Thai|\
+    ti tir Tigrinya|tk tuk Turkmen|tl tgl Tagalog|tr tur Turkish|tt tat Tatar|ug uig Uyghur|\
+    uk ukr Ukrainian|ur urd Urdu|uz uzb Uzbek|vi vie Vietnamese|wo wol Wolof|xh xho Xhosa|\
+    yi yid Yiddish|yo yor Yoruba|yue yue Cantonese|zh zho,chi Chinese|zu zul Zulu";
+
+/// Codes that only subtitle addons use.
+const OWN_CODES: &[(&str, &str)] = &[
+    ("pob", "pt-br"),
+    ("pb", "pt-br"),
+    ("brazilian", "pt-br"),
+    ("zht", "zh-hant"),
+    ("cht", "zh-hant"),
+    ("zhs", "zh-hans"),
+    ("chs", "zh-hans"),
+    ("zhc", "zh-hans"),
+    ("cn", "zh-hans"),
+    ("zhe", "zh"),
+    ("ze", "zh"),
+    ("ea", "es-419"),
+    ("spl", "es-419"),
+    ("spn", "es"),
+    ("scc", "sr"),
+    ("scr", "hr"),
+    ("nob", "no"),
+    ("nb", "no"),
+    ("iw", "he"),
+    ("in", "id"),
 ];
 
-/// True if an addon's language ("eng", "en-US", "English") is `wanted` ("en").
-pub fn is_language(lang: &str, wanted: &str) -> bool {
-    let lang = lang.trim().to_lowercase();
-    let wanted = wanted.trim().to_lowercase();
-    let base = lang.split(['-', '_', ' ', '(']).next().unwrap_or("");
-    if wanted.is_empty() || base.is_empty() {
-        return false;
+/// What people tell apart within a language, and the words that say so.
+const VARIANTS: &[(&str, &[&str])] = &[
+    ("pt-br", &["br", "brazil", "brasil", "brazilian", "brasileiro"]),
+    ("zh-hans", &["hans", "cn", "sg", "simplified", "chs"]),
+    ("zh-hant", &["hant", "tw", "hk", "mo", "traditional", "cht"]),
+    ("es-419", &["419", "la", "mx", "latin", "latam", "latino"]),
+    ("fr-ca", &["ca", "canada", "canadian"]),
+];
+
+/// An addon's language ("rum", "ro-RO", "Romanian") as the app's code ("ro", "pt-br"). What is not known stays as it is.
+fn tag(lang: &str) -> String {
+    let text = lang.trim().to_lowercase();
+    if let Some((_, tag)) = OWN_CODES.iter().find(|(code, _)| *code == text) {
+        return tag.to_string();
     }
-    let names = LANGUAGES.iter().find(|(code, _)| *code == wanted).map(|(_, names)| *names).unwrap_or(&[]);
-    [lang.as_str(), base].iter().any(|l| *l == wanted || names.contains(l))
+    let words: Vec<&str> =
+        text.split([' ', '-', '_', '(', ')', '[', ']', ',', '.', '/']).filter(|w| !w.is_empty()).collect();
+    let rows = || LANGUAGES.split('|').filter_map(|row| row.split_once(' ').and_then(|(code, rest)| Some((code, rest.split_once(' ')?))));
+    let by_code = |word: &str| rows().find(|(code, (long, _))| *code == word || long.split(',').any(|l| l == word));
+    let by_name = |name: &str| rows().find(|(_, (_, known))| known.eq_ignore_ascii_case(name));
+    let found = words.first().and_then(|first| by_code(first)).or_else(|| by_name(&text)).or_else(|| words.iter().find_map(|w| by_name(w)));
+    let Some((base, _)) = found else { return text };
+    VARIANTS
+        .iter()
+        .find(|(tag, names)| tag.split('-').next() == Some(base) && words.iter().any(|w| names.contains(w)))
+        .map_or(base, |(tag, _)| tag)
+        .to_string()
+}
+
+/// How well an addon's language suits `wanted` ("ro", "pt-br"): 0 is the very same, 1 another kind of the same language
+/// (that of Portugal for that of Brazil). None: it is another language.
+pub fn closeness(lang: &str, wanted: &str) -> Option<u8> {
+    let (lang, wanted) = (tag(lang), tag(wanted));
+    if lang.is_empty() || wanted.is_empty() {
+        return None;
+    }
+    if lang == wanted {
+        return Some(0);
+    }
+    (lang.split('-').next() == wanted.split('-').next()).then_some(1)
+}
+
+/// The languages of an `Index`, the most wanted first.
+pub fn languages(list: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for language in list.split(',').map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()) {
+        if !out.contains(&language) {
+            out.push(language);
+        }
+    }
+    out
 }
 
 /// The file extension for what an addon sent, or None if it is no subtitle file (an error page,
@@ -124,16 +203,33 @@ mod unit {
 
     #[test]
     fn languages_are_recognised_however_addons_write_them() {
+        let is = |lang: &str, wanted: &str| closeness(lang, wanted).is_some();
         for lang in ["eng", "en", "EN", "English", "en-US", "en_GB", "English (SDH)"] {
-            assert!(is_language(lang, "en"), "{lang}");
+            assert_eq!(closeness(lang, "en"), Some(0), "{lang}");
         }
         for lang in ["", "spa", "ger", "enm", "french"] {
-            assert!(!is_language(lang, "en"), "{lang}");
+            assert!(!is(lang, "en"), "{lang}");
         }
-        assert!(is_language("pob", "pt") && is_language("pt-br", "pt"));
-        assert!(!is_language("eng", ""));
-        // A language with no names of its own here still matches its code.
-        assert!(is_language("ja", "ja"));
+        for lang in ["rum", "ron", "ro", "ro-RO", "Romanian"] {
+            assert_eq!(closeness(lang, "ro"), Some(0), "{lang}");
+        }
+        assert!(is("cze", "cs") && is("gre", "el") && is("scc", "sr") && is("per", "fa"));
+        assert!(!is("eng", "") && !is("rus", "ro"));
+        // A language that is not in the list still matches its code.
+        assert!(is("tlh", "tlh"));
+    }
+
+    #[test]
+    fn a_kind_of_a_language_comes_before_its_others() {
+        assert_eq!((closeness("pob", "pt-br"), closeness("por", "pt-br")), (Some(0), Some(1)));
+        assert_eq!((closeness("pob", "pt"), closeness("pt-PT", "pt")), (Some(1), Some(0)));
+        assert_eq!((closeness("zh-TW", "zh-hant"), closeness("Chinese (Simplified)", "zh-hant")), (Some(0), Some(1)));
+    }
+
+    #[test]
+    fn several_languages_are_a_list() {
+        assert_eq!(languages(" ro, EN,,ro"), ["ro", "en"]);
+        assert!(languages(" ").is_empty());
     }
 
     #[test]

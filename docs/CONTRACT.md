@@ -555,10 +555,10 @@ log_downloads(line: String)                           // one line for the log be
 download_log() -> String                              // when downloads stopped and went on, and why; for "Copy download log"
 has_active_downloads() -> bool                        // of any profile; also true while videos are moved (3.11)
 save_subtitles(download_id, language: String) async -> i32   // NotFound, Storage, InvalidInput
-    // fetches the files of that language ("en"), those that came with the stream first, then the
-    // subtitle addons', at most 3, and keeps them
-    // in the app's private folder until the download is removed; the number of files there are now.
-    // 0: none found, or offline; tried once more when the download finishes.
+    // fetches the files of that language ("en"), or of several ("ro,en"): those that came with the
+    // stream first, then the subtitle addons', at most 3 of each, and keeps them in the app's private
+    // folder until the download is removed; the number of files there are now. A language with none
+    // is looked for once more when the download finishes.
 
 record MetaSnapshot {
   meta_id, kind, name: String; year: i32?

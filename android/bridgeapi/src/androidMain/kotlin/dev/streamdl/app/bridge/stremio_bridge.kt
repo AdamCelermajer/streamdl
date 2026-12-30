@@ -1678,7 +1678,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_save_profile() and 0xFFFF) != 2132) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_save_subtitles() and 0xFFFF) != 6750) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_save_subtitles() and 0xFFFF) != 61317) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_saved_calendar() and 0xFFFF) != 49542) {
@@ -3678,10 +3678,10 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
-     * Saves subtitles in `language` ("en", "es", ...) from the subtitle addons next to this
-     * download (queued or finished), so that they are there with no connection. Returns how
-     * many files the download has now (0: the addons have none, or could not be asked: then it
-     * is tried once more when the download finishes). They go when the download is removed.
+     * Saves subtitles in `language` ("en", or several: "ro,en") from the subtitle addons next to
+     * this download (queued or finished), so that they are there with no connection. Returns how
+     * many files the download has now (0: the addons have none, or could not be asked). What is
+     * missing is looked for once more when the download finishes. They go when the download is removed.
      * Errors: `NotFound` (no such download).
      */
     @Throws(CoreException::class)
