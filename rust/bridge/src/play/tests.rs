@@ -136,6 +136,8 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
         std::thread::sleep(Duration::from_secs(60));
     }
     match what {
+        // Each answer takes its time: the next piece is asked for long before the one before it is there.
+        "far" => std::thread::sleep(Duration::from_millis(300)),
         "lateindex" if is_index => std::thread::sleep(Duration::from_secs(4)),
         "latejump" if from > 0 => std::thread::sleep(Duration::from_secs(4)),
         "list" => return say("HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n#EXTM3U\n".into()),
@@ -184,9 +186,9 @@ fn answer(socket: &TcpStream, connection: usize, seen: &Mutex<Vec<Request>>, bus
             if what == "drip" && from == 0 && i == 2 {
                 std::thread::sleep(Duration::from_secs(30));
             }
-            // 1 MB/s for the connection that has brought the index, however fast the others are.
+            // 1 MB/s for the connection that has brought the index, however fast the others are. (Or a quarter of it.)
             if stuck {
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(if what == "far" { 200 } else { 50 }));
             }
             // 5 MB/s for each connection, or for all of them together. (Or one.)
             if what == "slow" || what == "line" || what == "narrow" || what == "narrowindex" || what == "lazy" || what == "later" && at > 90_000_000 {
@@ -687,6 +689,17 @@ fn a_connection_that_is_stuck_is_left_on_a_computer_too() {
     let begun = Instant::now();
     check(&film, 0, 50_000_000);
     assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
+}
+
+/// Also when the piece after it is on its way already, over the other connection.
+#[test]
+fn a_connection_that_is_stuck_is_left_before_the_end_too() {
+    let server = Server::new();
+    let film = server.film("/far/stuck/big/film.mkv", "");
+    let begun = Instant::now();
+    check(&film, 0, 30_000_000);
+    // (Its piece takes 16 s and more.)
+    assert!(begun.elapsed() < Duration::from_secs(10), "{:?}", begun.elapsed());
 }
 
 #[test]

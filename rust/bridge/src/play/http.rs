@@ -715,7 +715,7 @@ impl Film {
         };
         let shortly = Duration::from_millis(250);
         let mut pause = shortly;
-        while from < end {
+        'piece: while from < end {
             let asked = Instant::now();
             let first = from;
             let mut tell = true;
@@ -763,7 +763,11 @@ impl Film {
                             return self.stops_here(id);
                         }
                         if from < end && self.is_stuck(id, from - first, begun) {
-                            return self.leave(id, line, (from - first) as f64 / begun.elapsed().as_secs_f64());
+                            if self.leave(id, line, (from - first) as f64 / begun.elapsed().as_secs_f64()) {
+                                pause = shortly;
+                                continue 'piece;
+                            }
+                            return;
                         }
                     }
                     let took = begun.elapsed().as_secs_f64();
@@ -1207,16 +1211,21 @@ impl Film {
             return false;
         }
         let Some(place) = s.places.last() else { return false };
-        let Some(piece) = place.pieces.back().filter(|p| p.id == id && p.left() > LET_END) else { return false };
+        // (Or what comes after it is on its way already, and the player gets to this one first.)
+        let next = place.pieces.iter().find(|p| p.left() > 0).filter(|p| p.id == id);
+        let Some(piece) = next.or(place.pieces.back()).filter(|p| p.id == id && p.left() > LET_END) else { return false };
         // (Twice as fast as the film is fast enough, whatever the line can do.)
         let slow = if s.rate > 0. { (s.measured * STUCK).min(s.rate * 2.) } else { s.measured * STUCK };
         let little = ENOUGH.max((s.rate * 2.) as u64);
         (got as f64) < slow * took.as_secs_f64() && piece.speed.is_some_and(|now| now < slow) && place.ahead(s.pos) < little
     }
 
-    /// Another connection is asked for the rest of this piece.
-    fn leave(&self, id: u64, line: usize, speed: f64) {
-        self.stops_here(id);
+    /// Another connection is asked for the rest of this piece. True: a new one in place of this. (The others bring what comes after the piece.)
+    fn leave(&self, id: u64, line: usize, speed: f64) -> bool {
+        let is_between = self.lock().places.last().is_some_and(|p| p.pieces.iter().rev().skip(1).any(|p| p.id == id));
+        if !is_between {
+            self.stops_here(id);
+        }
         // (The next time the link may lead to a better server.)
         forget(&self.home);
         let mut s = self.lock();
@@ -1225,7 +1234,10 @@ impl Film {
         // (If it is the whole line that has become slow, that is known after two or three.)
         s.speed = (s.speed + speed) / 2.;
         s.measured = (s.measured + speed) / 2.;
-        self.load_on(&mut s);
+        if !is_between {
+            self.load_on(&mut s);
+        }
+        is_between
     }
 
     /// Where a piece ends now: it can be cut while it comes ([State::cut]).
