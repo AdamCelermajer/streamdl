@@ -354,7 +354,7 @@ private fun Background(look: SubtitleLook, modifier: Modifier = Modifier) {
 /** "0.0 s", "-1.5 s". */
 fun delayText(ms: Int): String = "${if (ms < 0) "-" else ""}${abs(ms) / 1000}.${abs(ms) % 1000 / 100} s"
 
-private const val DELAY_STEP_MS = 100
+internal const val DELAY_STEP_MS = 100
 
 /** Subtitles go up so far, in percent of the picture. */
 const val MOST_SUBTITLE_HEIGHT = 40

@@ -355,10 +355,10 @@ internal fun clockOf(ms: Long): String {
 /** Subtitles, or sound and speed: beside the film, which goes on. */
 @Composable
 fun TvPlayerPanel(
-    menu: PlayerMenu, content: PlayerMenuContent, speedFirst: Boolean, style: SubtitleStyle, onStyle: (SubtitleStyle) -> Unit,
+    menu: PlayerMenu, content: PlayerMenuContent, speedFirst: Boolean, look: SubtitleLook,
     onSubtitle: (Int) -> Unit, onAudio: (Int) -> Unit, onSpeed: (Float) -> Unit, otherPlayer: String?, onOtherPlayer: () -> Unit, onDismiss: () -> Unit, soundDelay: SoundDelay?,
 ) {
-    if (menu == PlayerMenu.SUBTITLES) return SubtitlePanel(content.subtitles, style, onStyle, onSubtitle, onDismiss)
+    if (menu == PlayerMenu.SUBTITLES) return SubtitlePanel(content.subtitles, look, onSubtitle, onDismiss)
     // (One track alone is nothing to choose, but it can be late.)
     val sounds = content.audio.isNotEmpty() || soundDelay != null
     SidePanel(if (sounds) "Sound" else if (content.speeds.isNotEmpty()) "Speed" else "Player", onDismiss, film = true) {
@@ -366,7 +366,7 @@ fun TvPlayerPanel(
             val (name, channels) = soundOf(choice)
             PanelRow(name, { onAudio(choice.id) }, value = channels, chosen = choice.selected, begins = choice.selected && !speedFirst)
         }
-        if (soundDelay != null) DelayRow(soundDelay, begins = !speedFirst && content.audio.none { it.selected }, onDismiss)
+        if (soundDelay != null) StepRow("Delay", soundDelay.words, onDismiss, begins = !speedFirst && content.audio.none { it.selected }, less = soundDelay.less, more = soundDelay.more, by = soundDelay::by)
         if (sounds && content.speeds.isNotEmpty()) SmallHeading("Speed")
         content.speeds.filter { it >= 0.5f || it == content.speed }.forEach { speed ->
             PanelRow(speedLabel(speed), { onSpeed(speed) }, chosen = speed == content.speed, begins = speed == content.speed && (speedFirst || !sounds))
@@ -392,7 +392,7 @@ private fun SmallHeading(text: String) = Text(text, Modifier.padding(start = 16.
 
 /** One line for each language. One that several addons have opens to all of them. */
 @Composable
-private fun SubtitlePanel(all: List<MenuChoice>, style: SubtitleStyle, onStyle: (SubtitleStyle) -> Unit, onChoose: (Int) -> Unit, onDismiss: () -> Unit) {
+private fun SubtitlePanel(all: List<MenuChoice>, look: SubtitleLook, onChoose: (Int) -> Unit, onDismiss: () -> Unit) {
     var inside by remember { mutableStateOf<String?>(null) }
     val languages = remember(all) { all.groupBy { it.title }.toList() }
     val versions = inside?.let { name -> all.filter { it.title == name } }.orEmpty()
@@ -406,8 +406,11 @@ private fun SubtitlePanel(all: List<MenuChoice>, style: SubtitleStyle, onStyle: 
             PanelRow(name, { if (list.size > 1) inside = name else onChoose(list[0].id) }, value = if (list.size > 1) "${list.size} versions" else null, chosen = chosen, sign = if (list.size > 1) House.right else null)
         }
         SmallHeading("On the screen")
-        SizeRow(style.size) { onStyle(style.copy(size = it)) }
-        PanelRow("Dark box behind", { onStyle(style.copy(background = !style.background)) }, value = if (style.background) "On" else "Off")
+        val style = look.style
+        StepRow("Delay", delayText(look.delayMs), onDismiss) { look.onDelay(look.delayMs + it * DELAY_STEP_MS) }
+        SizeRow(style.size) { look.onStyle(style.copy(size = it)) }
+        look.height?.let { height -> StepRow("Height", "$height%", onDismiss, less = height > 0, more = height < MOST_SUBTITLE_HEIGHT) { look.onHeight((height + it).coerceIn(0, MOST_SUBTITLE_HEIGHT)) } }
+        PanelRow("Dark box behind", { look.onStyle(style.copy(background = !style.background)) }, value = if (style.background) "On" else "Off")
     }
 }
 
@@ -435,24 +438,24 @@ private fun SizeRow(size: SubtitleSize, onSize: (SubtitleSize) -> Unit) {
     }
 }
 
-/** Left and right change it at once: it is heard beside the panel. */
+/** Left and right change it at once: it is heard, or seen, beside the panel. */
 @Composable
-private fun DelayRow(delay: SoundDelay, begins: Boolean, onOk: () -> Unit) {
-    val now by rememberUpdatedState(delay)
+private fun StepRow(name: String, words: String, onOk: () -> Unit, begins: Boolean = false, less: Boolean = true, more: Boolean = true, by: (Int) -> Unit) {
+    val step by rememberUpdatedState(by)
     PanelLine(
         onOk,
         Modifier.onPreviewKeyEvent { event ->
-            val step = if (event.key == Key.DirectionLeft) -1 else if (event.key == Key.DirectionRight) 1 else return@onPreviewKeyEvent false
-            if (event.type == KeyEventType.KeyDown) now.by(step)
+            val way = if (event.key == Key.DirectionLeft) -1 else if (event.key == Key.DirectionRight) 1 else return@onPreviewKeyEvent false
+            if (event.type == KeyEventType.KeyDown) step(way)
             true
-        }.semantics { stateDescription = delay.words },
+        }.semantics { stateDescription = words },
         begins,
     ) { on ->
         val sign = if (on) Stage.InkSoft else Stage.Mid
-        Text("Delay", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
-        Icon(House.left, null, Modifier.size(18.dp), tint = sign.copy(alpha = if (delay.less) 1f else 0.3f))
-        Text(delay.words, Modifier.width(88.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
-        Icon(House.right, null, Modifier.size(18.dp), tint = sign.copy(alpha = if (delay.more) 1f else 0.3f))
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Icon(House.left, null, Modifier.size(18.dp), tint = sign.copy(alpha = if (less) 1f else 0.3f))
+        Text(words, Modifier.width(88.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+        Icon(House.right, null, Modifier.size(18.dp), tint = sign.copy(alpha = if (more) 1f else 0.3f))
     }
 }
 

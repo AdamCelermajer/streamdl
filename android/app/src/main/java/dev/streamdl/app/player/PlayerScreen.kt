@@ -187,6 +187,7 @@ internal fun PlayerScreen(
 
             val menu = state.menu
             val soundDelay = SoundDelay(state.soundDelayMs, onSoundDelay)
+            val look = SubtitleLook(state.subtitleStyle, onSubtitleStyle, background = true, state.subtitleDelayMs, onSubtitleDelay, state.subtitleHeight, onSubtitleHeight)
             if (tv != null && state.film.episodesOpen && !state.inPip && state.error == null) TvEpisodesPanel(
                 next.episodes, season(), playingId(),
                 onChoose = {
@@ -196,14 +197,14 @@ internal fun PlayerScreen(
                 onDismiss = tv.leaveEpisodes,
             )
             if (menu != null && tv != null && !state.inPip && state.error == null) TvPlayerPanel(
-                menu, state.menuContent, state.film.forSpeed, state.subtitleStyle, onSubtitleStyle, onSubtitleChoice, onAudioChoice, onSpeedChoice, otherPlayer, onOtherPlayer, onCloseMenu,
+                menu, state.menuContent, state.film.forSpeed, look, onSubtitleChoice, onAudioChoice, onSpeedChoice, otherPlayer, onOtherPlayer, onCloseMenu,
                 soundDelay.takeIf { state.film.sounds },
             )
             else if (menu != null && !state.inPip && state.error == null) {
                 PlayerMenuPanel(
                     menu = menu,
                     content = state.menuContent,
-                    look = SubtitleLook(state.subtitleStyle, onSubtitleStyle, background = true, state.subtitleDelayMs, onSubtitleDelay, state.subtitleHeight, onSubtitleHeight),
+                    look = look,
                     onSubtitle = onSubtitleChoice,
                     onAudio = onAudioChoice,
                     onSpeed = onSpeedChoice,
