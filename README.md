@@ -12,7 +12,7 @@
 - **One tap.** The arrow on an episode picks a good version within your size limit, and saves the subtitles too.
 - **Your addons.** Sign in with Stremio to bring them along, or start as a guest.
 - **A real player.** Subtitles, sound tracks, speed, skip intro, next episode, picture-in-picture (Android). On a phone, slide a finger for the time, brightness and volume; on a computer, use the keyboard.
-- **Also** torrents, live TV, radio and podcasts.
+- **Also** torrents (not on iPhone), live TV, radio and podcasts.
 
 <img src="docs/images/screens.webp" alt="Three screens of the app: a film, the home page and the downloads">
 
@@ -29,7 +29,7 @@
 **Windows 10 and 11 (64-bit), macOS 12 or newer:** get the installer or the disk image from [Releases](../../releases/latest).
 The first start takes [a few clicks more](docs/DESKTOP_INSTALL.md), because the app is not signed.<br>
 **Linux, a beta (Ubuntu 22.04, Debian 12 or newer, Fedora; 64-bit x86):** get the `.deb` or `.rpm` from [Releases](../../releases/latest) ([how](docs/DESKTOP_INSTALL.md#linux-beta)).<br>
-**iPhone and iPad (iOS 16 or newer):** get the IPA from [Releases](../../releases/latest). It installs with SideStore, [step by step](docs/IOS_INSTALL.md).
+**iPhone and iPad (iOS 16 or newer):** get the IPA from [Releases](../../releases/latest). It installs with SideStore, [step by step](docs/IOS_INSTALL.md). No torrents there.
 
 This is a young app, tested mostly on emulators and virtual machines. If something breaks, please open an issue.
 
