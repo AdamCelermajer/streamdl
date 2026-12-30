@@ -73,7 +73,7 @@ internal fun SavedRow(file: OfflineFile, stoppedAt: Long, onPlay: () -> Unit) {
 }
 
 /** A file's name, to be read like a stream's. */
-private fun asStream(name: String, size: Long) = StreamItem(
+internal fun asStream(name: String, size: Long) = StreamItem(
     id = name, name = null, description = name, source = StreamSource.Url(""), filename = null, sizeBytes = size, headers = emptyMap(), bingeGroup = null,
     addonUrl = "", addonName = "", kind = "", metaId = "", videoId = "", playable = true, downloadable = false,
 )

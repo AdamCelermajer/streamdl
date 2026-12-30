@@ -202,6 +202,18 @@ internal class PlayerUiState {
         subtitleDelay = ms
         subtitleDelayMs = ms
     }
+
+    /** Of what the sound goes to ([SoundOutput]). (Read by the player's own thread, as well.) */
+    @Volatile
+    var soundDelay = 0
+        private set
+    var soundDelayMs by mutableIntStateOf(0)
+        private set
+
+    fun delaySound(ms: Int) {
+        soundDelay = ms
+        soundDelayMs = ms
+    }
     var error by mutableStateOf<String?>(null)
 
     /** With [error]: "Try again" and "Other streams" make sense (a stream, not a downloaded file). */
@@ -387,6 +399,7 @@ class PlayerActivity : ComponentActivity() {
         decodesSound = prefs.decodeSound
         ui.subtitleStyle = prefs.subtitleStyle
         ui.subtitleHeight = prefs.subtitleHeight
+        soundOutput.watch()
         // Before the player: what the title had the last time is asked for at once.
         screen = ScreenRate(this, prefs, ::screenChanges)
         beginOnScreen(request)
@@ -441,6 +454,7 @@ class PlayerActivity : ComponentActivity() {
                 season = { this.request?.season },
                 onSubtitleDelay = ui::delaySubtitles,
                 onSubtitleHeight = ::setSubtitleHeight,
+                onSoundDelay = ::setSoundDelay,
                 onMenuCovers = {
                     ui.menuCovers = it
                     placeSubtitles()
@@ -529,7 +543,7 @@ class PlayerActivity : ComponentActivity() {
         val player = buildPlayer(
             this, headers, prefs.subtitleLanguage, subtitleLinks, failedDecoders, stream, keepMs,
             held = { screen?.holds == true }, decodesSound = { decodesSound }, onRate = if (onTv && prefs.matchRate) screen?.let { it::found } else null,
-            subtitleDelayMs = { ui.subtitleDelay },
+            subtitleDelayMs = { ui.subtitleDelay }, soundDelayMs = { ui.soundDelay },
         )
         if (screen?.holds == true) player.setHandleAudioBecomingNoisy(false)
         this.player = player
@@ -1197,6 +1211,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         release()
+        soundOutput.leave()
         screen?.close()
         if (isFinishing) giveBackTorrent()
         if (current?.get() === this) current = null
@@ -1865,6 +1880,14 @@ class PlayerActivity : ComponentActivity() {
         player.trackSelectionParameters = parameters.setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
     }
 
+    /** It is heard at once, and kept for what the sound goes to. */
+    private fun setSoundDelay(ms: Int) {
+        ui.delaySound(ms)
+        prefs?.keepSoundDelay(soundOutput.name, ms)
+    }
+
+    private val soundOutput by lazy { SoundOutput(this) { output -> ui.delaySound(prefs?.soundDelay(output) ?: 0) } }
+
     private fun chooseSpeed(speed: Float) {
         chosenInMenu { it.copy(speed = speed) }
         player?.setPlaybackSpeed(speed)
@@ -2305,7 +2328,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun noteTracks(tracks: Tracks) {
-        ui.film.sounds = menuTracks(tracks, C.TRACK_TYPE_AUDIO).size > 1
+        ui.film.sounds = menuTracks(tracks, C.TRACK_TYPE_AUDIO).isNotEmpty()
         ui.film.subtitlesOn = menuTracks(tracks, C.TRACK_TYPE_TEXT).any { (group, i) -> group.isTrackSelected(i) }
     }
 

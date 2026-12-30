@@ -109,6 +109,7 @@ private class PlayerRenderers(
     failedDecoders: Set<String>,
     private val decodesSound: () -> Boolean,
     private val subtitleDelayMs: () -> Int,
+    private val soundDelayMs: () -> Int,
 ) : DefaultRenderersFactory(app) {
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
@@ -135,15 +136,18 @@ private class PlayerRenderers(
         if (ffmpeg) out += FfmpegAudioRenderer(eventHandler, eventListener, audioSink)
     }
 
-    /** As Media3 builds it, but for [SoonHeard] and [DecodedSound]. */
+    /** As Media3 builds it, but for [SoonHeard], [DecodedSound] and [LateSound]. */
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
-        DecodedSound(
-            DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-                .setAudioTrackProvider(SoonHeard)
-                .build(),
-            decodesSound,
+        LateSound(
+            DecodedSound(
+                DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                    .setAudioTrackProvider(SoonHeard)
+                    .build(),
+                decodesSound,
+            ),
+            soundDelayMs,
         )
 
     override fun buildVideoRenderers(
@@ -187,6 +191,33 @@ private class PlayerRenderers(
 @OptIn(UnstableApi::class)
 internal class LateText(text: Renderer, private val delayMs: () -> Int) : ForwardingRenderer(text) {
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) = super.render(positionUs - delayMs() * 1000L, elapsedRealtimeUs)
+}
+
+/**
+ * Sound that is heard [delayMs] later than its picture (below 0: earlier). The film goes by the clock of its sound: that clock
+ * says so much more than what is heard. It never goes back to before where it began: there the picture waits for its turn.
+ */
+@OptIn(UnstableApi::class)
+internal class LateSound(sink: AudioSink, private val delayMs: () -> Int) : ForwardingAudioSink(sink) {
+    private var from = AudioSink.CURRENT_POSITION_NOT_SET
+
+    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+        val heard = super.getCurrentPositionUs(sourceEnded)
+        if (heard == AudioSink.CURRENT_POSITION_NOT_SET) return heard
+        if (from == AudioSink.CURRENT_POSITION_NOT_SET) from = heard
+        val delay = delayMs()
+        return if (delay == 0) heard else maxOf(from, heard + delay * 1000L)
+    }
+
+    override fun flush() {
+        from = AudioSink.CURRENT_POSITION_NOT_SET
+        super.flush()
+    }
+
+    override fun reset() {
+        from = AudioSink.CURRENT_POSITION_NOT_SET
+        super.reset()
+    }
 }
 
 /**
@@ -313,6 +344,7 @@ internal fun buildPlayer(
     decodesSound: () -> Boolean = { false },
     onRate: ((Float) -> Unit)? = null,
     subtitleDelayMs: () -> Int = { 0 },
+    soundDelayMs: () -> Int = { 0 },
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
     // the text of a network error: none of them are printed. What failed is logged by the
@@ -356,7 +388,7 @@ internal fun buildPlayer(
     val ffmpeg = ffmpegAvailable()
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
-    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, decodesSound, subtitleDelayMs))
+    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, decodesSound, subtitleDelayMs, soundDelayMs))
         .setMediaSourceFactory(if (radio) mediaSources else FilmSources(mediaSources, held))
         .setTrackSelector(selector)
         .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }, held = held))

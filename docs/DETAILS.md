@@ -31,13 +31,13 @@
 - **Player** (on Android; for Windows, Mac and Linux see below): AndroidX Media3 (ExoPlayer) with FFmpeg decoders for what the device cannot decode
   (AC-3, E-AC-3, DTS, TrueHD, HEVC 10-bit and the like). Seek bar, 10 s back/forward, double-tap
   seek, slide a finger left or right to move the time, up or down for the brightness (left half) and
-  the volume (right half; on the iPhone the brightness everywhere), playback speed, audio track, subtitles inside the video, sent along
+  the volume (right half; on the iPhone the brightness everywhere), playback speed, audio track, sound delay, subtitles inside the video, sent along
   with the stream and from subtitle addons (named by language and addon), subtitle delay, size, height and background (on the iPhone delay and size), picture-in-picture,
   headset and Bluetooth buttons, a loading spinner until the first picture, Try again (with a
   fresh link from the addon) / Other streams on errors. Progress is reported back for continue watching.
-- **Player on Windows, Mac and Linux**: mpv, with the graphics card where it can decode the video. Audio track, subtitles
-  (the same three kinds, with size and background), playback speed, volume with the wheel, and full screen. Keys: space for pause, left and
-  right for 10 s, up and down for the volume, F for full screen, M for mute, N for the next episode, C for the subtitles,
+- **Player on Windows, Mac and Linux**: mpv, with the graphics card where it can decode the video. Audio track, sound delay, subtitles
+  (the same three kinds, with delay, size, height and background), playback speed, volume with the wheel, and full screen. Keys: space for pause, left and
+  right for 10 s, up and down for the volume, F for full screen, M for mute, N for the next episode, C for the subtitles, A for the sound,
   Escape to go back. No picture-in-picture.
 - **Next episode**: a button in the player, and near the end a card with a countdown. It plays the
   download if there is one, else the stream of the same addon and quality (`bingeGroup`); if there

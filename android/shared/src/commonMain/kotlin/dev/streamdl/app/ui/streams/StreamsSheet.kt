@@ -80,6 +80,7 @@ import dev.streamdl.app.torrents.Torrents
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.addons.AppLinks
 import dev.streamdl.app.ui.addons.Provides
+import dev.streamdl.app.ui.OfflineFile
 import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.common.FilterChip
@@ -159,6 +160,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
         val seen = offlineFile?.let { seenKeys[it.downloadId] }
         if (seen == null) state.doneKeys else state.doneKeys + seen
     }
+    val whichIsHere = remember(offlineFile, state.sections, state.keys, doneKeys) { offlineFile?.let { whichIsHere(it, state.sections, state.keys, doneKeys, target.title) } }
     val queuedForVideo = remember(downloads, snapshot) { downloads.firstOrNull { it.metaId == snapshot.metaId && it.videoId == snapshot.videoId } }
 
     // The list stays where it was across the trip to the (landscape) player: the place is taken
@@ -251,7 +253,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                 },
                 notice = state.notice?.let(::asSentence),
                 note = if (offlineFile != null) VersionNote(
-                    null, House.check, "Downloaded", "Plays without a connection",
+                    null, House.check, "Downloaded", whichIsHere ?: "Plays without a connection",
                     onClick = { PlayerLauncher.play(PlayRequest(url = offlineFile.filePath, title = target.title, subtitle = target.subtitle, kind = snapshot.kind, metaId = snapshot.metaId, videoId = snapshot.videoId, poster = snapshot.poster, season = snapshot.season, episode = snapshot.episode)) },
                     actions = emptyList(),
                 ) else queuedForVideo?.let { item ->
@@ -334,7 +336,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
             if (offlineFile != null) {
                 item(key = "offline") {
                     Banner(
-                        text = "Downloaded",
+                        text = if (whichIsHere == null) "Downloaded" else "Downloaded: $whichIsHere",
                         color = Palette.Mint,
                         actionIcon = Icons.Rounded.PlayArrow,
                         actionLabel = "Play download",
@@ -482,6 +484,14 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
 }
 
 private const val CHOICES = "addons"
+
+/** "1080p, Blu-ray, 2.1 GB": which one the [file] on the device is, by its stream, if that is listed, or else by its name. Null: neither says anything. */
+internal fun whichIsHere(file: OfflineFile, sections: List<StreamSection>, keys: Map<String, String>, done: Set<String>, title: String): String? {
+    val look = sections.firstNotNullOfOrNull { section -> section.streams.firstOrNull { stream -> keys[stream.id].let { !it.isNullOrEmpty() && it in done } }?.let { lookOf(it, section.addonName, title) } }
+        ?: lookOf(asStream(file.filePath.substringAfterLast('/').substringBeforeLast('.'), file.sizeBytes), "", title)
+    val size = file.sizeBytes.takeIf { it > 0 }?.let(::formatBytes) ?: look.size
+    return listOfNotNull(look.quality.ifEmpty { null }, look.kind.takeIf { look.known && it != look.quality }, size).joinToString(", ").ifEmpty { null }
+}
 
 /** Where the installed addon at [addonUrl] is set up; null: there is nothing to set up. */
 internal suspend fun configurePage(addonUrl: String): String? = try {

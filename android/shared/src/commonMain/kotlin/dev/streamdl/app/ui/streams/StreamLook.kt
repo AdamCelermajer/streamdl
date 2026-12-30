@@ -15,6 +15,8 @@ internal class StreamLook(
     val sharp: Boolean,
     /** "Blu-ray remux, Dolby Vision", or what the addon wrote when that says nothing of the kind. */
     val kind: String,
+    /** [kind] is one the app knows, and not what the addon wrote. */
+    val known: Boolean,
     /** "English, French", or what else there is to know before it is chosen. */
     val under: String?,
     /** The rest, as its addon wrote it: the file's name first. */
@@ -55,7 +57,7 @@ internal fun lookOf(stream: StreamItem, addon: String, title: String): StreamLoo
     val shown = kind.ifEmpty { if (name.equals(quality, ignoreCase = true)) addon else unmarked(name).ifEmpty { addon } }
     fun joined(all: List<String>) = all.filter { line -> line.isNotEmpty() && all.none { it != line && line in it } && line != shown }.distinct().joinToString("   ")
     return StreamLook(
-        quality = quality, sharp = sharp, kind = shown,
+        quality = quality, sharp = sharp, kind = shown, known = kind.isNotEmpty(),
         under = when (source) {
             is StreamSource.External -> "Opens ${placeOf(source.url)}"
             is StreamSource.Unsupported -> source.reason

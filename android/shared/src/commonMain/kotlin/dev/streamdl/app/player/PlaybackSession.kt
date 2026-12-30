@@ -228,6 +228,7 @@ internal class PlaybackSession(
         openLink(resumedAtMs)
         if (speed != 1f) engine.setRate(speed)
         if (subtitleDelayMs != 0) engine.delaySubtitles(subtitleDelayMs)
+        if (soundDelayMs != 0) engine.delaySound(soundDelayMs)
     }
 
     /** The player opened before there was a link ([opensAtOnce]). False: there is none, or the player was closed. */
@@ -672,6 +673,15 @@ internal class PlaybackSession(
     fun delaySubtitles(ms: Int) {
         subtitleDelayMs = ms
         engine.delaySubtitles(ms)
+    }
+
+    /** Of this video, as well. */
+    var soundDelayMs = 0
+        private set
+
+    fun delaySound(ms: Int) {
+        soundDelayMs = ms
+        engine.delaySound(ms)
     }
 
     /** A new subtitle style. VLC takes it when the video is opened, so it is opened again there. */

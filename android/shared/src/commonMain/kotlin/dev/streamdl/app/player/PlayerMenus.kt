@@ -127,6 +127,21 @@ class SubtitleLook(
     val onHeight: (Int) -> Unit = {},
 )
 
+/** How much later than the picture the sound comes, in ms; below 0: earlier. */
+class SoundDelay(val ms: Int, val onChange: (Int) -> Unit) {
+    /** One step more or less. */
+    fun by(step: Int) = onChange((ms + step * STEP_MS).coerceIn(-MOST_MS, MOST_MS))
+
+    val less get() = ms > -MOST_MS
+    val more get() = ms < MOST_MS
+    val words get() = "$ms ms"
+
+    companion object {
+        const val STEP_MS = 50
+        const val MOST_MS = 2000
+    }
+}
+
 /**
  * The open menu: a sheet from below, over the video and its controls. It is part of the player's own window, so that the
  * system bars stay away. [onCovers]: how many pixels of the screen it covers from below.
@@ -144,16 +159,23 @@ fun BoxScope.PlayerMenuPanel(
     /** The settings menu's last line, "Open in another app". Null: not offered. */
     otherPlayer: String? = null,
     onOtherPlayer: () -> Unit = {},
+    soundDelay: SoundDelay? = null,
 ) = when (menu) {
     PlayerMenu.SUBTITLES -> PlayerSheet("Subtitles", 960.dp, fixed = true, onDismiss, onCovers) { wide, _ -> SubtitleSheet(content, look, wide, onSubtitle) }
     PlayerMenu.AUDIO -> PlayerSheet("Audio", 600.dp, fixed = false, onDismiss, onCovers) { _, close ->
-        LazyColumn(Modifier.fillMaxWidth().selectableGroup(), rememberLazyListState(content.audio.indexOfFirst { it.selected }.let { if (it < 4) 0 else it - 1 }), contentPadding = PaddingValues(bottom = 16.dp)) {
+        LazyColumn(
+            Modifier.weight(1f, fill = false).fillMaxWidth().selectableGroup(), rememberLazyListState(content.audio.indexOfFirst { it.selected }.let { if (it < 4) 0 else it - 1 }),
+            contentPadding = PaddingValues(bottom = if (soundDelay == null) 16.dp else 0.dp),
+        ) {
             items(content.audio, key = { it.id }) { choice ->
                 SheetRow(choice.title, choice.selected, first = choice === content.audio.first(), choice.detail, choice.format) {
                     onAudio(choice.id)
                     close()
                 }
             }
+        }
+        if (soundDelay != null) Box(Modifier.fillMaxWidth().lineAbove().padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+            Stepper("Delay", soundDelay.words, Modifier.widthIn(max = 280.dp), less = soundDelay.less, more = soundDelay.more, onStep = soundDelay::by)
         }
     }
     PlayerMenu.SETTINGS -> PlayerSheet(if (content.speeds.isNotEmpty()) "Speed" else "Player", 600.dp, fixed = false, onDismiss, onCovers) { _, close ->

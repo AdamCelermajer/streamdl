@@ -115,6 +115,7 @@ final class VlcEngine: NSObject, SharedVideoEngine {
 
     /// (VLC counts in microseconds.)
     func delaySubtitles(ms: Int32) { player.currentVideoSubTitleDelay = Int(ms) * 1000 }
+    func delaySound(ms: Int32) { player.currentAudioPlaybackDelay = Int(ms) * 1000 }
 
     func chapters() -> [SharedEngineChapter] {
         // (-1: of the title that plays.)

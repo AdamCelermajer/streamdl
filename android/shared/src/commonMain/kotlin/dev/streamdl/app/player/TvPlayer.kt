@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -69,6 +70,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -120,7 +122,7 @@ class TvFilm {
     var episode by mutableStateOf<String?>(null)
     var playing by mutableStateOf(true)
     var subtitlesOn by mutableStateOf(false)
-    /** There is more than one sound track. */
+    /** There is a sound track. */
     var sounds by mutableStateOf(false)
     var fit by mutableStateOf(PictureFit.Whole)
 
@@ -354,15 +356,17 @@ internal fun clockOf(ms: Long): String {
 @Composable
 fun TvPlayerPanel(
     menu: PlayerMenu, content: PlayerMenuContent, speedFirst: Boolean, style: SubtitleStyle, onStyle: (SubtitleStyle) -> Unit,
-    onSubtitle: (Int) -> Unit, onAudio: (Int) -> Unit, onSpeed: (Float) -> Unit, otherPlayer: String?, onOtherPlayer: () -> Unit, onDismiss: () -> Unit,
+    onSubtitle: (Int) -> Unit, onAudio: (Int) -> Unit, onSpeed: (Float) -> Unit, otherPlayer: String?, onOtherPlayer: () -> Unit, onDismiss: () -> Unit, soundDelay: SoundDelay?,
 ) {
     if (menu == PlayerMenu.SUBTITLES) return SubtitlePanel(content.subtitles, style, onStyle, onSubtitle, onDismiss)
-    val sounds = content.audio.isNotEmpty()
+    // (One track alone is nothing to choose, but it can be late.)
+    val sounds = content.audio.isNotEmpty() || soundDelay != null
     SidePanel(if (sounds) "Sound" else if (content.speeds.isNotEmpty()) "Speed" else "Player", onDismiss, film = true) {
         content.audio.forEach { choice ->
             val (name, channels) = soundOf(choice)
             PanelRow(name, { onAudio(choice.id) }, value = channels, chosen = choice.selected, begins = choice.selected && !speedFirst)
         }
+        if (soundDelay != null) DelayRow(soundDelay, begins = !speedFirst && content.audio.none { it.selected }, onDismiss)
         if (sounds && content.speeds.isNotEmpty()) SmallHeading("Speed")
         content.speeds.filter { it >= 0.5f || it == content.speed }.forEach { speed ->
             PanelRow(speedLabel(speed), { onSpeed(speed) }, chosen = speed == content.speed, begins = speed == content.speed && (speedFirst || !sounds))
@@ -380,7 +384,7 @@ private val Channels = Regex(",\\s*(mono|stereo|surround|[57]\\.1 surround sound
 private fun soundOf(choice: MenuChoice): Pair<String, String?> {
     val found = Channels.find(choice.title)
     val speakers = found?.groupValues?.get(1)?.let { if (it[0].isDigit()) it.take(3) else it.replaceFirstChar(Char::uppercase) }
-    return (if (found != null) choice.title.removeRange(found.range) else choice.title) to (listOfNotNull(speakers, choice.detail?.takeIf { it.isNotBlank() }).joinToString(", ").takeIf { it.isNotEmpty() })
+    return (if (found != null) choice.title.removeRange(found.range) else choice.title) to (listOfNotNull(speakers, choice.detail?.replace(" surround sound", "")?.takeIf { it.isNotBlank() }).joinToString(", ").takeIf { it.isNotEmpty() })
 }
 
 @Composable
@@ -428,6 +432,27 @@ private fun SizeRow(size: SubtitleSize, onSize: (SubtitleSize) -> Unit) {
                 if (chosen) Box(Modifier.padding(top = 22.dp).size(14.dp, 3.dp).background(shade(Stage.Lamp), CircleShape))
             }
         }
+    }
+}
+
+/** Left and right change it at once: it is heard beside the panel. */
+@Composable
+private fun DelayRow(delay: SoundDelay, begins: Boolean, onOk: () -> Unit) {
+    val now by rememberUpdatedState(delay)
+    PanelLine(
+        onOk,
+        Modifier.onPreviewKeyEvent { event ->
+            val step = if (event.key == Key.DirectionLeft) -1 else if (event.key == Key.DirectionRight) 1 else return@onPreviewKeyEvent false
+            if (event.type == KeyEventType.KeyDown) now.by(step)
+            true
+        }.semantics { stateDescription = delay.words },
+        begins,
+    ) { on ->
+        val sign = if (on) Stage.InkSoft else Stage.Mid
+        Text("Delay", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Icon(House.left, null, Modifier.size(18.dp), tint = sign.copy(alpha = if (delay.less) 1f else 0.3f))
+        Text(delay.words, Modifier.width(88.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+        Icon(House.right, null, Modifier.size(18.dp), tint = sign.copy(alpha = if (delay.more) 1f else 0.3f))
     }
 }
 

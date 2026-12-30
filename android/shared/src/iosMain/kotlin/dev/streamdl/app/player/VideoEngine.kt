@@ -68,6 +68,9 @@ interface VideoEngine {
     /** Subtitles are shown so much later than their file says; below 0: earlier. Of the open video only. */
     fun delaySubtitles(ms: Int)
 
+    /** The sound comes so much later than its picture; below 0: earlier. Of the open video only. */
+    fun delaySound(ms: Int)
+
     /** The chapters of the file; empty while they are not known, or when it has none. */
     fun chapters(): List<EngineChapter>
 }
@@ -100,6 +103,8 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
     private var open = false
     private var delayMs = 0
     private var delayed = 0
+    private var soundMs = 0
+    private var soundDelayed = 0
 
     /**
      * VLC sends only a User-Agent and a Referer: a stream that needs more (a cookie, a token
@@ -114,6 +119,8 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
         open = false
         delayMs = 0
         delayed = 0
+        soundMs = 0
+        soundDelayed = 0
         vlc.open(
             if (video.local) fileLink(video.url) ?: video.url else video.url,
             video.headers.firstOrNull { it.first.equals("user-agent", true) }?.second,
@@ -150,6 +157,10 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
         if (delayed != delayMs && vlc.isPlaying()) {
             delayed = delayMs
             vlc.delaySubtitles(delayMs)
+        }
+        if (soundDelayed != soundMs && vlc.isPlaying()) {
+            soundDelayed = soundMs
+            vlc.delaySound(soundMs)
         }
         return stateOf(vlc.state())
     }
@@ -190,6 +201,9 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
     override fun selectSubtitle(id: Int) = files.select(id)
     override fun delaySubtitles(ms: Int) {
         delayMs = ms
+    }
+    override fun delaySound(ms: Int) {
+        soundMs = ms
     }
 
     /** VLC takes the size when the video is opened, and draws no box behind the text. */

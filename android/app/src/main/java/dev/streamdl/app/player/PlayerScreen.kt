@@ -107,6 +107,7 @@ internal fun PlayerScreen(
     season: () -> Int? = { null },
     onSubtitleDelay: (Int) -> Unit = {},
     onSubtitleHeight: (Int) -> Unit = {},
+    onSoundDelay: (Int) -> Unit = {},
     /** An open menu covers so many pixels of the screen from below. */
     onMenuCovers: (Int) -> Unit = {},
 ) {
@@ -185,6 +186,7 @@ internal fun PlayerScreen(
             if (state.error == null) NextUpLayer(next, nextUp, small = state.inPip, side = side, controls = barShown)
 
             val menu = state.menu
+            val soundDelay = SoundDelay(state.soundDelayMs, onSoundDelay)
             if (tv != null && state.film.episodesOpen && !state.inPip && state.error == null) TvEpisodesPanel(
                 next.episodes, season(), playingId(),
                 onChoose = {
@@ -195,6 +197,7 @@ internal fun PlayerScreen(
             )
             if (menu != null && tv != null && !state.inPip && state.error == null) TvPlayerPanel(
                 menu, state.menuContent, state.film.forSpeed, state.subtitleStyle, onSubtitleStyle, onSubtitleChoice, onAudioChoice, onSpeedChoice, otherPlayer, onOtherPlayer, onCloseMenu,
+                soundDelay.takeIf { state.film.sounds },
             )
             else if (menu != null && !state.inPip && state.error == null) {
                 PlayerMenuPanel(
@@ -208,6 +211,7 @@ internal fun PlayerScreen(
                     onCovers = onMenuCovers,
                     otherPlayer = otherPlayer,
                     onOtherPlayer = onOtherPlayer,
+                    soundDelay = soundDelay,
                 )
             }
 

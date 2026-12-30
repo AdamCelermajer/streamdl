@@ -43,6 +43,11 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putString(KEY_HEIGHT, value.toString())
         }
 
+    /** How much later than the picture the sound comes, in ms, for what it goes to: each [output] is late in its own way. */
+    fun soundDelay(output: String): Int = prefs.getString(KEY_SOUND_DELAY + output)?.toIntOrNull() ?: 0
+
+    fun keepSoundDelay(output: String, ms: Int) = prefs.putString(KEY_SOUND_DELAY + output, ms.toString())
+
     /** The picture fills the screen, and what does not fit is cut off. */
     var fillScreen: Boolean
         get() = prefs.getBoolean(KEY_FILL, false)
@@ -92,6 +97,7 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
         const val KEY_RATES = "rates"
         const val RATES_KEPT = 200
         const val KEY_HEIGHT = "subtitle_height"
+        const val KEY_SOUND_DELAY = "sound_delay_"
         const val KEY_FILL = "fill_screen"
         const val KEY_SIZE = "subtitle_size"
         const val KEY_BACKGROUND = "subtitle_background"

@@ -60,6 +60,9 @@ internal interface PlaybackEngine {
     /** Subtitles come so much later than their file says; below 0: earlier. */
     fun delaySubtitles(ms: Int) {}
 
+    /** The sound comes so much later than its picture; below 0: earlier. */
+    fun delaySound(ms: Int) {}
+
     /** False: it takes the style only when a video is opened. */
     fun setSubtitleStyle(style: SubtitleStyle): Boolean
 

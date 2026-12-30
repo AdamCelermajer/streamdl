@@ -385,6 +385,7 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
                     }
                 }
                 var delayMs by remember { mutableStateOf(session.subtitleDelayMs) }
+                var soundMs by remember { mutableStateOf(session.soundDelayMs) }
                 PlayerMenuPanel(
                     menu = menu,
                     content = ui.menuContent,
@@ -399,6 +400,10 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
                     onAudio = session::chooseAudio,
                     onSpeed = session::chooseSpeed,
                     onDismiss = { ui.menu = null },
+                    soundDelay = SoundDelay(soundMs) {
+                        soundMs = it
+                        session.delaySound(it)
+                    },
                 )
             }
         }

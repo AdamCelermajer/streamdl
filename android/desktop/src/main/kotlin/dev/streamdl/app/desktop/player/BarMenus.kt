@@ -81,6 +81,7 @@ import dev.streamdl.app.player.PlaybackSession
 import dev.streamdl.app.player.PlayerMenu
 import dev.streamdl.app.player.SubtitleSize
 import dev.streamdl.app.player.SubtitleStyle
+import dev.streamdl.app.player.SoundDelay
 import dev.streamdl.app.player.delayText
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.desk.DeskText
@@ -136,7 +137,7 @@ internal fun OpenMenu(menu: BarMenu, button: () -> Offset?, above: Dp, player: D
     MenuBox(menu, button, above, controls) { first ->
         when (menu) {
             BarMenu.Subtitles -> Subtitles(player, session, controls, first)
-            BarMenu.Sound -> Sounds(player, session, first)
+            BarMenu.Sound -> Sounds(player, session, controls, first)
             BarMenu.Settings -> Settings(player, session, first, next)
         }
     }
@@ -276,7 +277,7 @@ private const val DELAY_STEP_MS = 100
 // ---- Sound and settings --------------------------------------------------------------------------
 
 @Composable
-private fun Sounds(player: DesktopPlayer, session: PlaybackSession, first: FocusRequester) {
+private fun Sounds(player: DesktopPlayer, session: PlaybackSession, controls: ControlsWindow, first: FocusRequester) {
     val (tracks, read) = lines(player) { session.menuContent(PlayerMenu.SETTINGS).audio }
     MenuList(Modifier.width(290.dp).heightIn(max = MostHeight), first) {
         val start = tracks.firstOrNull { it.selected } ?: tracks.firstOrNull()
@@ -286,6 +287,9 @@ private fun Sounds(player: DesktopPlayer, session: PlaybackSession, first: Focus
                 read()
             }
         }
+        Rule()
+        val delay = SoundDelay(controls.soundDelayMs, controls::delaySound)
+        Box(Modifier.padding(horizontal = 14.dp)) { Stepper("Delay", delay.words, less = delay.less, more = delay.more, room = 78.dp, change = delay::by) }
     }
 }
 
@@ -412,12 +416,12 @@ private fun <T> Pick(name: String, all: List<T>, now: T, words: (T) -> String, f
 
 /** A value with a button for less and one for more. [change] gets -1 or 1. */
 @Composable
-private fun Stepper(name: String, value: String, less: Boolean = true, more: Boolean = true, change: (Int) -> Unit) {
+private fun Stepper(name: String, value: String, less: Boolean = true, more: Boolean = true, room: Dp = 62.dp, change: (Int) -> Unit) {
     SettingRow(name) {
         // (The picture of the last button, not its edge, stands at the end of the row.)
         Row(Modifier.offset(x = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             StepButton(BoldIcons.Less, "$name, less", less) { change(-1) }
-            Text(value, style = DeskText.Strong.copy(fontFeatureSettings = "tnum"), color = Palette.Text, maxLines = 1, softWrap = false, textAlign = TextAlign.Center, modifier = Modifier.width(62.dp))
+            Text(value, style = DeskText.Strong.copy(fontFeatureSettings = "tnum"), color = Palette.Text, maxLines = 1, softWrap = false, textAlign = TextAlign.Center, modifier = Modifier.width(room))
             StepButton(BoldIcons.More, "$name, more", more) { change(1) }
         }
     }

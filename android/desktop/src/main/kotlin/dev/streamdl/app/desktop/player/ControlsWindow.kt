@@ -99,6 +99,16 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         player.mpv.setAll(mapOf("sub-delay" to (subtitleDelayMs / 1000.0).toString()))
     }
 
+    /** How much later than the picture the sound comes. It is of one video, too. */
+    var soundDelayMs by mutableStateOf(0)
+        private set
+
+    fun delaySound(ms: Int) {
+        delayOf = player.session
+        soundDelayMs = ms
+        player.mpv.setAll(mapOf("audio-delay" to (ms / 1000.0).toString()))
+    }
+
     /** How far up the subtitles were moved, in percent of the picture. */
     var subtitleHeight by mutableStateOf(player.session.prefs.subtitleHeight)
         private set
@@ -192,6 +202,7 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         if (shown && rests && open == null && !held && !under && monotonicMillis() - touchedAt > SHOWN_MS) shown = false
         if (delayOf != null && delayOf !== session) {
             delaySubtitles(0)
+            delaySound(0)
             delayOf = null
         }
         player.mpv.watched = shown
