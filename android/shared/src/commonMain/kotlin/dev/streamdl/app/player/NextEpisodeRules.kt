@@ -47,7 +47,7 @@ fun nextEpisode(list: EpisodeList, kind: String, videoId: String, season: Int?, 
     val current = list.videos.firstOrNull { it.id == videoId }
         ?: list.videos.firstOrNull { episode != null && it.episode == episode && it.seasonOrFirst == (season ?: 1) }
         ?: return null
-    val next = (if (current.episode != null) nextByNumber(list.videos, current) else nextByDate(list.videos, current)) ?: return null
+    val next = around(list.videos, current).second.firstOrNull() ?: return null
     val released = releasedAt(next.released)
     if (released != null && released > now) return null
     return NextEpisode(
@@ -59,21 +59,29 @@ fun nextEpisode(list: EpisodeList, kind: String, videoId: String, season: Int?, 
 
 private fun isRightAfter(episode: Int?, next: Int?): Boolean = episode != null && next != null && next - episode in 0..1
 
-private fun nextByNumber(videos: List<Video>, current: Video): Video? {
-    fun key(v: Video) = EpisodeKey(v.seasonOrFirst, v.episode ?: 0, v.title.trim().lowercase())
-    val inOrder = videos
+/** The episode that comes before the one with [videoId], by the same order. Null: there is none, or that one is not in the list. */
+fun episodeBefore(list: EpisodeList, videoId: String): Video? =
+    list.videos.firstOrNull { it.id == videoId }?.let { around(list.videos, it).first.lastOrNull() }
+
+/** What is watched before [current], and what after it, both in order. */
+private fun around(videos: List<Video>, current: Video): Pair<List<Video>, List<Video>> {
+    val inOrder = if (current.episode != null) byNumber(videos, current) else byDate(videos, current)
+    val at = inOrder.indexOfFirst { if (current.episode != null) keyOf(it) == keyOf(current) else it.id == current.id }
+    return inOrder.take(at).filter { it.id != current.id } to inOrder.drop(at + 1).filter { it.id != current.id }
+}
+
+private fun keyOf(v: Video) = EpisodeKey(v.seasonOrFirst, v.episode ?: 0, v.title.trim().lowercase())
+
+private fun byNumber(videos: List<Video>, current: Video): List<Video> =
+    videos
         .filter { it.episode != null && (it.seasonOrFirst == SPECIALS) == (current.seasonOrFirst == SPECIALS) }
         // Stable: with the same number and date they stay as listed.
         .sortedWith(compareBy({ it.seasonOrFirst }, { it.episode }, { it.released ?: LATE }))
-        .distinctBy(::key)
-    val at = inOrder.indexOfFirst { key(it) == key(current) }
-    return inOrder.drop(at + 1).firstOrNull { it.id != current.id }
-}
+        .distinctBy(::keyOf)
 
-private fun nextByDate(videos: List<Video>, current: Video): Video? {
+private fun byDate(videos: List<Video>, current: Video): List<Video> {
     val others = videos.filter { it.episode == null && (it.season == SPECIALS) == (current.season == SPECIALS) }.distinctBy { it.id }
-    val inOrder = if (others.all { releasedAt(it.released) != null }) others.sortedBy { releasedAt(it.released) } else others
-    return inOrder.getOrNull(inOrder.indexOfFirst { it.id == current.id } + 1)
+    return if (others.all { releasedAt(it.released) != null }) others.sortedBy { releasedAt(it.released) } else others
 }
 
 /** Sorts after every date. */

@@ -183,7 +183,7 @@ internal fun DeskHome(
 
 /** What is started here goes to the player only while this page is in front, as on a title's page. */
 @Composable
-private fun PlaysWhileInFront(streams: StreamsViewModel) {
+internal fun PlaysWhileInFront(streams: StreamsViewModel) {
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(streams, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {

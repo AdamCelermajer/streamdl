@@ -144,6 +144,7 @@ import dev.streamdl.app.ui.tv.TvHome
 import dev.streamdl.app.ui.tv.TvTile
 import dev.streamdl.app.ui.tv.front
 import dev.streamdl.app.ui.tv.stillOf
+import dev.streamdl.app.ui.tv.rememberGoingOn
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -466,7 +467,7 @@ fun HomeScreen(
                     Icons.Rounded.Extension, "Nothing to show yet",
                     actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) },
                 )
-                onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
+                onTv -> TvHome(state, listState, remote, rememberGoingOn(app, onOpen), onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
                 else -> LazyColumn(Modifier.fillMaxSize().scrolls(listState), state = listState, contentPadding = PaddingValues(bottom = 24.dp), cacheWindow = picturesAhead(listState)) {
                     val featured = state.featured
                     if (featured != null) {

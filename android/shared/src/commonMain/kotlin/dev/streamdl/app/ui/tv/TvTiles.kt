@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -168,10 +171,11 @@ fun TvTile(
     }
 }
 
-/** What was begun: the picture of where it was left, with the title's lettering on it. */
+/** What was begun: the picture of where it was left, with the title's lettering on it. [starting]: OK was pressed, and the player is not there yet. */
 @Composable
 internal fun GoingTile(
     front: Front, picture: String?, progress: Float, fresh: Int, menu: RowMenu?, onClick: () -> Unit, modifier: Modifier = Modifier, near: () -> List<Front> = { emptyList() }, dimmed: () -> Boolean = { false },
+    starting: () -> Boolean = { false },
 ) {
     val touches = remember { MutableInteractionSource() }
     val sources = remember(front, picture) { listOfNotNull(picture, front.still, front.poster).distinct() }
@@ -196,6 +200,9 @@ internal fun GoingTile(
         )
         if (progress > 0f) SeenLine(progress)
         NewMark(fresh, Modifier.align(Alignment.TopEnd))
+        if (starting()) Box(Modifier.matchParentSize().background(Stage.Ink.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(30.dp).semantics { contentDescription = "Loading" }, color = Stage.Paper, strokeWidth = 3.dp)
+        }
     }
 }
 

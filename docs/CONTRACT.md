@@ -763,7 +763,7 @@ data class PlayRequest(
     // `remember_stream` with it once the file is loaded (the ui no longer does), and "Try again"
     // on its error screen resolves it anew. Kept in the process, not in the intent.
     val stream: StreamItem? = null,
-    // One click on "Continue watching" on a computer: a stream that does not start leads to
+    // One click on "Continue watching" on a computer or a television: a stream that does not start leads to
     // the title's page with its streams (otherStreamsRequest) instead of the error screen.
     val orStreams: Boolean = false,
 )

@@ -757,9 +757,11 @@ fun DetailScreen(
             // A download plays from the device, and a video played before starts with the stream
             // it was played with. The streams sheet is then one tap further ("Other streams").
             val direct = primaryOffline != null || (primaryId != null && state.directVideoId == primaryId)
-            val playPrimary = if (state.channel) ({ streams.startChannel(channelTargetOf(meta), atOnce = onTv) }) else ({
+            // On a television "Resume" goes on with the next episode, too, without the list of streams.
+            val straight = onTv && !direct && online && isSeries && primaryId != null && primaryId == meta.resumeVideoId
+            val playPrimary: () -> Unit = if (state.channel) ({ streams.startChannel(channelTargetOf(meta), atOnce = onTv) }) else ({
                 val target = targetOf(meta, primaryEpisode)
-                if (primaryOffline != null) PlayerLauncher.play(offlineRequest(target, primaryOffline)) else streams.resume(target)
+                if (primaryOffline != null) PlayerLauncher.play(offlineRequest(target, primaryOffline)) else streams.resume(target, wish = if (straight) app.smartPrefs.value.wishFor(target.snapshot, meta.runtime) else null)
             })
             // The download button: the app picks the stream (Settings > Smart download). If none
             // fits, the streams sheet opens for the user to pick one, unless the page was left.
@@ -791,7 +793,7 @@ fun DetailScreen(
             val now = remember(meta.id) { Clock.System.now() }
             val notOut = if (!onTv) emptySet() else remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
             // The list of versions opens next, most of the time: its addons are asked while the page is still read.
-            val listNext = canPlay && !direct && online && !fromDevice && !state.channel
+            val listNext = canPlay && !direct && !straight && online && !fromDevice && !state.channel
             LaunchedEffect(primaryId, listNext) {
                 if (!listNext) return@LaunchedEffect
                 delay(PREPARES_AFTER_MS)
@@ -848,7 +850,7 @@ fun DetailScreen(
                     add(TitleAction("Trailer", Icons.Rounded.Movie, spoken = "Trailer. Opens ${placeOf(trailer)}") { if (!uriHandler.openOutside(trailer)) app.say("No app can open the trailer") })
                 }
                 // The last: whether it is there turns out a moment later.
-                if (canPlay && direct) add(TitleAction("Streams", Icons.AutoMirrored.Rounded.List, spoken = "Other streams") { streams.open(targetOf(meta, primaryEpisode)) })
+                if (canPlay && (direct || straight)) add(TitleAction("Streams", Icons.AutoMirrored.Rounded.List, spoken = "Other streams") { streams.open(targetOf(meta, primaryEpisode)) })
             }
             // (Online: its addon does not answer, or no longer knows the title.)
             val why = if (!fromDevice) null else if (online) "Could not load the details." else "You are offline."

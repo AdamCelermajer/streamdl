@@ -42,6 +42,23 @@ class NextEpisodeRulesTest {
     }
 
     @Test
+    fun theOneBefore() {
+        val e = listOf(episode(2, 2), episode(0, 1), episode(1, 10), episode(1, 9), episode(2, 1), episode(1, 9, title = "episode 9 ", id = "twice"))
+        fun before(id: String) = episodeBefore(EpisodeList(e), id)?.id
+        assertEquals("tt1:2:1", before("tt1:2:2"))
+        assertEquals("tt1:1:10", before("tt1:2:1"))
+        assertEquals("tt1:1:9", before("tt1:1:10"))
+        assertNull(before("tt1:1:9"))
+        assertNull(before("twice"))
+        // No episode comes before a special but a special.
+        assertNull(before("tt1:0:1"))
+        assertNull(before("unknown"))
+        val byDay = listOf(episode(null, null, "2024-03-01", id = "c"), episode(null, null, "2024-01-01", id = "a"), episode(null, null, "2024-02-01", id = "b"))
+        assertEquals("b", episodeBefore(EpisodeList(byDay), "c")?.id)
+        assertNull(episodeBefore(EpisodeList(byDay), "a"))
+    }
+
+    @Test
     fun theOrderOfTheAddonDoesNotMatter() {
         val e = listOf(episode(2, 2), episode(0, 1), episode(1, 10), episode(1, 9), episode(2, 1), episode(1, 11))
         assertEquals("tt1:1:10", next(e, episode(1, 9))?.video?.id)

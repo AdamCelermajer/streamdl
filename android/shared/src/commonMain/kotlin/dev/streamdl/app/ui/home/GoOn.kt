@@ -10,7 +10,7 @@ import dev.streamdl.app.ui.common.episodeCode
 import dev.streamdl.app.ui.detail.offlineRequest
 import dev.streamdl.app.ui.streams.StreamsTarget
 
-// "Continue watching" with one click, where it plays at once (a computer).
+// "Continue watching" with one click, where it plays at once (a computer, a television).
 
 /** What a click on a title in progress does. */
 internal sealed interface GoOn {
@@ -40,11 +40,14 @@ internal fun goOn(item: LibraryItem, file: OfflineFile?, online: Boolean, episod
             videoId = videoId, season = item.season, episode = item.episode, episodeTitle = episode, episodeOverview = null, episodeThumbnail = null,
         ),
     )
-    return when {
-        file != null -> GoOn.File(offlineRequest(target, file).copy(orStreams = true))
-        online -> GoOn.Stream(target)
-        else -> GoOn.Offline
-    }
+    return goOn(target, file, online)
+}
+
+/** [file]: of [target], when it is downloaded. */
+internal fun goOn(target: StreamsTarget, file: OfflineFile?, online: Boolean): GoOn = when {
+    file != null -> GoOn.File(offlineRequest(target, file).copy(orStreams = true))
+    online -> GoOn.Stream(target)
+    else -> GoOn.Offline
 }
 
 /** What the wide card of a title in progress shows of it. [pictures]: the best first, each for when the one before cannot be had. */

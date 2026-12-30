@@ -18,11 +18,14 @@ import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.platform.monotonicMillis
 import dev.streamdl.app.player.AddonSubtitles
+import dev.streamdl.app.player.CoreNextUpSource
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerLauncher
+import dev.streamdl.app.player.episodeBefore
 import dev.streamdl.app.player.openStream
 import dev.streamdl.app.player.opensAtOnce
+import dev.streamdl.app.player.pickNextStream
 import dev.streamdl.app.torrents.Torrents
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
@@ -420,19 +423,22 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
      * opens instead when there is no such stream, or when it cannot be played any more.
      * [orPage]: asked for away from the title's page, where there is no sheet: that page opens
      * instead, with the streams of this video and without a word about the last one.
+     * [wish]: a video that was not played yet starts, too ([firstOf]).
+     * Returns what is on its way: over when the player has it, or the streams are shown.
      */
-    fun resume(target: StreamsTarget, orPage: Boolean = false) {
-        if (directJob?.isActive == true) return
+    fun resume(target: StreamsTarget, orPage: Boolean = false, wish: SmartWish? = null): Job? {
+        directJob?.takeIf { it.isActive }?.let { return it }
         val page = { PlayerLauncher.requestOtherStreams(playRequest(target, stream = null, playable = null)) }
         val m = target.snapshot
         directJob = viewModelScope.launch {
             _state.update { it.copy(directVideoId = m.videoId) }
             // What to do after this job is over (opening the sheet cancels it).
             var then: (() -> Unit)? = null
+            var last: StreamItem? = null
             try {
                 val core = ready.await()
-                val last = withContext(ioDispatcher) { core.lastStream(m.metaId, m.videoId) }
-                if (last == null || !last.playable) {
+                last = withContext(ioDispatcher) { core.lastStream(m.metaId, m.videoId) }?.takeIf { it.playable } ?: wish?.let { firstOf(core, target, it) }
+                if (last == null) {
                     then = if (orPage) page else ({ open(target) })
                 } else if (isTooLarge(target, last)) {
                     then = if (orPage) page else ({ open(target, notice = "$NO_8K. Choose another version", fresh = false) })
@@ -441,14 +447,31 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                then = if (orPage) page else ({ open(target, notice = "The last stream does not answer: ${t.userMessage()}") })
+                then = if (orPage) page else ({ open(target, notice = if (last == null) t.userMessage() else "The ${if (wish == null) "last " else ""}stream does not answer: ${t.userMessage()}") })
             } finally {
                 _state.update { if (it.directVideoId == m.videoId) it.copy(directVideoId = null) else it }
             }
             directJob = null
             then?.invoke()
         }
+        return directJob
     }
+
+    /**
+     * What a video that was never played starts with: the stream that goes on with that of the episode before it
+     * ([pickNextStream]), else the best one by [wish]. Null: none fits.
+     */
+    private suspend fun firstOf(core: StreamCore, target: StreamsTarget, wish: SmartWish): StreamItem? {
+        val m = target.snapshot
+        val before = if (m.episode == null) null else CoreNextUpSource.episodes(m.kind, m.metaId)?.let { episodeBefore(it, m.videoId) }
+        val last = before?.let { CoreNextUpSource.lastStream(m.metaId, it.id) }
+        fun goesOn(streams: List<StreamItem>) = last?.let { pickNextStream(streams, it) }?.takeUnless { isTooLarge(target, it) }
+        val streams = gatherStreams(core, m, enough = { goesOn(it) != null }) { it.playable && isAcceptable(it.copy(downloadable = true), wish) }
+        return goesOn(streams) ?: withContext(Dispatchers.Default) { watchable(streams).let { it[pickStream(it.keys.toList(), wish)] } }
+    }
+
+    /** Those that play, by how the rules of the smart download see them: one that is only watched need not be one that can be saved. */
+    private fun watchable(streams: List<StreamItem>) = streams.filter { it.playable }.associateBy { it.copy(downloadable = true) }
 
     /**
      * Starts the best stream there is, by the rules of the smart download ([wish]); of a channel its first one. When none
@@ -464,12 +487,10 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
             var problem: String? = null
             try {
                 val core = ready.await()
-                // (A stream that is only watched need not be one that can be saved.)
-                fun usable(streams: List<StreamItem>) = streams.filter { it.playable }.associateBy { it.copy(downloadable = true) }
                 val streams = listed?.takeIf { !it.loading }?.sections?.flatMap { it.streams }
-                    ?: gatherStreams(core, m, enough = { target.channel && usable(it).isNotEmpty() }) { it.playable && isAcceptable(it.copy(downloadable = true), wish) }
+                    ?: gatherStreams(core, m, enough = { target.channel && watchable(it).isNotEmpty() }) { it.playable && isAcceptable(it.copy(downloadable = true), wish) }
                 val best = withContext(Dispatchers.Default) {
-                    val usable = usable(streams)
+                    val usable = watchable(streams)
                     val best = if (target.channel) usable.keys.firstOrNull() else pickStream(usable.keys.toList(), wish)
                     if (best == null) problem = if (usable.isEmpty()) "None of these streams can be played".takeIf { streams.isNotEmpty() } else whyNothingFits(usable.keys.toList(), wish)
                     usable[best]

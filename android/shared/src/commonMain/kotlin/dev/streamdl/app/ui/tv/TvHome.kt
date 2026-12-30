@@ -98,7 +98,7 @@ internal fun Modifier.dimmedIn(list: LazyListState, key: Any): Modifier = graphi
 
 /** The title the remote is on has the screen; the rows pass below it, one at a time. */
 @Composable
-internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, onOpen: (kind: String, id: String) -> Unit, onSeeAll: (DiscoverQuery) -> Unit, onRemove: (LibraryItem) -> Unit) {
+internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, goingOn: GoingOn, onOpen: (kind: String, id: String) -> Unit, onSeeAll: (DiscoverQuery) -> Unit, onRemove: (LibraryItem) -> Unit) {
     val going = remember(state.continueWatching, state.rows) {
         val known = state.rows.flatMap { it.items }.associateBy { it.id }
         state.continueWatching.map { it to it.front(known[it.id]) }
@@ -147,7 +147,7 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
                                 val place = Modifier.passedIn(across, item.id).remotePlace(remote, "continue:${item.id}", first = item === going.first().first)
                                 val dimmed = rememberDimmed(list, "continue", across, item.id)
                                 if (front.onAir) TvTile(front, item.posterShape, open, place, width = PosterWidth, menu = menu)
-                                else GoingTile(front, remember(item) { item.episodeStill() }, item.progress, item.newEpisodes, menu, open, place, near = { going.around(at).map { it.second } }, dimmed = { dimmed.value })
+                                else GoingTile(front, remember(item) { item.episodeStill() }, item.progress, item.newEpisodes, menu, { goingOn.press(item) }, place, near = { going.around(at).map { it.second } }, dimmed = { dimmed.value }, starting = { goingOn.starting == item.id })
                             }
                         }
                     }
