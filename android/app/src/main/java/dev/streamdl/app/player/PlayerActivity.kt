@@ -1063,7 +1063,7 @@ class PlayerActivity : ComponentActivity() {
         files = addonSubtitles(fromAddons, preferred + downloadLanguages(), savedSubtitles, request.stream?.subtitles.orEmpty(), mostOfOwn)
         if (files.isEmpty()) return
         // Those that are the most likely to be asked for are here before they are.
-        if (prefs?.subtitleLanguage != "") files.filter { it.language == preferred.firstOrNull() }.take(FILES_AHEAD).forEach(subtitleFiles::get)
+        if (prefs?.subtitleLanguage != "") files.filter { it.language == preferred.firstOrNull() && it.uri !in deadFiles }.take(FILES_AHEAD).forEach(subtitleFiles::get)
         // Its subtitle button may have to be turned on (see [createView]), also when nothing moves.
         playerView?.invalidate()
         refreshMenu()
@@ -1104,7 +1104,8 @@ class PlayerActivity : ComponentActivity() {
                 Log.w(TAG, "player: a subtitle file is not to be had")
                 deadFiles += file.uri
                 fileByHand = fileByHand && shownFile != null
-                if (!byHand) showBestFile()
+                // (Also for one that was chosen in the episode before.)
+                if (!fileByHand) showBestFile()
             } else {
                 shownFile = file
                 side.show(player, lines)
@@ -1427,7 +1428,8 @@ class PlayerActivity : ComponentActivity() {
         val player = player ?: return
         val wanted = choices.subtitle ?: return
         if (!choicesMade || fileByHand || prefs?.subtitleLanguage == "" || ownSubtitleChosen(player)) return
-        sameTrack(wanted, files.map { TrackChoice(it.language, it.label) })?.let { showFile(files[it], byHand = true) }
+        val there = files.filter { it.uri !in deadFiles }
+        sameTrack(wanted, there.map { TrackChoice(it.language, it.label) })?.let { showFile(there[it], byHand = true) }
     }
 
     /** Anything that is touched or pressed says that somebody is watching. */
