@@ -75,6 +75,7 @@ import dev.streamdl.app.ui.tv.TvGridPage
 import dev.streamdl.app.ui.tv.TvPick
 import dev.streamdl.app.ui.tv.TvStrip
 import dev.streamdl.app.ui.tv.TvTile
+import dev.streamdl.app.ui.tv.TvWord
 import dev.streamdl.app.ui.tv.front
 import dev.streamdl.app.ui.tv.rememberSpotlight
 import dev.streamdl.app.ui.tv.stillOf
@@ -184,7 +185,7 @@ fun LibraryScreen(
     val shown = remember(state.items, filter) { filter.of(state.items) }
 
     val remote = rememberRemotePlace()
-    if (onTv) return TvLibrary(state, filter, kinds, shown, remote, user == null, filterVm::set, vm::reload, onSignIn, onBrowse, onOpen)
+    if (onTv) return TvLibrary(state, filter, kinds, shown, remote, user == null, filterVm::set, vm::reload, onSignIn, onBrowse, onNewEpisodes.takeIf { hasEpisodes }, onOpen)
     val gridState = rememberLazyGridState()
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Library")
@@ -265,7 +266,7 @@ private data class LibraryView(val label: String, val kind: String? = null, val 
 @Composable
 private fun TvLibrary(
     state: LibraryState, filter: LibraryFilter, kinds: List<String>, shown: List<LibraryItem>, remote: RemotePlace, signedOut: Boolean,
-    onFilter: (LibraryFilter) -> Unit, onRetry: () -> Unit, onSignIn: () -> Unit, onBrowse: () -> Unit, onOpen: (kind: String, id: String) -> Unit,
+    onFilter: (LibraryFilter) -> Unit, onRetry: () -> Unit, onSignIn: () -> Unit, onBrowse: () -> Unit, onNewEpisodes: (() -> Unit)?, onOpen: (kind: String, id: String) -> Unit,
 ) {
     val spotlight = rememberSpotlight(shown.firstOrNull()?.front(), Plan.Dark)
     if (state.items.isEmpty() && !state.loading) {
@@ -281,7 +282,10 @@ private fun TvLibrary(
     TvGridPage(
         spotlight,
         strip = { TvStrip(views, { it.label }, { it == view }, { onFilter(filter.copy(kind = it.kind, watched = it.watched)) }) },
-        choices = { TvPick("Order", filter.sort.label, LibrarySort.entries, { it.label }, { it == filter.sort }, { onFilter(filter.copy(sort = it)) }) },
+        choices = {
+            if (onNewEpisodes != null) TvWord("New episodes", onNewEpisodes)
+            TvPick("Order", filter.sort.label, LibrarySort.entries, { it.label }, { it == filter.sort }, { onFilter(filter.copy(sort = it)) })
+        },
     ) {
         if (state.loading) return@TvGridPage BlankGrid()
         if (shown.isEmpty()) return@TvGridPage Text("Nothing here.", Modifier.padding(start = PageSide, top = 12.dp), style = MaterialTheme.typography.bodyLarge, color = Stage.Mid)

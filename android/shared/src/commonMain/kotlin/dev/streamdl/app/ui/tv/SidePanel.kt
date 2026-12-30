@@ -155,6 +155,16 @@ internal fun PanelLine(onClick: () -> Unit, modifier: Modifier = Modifier, begin
     ) { Lit(on) { content(on) } }
 }
 
+/** A key beside a [TvPick]: it leads to another page. */
+@Composable
+internal fun TvWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val touches = remember { MutableInteractionSource() }
+    val on = touches.hasRemote()
+    Row(modifier.height(36.dp).lit(on, Stage.Rest, 18.dp).clickable(touches, null, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Lit(on) { Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
+    }
+}
+
 /** A choice of one: a key that says what is chosen, and opens the others under [title]. */
 @Composable
 fun <T> TvPick(title: String, chosen: String, options: List<T>, label: (T) -> String, isChosen: (T) -> Boolean, onChoose: (T) -> Unit, modifier: Modifier = Modifier) {

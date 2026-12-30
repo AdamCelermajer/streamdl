@@ -140,7 +140,7 @@ class NewEpisodesViewModel : ViewModel() {
     }
 }
 
-private val CalendarEpisode.key: String get() = "$metaId|$videoId"
+internal val CalendarEpisode.key: String get() = "$metaId|$videoId"
 
 internal val DeviceOffset = UtcOffset { Platform.current.utcOffsetSeconds(it) }
 
@@ -203,6 +203,7 @@ fun NewEpisodesScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
     if (LocalDesk.current != null) return DeskNewEpisodes(state, online, vm::refresh, onOpen)
+    if (onTv) return TvNewEpisodes(state, online, vm::refresh, onOpen)
     Column(Modifier.fillMaxSize()) {
         val list = rememberLazyListState()
         val side = sideRoom(ListWidth)
