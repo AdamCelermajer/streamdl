@@ -60,7 +60,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
-data class OfflineFile(val downloadId: String, val filePath: String)
+data class OfflineFile(val downloadId: String, val filePath: String, val sizeBytes: Long = 0)
 
 fun offlineKey(metaId: String, videoId: String) = "$metaId|$videoId"
 
@@ -247,10 +247,10 @@ class AppViewModel : ViewModel() {
                 _offlineFiles.value = buildMap {
                     library.shows.forEach { show ->
                         show.seasons.forEach { season ->
-                            season.episodes.forEach { put(offlineKey(show.metaId, it.videoId), OfflineFile(it.downloadId, it.filePath)) }
+                            season.episodes.forEach { put(offlineKey(show.metaId, it.videoId), OfflineFile(it.downloadId, it.filePath, it.sizeBytes)) }
                         }
                     }
-                    library.movies.forEach { put(offlineKey(it.metaId, it.videoId), OfflineFile(it.downloadId, it.filePath)) }
+                    library.movies.forEach { put(offlineKey(it.metaId, it.videoId), OfflineFile(it.downloadId, it.filePath, it.sizeBytes)) }
                 }
                 val moved = _storage.value?.moving == true
                 _storage.value = core.storageStats()

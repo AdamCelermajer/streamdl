@@ -68,13 +68,13 @@ import kotlin.time.Clock
 internal fun SavedRow(file: OfflineFile, stoppedAt: Long, onPlay: () -> Unit) {
     val name = remember(file) { file.filePath.substringAfterLast('/').substringAfterLast('\\') }
     PanelLine(
-        remember(name) { lookOf(asStream(name.substringBeforeLast('.')), "", "") }, note = watched(stoppedAt).takeIf { stoppedAt > 0 }, done = true, label = "Play the download", menu = { emptyList() }, onClick = onPlay,
+        remember(file) { lookOf(asStream(name.substringBeforeLast('.'), file.sizeBytes), "", "") }, note = watched(stoppedAt).takeIf { stoppedAt > 0 }, done = true, label = "Play the download", menu = { emptyList() }, onClick = onPlay,
     ) { Icon(Ph.Check, contentDescription = "Downloaded", tint = Palette.TextDim, modifier = Modifier.size(24.dp)) }
 }
 
 /** A file's name, to be read like a stream's. */
-private fun asStream(name: String) = StreamItem(
-    id = name, name = null, description = name, source = StreamSource.Url(""), filename = null, sizeBytes = null, headers = emptyMap(), bingeGroup = null,
+private fun asStream(name: String, size: Long) = StreamItem(
+    id = name, name = null, description = name, source = StreamSource.Url(""), filename = null, sizeBytes = size, headers = emptyMap(), bingeGroup = null,
     addonUrl = "", addonName = "", kind = "", metaId = "", videoId = "", playable = true, downloadable = false,
 )
 

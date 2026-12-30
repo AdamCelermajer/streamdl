@@ -133,8 +133,7 @@ internal fun Modifier.popup(): Modifier = drawWithCache {
 /** The menu that is open. [button]: the middle of its button, out of which it grows; [above]: where the bar ends, from the bottom of the window. [next]: there is an episode after this one. */
 @Composable
 internal fun OpenMenu(menu: BarMenu, button: () -> Offset?, above: Dp, player: DesktopPlayer, session: PlaybackSession, controls: ControlsWindow, next: Boolean) = key(menu) {
-    // (What is changed in it is seen on the subtitles: where there is room it leaves them free.)
-    MenuBox(menu, button, above, wish = if (menu == BarMenu.Subtitles) above + 160.dp else above, controls) { first ->
+    MenuBox(menu, button, above, controls) { first ->
         when (menu) {
             BarMenu.Subtitles -> Subtitles(player, session, controls, first)
             BarMenu.Sound -> Sounds(player, session, first)
@@ -144,7 +143,7 @@ internal fun OpenMenu(menu: BarMenu, button: () -> Offset?, above: Dp, player: D
 }
 
 @Composable
-private fun MenuBox(menu: BarMenu, button: () -> Offset?, above: Dp, wish: Dp, controls: ControlsWindow, content: @Composable (FocusRequester) -> Unit) {
+private fun MenuBox(menu: BarMenu, button: () -> Offset?, above: Dp, controls: ControlsWindow, content: @Composable (FocusRequester) -> Unit) {
     val focus = LocalFocusManager.current
     val input = LocalInputModeManager.current
     val first = remember { FocusRequester() }
@@ -160,10 +159,10 @@ private fun MenuBox(menu: BarMenu, button: () -> Offset?, above: Dp, wish: Dp, c
         Modifier
             .layout { measurable, room ->
                 val edge = 12.dp.roundToPx()
-                val least = above.roundToPx()
-                val box = measurable.measure(Constraints(maxWidth = (room.maxWidth - 2 * edge).coerceAtLeast(0), maxHeight = (room.maxHeight - edge - least).coerceAtLeast(0)))
+                val bar = above.roundToPx()
+                val box = measurable.measure(Constraints(maxWidth = (room.maxWidth - 2 * edge).coerceAtLeast(0), maxHeight = (room.maxHeight - edge - bar).coerceAtLeast(0)))
                 val x = (room.maxWidth - PageSide.roundToPx() - box.width).coerceAtLeast(edge)
-                val y = (room.maxHeight - wish.roundToPx() - box.height).coerceAtLeast(edge).coerceAtMost(room.maxHeight - least - box.height)
+                val y = room.maxHeight - bar - box.height
                 layout(room.maxWidth, room.maxHeight) {
                     val origin = button()?.let { TransformOrigin((it.x - x) / box.width.coerceAtLeast(1), (it.y - y) / box.height.coerceAtLeast(1)) } ?: TransformOrigin.Center
                     box.placeWithLayer(x, y) {

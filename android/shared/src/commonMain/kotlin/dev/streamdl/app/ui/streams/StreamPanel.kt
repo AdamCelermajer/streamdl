@@ -149,21 +149,25 @@ internal fun StreamPanel(
         nothing -> "No streams found"
         else -> "Looking for streams"
     }
-    // The file that is here has a place of its own only when it is none of these.
+    // The file that is here stands above all: as the addon's stream it is, if it is one of these.
     val here = offline?.let { streamKeys[it.downloadId] }
     val saved = remember(state.doneKeys, here) { state.doneKeys + listOfNotNull(here) }
-    val listed = remember(parts, state.keys, saved) { parts.any { part -> part.rows.any { state.keys[it.stream.id] in saved } } }
+    val mine = remember(parts, state.keys, saved, offline == null) {
+        if (offline == null) null else parts.firstNotNullOfOrNull { part ->
+            part.rows.firstOrNull { state.keys[it.stream.id] in saved }?.let { PanelRow(it.key, it.stream, it.look, it.addon ?: part.section?.addonName.takeIf { parts.size > 1 }) }
+        }
+    }
     val loading by remember(app, video) { app.downloads.map { all -> all.filter { it.metaId == video.metaId && it.videoId == video.videoId }.mapTo(HashSet()) { it.streamKey } }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(emptySet())
-    val folded = remember(parts, state.keys, state.lastKey, saved, loading) {
+    val folded = remember(parts, state.keys, state.lastKey, saved, loading, mine) {
         parts.map { part ->
-            val (shown, rest) = part.rows.folded({ it.look.ready }) { row -> state.keys[row.stream.id].let { !it.isNullOrEmpty() && (it == state.lastKey || it in saved || it in loading) } }
+            val (shown, rest) = part.rows.filter { it.key != mine?.key }.folded({ it.look.ready }) { row -> state.keys[row.stream.id].let { !it.isNullOrEmpty() && (it == state.lastKey || it in saved || it in loading) } }
             PanelPart(part.section, shown, rest)
         }
     }
 
-    // An addon that answers later can stand above the first one: who has not scrolled stays at the top. (The list would go along with what was there.)
-    DisposableEffect(folded) {
+    // An addon that answers later can stand above the first one, and so can a download that has just ended: who has not scrolled stays at the top. (The list would go along with what was there.)
+    DisposableEffect(folded, offline == null) {
         if (!list.canScrollBackward) list.requestScrollToItem(0)
         onDispose { }
     }
@@ -194,16 +198,20 @@ internal fun StreamPanel(
         state.notice?.let { Strip(asSentence(it), Palette.Rose, listOf("Close" to { vm.notice(null) })) }
         if (offline == null) Stopped(app, target)
         LazyColumn(Modifier.weight(1f).fillMaxWidth().endsInGround().scrolls(list), state = list, contentPadding = PaddingValues(bottom = FADE)) {
-            if (offline != null && !listed) {
+            if (offline != null) {
                 item(key = "device", contentType = "from") { From("Downloaded") }
-                item(key = "saved") { SavedRow(offline, stoppedAt) { PlayerLauncher.play(offlineRequest(target, offline)) } }
+                item(key = "saved", contentType = "stream") {
+                    if (mine != null) StreamLine(app, vm, mine, target, stoppedAt, offline, arrowIcon, onOpenDownloads)
+                    // (Where another stream was watched, that one says so.)
+                    else SavedRow(offline, if (state.lastKey == null || state.lastKey in saved) stoppedAt else 0) { PlayerLauncher.play(offlineRequest(target, offline)) }
+                }
             }
             if (count == 0 && onEpisodes != null) item(key = "heading") { Text(heading, style = DeskText.Head, modifier = Modifier.padding(start = 16.dp, top = 20.dp)) }
             if (nothing && one == null) item(key = "none") { Nothing(sections, notOut, vm) }
             if (one?.error != null) item(key = "error") { Failed(one, state.loading, vm) }
             folded.forEach { part ->
                 val section = part.section
-                if (section != null && !nothing) item(key = section.key, contentType = "from") { From(section.addonName, section.streams.size, section.error) }
+                if (section != null && !nothing && (part.rows.isNotEmpty() || part.rest.isNotEmpty() || section.error != null)) item(key = section.key, contentType = "from") { From(section.addonName, section.streams.size, section.error) }
                 fun lines(rows: List<PanelRow>) = items(rows, key = { it.key }, contentType = { "stream" }) { row -> StreamLine(app, vm, row, target, stoppedAt, offline, arrowIcon, onOpenDownloads) }
                 lines(part.rows)
                 if (part.rest.isEmpty()) return@forEach
