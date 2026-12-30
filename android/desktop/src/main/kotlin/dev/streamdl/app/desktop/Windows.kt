@@ -93,7 +93,13 @@ internal object Windows {
     fun coverScreen(window: java.awt.Window): () -> Unit = withoutFrame(window) { handle, screen -> moveTo(handle, screen) }
 
     /** Takes title bar and edges from [window] and leaves its place to others; returns what puts it back exactly as it was. */
-    fun withoutFrame(window: java.awt.Window): () -> Unit = withoutFrame(window) { handle, _ -> newFrame(handle) }
+    fun withoutFrame(window: java.awt.Window): () -> Unit = withoutFrame(window) { handle, _ ->
+        // (Only a new size tells Java that it is no longer maximised, and else Java makes it that again with its next place.)
+        val rect = WinDef.RECT()
+        User32.INSTANCE.GetWindowRect(handle, rect)
+        rect.bottom -= 1
+        moveTo(handle, rect)
+    }
 
     private fun withoutFrame(window: java.awt.Window, place: (WinDef.HWND, WinDef.RECT) -> Unit): () -> Unit {
         val handle = handle(window)

@@ -243,6 +243,8 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         // What shows without the bars.
         val other = !rests || ui.buffering || player.episodes.nextUp.state.value.card != null || player.episodes.skipIntro.run { offered && fresh }
         there((shown || other) && isAllowed)
+        // (Pulled at fast, the small window can leave them behind by the last step.)
+        if (player.small.on) follow()
     }
 
     private var subtitlePlace = 100
