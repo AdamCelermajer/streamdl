@@ -83,21 +83,22 @@ import kotlinx.coroutines.withContext
 internal class PanelRow(val key: String, val stream: StreamItem, val look: StreamLook, val addon: String?)
 
 /** What stands under one heading; all of it without one ([section] null) in an order that mixes the addons. [rest]: what is not ready, behind a line of its own. */
-private class PanelPart(val section: StreamSection?, val rows: List<PanelRow>, val rest: List<PanelRow> = emptyList())
+internal class PanelPart(val section: StreamSection?, val rows: List<PanelRow>, val rest: List<PanelRow> = emptyList())
 
 /** Reads each stream once, whatever is chosen. */
-private class Looks(private val title: String) {
+internal class Looks(private val title: String) {
     private val one = Mutex()
     private val known = HashMap<String, StreamLook>()
 
-    suspend fun parts(sections: List<StreamSection>, chosen: String?, order: StreamOrder): List<PanelPart> = withContext(Dispatchers.Default) {
+    /** [named]: each row says its addon, also where that stands above it. */
+    suspend fun parts(sections: List<StreamSection>, chosen: String?, order: StreamOrder, named: Boolean = false): List<PanelPart> = withContext(Dispatchers.Default) {
         one.withLock {
             val shown = sections.filter { chosen == null || it.key == chosen }
             val mixed = order != StreamOrder.Addons || chosen != null
             val parts = shown.map { section ->
                 PanelPart(section, section.streams.map { stream ->
                     val key = "${section.key}:${stream.id}"
-                    PanelRow(key, stream, known.getOrPut(key) { lookOf(stream, section.addonName, title) }, section.addonName.takeIf { mixed && shown.size > 1 })
+                    PanelRow(key, stream, known.getOrPut(key) { lookOf(stream, section.addonName, title) }, section.addonName.takeIf { named || (mixed && shown.size > 1) })
                 })
             }
             if (mixed) listOf(PanelPart(null, parts.flatMap { it.rows }.inOrder(order) { it.look })) else parts.filter { it.rows.isNotEmpty() || it.section?.error != null }
@@ -105,7 +106,7 @@ private class Looks(private val title: String) {
     }
 }
 
-private object OrderStore {
+internal object OrderStore {
     private val store by lazy { Platform.current.settings("streams") }
     var order: StreamOrder
         get() = StreamOrder.entries.firstOrNull { it.name == store.getString("order") } ?: StreamOrder.Addons

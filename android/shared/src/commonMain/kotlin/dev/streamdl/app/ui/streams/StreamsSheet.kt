@@ -1,5 +1,6 @@
 package dev.streamdl.app.ui.streams
 
+import androidx.compose.runtime.snapshots.Snapshot
 import dev.streamdl.app.ui.downloads.downloadActions
 import dev.streamdl.app.ui.desk.OnDeskKey
 import dev.streamdl.app.ui.desk.DeskKeys
@@ -105,7 +106,6 @@ import dev.streamdl.app.ui.common.placeOf
 import dev.streamdl.app.ui.common.rememberDownloads
 import dev.streamdl.app.ui.common.rememberRemotePlace
 import dev.streamdl.app.ui.common.rememberRowMenu
-import dev.streamdl.app.ui.common.remotePlace
 import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.common.sheetHandle
 import dev.streamdl.app.ui.common.windowDp
@@ -173,8 +173,6 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
     // Not out yet, and nothing to play (a leaked episode is shown as any other): just that is said.
     val notOut = target.notOut && !state.loading && state.sections.none { s -> s.streams.any { it.source !is StreamSource.External } }
     val sections = remember(notOut, state.sections) { if (notOut) emptyList() else if (onTv) state.sections.pagesLast() else state.sections }
-    // What plays here: a television has no browser for the pages some addons lead to.
-    val firstStream = sections.firstNotNullOfOrNull { s -> s.streams.firstOrNull { it.playsHere }?.let { "s:${s.key}:${it.id}" } }
     val choices = remember(sections, state.loading) { addonChoices(sections, state.loading) }
     // An addon that turned out to have nothing has no button any more.
     val chosen = state.addon?.takeIf { key -> choices.any { it.key == key && it.enabled } }
@@ -238,9 +236,16 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
     Sheet(onClose = vm::close, side = true, top = !onTv) {
         if (onTv) {
             val shown = sections.filter { chosen == null || it.key == chosen }
-            val rows = remember(shown) { shown.flatMap { section -> section.streams.map { section to it } } }
+            var order by remember { mutableStateOf(OrderStore.order) }
+            val looks = remember(target) { Looks(target.title) }
+            val all by produceState(emptyList<PanelRow>(), looks, sections, chosen, order) { value = looks.parts(sections, chosen, order, named = true).flatMap { it.rows } }
+            // What has to be fetched first waits behind one line. (Not what the remote is on: it would go from under it.)
+            val (rows, rest) = remember(all, state.keys, state.lastKey, doneKeys, downloadsByKey.keys) {
+                val here = Snapshot.withoutReadObservation { remote.key }
+                all.folded({ it.look.ready }) { row -> "s:${row.key}" == here || state.keys[row.stream.id].let { !it.isNullOrEmpty() && (it == state.lastKey || it in doneKeys || it in downloadsByKey) } }
+            }
             val failure = if (chosen == null) commonFailure(sections) else shown.firstOrNull()?.error
-            val none = if (rows.isNotEmpty() || (state.loading && failure == null) || notOut && state.loading) null else NoVersions(
+            val none = if (shown.any { it.streams.isNotEmpty() } || (state.loading && failure == null) || notOut && state.loading) null else NoVersions(
                 if (notOut) "Not out yet" else if (failure != null && chosen != null) "No answer" else "No versions found", failure?.let(::asSentence) ?: "None of your addons has it.".takeIf { !notOut },
                 if (notOut) emptyList() else listOfNotNull(if (sections.any { it.error != null }) "Try again" to vm::reload else null, "Browse addons" to browseAddons),
             )
@@ -273,16 +278,21 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         else downloadActions(app, item) + RowAction("Show the downloads", icon = House.download, run = onOpenDownloads),
                     )
                 },
-                none = none, rows = rows,
-                versionOf = { section, stream ->
+                none = none, rows = rows, rest = rest, order = order.takeIf { sections.any { it.streams.size > 1 } },
+                onOrder = {
+                    order = it
+                    OrderStore.order = it
+                    scope.launch { listState.scrollToItem(0) }
+                },
+                versionOf = { row ->
+                    val stream = row.stream
                     val streamKey = state.keys[stream.id].orEmpty()
                     val item = if (streamKey.isEmpty()) null else downloadsByKey[streamKey]
                     val arrow = arrowState(item, done = streamKey.isNotEmpty() && streamKey in doneKeys, starting = stream.id in starting)
-                    val addon = section.group?.addonName ?: section.addonName
                     val resolving = state.resolvingId == stream.id
                     val taken = offlineFile != null || (queuedForVideo != null && queuedForVideo.state != DownloadState.FAILED)
                     Version(
-                        stream, section.addonName, remember(stream, addon) { wordsOf(stream, addon) }, arrow, downloads = !target.channel,
+                        stream, row.look, row.addon.orEmpty(), remember(stream) { wordsOf(stream, row.addon.orEmpty()) }, arrow, downloads = !target.channel,
                         whyNot = if (taken) "This video is already downloaded or in the queue" else if (!stream.downloadable) "This stream can only be played" else null,
                         last = streamKey.isNotEmpty() && streamKey == state.lastKey && (state.lastSource == null || state.lastSource == stream.source), resolving = resolving,
                         onPlay = { if (resolving) vm.cancelPlay() else playStream(stream) }, onDownload = { fetchStream(stream, arrow, item) }, choices = downloadActions(app, item),
@@ -290,7 +300,9 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         onRest = { vm.rest(stream) },
                     )
                 },
-                asking = if (!state.loading) null else if (rows.isEmpty()) "Asking your addons" else "Waiting for more addons", list = listState, remote = remote, first = firstStream,
+                asking = if (!state.loading) null else if (rows.isEmpty()) "Asking your addons" else "Waiting for more addons", list = listState, remote = remote,
+                // What plays here: a television has no browser for the pages some addons lead to.
+                first = rows.firstOrNull { it.stream.playsHere }?.let { "s:${it.key}" },
             )
             return@Sheet
         }
@@ -445,7 +457,6 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         starting = stream.id in starting,
                     )
                     StreamRow(
-                        modifier = Modifier.remotePlace(remote, "s:${section.key}:${stream.id}", first = "s:${section.key}:${stream.id}" == firstStream),
                         stream = stream,
                         addon = section.group?.addonName ?: section.addonName,
                         arrow = arrow,
