@@ -101,6 +101,10 @@ class PlaybackSessionTest {
         override fun isPlaying() = playing
         override fun waitsForMore() = starved
         override fun hasPicture() = picture
+        val pictures = ArrayList<Boolean>()
+        override fun showPicture(on: Boolean) {
+            pictures += on
+        }
         override fun setRate(rate: Float) {
             speed = rate
         }
@@ -170,6 +174,23 @@ class PlaybackSessionTest {
         override fun onScreen() = seen
         override fun keepScreenOn(on: Boolean) {
             awake = on
+        }
+
+        /** What the system was told, and its buttons. */
+        val told = ArrayList<NowPlayingState>()
+        var keys: PlayerKeys? = null
+        var gone = false
+        override fun nowPlaying(request: PlayRequest, keys: PlayerKeys): NowPlaying {
+            this.keys = keys
+            return object : NowPlaying {
+                override fun show(now: NowPlayingState) {
+                    told += now
+                }
+
+                override fun close() {
+                    gone = true
+                }
+            }
         }
     }
 
@@ -740,6 +761,115 @@ class PlaybackSessionTest {
         p.session.togglePlay()
         p.ticks(2)
         assertEquals(2, p.engine.opened.size)
+    }
+
+    // ---- The lock screen, a headset, a call --------------------------------------------------
+
+    /** It plays, for [seconds]. */
+    private fun Player.plays(seconds: Int) = repeat(seconds * 4) {
+        if (engine.playing) engine.position += 250
+        ticks()
+    }
+
+    @Test
+    fun theSystemHearsWhatPlaysAndOnlyWhatIsNew() {
+        val p = Player()
+        p.open().ticks(3)
+        assertNull(p.host.keys, "nothing plays yet")
+        p.engine.plays(100 * MIN, 10 * MIN)
+        p.plays(60)
+        assertEquals(listOf(NowPlayingState(playing = true, 10 * MIN + 250, 100 * MIN, 1f, live = false, sound = false)), p.host.told)
+        p.session.seekTo(50 * MIN)
+        p.plays(5)
+        assertEquals(2, p.host.told.size)
+        assertEquals(50, p.host.told.last().positionMs / MIN)
+        p.session.chooseSpeed(2f)
+        p.ticks()
+        assertEquals(2f, p.host.told.last().speed)
+        p.session.togglePlay()
+        assertFalse(p.host.told.last().playing)
+        p.session.close()
+        assertTrue(p.host.gone)
+    }
+
+    @Test
+    fun theButtonsOfTheSystemAreThoseOfThePlayer() {
+        val p = Player().playing()
+        val keys = p.host.keys!!
+        keys.play()
+        assertTrue(p.engine.playing)
+        keys.toggle()
+        assertFalse(p.engine.playing)
+        assertEquals(PlaybackEvent.PAUSED, p.source.events.last())
+        keys.pause()
+        assertFalse(p.engine.playing)
+        keys.toggle()
+        assertTrue(p.engine.playing)
+        keys.seekBy(-10_000)
+        assertEquals(10 * MIN - 10_000, p.engine.position)
+        keys.seekTo(200 * MIN)
+        assertEquals(100 * MIN - 1000, p.engine.position)
+        assertEquals(emptyList<Boolean>(), p.engine.pictures)
+        p.session.fail("x")
+        keys.play()
+        assertFalse(p.engine.playing)
+    }
+
+    @Test
+    fun aFilmGoesOnWithoutItsPictureWhereNobodySeesIt() {
+        val p = Player().playing()
+        val keys = p.host.keys!!
+        keys.pause()
+        p.host.seen = false
+        keys.play()
+        assertTrue(p.engine.playing)
+        assertEquals(listOf(false), p.engine.pictures)
+        // It is not taken for radio.
+        p.engine.picture = false
+        p.plays(10)
+        assertFalse(p.session.live.sound)
+        assertTrue(p.engine.playing)
+        keys.pause()
+        keys.play()
+        assertEquals(listOf(false), p.engine.pictures)
+        p.host.seen = true
+        p.session.seenAgain()
+        p.session.seenAgain()
+        assertEquals(listOf(false, true), p.engine.pictures)
+        // A live stream with a picture stays paused.
+        val live = live()
+        live.host.keys!!.pause()
+        live.host.seen = false
+        live.host.keys!!.play()
+        assertFalse(live.engine.playing)
+        assertEquals(emptyList<Boolean>(), live.engine.pictures)
+        // Radio does not care.
+        val radio = live(Engine().apply { picture = false })
+        radio.host.keys!!.pause()
+        radio.host.seen = false
+        radio.host.keys!!.play()
+        assertTrue(radio.engine.playing)
+        assertEquals(emptyList<Boolean>(), radio.engine.pictures)
+    }
+
+    @Test
+    fun aCallPausesAndWhatWasPlayingGoesOn() {
+        fun after(paused: Boolean = false, seen: Boolean = true, goOn: Boolean = true, touched: Boolean = false): Boolean {
+            val p = Player().playing()
+            val keys = p.host.keys!!
+            if (paused) keys.pause()
+            keys.interrupted()
+            assertFalse(p.engine.playing)
+            if (touched) repeat(2) { p.session.togglePlay() }
+            p.host.seen = seen
+            keys.interruptionOver(goOn)
+            return p.engine.playing
+        }
+        assertTrue(after())
+        assertFalse(after(paused = true), "it was paused before")
+        assertFalse(after(goOn = false))
+        assertFalse(after(seen = false))
+        assertFalse(after(touched = true), "it was played and paused by hand meanwhile")
     }
 
     // ---- Torrents ----------------------------------------------------------------------------

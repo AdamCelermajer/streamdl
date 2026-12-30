@@ -353,6 +353,9 @@ fn active_transfers() -> Vec<TransferReady>    // after a relaunch: what Rust st
     - unfinished downloads whose `stream` column cannot be opened are kept, not destroyed;
     - finished files are not encrypted and stay.
   - No new Rust code is needed for this. Test it on a device.
+- **No Keychain:** the tool that signs the app can leave out its right to a Keychain. The key is then in the file
+  `Application Support/StreamDL/storage.key`, which only the app can read. The phone encrypts it until the first
+  unlock, and no backup has it. While that file is there, it is the key, also when the Keychain works later.
 
 ## 6. App lifecycle and background
 
@@ -469,6 +472,9 @@ sidestore.io if a step differs.
   takes the subtitle size when a video opens, so a new size opens the video again at the same
   position. **No picture-in-picture:** VLCKit 3 has no PiP API (VLCKit 4 has one, but it is
   still alpha).
+- **Control Center, lock screen and headsets** (`IosNowPlaying.kt`): title, picture, place, play, pause, 10 s back and
+  forward. A headset that is taken off and a call pause the player. A film stops when the app leaves the screen; played
+  again from the lock screen, only its sound goes on (an app may not draw there), and the picture is back with the app.
 - **Live streams and radio** (`LivePlayback.kt`): opened again when they break off; sound goes on with
   the screen locked while the player is open. No bar while the app shows something else, and no
   names of songs yet.
@@ -505,8 +511,10 @@ sidestore.io if a step differs.
   `Documents/.staging` and `Application Support/StreamDL` excluded from backup
   (`NSURLIsExcludedFromBackupKey`): videos do not fill iCloud, and sealed data is not restored
   where the Keychain key is missing.
-- **Keychain errors:** only "no such item" (`errSecItemNotFound`) makes a new storage key. Any
-  other error (the phone not unlocked since it started) runs the core without the key and
+- **Keychain errors:** a new storage key is made when there is none (`errSecItemNotFound`), and when the
+  app has no right to a Keychain (`errSecMissingEntitlement`). It goes into the key file of 5.2 when the
+  Keychain does not take it, or has lost the one of before. A phone that was not unlocked since it started, or another
+  error while something is sealed on the disk, runs the core without the key and
   touches nothing; writes update the item in place (`SecItemUpdate`) and add it only when it is
   missing (`SecretRules`, tested in `SecretRulesTest`). In a run without the key the transfers
   leave every background task alone, as Android leaves those downloads alone.

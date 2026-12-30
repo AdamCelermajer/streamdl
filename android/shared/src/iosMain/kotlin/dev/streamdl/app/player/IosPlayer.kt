@@ -189,7 +189,7 @@ private object IosHost : PlayerHost {
     override fun onScreen() = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground
     override fun keepScreenOn(on: Boolean) = Awake.watching(on)
 
-    override fun nowPlaying(request: PlayRequest, live: Boolean, onPlay: () -> Unit, onPause: () -> Unit) = IosNowPlaying(request, live, onPlay, onPause)
+    override fun nowPlaying(request: PlayRequest, keys: PlayerKeys) = IosNowPlaying(request, keys)
 }
 
 /** The player, one episode after the other. */
@@ -268,8 +268,12 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
                 PlaybackReports.afterSent { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3_000_000_000L), dispatch_get_main_queue()) { end() } }
             }
         }
+        val back = NSNotificationCenter.defaultCenter.addObserverForName(
+            UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue,
+        ) { _ -> session.seenAgain() }
         onDispose {
             NSNotificationCenter.defaultCenter.removeObserver(observer)
+            NSNotificationCenter.defaultCenter.removeObserver(back)
             // Also when it was closed from outside: the place is kept, and the lock screen lets go of it.
             session.leave(finished = false)
         }

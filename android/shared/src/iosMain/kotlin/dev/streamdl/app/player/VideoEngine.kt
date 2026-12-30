@@ -52,6 +52,9 @@ interface VideoEngine {
     /** The stream has a picture, not only sound. */
     fun hasPicture(): Boolean
 
+    /** False: the picture is not decoded and drawn (an app may not draw while it is not on the screen), the sound goes on. */
+    fun showPicture(on: Boolean)
+
     fun setRate(rate: Float)
 
     fun audioTracks(): List<EngineTrack>
@@ -178,6 +181,7 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
 
     override fun isPlaying() = vlc.isPlaying()
     override fun hasPicture() = vlc.hasPicture()
+    override fun showPicture(on: Boolean) = vlc.showPicture(on)
     override fun setRate(rate: Float) = vlc.setRate(rate)
     override fun audioTracks() = vlc.audioTracks().map { PlayerTrack(it.id, it.name, info = infoOf(it.name), channels = it.channels, format = soundFormat(it.codec)) }
     override fun currentAudio() = vlc.currentAudio()

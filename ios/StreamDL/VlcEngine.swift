@@ -29,6 +29,7 @@ final class VlcEngine: NSObject, SharedVideoEngine {
 
     func open(url: String, userAgent: String?, referrer: String?, startMs: Int64, subtitleScale: Int32) {
         guard let link = URL(string: url) else { return }
+        pictureOff = nil
         let media = VLCMedia(url: link)
         // The only request headers VLC sends (the player refuses streams that need others).
         if let ua = userAgent { media.addOption(":http-user-agent=\(ua)") }
@@ -87,6 +88,19 @@ final class VlcEngine: NSObject, SharedVideoEngine {
 
     func hasPicture() -> Bool {
         player.hasVideoOut || tracks(player.videoTrackIndexes, player.videoTrackNames).contains { $0.id >= 0 }
+    }
+
+    /// The picture that was turned off, by VLC's number.
+    private var pictureOff: Int32?
+
+    func showPicture(on: Bool) {
+        if on {
+            if let track = pictureOff { player.currentVideoTrackIndex = track }
+            pictureOff = nil
+        } else if pictureOff == nil, player.currentVideoTrackIndex >= 0 {
+            pictureOff = player.currentVideoTrackIndex
+            player.currentVideoTrackIndex = -1
+        }
     }
 
     func setRate(rate: Float) { player.rate = rate }

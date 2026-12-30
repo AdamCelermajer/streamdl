@@ -165,5 +165,7 @@ you want to keep out of Files -> On My iPhone -> StreamDL first.
 - **The player is VLC (MobileVLCKit 3).** It plays almost every format, with audio and subtitle
   track choice, addon subtitles, subtitle size and playback speed. **No picture-in-picture**:
   VLCKit 3 does not offer it.
+- **Control Center, the lock screen and AirPods** show what plays, with play, pause and 10 s back and forward. Taking the
+  AirPods out pauses. A film stops when you leave the app; Play on the lock screen goes on with its sound alone.
 - **iPad:** the same screens with a side rail instead of the bottom bar, and wider grids; all
   orientations and Split View.

@@ -26,6 +26,7 @@ import dev.streamdl.app.torrents.releaseTorrent
 import dev.streamdl.app.torrents.torrentErrorMessage
 import dev.streamdl.app.torrents.torrentStatusText
 import dev.streamdl.app.ui.streams.SmartPrefsStore
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -127,17 +128,44 @@ internal interface PlayerHost {
     /** The screen does not go dark by itself. */
     fun keepScreenOn(on: Boolean)
 
-    /** Sound without a picture plays now: the system shows what it is, with play and pause. Null: not here. */
-    fun nowPlaying(request: PlayRequest, live: Boolean, onPlay: () -> Unit, onPause: () -> Unit): NowPlaying? = null
+    /** It plays now: the system shows what it is, and its buttons do what [keys] says. Null: not here. */
+    fun nowPlaying(request: PlayRequest, keys: PlayerKeys): NowPlaying? = null
 
     /** [request] is likely to be played after this one: its server can be asked for its beginning. [cool]: it is not, after all. */
     fun warm(request: PlayRequest) {}
     fun cool() {}
 }
 
+/** What the system shows of the video: the lock screen, a headset's buttons. */
 internal interface NowPlaying {
-    fun show(playing: Boolean)
+    fun show(now: NowPlayingState)
     fun close()
+}
+
+/** The system counts on from [positionMs] by itself. */
+internal data class NowPlayingState(
+    val playing: Boolean,
+    val positionMs: Long,
+    val durationMs: Long,
+    val speed: Float,
+    val live: Boolean,
+    /** Without a picture. */
+    val sound: Boolean,
+)
+
+/** What the system asks of the player. */
+internal interface PlayerKeys {
+    fun play()
+    fun pause()
+    fun toggle()
+    fun seekTo(ms: Long)
+    fun seekBy(deltaMs: Long)
+
+    /** A call comes in: nothing else may be heard. */
+    fun interrupted()
+
+    /** [goOn]: what was cut off may play again. */
+    fun interruptionOver(goOn: Boolean)
 }
 
 /**
@@ -341,13 +369,9 @@ internal class PlaybackSession(
         ui.playing = playing
         ui.buffering = engine.waitsForMore()
         film.look(playing && !live.sound, ui.buffering)
-        if (playing) live.playing(request.kind, lastDurationMs, engine::hasPicture)
+        if (playing) live.playing(request.kind, lastDurationMs, hasPicture = { pictureOff || engine.hasPicture() })
         // It got ready after the app was left: it does not play where nobody sees it.
         if (playing && ui.waiting && Kinds.isFilm(request.kind) && !host.onScreen()) engine.pause()
-        if (live.sound && !nowPlayingAsked) {
-            nowPlayingAsked = true
-            nowPlaying = host.nowPlaying(request, live.live, onPlay = { if (!engine.isPlaying()) togglePlay() }, onPause = { if (engine.isPlaying()) togglePlay() })
-        }
         if (live.opensNow()) {
             engine.stop()
             openLink(0)
@@ -370,6 +394,7 @@ internal class PlaybackSession(
             EngineState.STOPPED -> if (started && (stoppedTicks >= 2 && atTheEnd() || stoppedTicks >= 8 && live.live)) onEnded()
             else -> if (state == EngineState.PLAYING || playing) onPlaying()
         }
+        if (started && !failed && !ended && !closed) tellSystem(playing && !ui.waiting)
         if (shownBefore != null && (playing || state == EngineState.PAUSED)) showAsBefore()
         if (started && choosingTicks > 0) chooseAsBefore()
         if (started && chapterTicks > 0) lookForChapters()
@@ -486,6 +511,7 @@ internal class PlaybackSession(
         ended = true
         film.end()
         report(PlaybackEvent.ENDED)
+        tellSystem(playing = false)
         ui.playing = false
         ui.menu = null
         ui.over = true
@@ -527,7 +553,7 @@ internal class PlaybackSession(
         if (leadsToStreams(canRetry)) return
         if (started) report(PlaybackEvent.STOPPED)
         engine.pause()
-        nowPlaying?.show(playing = false)
+        tellSystem(playing = false)
         ui.waiting = false
         ui.canRetry = canRetry
         ui.error = message
@@ -587,14 +613,93 @@ internal class PlaybackSession(
     }
 
     fun togglePlay() {
+        cutOff = false
         if (engine.isPlaying()) {
             engine.pause()
             live.paused()
-            nowPlaying?.show(playing = false)
+            if (started) tellSystem(playing = false)
             if (started) report(PlaybackEvent.PAUSED)
         } else {
-            nowPlaying?.show(playing = true)
+            if (started) tellSystem(playing = true)
             if (live.resumesAnew()) ui.waiting = true else engine.play()
+        }
+    }
+
+    // ---- The lock screen, a headset, a call --------------------------------------------------
+
+    private var told: NowPlayingState? = null
+    private var toldAt = 0L
+
+    /** Only what is news: the system counts the time by itself. */
+    private fun tellSystem(playing: Boolean) {
+        if (!nowPlayingAsked) {
+            nowPlayingAsked = true
+            nowPlaying = host.nowPlaying(request, keys)
+        }
+        val system = nowPlaying ?: return
+        val now = clock()
+        val state = NowPlayingState(playing, lastPositionMs, lastDurationMs, speed, live.live, live.sound)
+        told?.let { before ->
+            val expected = before.positionMs + if (before.playing) ((now - toldAt) * before.speed).toLong() else 0L
+            if (state.copy(positionMs = before.positionMs) == before && abs(state.positionMs - expected) < TOLD_AGAIN_MS) return
+        }
+        told = state
+        toldAt = now
+        system.show(state)
+    }
+
+    /** The app is not on the screen, and the film was asked to go on there: only its sound does. */
+    private var pictureOff = false
+
+    /** The app is back on the screen. */
+    fun seenAgain() {
+        if (!pictureOff) return
+        pictureOff = false
+        engine.showPicture(true)
+        // (Else there is none before the next whole picture of the film.)
+        if (!failed && !ended && !closed) seekTo(lastPositionMs)
+    }
+
+    /** An interruption paused it, nobody else. */
+    private var cutOff = false
+
+    private val keys = object : PlayerKeys {
+        private val over get() = failed || ended || closed
+
+        override fun play() {
+            if (over || engine.isPlaying()) return
+            if (!live.sound && !host.onScreen()) {
+                // (A live stream may have to be opened anew, which is not done without a picture.)
+                if (live.live) return
+                if (!pictureOff) engine.showPicture(false)
+                pictureOff = true
+            }
+            togglePlay()
+        }
+
+        override fun pause() {
+            if (!over && engine.isPlaying()) togglePlay()
+        }
+
+        override fun toggle() = if (engine.isPlaying()) pause() else play()
+
+        override fun seekTo(ms: Long) {
+            if (!over && lastDurationMs > 0) this@PlaybackSession.seekTo(ms.coerceIn(0, (lastDurationMs - 1000).coerceAtLeast(0)))
+        }
+
+        override fun seekBy(deltaMs: Long) {
+            if (!over && lastDurationMs > 0) this@PlaybackSession.seekBy(deltaMs)
+        }
+
+        override fun interrupted() {
+            if (over || !engine.isPlaying()) return
+            togglePlay()
+            cutOff = true
+        }
+
+        override fun interruptionOver(goOn: Boolean) {
+            if (cutOff && goOn && (live.sound || host.onScreen())) play()
+            cutOff = false
         }
     }
 
@@ -792,6 +897,7 @@ internal class PlaybackSession(
         const val OFFLINE = "You are offline."
         const val NOT_PLAYED = "This stream could not be played."
         private const val MAX_FILES = 12
+        private const val TOLD_AGAIN_MS = 2_000L
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
     }
 }

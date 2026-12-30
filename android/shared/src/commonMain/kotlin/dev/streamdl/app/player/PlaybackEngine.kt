@@ -42,6 +42,9 @@ internal interface PlaybackEngine {
 
     /** There is a picture, not only sound. */
     fun hasPicture(): Boolean
+
+    /** False: only the sound goes on, until it is true again. Of the open video. */
+    fun showPicture(on: Boolean) {}
     fun setRate(rate: Float)
 
     fun audioTracks(): List<PlayerTrack>

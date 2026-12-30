@@ -32,8 +32,8 @@
   (AC-3, E-AC-3, DTS, TrueHD, HEVC 10-bit and the like). Seek bar, 10 s back/forward, double-tap
   seek, slide a finger left or right to move the time, up or down for the brightness (left half) and
   the volume (right half; on the iPhone the brightness everywhere), playback speed, audio track, sound delay, subtitles inside the video, sent along
-  with the stream and from subtitle addons (named by language and addon), subtitle delay, size, height and background (on the iPhone delay and size), picture-in-picture,
-  headset and Bluetooth buttons, a loading spinner until the first picture, Try again (with a
+  with the stream and from subtitle addons (named by language and addon), subtitle delay, size, height and background (on the iPhone delay and size), picture-in-picture (not on the iPhone),
+  headset and Bluetooth buttons (on the iPhone also Control Center and the lock screen), a loading spinner until the first picture, Try again (with a
   fresh link from the addon) / Other streams on errors. Progress is reported back for continue watching.
 - **Player on Windows, Mac and Linux**: mpv, with the graphics card where it can decode the video. Audio track, sound delay, subtitles
   (the same three kinds, with delay, size, height and background), playback speed, volume with the wheel, and full screen. Keys: space for pause, left and
@@ -150,7 +150,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
   its link names another type (`.vtt`, `.ass`/`.ssa`, `.ttml`). They are asked for by the video's id
   only (no file hash), so a file may be out of sync: pick the other one. ASS/SSA subtitles are
   shown with basic styling only.
-- No casting. On a phone, videos do not play in the background, except in Android's small window.
+- No casting. On a phone, videos do not play in the background, except in Android's small window; on the iPhone their sound can go on from the lock screen.
 - Live TV and radio were tested on simulated Android with made-up servers and a few public streams,
   not yet on a phone. There is no switching from channel to channel in the player, and no programme
   guide beyond what an addon puts on a channel's page.
@@ -164,7 +164,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 
 - The Stremio session, the addon URLs (which can contain tokens) and the links of queued downloads
   are encrypted in the app's private folder, with a key from the Android Keystore (iOS and macOS: the
-  Keychain; Linux: the desktop's keyring, and without one these are not kept). On Windows the key is a file beside the data that only the same Windows user can unlock (DPAPI). On Android, app
+  Keychain, or a file of the app where iOS was given no Keychain; Linux: the desktop's keyring, and without one these are not kept). On Windows the key is a file beside the data that only the same Windows user can unlock (DPAPI). On Android, app
   data is excluded from backup and device transfer.
 - On a computer, programs that run as the same user can read the app's folder, and on Windows also ask the system to
   unlock the key: the encryption protects a copy of the files, not against such a program.
