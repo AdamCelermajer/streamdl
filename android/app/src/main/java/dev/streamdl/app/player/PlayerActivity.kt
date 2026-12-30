@@ -66,7 +66,6 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
-import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import dev.streamdl.app.R
@@ -1053,14 +1052,11 @@ class PlayerActivity : ComponentActivity() {
         if (!tracks.isNullOrEmpty()) offerSubtitles(request, tracks)
     }
 
-    /** So many of the addons' files in a language of the user's. A television has them in one long list. */
-    private val mostOfOwn get() = if (onTv) 2 else 6
-
     /** They are in the menu, and one is shown if it is what the user wants. */
     private fun offerSubtitles(request: PlayRequest, fromAddons: List<SubtitleTrack>) {
         if (player == null || failed || ended) return
         val preferred = preferredSubtitleLanguages()
-        files = addonSubtitles(fromAddons, preferred + downloadLanguages(), savedSubtitles, request.stream?.subtitles.orEmpty(), mostOfOwn)
+        files = addonSubtitles(fromAddons, preferred + downloadLanguages(), savedSubtitles, request.stream?.subtitles.orEmpty(), mostOfOwn = 6)
         if (files.isEmpty()) return
         // Those that are the most likely to be asked for are here before they are.
         if (prefs?.subtitleLanguage != "") files.filter { it.language == preferred.firstOrNull() && it.uri !in deadFiles }.take(FILES_AHEAD).forEach(subtitleFiles::get)
@@ -1718,7 +1714,6 @@ class PlayerActivity : ComponentActivity() {
     /** The [files] it lists after them: their ids go on from there. */
     private var menuFiles: List<MediaItem.SubtitleConfiguration> = emptyList()
     private var menuAudio: List<Pair<Tracks.Group, Int>> = emptyList()
-    private val trackNames by lazy { DefaultTrackNameProvider(resources) }
 
     private fun openMenu(menu: PlayerMenu) {
         val player = player ?: return
@@ -1728,9 +1723,9 @@ class PlayerActivity : ComponentActivity() {
         if (onTv) hideControls() else playerView?.hideController()
     }
 
-    /** What an open menu lists has changed. (A television's closes with each choice.) */
+    /** What an open menu lists has changed. */
     private fun refreshMenu() {
-        if (ui.menu != null && !onTv) player?.let { ui.menuContent = menuContent(it) }
+        if (ui.menu != null) player?.let { ui.menuContent = menuContent(it) }
     }
 
     /** The tracks of [type] a menu can offer: supported, and not forced (those are always shown). */
@@ -1749,44 +1744,21 @@ class PlayerActivity : ComponentActivity() {
 
     private fun menuContent(player: ExoPlayer): PlayerMenuContent {
         val tracks = player.currentTracks
-        val parameters = player.trackSelectionParameters
 
         val subtitles = menuTracks(tracks, C.TRACK_TYPE_TEXT)
         menuSubtitles = subtitles
         menuFiles = files
         val file = wantedFile ?: shownFile
         val shown = if (file != null) files.indexOf(file).let { if (it < 0) -1 else subtitles.size + it } else subtitles.indexOfFirst { (group, i) -> group.isTrackSelected(i) }
-        // Each line by its language and where it comes from (the controller would call every
-        // addon file "<Language>, Supplementary"), the preferred languages first.
+        // By language, and each by where it comes from (the controller would call every addon file "<Language>, Supplementary").
         val infos = subtitles.map { (group, i) -> subtitleInfo(group.getTrackFormat(i)) } + files.map { subtitleInfo(it) }
-        val subtitleChoices = listOf(MenuChoice(-1, "Off", null, shown < 0)) +
-            subtitleMenu(infos, preferredSubtitleLanguages()).map { MenuChoice(it.index, it.title, it.detail, it.index == shown) }
 
         val audio = menuTracks(tracks, C.TRACK_TYPE_AUDIO)
         menuAudio = audio
-        val chosenAudio = audio.any { (group, _) -> parameters.overrides.containsKey(group.mediaTrackGroup) }
-        val playing = audio.firstOrNull { (group, i) -> group.isTrackSelected(i) }?.let { (group, i) -> trackNames.getTrackName(group.getTrackFormat(i)) }
-        val audioChoices = if (audio.size < 2) {
-            emptyList()
-        } else {
-            // Tracks that read the same ("English, Stereo" twice: a dub and the original, or a
-            // commentary without its flag) are told apart by their place.
-            val names = audio.map { (group, i) -> trackNames.getTrackName(group.getTrackFormat(i)) }
-            val counts = names.groupingBy { it }.eachCount()
-            val seen = HashMap<String, Int>()
-            listOf(MenuChoice(-1, "Auto", playing, !chosenAudio)) +
-                audio.mapIndexed { id, (group, i) ->
-                    val name = names[id]
-                    val total = counts[name] ?: 1
-                    val n = (seen[name] ?: 0) + 1
-                    seen[name] = n
-                    MenuChoice(id, name, if (total > 1) "Track $n of $total" else null, chosenAudio && group.isTrackSelected(i))
-                }
-        }
         return PlayerMenuContent(
-            subtitles = subtitleChoices, audio = if (onTv) audioChoices else soundLines(audio.mapIndexed(::soundTrack), audio.indexOfFirst { (group, i) -> group.isTrackSelected(i) }),
+            audio = soundLines(audio.mapIndexed(::soundTrack), audio.indexOfFirst { (group, i) -> group.isTrackSelected(i) }),
             speeds = if (ui.live) emptyList() else SPEEDS, speed = player.playbackParameters.speed,
-            languages = if (onTv) emptyList() else subtitleGroups(infos.mapIndexed { id, info -> PlayerTrack(id, info.languageName.orEmpty(), info = info) }, listOfNotNull(prefs?.subtitleLanguage) + downloadLanguages() + preferredSubtitleLanguages()).byNativeName(), subtitle = shown,
+            languages = subtitleGroups(infos.mapIndexed { id, info -> PlayerTrack(id, info.languageName.orEmpty(), info = info) }, listOfNotNull(prefs?.subtitleLanguage) + downloadLanguages() + preferredSubtitleLanguages()).byNativeName(), subtitle = shown,
         )
     }
 
@@ -1857,19 +1829,12 @@ class PlayerActivity : ComponentActivity() {
         noteTracks(player.currentTracks)
     }
 
-    /** A line of the audio menu: -1 is "Auto" (the device's languages first). */
     private fun chooseAudio(id: Int) {
         chosenInMenu { menu -> menu.copy(audio = menu.audio.map { it.copy(selected = it.id == id) }) }
         val player = player ?: return
-        val parameters = player.trackSelectionParameters.buildUpon()
-        val track = menuAudio.getOrNull(id)
-        if (track == null) {
-            choices = choices.copy(audio = null)
-            parameters.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-        } else {
-            parameters.setOverrideForType(TrackSelectionOverride(track.first.mediaTrackGroup, track.second))
-        }
-        player.trackSelectionParameters = parameters.setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
+        val (group, track) = menuAudio.getOrNull(id) ?: return
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track)).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
     }
 
     /** It is heard at once, and kept for what the sound goes to. */
@@ -1885,9 +1850,9 @@ class PlayerActivity : ComponentActivity() {
         player?.setPlaybackSpeed(speed)
     }
 
-    /** A television's menu closes with a choice. That of a phone shows it at once, and closes by itself where it is done with it. */
+    /** A menu shows the choice at once. A television's stays open for subtitles only; that of a phone closes by itself where it is done with it. */
     private fun chosenInMenu(shows: (PlayerMenuContent) -> PlayerMenuContent) {
-        if (onTv) {
+        if (onTv && ui.menu != PlayerMenu.SUBTITLES) {
             ui.menu = null
             placeSubtitles()
         } else {

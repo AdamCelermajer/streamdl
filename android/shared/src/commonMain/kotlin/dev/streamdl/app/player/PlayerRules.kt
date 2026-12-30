@@ -167,60 +167,6 @@ class SubtitleTrackInfo(
     val format: String? = null,
 )
 
-/** A line of the subtitle menu: [index] is the track's place in the list given to [subtitleMenu]. */
-data class SubtitleMenuLine(val index: Int, val title: String, val detail: String)
-
-/**
- * The subtitle menu's lines, in their order.
- *
- * - Title: the language's name (the label, if the language is not known). Detail: where the
- *   track comes from: "In the video", or the addon's name; with the track's own label, if any.
- *   Tracks that would still read the same get "1 of 2", "2 of 2" (two files of one addon).
- * - Order: the languages of [preferred] first (the language chosen last, then the device's,
- *   then English), in that order; then the other languages by name; tracks with no language
- *   last. In one language: the tracks inside the video, then the addons' files in their order.
- */
-fun subtitleMenu(tracks: List<SubtitleTrackInfo>, preferred: List<String>): List<SubtitleMenuLine> {
-    fun base(code: String?): String? = code?.lowercase()?.takeIf { it.isNotBlank() && it != "und" }
-    val wanted = preferred.mapNotNull { base(it) }
-    fun rank(code: String?): Int {
-        val c = base(code) ?: return Int.MAX_VALUE
-        // An exact match first ("pt-br"), else the same language without the region ("pt").
-        val exact = wanted.indexOf(c)
-        if (exact >= 0) return exact
-        val primary = wanted.indexOfFirst { it.substringBefore('-') == c.substringBefore('-') }
-        return if (primary >= 0) primary else Int.MAX_VALUE - 1
-    }
-    val lines = tracks.mapIndexed { index, track ->
-        val title = track.languageName?.takeIf { it.isNotBlank() } ?: track.label?.takeIf { it.isNotBlank() } ?: "Unknown language"
-        val own = track.label?.trim()?.takeIf { it.isNotEmpty() && !it.equals(title, ignoreCase = true) && it != track.addon }
-        val source = track.addon?.takeIf { it.isNotBlank() } ?: "In the video"
-        SubtitleMenuLine(index, title, listOfNotNull(own, source).joinToString(" · "))
-    }
-    val ordered = lines.sortedWith(
-        compareBy<SubtitleMenuLine>(
-            { rank(tracks[it.index].language) },
-            // Languages that are not preferred: by name, a track with no language at the end.
-            { if (rank(tracks[it.index].language) >= Int.MAX_VALUE - 1) it.title.lowercase() else "" },
-            { if (tracks[it.index].addon == null) 0 else 1 },
-            { it.index },
-        ),
-    )
-    val counts = ordered.groupingBy { it.title to it.detail }.eachCount()
-    val seen = HashMap<Pair<String, String>, Int>()
-    return ordered.map { line ->
-        val key = line.title to line.detail
-        val total = counts[key] ?: 1
-        if (total < 2) {
-            line
-        } else {
-            val n = (seen[key] ?: 0) + 1
-            seen[key] = n
-            line.copy(detail = "${line.detail} · $n of $total")
-        }
-    }
-}
-
 /**
  * How much of a stream that was already played is kept in memory, in ms, so that "10 s back"
  * shows its picture at once instead of asking the server again. 0: nothing.

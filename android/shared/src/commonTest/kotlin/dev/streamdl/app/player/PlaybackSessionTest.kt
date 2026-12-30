@@ -648,7 +648,6 @@ class PlaybackSessionTest {
     fun aTrackThatIsOnlyANameIsReadForItsLanguage() {
         val engine = Engine().apply { texts = listOf(PlayerTrack(4, "Track 1"), PlayerTrack(5, "SDH - [English]")) }
         val p = Player(engine = engine).playing()
-        assertEquals(listOf("Off", "Track 1", "SDH - [English]"), p.session.menuContent(PlayerMenu.SUBTITLES).subtitles.map { it.title })
         p.session.chooseSubtitle(5)
         assertEquals("en", p.session.prefs.subtitleLanguage)
         p.session.chooseSubtitle(4)

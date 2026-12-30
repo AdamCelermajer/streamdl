@@ -125,39 +125,6 @@ class PlayerRulesTest {
     }
 
     @Test
-    fun `the subtitle menu names each track by language and source, preferred languages first`() {
-        val tracks = listOf(
-            SubtitleTrackInfo("es", "Spanish", "OpenSubtitles v3", "OpenSubtitles v3"),
-            SubtitleTrackInfo("en", "English", "OpenSubtitles v3", "OpenSubtitles v3"),
-            SubtitleTrackInfo("en", "English", "OpenSubtitles v3", "OpenSubtitles v3"),
-            SubtitleTrackInfo("el", "Greek", "OpenSubtitles", "OpenSubtitles"),
-            SubtitleTrackInfo("en", "English", "SDH", null),
-            SubtitleTrackInfo(null, null, null, null),
-            SubtitleTrackInfo("fr", "French", "OpenSubtitles", "OpenSubtitles"),
-        )
-        val lines = subtitleMenu(tracks, preferred = listOf("en", "es"))
-        assertEquals(
-            listOf(
-                "English" to "SDH · In the video",
-                "English" to "OpenSubtitles v3 · 1 of 2",
-                "English" to "OpenSubtitles v3 · 2 of 2",
-                "Spanish" to "OpenSubtitles v3",
-                "French" to "OpenSubtitles",
-                "Greek" to "OpenSubtitles",
-                "Unknown language" to "In the video",
-            ),
-            lines.map { it.title to it.detail },
-        )
-        assertEquals(listOf(4, 1, 2, 0, 6, 3, 5), lines.map { it.index })
-
-        // The language chosen last comes first; a region matches its language.
-        val chosen = subtitleMenu(tracks, preferred = listOf("es", "en"))
-        assertEquals("Spanish", chosen.first().title)
-        val region = subtitleMenu(listOf(SubtitleTrackInfo("fr", "French", null, "A"), SubtitleTrackInfo("pt-br", "Portuguese (Brazil)", null, "A")), listOf("pt"))
-        assertEquals("Portuguese (Brazil)", region.first().title)
-    }
-
-    @Test
     fun `what was played is kept in memory unless the file is very large`() {
         // An episode and a film as they are streamed mostly.
         assertTrue(backBufferMs(3 * gb, movie = false, text = "") >= 12_000)

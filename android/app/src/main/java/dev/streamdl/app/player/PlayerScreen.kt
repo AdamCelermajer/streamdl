@@ -167,7 +167,7 @@ internal fun PlayerScreen(
             val barShown by remember { derivedStateOf { barAlpha > 0f } }
             if (barShown && tv != null) TvControls(
                 state.film, tv, alpha = { barAlpha }, live = state.live, seeks = !state.unseekable, hasNext = next.next != null && !state.live, hasEpisodes = next.episodes.isNotEmpty() && !state.live,
-                onNext = nextUp::next, onGoLive = if (state.behindLive) onGoLive else null, elsewhere = state.live && otherPlayer != null,
+                onNext = nextUp::next, onVersions = if (hasOthers && !state.live) onOtherStreams else null, onGoLive = if (state.behindLive) onGoLive else null, elsewhere = state.live && otherPlayer != null,
             )
             else if (barShown) {
                 TitleBar(

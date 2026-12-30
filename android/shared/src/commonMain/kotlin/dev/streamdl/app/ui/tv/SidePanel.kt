@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -140,7 +141,7 @@ private val RowWords = Color(0xFFE9E1D6)
 
 /** The line itself; [content] stands in the colours of its light. */
 @Composable
-internal fun PanelLine(onClick: () -> Unit, modifier: Modifier = Modifier, begins: Boolean = false, content: @Composable RowScope.(on: Boolean) -> Unit) {
+internal fun PanelLine(onClick: () -> Unit, modifier: Modifier = Modifier, begins: Boolean = false, height: Dp = 42.dp, content: @Composable RowScope.(on: Boolean) -> Unit) {
     val touches = remember { MutableInteractionSource() }
     val on = touches.hasRemote()
     val here = remember { FocusRequester() }
@@ -149,7 +150,7 @@ internal fun PanelLine(onClick: () -> Unit, modifier: Modifier = Modifier, begin
         runCatching { here.requestFocus() }
     }
     Row(
-        modifier.focusRequester(here).fillMaxWidth().height(42.dp).lit(on).clickable(touches, null, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        modifier.focusRequester(here).fillMaxWidth().height(height).lit(on).clickable(touches, null, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
     ) { Lit(on) { content(on) } }
 }

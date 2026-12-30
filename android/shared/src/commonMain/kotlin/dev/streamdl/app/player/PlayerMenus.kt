@@ -105,11 +105,10 @@ data class MenuChoice(val id: Int, val title: String, val detail: String?, val s
 
 /** What an open menu lists; filled by the activity when the menu is opened. */
 data class PlayerMenuContent(
-    val subtitles: List<MenuChoice> = emptyList(),
     val audio: List<MenuChoice> = emptyList(),
     val speeds: List<Float> = emptyList(),
     val speed: Float = 1f,
-    /** The subtitles again, with the languages apart from their versions, and the one that is shown (-1: none). */
+    /** The subtitles by language, and the one that is shown (-1: none). */
     val languages: List<SubtitleGroup> = emptyList(),
     val subtitle: Int = -1,
 )

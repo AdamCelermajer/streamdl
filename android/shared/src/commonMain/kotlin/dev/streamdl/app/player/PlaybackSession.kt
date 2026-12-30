@@ -723,7 +723,6 @@ internal class PlaybackSession(
             val current = engine.currentSubtitle()
             val tracks = engine.subtitleTracks()
             PlayerMenuContent(
-                subtitles = listOf(MenuChoice(-1, "Off", null, current < 0)) + subtitleLines(tracks, current),
                 languages = subtitleGroups(tracks, listOfNotNull(prefs.subtitleLanguage) + host.downloadLanguages() + host.languages() + "en").byNativeName(), subtitle = current,
             )
         }
@@ -743,13 +742,6 @@ internal class PlaybackSession(
 
     /** For a menu that has the languages apart from their tracks. [chosen]: those set in the settings. */
     fun subtitleGroups(chosen: List<String>): List<SubtitleGroup> = subtitleGroups(engine.subtitleTracks(), chosen + host.languages())
-
-    /** By language and where they come from, the wanted languages first; as they are where the engine knows names only. */
-    private fun subtitleLines(tracks: List<PlayerTrack>, current: Int): List<MenuChoice> {
-        val infos = tracks.mapNotNull { it.info }
-        if (infos.size < tracks.size) return tracks.map { MenuChoice(it.id, it.name, it.detail, it.id == current) }
-        return subtitleMenu(infos, subtitleLanguages()).map { line -> tracks[line.index].let { MenuChoice(it.id, line.title, line.detail, it.id == current) } }
-    }
 
     fun chooseAudio(id: Int) {
         choosingTicks = 0

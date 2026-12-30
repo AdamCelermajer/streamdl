@@ -728,7 +728,7 @@ private const val MAX_ADDON_SUBTITLES = 60
  * Addons return long lists (every language, several files each). So: the languages in
  * [preferred] come first, then the others in the addon's order; a few files per language ([mostOfOwn]
  * in one of [preferred]), the saved ones first. Each is labelled with its addon's name (and the addon's own label for the
- * file, if any): the player's subtitle menu names it by language and addon from that ([subtitleMenu]).
+ * file, if any): the player's subtitle menu names it by language and addon from that ([subtitleGroups]).
  * The file type is taken from the link (WebVTT, SSA/ASS, TTML), else SubRip, what addons serve.
  */
 @OptIn(UnstableApi::class)

@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,7 +105,7 @@ import kotlin.time.Clock
 import kotlinx.coroutines.delay
 
 /** The keys under the film, and the line above them. */
-enum class TvKey { Line, StartOver, Episodes, Back, Play, Forward, Next, Subtitles, Sound, Speed, Fit, Elsewhere }
+enum class TvKey { Line, StartOver, Episodes, Next, Versions, Back, Play, Forward, Subtitles, Sound, Speed, Fit, Elsewhere }
 
 /** How a picture of another shape stands on the screen. */
 enum class PictureFit(val words: String) { Whole("Whole picture"), Fill("Fill the screen"), Stretch("Stretch") }
@@ -175,9 +176,11 @@ private fun CacheDrawScope.shades(): DrawResult {
 
 private const val STEP_MS = 10_000L
 
-/** One line for the film, one for the time, one row of keys: the lit one says what it does. */
+/** One line for the film, one for the time, one row of keys: the lit one says what it does. [onVersions]: null where there is only this one. */
 @Composable
-fun TvControls(film: TvFilm, does: TvDoes, alpha: () -> Float, live: Boolean, seeks: Boolean, hasNext: Boolean, hasEpisodes: Boolean, onNext: () -> Unit, onGoLive: (() -> Unit)?, elsewhere: Boolean) {
+fun TvControls(
+    film: TvFilm, does: TvDoes, alpha: () -> Float, live: Boolean, seeks: Boolean, hasNext: Boolean, hasEpisodes: Boolean, onNext: () -> Unit, onVersions: (() -> Unit)?, onGoLive: (() -> Unit)?, elsewhere: Boolean,
+) {
     var place by remember { mutableStateOf(does.place()) }
     // Where the remote is moving to on the line: the film follows when it stops.
     var target by remember { mutableStateOf<Long?>(null) }
@@ -246,6 +249,7 @@ fun TvControls(film: TvFilm, does: TvDoes, alpha: () -> Float, live: Boolean, se
             if (hasEpisodes) FilmKey(House.episodes, "Episodes", does.episodes, Modifier.at(TvKey.Episodes))
             // (Here and not after "Forward": the words of the keys at the right open over that place.)
             if (hasNext) FilmKey(House.next, "Next episode", onNext, Modifier.at(TvKey.Next))
+            if (onVersions != null) FilmKey(House.film, "Versions", onVersions, Modifier.at(TvKey.Versions))
         }
         if (seeks) FilmKey(House.back10, "Back 10 seconds", { does.step(false) }, Modifier.padding(start = 374.dp, top = 458.dp).at(TvKey.Back), sign = 30.dp, opens = false)
         FilmKey(
@@ -358,14 +362,11 @@ fun TvPlayerPanel(
     menu: PlayerMenu, content: PlayerMenuContent, speedFirst: Boolean, look: SubtitleLook,
     onSubtitle: (Int) -> Unit, onAudio: (Int) -> Unit, onSpeed: (Float) -> Unit, otherPlayer: String?, onOtherPlayer: () -> Unit, onDismiss: () -> Unit, soundDelay: SoundDelay?,
 ) {
-    if (menu == PlayerMenu.SUBTITLES) return SubtitlePanel(content.subtitles, look, onSubtitle, onDismiss)
+    if (menu == PlayerMenu.SUBTITLES) return SubtitlePanel(content, look, onSubtitle, onDismiss)
     // (One track alone is nothing to choose, but it can be late.)
     val sounds = content.audio.isNotEmpty() || soundDelay != null
     SidePanel(if (sounds) "Sound" else if (content.speeds.isNotEmpty()) "Speed" else "Player", onDismiss, film = true) {
-        content.audio.forEach { choice ->
-            val (name, channels) = soundOf(choice)
-            PanelRow(name, { onAudio(choice.id) }, value = channels, chosen = choice.selected, begins = choice.selected && !speedFirst)
-        }
+        content.audio.forEach { choice -> TrackRow(choice.title, listOf(choice.detail, choice.format), choice.selected, begins = choice.selected && !speedFirst) { onAudio(choice.id) } }
         if (soundDelay != null) StepRow("Delay", soundDelay.words, onDismiss, begins = !speedFirst && content.audio.none { it.selected }, less = soundDelay.less, more = soundDelay.more, by = soundDelay::by)
         if (sounds && content.speeds.isNotEmpty()) SmallHeading("Speed")
         content.speeds.filter { it >= 0.5f || it == content.speed }.forEach { speed ->
@@ -378,36 +379,58 @@ fun TvPlayerPanel(
     }
 }
 
-private val Channels = Regex(",\\s*(mono|stereo|surround|[57]\\.1 surround sound|[57]\\.1.*)$", RegexOption.IGNORE_CASE)
-
-/** "English, 5.1 surround sound": the language, and at the end of the line how many speakers. */
-private fun soundOf(choice: MenuChoice): Pair<String, String?> {
-    val found = Channels.find(choice.title)
-    val speakers = found?.groupValues?.get(1)?.let { if (it[0].isDigit()) it.take(3) else it.replaceFirstChar(Char::uppercase) }
-    return (if (found != null) choice.title.removeRange(found.range) else choice.title) to (listOfNotNull(speakers, choice.detail?.replace(" surround sound", "")?.takeIf { it.isNotBlank() }).joinToString(", ").takeIf { it.isNotEmpty() })
-}
-
 @Composable
 private fun SmallHeading(text: String) = Text(text, Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp), style = poster(22, 26, 600), color = Stage.Mid, maxLines = 1)
 
-/** One line for each language. One that several addons have opens to all of them. */
+/** A track, and under its name what else is known of it. [inset]: it belongs to the line above. */
 @Composable
-private fun SubtitlePanel(all: List<MenuChoice>, look: SubtitleLook, onChoose: (Int) -> Unit, onDismiss: () -> Unit) {
-    var inside by remember { mutableStateOf<String?>(null) }
-    val languages = remember(all) { all.groupBy { it.title }.toList() }
-    val versions = inside?.let { name -> all.filter { it.title == name } }.orEmpty()
-    SidePanel(inside ?: "Subtitles", { if (inside != null) inside = null else onDismiss() }, film = true) {
-        if (versions.isNotEmpty()) {
-            versions.forEachIndexed { i, choice -> PanelRow(choice.detail?.replace(" · ", ", ")?.takeIf { it.isNotBlank() } ?: "Version ${i + 1}", { onChoose(choice.id) }, chosen = choice.selected, begins = choice.selected || (i == 0 && versions.none { it.selected })) }
-            return@SidePanel
+private fun TrackRow(name: String, facts: List<String?>, chosen: Boolean, begins: Boolean = false, inset: Boolean = false, onClick: () -> Unit) {
+    val line = facts.filterNot { it.isNullOrBlank() }.joinToString(", ")
+    PanelLine(onClick, if (inset) Modifier.padding(start = 20.dp) else Modifier, begins, height = if (line.isEmpty()) 42.dp else 54.dp) { on ->
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on || chosen) FontWeight.SemiBold else FontWeight.Medium), color = shade(if (chosen) Stage.Paper else KeyPaper), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = if (on) Stage.InkSoft else Stage.Mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        languages.forEach { (name, list) ->
-            val chosen = list.any { it.selected }
-            PanelRow(name, { if (list.size > 1) inside = name else onChoose(list[0].id) }, value = if (list.size > 1) "${list.size} versions" else null, chosen = chosen, sign = if (list.size > 1) House.right else null)
+        if (chosen) Icon(House.check, "Chosen", Modifier.size(20.dp), tint = shade(Stage.Lamp))
+    }
+}
+
+/** More languages than these that are not the person's own stand behind one line. */
+private const val FEW_LANGUAGES = 3
+
+/**
+ * One line for each language, the person's own first. OK shows its usual subtitles at once, and under it stand all it has.
+ * The panel stays: what was chosen is seen beside it.
+ */
+@Composable
+private fun SubtitlePanel(content: PlayerMenuContent, look: SubtitleLook, onChoose: (Int) -> Unit, onDismiss: () -> Unit) {
+    val shown = content.languages.firstOrNull { group -> group.versions.any { it.id == content.subtitle } }
+    // (What was shown when it was opened: no line goes from under the remote with a choice.)
+    val start = remember { shown?.language }
+    val none = remember { content.languages.isEmpty() }
+    var more by remember { mutableStateOf(false) }
+    val (near, far) = remember(content.languages) { content.languages.partition { it.own || it.language == start }.let { (near, far) -> if (near.isEmpty() || far.size <= FEW_LANGUAGES) content.languages to emptyList() else near to far } }
+    val language: @Composable (SubtitleGroup) -> Unit = { group ->
+        key(group.language) {
+            val on = group.language == shown?.language
+            val several = group.versions.size > 1
+            PanelRow(group.native, { if (!on) onChoose(group.usual.id) }, value = if (several && !on) "${group.versions.size}" else null, chosen = on, begins = group.language == start)
+            if (on && several) group.versions.forEach { version ->
+                key(version.id) { TrackRow(version.name, listOf(version.detail, version.format), version.id == content.subtitle, inset = true) { onChoose(version.id) } }
+            }
+        }
+    }
+    SidePanel("Subtitles", onDismiss, film = true) {
+        if (content.languages.isEmpty()) Text("No subtitles found", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.labelLarge, color = Stage.Mid)
+        else PanelRow("Off", { onChoose(-1) }, chosen = shown == null, begins = start == null && !none)
+        near.forEach { language(it) }
+        if (far.isNotEmpty()) {
+            PanelRow("${far.size} more languages", { more = !more }, sign = if (more) House.down else House.right)
+            if (more) far.forEach { language(it) }
         }
         SmallHeading("On the screen")
         val style = look.style
-        StepRow("Delay", delayText(look.delayMs), onDismiss) { look.onDelay(look.delayMs + it * DELAY_STEP_MS) }
+        StepRow("Delay", delayText(look.delayMs), onDismiss, begins = none) { look.onDelay(look.delayMs + it * DELAY_STEP_MS) }
         SizeRow(style.size) { look.onStyle(style.copy(size = it)) }
         look.height?.let { height -> StepRow("Height", "$height%", onDismiss, less = height > 0, more = height < MOST_SUBTITLE_HEIGHT) { look.onHeight((height + it).coerceIn(0, MOST_SUBTITLE_HEIGHT)) } }
         PanelRow("Dark box behind", { look.onStyle(style.copy(background = !style.background)) }, value = if (style.background) "On" else "Off")
