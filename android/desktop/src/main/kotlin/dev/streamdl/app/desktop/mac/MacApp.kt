@@ -51,7 +51,18 @@ internal object MacApp {
             // The screen it was on can be gone by now.
             screens().takeIf { it != there }?.let { left -> move(frame, left) }
             Cocoa.send(window, "setFrame:display:", frame, 1)
+            left?.let(EventQueue::invokeLater)
+            left = null
         }
+    }
+
+    // (The main thread.)
+    private var left: Runnable? = null
+
+    /** Ends the full screen; [then] comes on the window's thread when the window has its old size again. */
+    fun leaveFullScreen(then: () -> Unit) {
+        Cocoa.onMain { left = Runnable(then) }
+        toggleFullScreen()
     }
 
     /** The screens there are; the first is the one with the menu bar. (On macOS up is more, in a [Rectangle] down is: all are turned over.) */
@@ -72,6 +83,51 @@ internal object MacApp {
 
     /** The full screen of macOS itself, in or out. */
     fun toggleFullScreen() = tell("toggleFullScreen:")
+
+    /**
+     * [window] without its title bar, on every desktop and over the full screen of other programs; returns what ends that.
+     * (It stays a window of the system, with its shadow and its round corners.)
+     */
+    fun withoutFrame(window: ComposeWindow): () -> Unit {
+        var before = 0L
+        frame(window, bare = true) {
+            before = Cocoa.long(it, "collectionBehavior")
+            before and FULL_SCREEN.inv() or EVERYWHERE
+        }
+        return { frame(window, bare = false) { before } }
+    }
+
+    private fun frame(window: ComposeWindow, bare: Boolean, behavior: (Pointer) -> Long) {
+        window.rootPane.putClientProperty("apple.awt.fullWindowContent", bare)
+        window.rootPane.putClientProperty("apple.awt.transparentTitleBar", bare)
+        window.rootPane.putClientProperty("apple.awt.windowTitleVisible", !bare)
+        val kept = Cocoa.retain(Pointer(window.windowHandle))
+        Cocoa.onMain {
+            for (button in 0L..2L) Cocoa.pointer(kept, "standardWindowButton:", button)?.let { Cocoa.send(it, "setHidden:", if (bare) 1 else 0) }
+            liesOver(kept, bare, behavior(kept))
+            Cocoa.release(kept)
+        }
+    }
+
+    /**
+     * A click on [window] leaves the other program in front then, as with the system's own small windows. macOS lets only
+     * such a window lie over the full screen of another program, and asks for it when its [behavior] is new.
+     */
+    fun liesOver(window: Pointer, on: Boolean, behavior: Long) {
+        if (Cocoa.knows(window, "_setPreventsActivation:") && Cocoa.knows(window, "_preventsActivation") && Cocoa.flag(window, "_preventsActivation") != on) {
+            if (on) Cocoa.saysTheSame(window, "_isNonactivatingPanel", "_preventsActivation")
+            Cocoa.send(window, "_setPreventsActivation:", if (on) 1 else 0)
+        }
+        Cocoa.send(window, "setCollectionBehavior:", 0L)
+        Cocoa.send(window, "setCollectionBehavior:", behavior)
+    }
+
+    /** Of the system's windows, in points. */
+    val CORNER = if ((System.getProperty("os.version").substringBefore('.').toIntOrNull() ?: 0) >= 26) 16.0 else 10.0
+
+    /** AppKit's NSWindow.CollectionBehavior: on every desktop, and beside a full screen. */
+    const val EVERYWHERE = 1L or (1L shl 8)
+    private const val FULL_SCREEN = 1L shl 7
 
     /** What the title bar's buttons do. (Java's own way to minimize never returns when the window is as large as the screen.) */
     private fun tell(what: String) {

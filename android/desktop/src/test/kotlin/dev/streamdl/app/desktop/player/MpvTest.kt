@@ -177,6 +177,14 @@ class MpvTest {
         }
     }
 
+    @Test
+    fun the_shape_of_the_picture() {
+        // (The dots of the second are twice as wide as they are high.)
+        for ((dots, shape) in listOf("1:1" to 1.0, "2:1" to 2.0)) SmallServer { _, _ -> Reply(pictures(dots), "video/x-yuv4mpeg") }.use { server ->
+            play("${server.url}/a.y4m") { assertTrue(wait { mpv.state.value.shape == shape }, dots) }
+        }
+    }
+
     /** (With the core only: -Pnatives=<its folder>.) */
     @Test
     fun a_list_in_the_place_of_a_film_opens_no_file_here() = withFile("private.wav", SmallServer.wav(10)) { file ->
@@ -241,8 +249,8 @@ class MpvTest {
     }
 
     /** 10 s of black. (Its bytes are no text, which would be taken for a playlist.) */
-    private fun pictures(): ByteArray = ByteArrayOutputStream().apply {
-        write("YUV4MPEG2 W64 H64 F10:1 Ip A1:1 C420jpeg\n".toByteArray())
+    private fun pictures(dots: String = "1:1"): ByteArray = ByteArrayOutputStream().apply {
+        write("YUV4MPEG2 W64 H64 F10:1 Ip A$dots C420jpeg\n".toByteArray())
         repeat(100) {
             write("FRAME\n".toByteArray())
             write(ByteArray(64 * 64 * 3 / 2) { if (it < 64 * 64) 16 else 0x80.toByte() })

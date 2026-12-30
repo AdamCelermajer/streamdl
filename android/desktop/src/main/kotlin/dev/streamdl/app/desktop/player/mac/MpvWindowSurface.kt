@@ -5,6 +5,7 @@ import androidx.compose.ui.awt.ComposeWindow
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import dev.streamdl.app.desktop.mac.Cocoa
+import dev.streamdl.app.desktop.mac.MacApp
 import dev.streamdl.app.desktop.player.VideoSurface
 import java.awt.Color
 import java.awt.Component
@@ -142,8 +143,14 @@ internal class MpvWindowSurface : VideoSurface {
                 Cocoa.staysInPlace(video)
                 Cocoa.send(video, "setStyleMask:", BORDERLESS)
                 Cocoa.send(video, "setIgnoresMouseEvents:", 1)
-                Cocoa.send(video, "setCollectionBehavior:", IN_FULL_SCREEN or NOT_BY_ITSELF)
-                Cocoa.send(video, "setLevel:", Cocoa.long(app, "level"))
+            }
+            // As the app's window: that can be a small one over everything.
+            Cocoa.send(video, "setLevel:", Cocoa.long(app, "level"))
+            val everywhere = Cocoa.long(app, "collectionBehavior") and MacApp.EVERYWHERE == MacApp.EVERYWHERE
+            if (everywhere != isSmall || isNew) {
+                if (everywhere || isSmall) roundCorners(video, everywhere)
+                isSmall = everywhere
+                behave(video)
             }
             Cocoa.send(video, "setFrame:display:", place, 1)
             // A child moves with its window, also to the space of its own that a full screen has.
@@ -159,7 +166,13 @@ internal class MpvWindowSurface : VideoSurface {
         }
 
         val dialog = dialog?.takeIf { Cocoa.flag(it, "isVisible") } ?: return
-        Cocoa.send(dialog, "setFrame:display:", place, 1)
+        // (That of the small window is pulled at by the mouse, through Java: only Java places them there.)
+        if (!isSmall) Cocoa.send(dialog, "setFrame:display:", place, 1)
+        video?.let {
+            Cocoa.send(dialog, "setLevel:", Cocoa.long(it, "level"))
+            // (Java sets its own again when it shows it.)
+            if (Cocoa.long(dialog, "collectionBehavior") != behavior) behave(dialog)
+        }
         // (Else a click where they are transparent goes through them.)
         Cocoa.send(dialog, "setIgnoresMouseEvents:", 0)
         val under = video ?: app
@@ -167,6 +180,21 @@ internal class MpvWindowSurface : VideoSurface {
         if (parent == under) return
         parent?.let { Cocoa.send(it, "removeChildWindow:", dialog) }
         Cocoa.send(under, "addChildWindow:ordered:", dialog, ABOVE)
+    }
+
+    /** The app's window is a small one over everything. */
+    private var isSmall = false
+
+    private val behavior get() = (if (isSmall) MacApp.EVERYWHERE else IN_FULL_SCREEN) or NOT_BY_ITSELF
+    private fun behave(window: Pointer) = MacApp.liesOver(window, isSmall, behavior)
+
+    /** As those of the small window it lies on. */
+    private fun roundCorners(video: Pointer, on: Boolean) {
+        val layer = Cocoa.pointer(Cocoa.pointer(video, "contentView") ?: return, "layer") ?: return
+        Cocoa.send(video, "setOpaque:", if (on) 0 else 1)
+        Cocoa.send(video, "setBackgroundColor:", Cocoa.pointer(Cocoa.type("NSColor"), if (on) "clearColor" else "blackColor"))
+        Cocoa.send(layer, "setCornerRadius:", if (on) MacApp.CORNER else 0.0)
+        Cocoa.send(layer, "setMasksToBounds:", if (on) 1 else 0)
     }
 
     override fun close() {

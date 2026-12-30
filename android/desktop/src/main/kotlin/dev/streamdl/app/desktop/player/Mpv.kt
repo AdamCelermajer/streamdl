@@ -51,6 +51,8 @@ internal data class MpvState(
     val chapters: List<Chapter> = emptyList(),
     /** Its pictures are brighter than ordinary ones. */
     val hdr: Boolean = false,
+    /** The width of the picture by its height. 0: not known. */
+    val shape: Double = 0.0,
 )
 
 /**
@@ -380,6 +382,7 @@ internal class Mpv(
                 findWindow()
                 if (file.begun) quality.fitColours()
                 if (file.begun) property("video-params/gamma")?.let { gamma -> changed { it.copy(hdr = gamma == "pq" || gamma == "hlg") } }
+                if (file.begun) shape()?.let { shape -> changed { it.copy(shape = shape) } }
             }
             LibMpv.EVENT_END_FILE -> if (file.begun && event.getPointer(16).getInt(0) == LibMpv.END_ERROR) file.error = true
             LibMpv.EVENT_CLIENT_MESSAGE -> {
@@ -406,6 +409,12 @@ internal class Mpv(
             file.hasLength = property("seekable") == "yes" && property("partially-seekable") != "yes" || seconds > (double("demuxer-cache-time") ?: 0.0) + 2
         }
         changed { it.copy(durationMs = if (file.hasLength) (seconds * 1000).toLong() else 0) }
+    }
+
+    private fun shape(): Double? {
+        val width = double("video-params/dw") ?: return null
+        val height = double("video-params/dh")?.takeIf { it > 0 } ?: return null
+        return if ((double("video-params/rotate") ?: 0.0) % 180 == 90.0) height / width else width / height
     }
 
     private var ownWindow = 0L

@@ -39,6 +39,8 @@ internal object Cocoa {
     fun retain(target: Pointer): Pointer = target.also { pointer(it, "retain") }
     fun release(target: Pointer) = send(target, "release")
 
+    fun knows(target: Pointer, message: String): Boolean = send.invokeInt(arrayOf(target, selector("respondsToSelector:"), selector(message))) and 0xFF != 0
+
     /** (BOOL is one byte: the rest of what comes back means nothing.) */
     fun flag(target: Pointer, message: String): Boolean = send.invokeInt(arguments(target, message, emptyArray())) and 0xFF != 0
 
@@ -66,6 +68,13 @@ internal object Cocoa {
         val usual = find.invokePointer(arrayOf(type("NSWindow"), selector(question)))
         val rect = "{CGRect={CGPoint=dd}{CGSize=dd}}"
         process.getFunction("class_replaceMethod").invokePointer(arrayOf(process.getFunction("object_getClass").invokePointer(arrayOf(window)), selector(question), usual, "$rect@:$rect@"))
+    }
+
+    /** For good, and all windows of its kind: asked [question], [window] says what it says to [other]. */
+    fun saysTheSame(window: Pointer, question: String, other: String) {
+        if (!knows(window, question)) return
+        val answer = process.getFunction("class_getMethodImplementation").invokePointer(arrayOf(type("NSWindow"), selector(other)))
+        process.getFunction("class_replaceMethod").invokePointer(arrayOf(process.getFunction("object_getClass").invokePointer(arrayOf(window)), selector(question), answer, "c@:"))
     }
 
     fun type(name: String): Pointer = process.getFunction("objc_getClass").invokePointer(arrayOf(name))

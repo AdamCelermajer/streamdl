@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.desktop.SmallWindow
 import dev.streamdl.app.live.clockText
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlaybackSession
@@ -65,7 +66,7 @@ import dev.streamdl.app.ui.theme.Palette
 import kotlin.math.roundToInt
 
 /** Not quite transparent: Windows gives a click on nothing at all to the window below. */
-private val Glass = Color(0x01000000)
+internal val Glass = Color(0x01000000)
 
 /** Weaker text on the picture. */
 internal val Dim = Palette.Text.copy(alpha = 0.66f)
@@ -75,7 +76,7 @@ internal val Faint = Palette.Text.copy(alpha = 0.44f)
 @Composable
 internal fun PlayerControls(player: DesktopPlayer, controls: ControlsWindow) {
     val session = player.session
-    key(session) { Controls(player, session, controls) }
+    key(session) { if (player.small.on) SmallControls(player, session, controls) else Controls(player, session, controls) }
 }
 
 @Composable
@@ -123,13 +124,17 @@ private fun Controls(player: DesktopPlayer, session: PlaybackSession, controls: 
 private val OverBar = 116.dp
 
 /** What a window has room for. A small one shows first the name alone, then not that, then the volume only as a button (the wheel and the keys change it, too), then the time above the buttons. */
-private class BarRoom(val episode: Boolean, val name: Boolean, val volume: Boolean, val oneRow: Boolean) {
+private class BarRoom(val episode: Boolean, val name: Boolean, val volume: Boolean, val oneRow: Boolean, val small: Boolean) {
     val button = if (oneRow) 50.dp else 44.dp
     val gap = if (oneRow) 6.dp else 0.dp
     val timeAbove = if (oneRow) 0.dp else 28.dp
 }
 
-private fun roomOf(width: Float) = BarRoom(episode = width >= 1100, name = width >= 880, volume = width >= 800, oneRow = width >= 670)
+private fun roomOf(width: Float): BarRoom {
+    // (Beside the button for the small window.)
+    val free = if (SmallWindow.isPossible) width - 60 else width
+    return BarRoom(episode = width >= 1100, name = free >= 880, volume = free >= 800, oneRow = free >= 670, small = SmallWindow.isPossible && free >= 500)
+}
 
 /** A click on the picture, and the wheel over it. */
 private fun Modifier.videoMouse(player: DesktopPlayer, controls: ControlsWindow): Modifier = this
@@ -205,6 +210,7 @@ private fun BottomBar(
                 if (timed && room.oneRow) Clock(session, length, dragged, Modifier)
                 if (room.name) Playing(session.request, room.episode, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
                 for (menu in BarMenu.entries) if (menu.isThere(session, mpv(), onNext != null)) MenuButton(menu, controls, button, room)
+                if (room.small && !session.live.sound) BarButton(Ph.SmallWindow, "Picture in picture", room.button, onClick = player::toggleSmall)
                 val full = player.fullScreen.on
                 BarButton(if (full) Ph.FullScreenExit else Ph.FullScreen, if (full) "Leave full screen" else "Full screen", room.button, onClick = player.fullScreen::toggle)
             }

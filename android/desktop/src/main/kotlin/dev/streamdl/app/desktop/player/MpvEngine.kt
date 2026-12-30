@@ -24,6 +24,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
+/** How large subtitles are, before the size that was chosen for them; and in the small window, where they could not be read. */
+internal const val TEXT_SIZE = "38"
+internal const val TEXT_SIZE_SMALL = "54"
+
 /** [Mpv] for one video of an open player. The next episode has an engine of its own on the same mpv. */
 internal class MpvEngine(private val mpv: Mpv, private val languages: List<String>, private val scope: CoroutineScope) : PlaybackEngine {
     private var video = 0
@@ -146,7 +150,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
 
     private fun styled(style: SubtitleStyle) = mapOf(
         // (Older ones of mpv begin with a larger one.)
-        "sub-font-size" to "38",
+        "sub-font-size" to TEXT_SIZE,
         "sub-scale" to style.size.scale.toString(),
         "sub-border-style" to if (style.background) "opaque-box" else "outline-and-shadow",
         "sub-back-color" to if (style.background) "#B3000000" else "#00000000",

@@ -133,11 +133,38 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         override fun ancestorMoved(e: HierarchyEvent) = follow()
         override fun ancestorResized(e: HierarchyEvent) = follow()
     }
+    /** A Mac moves them with the small window by itself, and what is drawn in them has its place from the size before. */
+    private val ownPlace = object : ComponentAdapter() {
+        override fun componentMoved(e: ComponentEvent) = if (player.small.on) follow() else Unit
+        override fun componentResized(e: ComponentEvent) {
+            if (!player.small.on) return
+            follow()
+            layAgain(dialog)
+            dialog.validate()
+        }
+
+        private fun layAgain(component: Component) {
+            component.invalidate()
+            (component as? Container)?.components?.forEach(::layAgain)
+        }
+    }
     private val mouse = object : MouseAdapter() {
         override fun mouseMoved(e: MouseEvent) = at(e.locationOnScreen)
-        override fun mouseDragged(e: MouseEvent) = at(e.locationOnScreen)
+        override fun mouseDragged(e: MouseEvent) {
+            at(e.locationOnScreen)
+            if (player.small.on) player.small.dragged(e)
+        }
+
+        override fun mouseReleased(e: MouseEvent) {
+            if (!player.small.on) return
+            player.small.released()
+            if (e.component === picture && e.button == MouseEvent.BUTTON1) player.onClick()
+        }
+
         override fun mousePressed(e: MouseEvent) {
             touched()
+            // (The other program stays the one that is used.)
+            if (player.small.on) return player.small.pressed(e)
             owner.comeForward()
             // (The one that goes back.)
             if (e.button == 4) return player.close()
@@ -161,6 +188,7 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         surface.controls(dialog, owner)
         picture.addComponentListener(placed)
         picture.addHierarchyBoundsListener(moved)
+        if (surface.placesControls) dialog.addComponentListener(ownPlace)
         for (one in listOf(picture, dialog)) {
             one.addMouseListener(mouse)
             one.addMouseMotionListener(mouse)
@@ -207,6 +235,11 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         }
         player.mpv.watched = shown
         placeSubtitles()
+        val text = session to player.small.on
+        if (session.started && text != textOf) {
+            if (textOf?.second == true || text.second) player.mpv.setAll(mapOf("sub-font-size" to if (text.second) TEXT_SIZE_SMALL else TEXT_SIZE))
+            textOf = text
+        }
         // What shows without the bars.
         val other = !rests || ui.buffering || player.episodes.nextUp.state.value.card != null || player.episodes.skipIntro.run { offered && fresh }
         there((shown || other) && isAllowed)
@@ -214,9 +247,12 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
 
     private var subtitlePlace = 100
 
+    /** The video whose subtitles have their size, and whether that is the one for the small window. */
+    private var textOf: Pair<PlaybackSession, Boolean>? = null
+
     /** They make room for the bar. */
     private fun placeSubtitles() {
-        val room = if (shown) (100f * SUBTITLE_ROOM / height).roundToInt().coerceAtMost(40) else 0
+        val room = if (shown && !player.small.on) (100f * SUBTITLE_ROOM / height).roundToInt().coerceAtMost(40) else 0
         val place = 100 - maxOf(room, subtitleHeight)
         if (place == subtitlePlace) return
         subtitlePlace = place
@@ -267,7 +303,7 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
     private fun follow() {
         if (closed || drawn != null || !isThere || !picture.isShowing || picture.width <= 0) return
         val place = Rectangle(picture.locationOnScreen, picture.size)
-        if (dialog.bounds != place && !(surface.placesControls && dialog.isVisible)) dialog.bounds = place
+        if (dialog.bounds != place && !(surface.placesControls && dialog.isVisible && !player.small.on)) dialog.bounds = place
         if (dialog.isVisible) return
         leaveFullScreenAlone(dialog)
         dialog.isVisible = true

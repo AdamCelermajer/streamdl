@@ -90,25 +90,30 @@ internal object Windows {
      * exactly as it was, also when it was maximised. (Java's own full screen is the one of games: it
      * takes the screen for itself, minimises when something else is clicked, and comes back in a wrong size.)
      */
-    fun coverScreen(window: java.awt.Window): () -> Unit {
+    fun coverScreen(window: java.awt.Window): () -> Unit = withoutFrame(window) { handle, screen -> moveTo(handle, screen) }
+
+    /** Takes title bar and edges from [window] and leaves its place to others; returns what puts it back exactly as it was. */
+    fun withoutFrame(window: java.awt.Window): () -> Unit = withoutFrame(window) { handle, _ -> newFrame(handle) }
+
+    private fun withoutFrame(window: java.awt.Window, place: (WinDef.HWND, WinDef.RECT) -> Unit): () -> Unit {
         val handle = handle(window)
         val user = User32.INSTANCE
-        val place = WinUser.WINDOWPLACEMENT()
+        val before = WinUser.WINDOWPLACEMENT()
         val rect = WinDef.RECT()
         val screen = WinUser.MONITORINFO()
-        user.GetWindowPlacement(handle, place)
+        user.GetWindowPlacement(handle, before)
         user.GetWindowRect(handle, rect)
         user.GetMonitorInfo(user.MonitorFromWindow(handle, WinUser.MONITOR_DEFAULTTONEAREST), screen)
-        val before = user.GetWindowLong(handle, WinUser.GWL_STYLE)
+        val style = user.GetWindowLong(handle, WinUser.GWL_STYLE)
         // (No longer maximised either: Windows + Down would first make it small.)
-        user.SetWindowLong(handle, WinUser.GWL_STYLE, before and (FRAME or WinUser.WS_MAXIMIZE).inv())
-        moveTo(handle, screen.rcMonitor)
+        user.SetWindowLong(handle, WinUser.GWL_STYLE, style and (FRAME or WinUser.WS_MAXIMIZE).inv())
+        place(handle, screen.rcMonitor)
         val screens = screens()
         return {
             if (window.isDisplayable) {
                 // The screen it was on can be gone by now.
-                screens().takeIf { it != screens }?.let { left -> for (at in listOf(rect, place.rcNormalPosition)) move(at, left) }
-                uncoverScreen(handle, before, rect, place)
+                screens().takeIf { it != screens }?.let { left -> for (at in listOf(rect, before.rcNormalPosition)) move(at, left) }
+                uncoverScreen(handle, style, rect, before)
             }
         }
     }

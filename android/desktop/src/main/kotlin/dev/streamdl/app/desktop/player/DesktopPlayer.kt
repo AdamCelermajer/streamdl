@@ -8,6 +8,7 @@ import androidx.compose.ui.awt.ComposeWindow
 import dev.streamdl.app.desktop.FullScreen
 import dev.streamdl.app.desktop.DesktopPlatform
 import dev.streamdl.app.desktop.Memory
+import dev.streamdl.app.desktop.SmallWindow
 import dev.streamdl.app.desktop.Times
 import dev.streamdl.app.desktop.appScope
 import dev.streamdl.app.desktop.comeForward
@@ -103,6 +104,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         window.layeredPane.add(surface.component, JLayeredPane.PALETTE_LAYER as Any)
     }
 
+    val small = SmallWindow(window, fullScreen, platform.settings("window"))
     private val controls = ControlsWindow(this, surface, window, scope)
     private val hdr = if (Os.current == Os.LINUX && HdrWindow.isPossible) HdrWindow(mpv, controls::touched, ::press, ::close, ::noHdr).also { it.content = { controls.Content() } } else null
 
@@ -164,7 +166,9 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         media?.let(::tell)
         platform.paused.value = !(ui.playing || ui.waiting) || ui.error != null || ui.over || session.live.sound
         // (Another program in front can lie over it, or not: nobody says which.)
-        mpv.setInSight(hdr?.isOpen == true || window.isActive && !isMinimized)
+        mpv.setInSight(hdr?.isOpen == true || (window.isActive || small.on) && !isMinimized)
+        small.shapeIs(mpv.state.value.shape)
+        episodes.nextUp.small = small.on
     }
 
     /** An HDR film in full screen moves to the window that can show it, as long as the screen is in HDR mode. */
@@ -273,17 +277,30 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
 
     private var click: Job? = null
 
-    /** On the picture itself. One pauses, two make it full screen. */
+    /** On the picture itself. One pauses, two make it full screen. The small window has a button to pause, and two make it large. */
     fun onClick() {
+        if (small.on && small.moved) return
         if (click?.isActive == true) {
             click?.cancel()
-            fullScreen.toggle()
+            if (small.on) small.leave() else fullScreen.toggle()
         } else {
             click = scope.launch {
                 delay(DOUBLE_CLICK_MS)
-                if (canPlay) session.togglePlay()
+                if (canPlay && !small.on) session.togglePlay()
             }
         }
+    }
+
+    private fun toggleFull() {
+        if (small.on) small.leave()
+        else fullScreen.toggle()
+    }
+
+    /** The small window, and back. (A sound has nothing to show there.) */
+    fun toggleSmall() {
+        if (!SmallWindow.isPossible || session.live.sound && !small.on) return
+        controls.open(null)
+        small.toggle()
     }
 
     private val canPlay get() = session.started && !session.failed && !session.ended
@@ -326,8 +343,9 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
 
     private fun once(key: Int) {
         when (key) {
-            KeyEvent.VK_ESCAPE -> if (controls.open != null) controls.open(null) else if (fullScreen.on) fullScreen.leave() else close()
-            KeyEvent.VK_F, KeyEvent.VK_F11 -> fullScreen.toggle()
+            KeyEvent.VK_ESCAPE -> if (controls.open != null) controls.open(null) else if (small.on) small.leave() else if (fullScreen.on) fullScreen.leave() else close()
+            KeyEvent.VK_F, KeyEvent.VK_F11 -> toggleFull()
+            KeyEvent.VK_P -> toggleSmall()
             KeyEvent.VK_SPACE, KeyEvent.VK_K -> if (canPlay) session.togglePlay()
             KeyEvent.VK_M -> toggleMuted()
             KeyEvent.VK_N -> if (episodes.nextUp.state.value.next != null) episodes.nextUp.next()
@@ -347,7 +365,11 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         platform.paused.value = false
         FilmBytes.forget()
         settings.putString(VOLUME, mpv.state.value.volume.toString())
+        val aside = small.on && !window.isActive
+        small.leave(full = false)
         if (!wasFull) fullScreen.leave()
+        // (Another program is being used: the app's window does not come up over that.)
+        if (aside) window.toBack()
         screens.isVisible = true
         media?.close()
         controls.close()
@@ -380,7 +402,7 @@ internal class DesktopPlayer private constructor(request: PlayRequest, private v
         private val ARROWS = setOf(KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_UP, KeyEvent.VK_DOWN)
         private val KEYS = setOf(
             KeyEvent.VK_ESCAPE, KeyEvent.VK_F, KeyEvent.VK_F11, KeyEvent.VK_SPACE, KeyEvent.VK_K, KeyEvent.VK_M, KeyEvent.VK_N, KeyEvent.VK_C,
-            KeyEvent.VK_A, KeyEvent.VK_S, KeyEvent.VK_J, KeyEvent.VK_L,
+            KeyEvent.VK_A, KeyEvent.VK_S, KeyEvent.VK_J, KeyEvent.VK_L, KeyEvent.VK_P,
         ) + ARROWS
 
         /** mpv of the player before is still being stopped. */
