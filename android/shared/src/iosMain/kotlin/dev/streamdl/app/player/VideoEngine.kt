@@ -11,9 +11,6 @@ import platform.UIKit.UIView
  * Kept small and plain for Swift: Strings, numbers, no suspend functions, no default arguments.
  */
 interface VideoEngine {
-    /** The view the video is drawn into. */
-    val view: UIView
-
     /**
      * Opens [url] (http(s) or file) and starts playing at [startMs]. [userAgent] and [referrer]
      * are the only request headers VLC can send. [subtitleScale]: subtitle text size in percent
@@ -84,14 +81,60 @@ class EngineChapter(val startMs: Long, val name: String?)
 /** A track as VLC lists it. Of a sound track also its codec, as VLC's four letters in a number, and its channels; 0: not said. */
 class EngineTrack(val id: Int, val name: String, val codec: Int, val channels: Int)
 
-/** Makes a fresh [VideoEngine] for each player screen (Swift: `VlcEngineFactory`). */
+/** Makes a [VideoScreen] for each player (Swift: `VlcEngineFactory`). */
 interface VideoEngineFactory {
-    fun create(): VideoEngine
+    fun screen(): VideoScreen
+}
+
+/**
+ * Where one player shows its videos, one after the other: in its own screen, or in the system's small window over
+ * other apps (Swift: `VlcScreen`). Main thread only.
+ */
+interface VideoScreen {
+    val view: UIView
+
+    /** For the next video; the one before is not shown any more. */
+    fun engine(): VideoEngine
+    fun listen(events: SmallWindowEvents)
+
+    /** The device has a small window, and the video of now can be shown there. */
+    fun canBeSmall(): Boolean
+
+    /** The small window is there, or on its way. */
+    fun isSmall(): Boolean
+
+    /** It is there, but nobody can see it: the phone is locked. */
+    fun isHidden(): Boolean
+    fun makeSmall()
+    fun makeFull()
+
+    /** What plays, for the small window's own bar and button. It counts on from [positionMs] by itself. */
+    fun show(playing: Boolean, positionMs: Long, durationMs: Long, speed: Float, live: Boolean, sound: Boolean)
+
+    /** For good: the small window goes, too. */
+    fun dispose()
+}
+
+/** What happens in the small window. */
+interface SmallWindowEvents {
+    /** [asked]: by its button, not because the app was being left. */
+    fun opened(asked: Boolean)
+
+    /** It wants to go back into the player's screen, which has to be there when [done] is called. */
+    fun back(done: () -> Unit)
+
+    /** It is gone: [back] into the player's screen, or closed. */
+    fun closed(back: Boolean)
+
+    /** The phone was locked, or unlocked. */
+    fun hidden(on: Boolean)
+    fun play()
+    fun pause()
+    fun seekBy(ms: Long)
 }
 
 /** [VideoEngine] for a [PlaybackSession]: what VLC needs to be told, and what it cannot do. */
 internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
-    val view: UIView get() = vlc.view
     private val place = SoughtPlace()
     private val files = OfferedSubtitles(object : OfferedSubtitles.Tracks {
         override fun ids() = vlc.subtitleTracks().map { it.id }

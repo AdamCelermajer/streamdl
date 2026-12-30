@@ -35,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,11 +58,14 @@ import dev.streamdl.app.ui.icons.PlayArrow
 import dev.streamdl.app.ui.icons.Replay10
 import dev.streamdl.app.ui.icons.Settings
 import dev.streamdl.app.ui.icons.SkipNext
+import dev.streamdl.app.ui.icons.SmallWindow
 import dev.streamdl.app.ui.icons.Subtitles
 import dev.streamdl.app.ui.theme.Palette
 import dev.streamdl.app.ui.theme.StreamDlTheme
 import kotlin.math.abs
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -83,13 +85,17 @@ import platform.UIKit.UIModalPresentationFullScreen
 import platform.UIKit.UIScreen
 import platform.UIKit.UIViewController
 import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_after
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_time
 
-/** Opens and closes the full-screen player (a Compose view controller presented over the app). */
+/** Opens and closes the player: a Compose view controller presented over the app, and the small window. */
 object IosPlayer {
+    private var player: OpenPlayer? = null
+
+    /** The view controller of [player], while it has one. */
     private var current: UIViewController? = null
 
     /** Players being dismissed (their animation runs); a new one is shown when they are gone. */
@@ -98,35 +104,53 @@ object IosPlayer {
 
     fun present(request: PlayRequest, engines: VideoEngineFactory) {
         dispatch_async(dispatch_get_main_queue()) {
-            close()
-            whenNoDismissal { show(request, engines) }
+            player?.end()
+            whenNoDismissal {
+                val opened = OpenPlayer(request, engines, show = ::show, hide = ::hide, onEnd = ::ended)
+                player = opened
+                show(opened) {}
+                // (Nothing to show it over.)
+                if (current == null) opened.end()
+            }
         }
     }
 
-    private fun show(request: PlayRequest, engines: VideoEngineFactory) {
-        // The app's controller, or what it shows modally (a sheet); not a player going away.
-        val host = topController()?.takeIf { !it.isBeingDismissed() } ?: return
-        var controller: UIViewController? = null
-        controller = ComposeUIViewController {
-            IosPlayerScreen(request, engines, onClose = { controller?.let(::dismiss) })
-        }
-        controller.modalPresentationStyle = UIModalPresentationFullScreen
-        current = controller
-        host.presentViewController(controller, animated = true) {
-            // Only once it is on screen, and only if it was not closed meanwhile: a player that
-            // could not be shown never leaves the screen lock off.
-            Awake.watching(current === controller && controller.presentingViewController != null)
+    /** [done]: it is on the screen. */
+    private fun show(shown: OpenPlayer, done: () -> Unit) {
+        whenNoDismissal {
+            // The app's controller, or what it shows modally (a sheet); not a player going away.
+            val host = topController()?.takeIf { !it.isBeingDismissed() && player === shown && current == null }
+            if (host != null) {
+                val controller = ComposeUIViewController { IosPlayerScreen(shown) }
+                controller.modalPresentationStyle = UIModalPresentationFullScreen
+                current = controller
+                host.presentViewController(controller, animated = !shown.isSmall) {
+                    // Only once it is on screen, and only if it was not closed meanwhile: a player that
+                    // could not be shown never leaves the screen lock off.
+                    Awake.watching(current === controller && controller.presentingViewController != null)
+                    done()
+                }
+            } else {
+                done()
+            }
         }
     }
 
-    /** Closes a player that is open (main thread). */
+    /** Closes a player that lies over the app (main thread). */
     fun close() {
-        current?.let(::dismiss)
+        if (current != null) player?.end()
     }
 
-    private fun dismiss(controller: UIViewController) {
-        if (current === controller) current = null
+    private fun ended(player: OpenPlayer) {
+        if (this.player !== player) return
+        this.player = null
         Awake.watching(false)
+        hide()
+    }
+
+    private fun hide() {
+        val controller = current ?: return
+        current = null
         // Never shown, already gone, or already being dismissed: nothing to wait for.
         if (controller.presentingViewController == null || dismissing.any { it === controller }) return
         dismissing += controller
@@ -154,7 +178,7 @@ object IosPlayer {
 }
 
 /** The brightness of the screen, as chosen in the player: the one from before is back when it closes or the app is left. */
-private class ScreenLight {
+internal class ScreenLight {
     private var before: Double? = null
     private var chosen: Double? = null
 
@@ -182,102 +206,215 @@ private fun deviceLanguages(): List<String> =
     NSLocale.preferredLanguages.mapNotNull { (it as? String)?.substringBefore('-')?.lowercase() }.distinct()
 
 /** The iPhone around the player. */
-private object IosHost : PlayerHost {
+private class IosHost(private val screen: VideoScreen, private val onKeys: (PlayerKeys) -> Unit) : PlayerHost {
     override fun languages() = deviceLanguages()
     override fun downloadLanguages() = dev.streamdl.app.player.downloadLanguages()
     override fun fileExists(path: String) = NSFileManager.defaultManager.fileExistsAtPath(path)
-    override fun onScreen() = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground
+    override fun onScreen() =
+        UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground || screen.isSmall() && !screen.isHidden()
     override fun keepScreenOn(on: Boolean) = Awake.watching(on)
 
-    override fun nowPlaying(request: PlayRequest, keys: PlayerKeys) = IosNowPlaying(request, keys)
+    override fun nowPlaying(request: PlayRequest, keys: PlayerKeys): NowPlaying {
+        onKeys(keys)
+        val system = IosNowPlaying(request, keys)
+        return object : NowPlaying {
+            override fun show(now: NowPlayingState) {
+                system.show(now)
+                screen.show(now.playing, now.positionMs, now.durationMs, now.speed, now.live, now.sound)
+            }
+
+            override fun close() = system.close()
+        }
+    }
 }
 
-/** The player, one episode after the other. */
+/**
+ * One open player, one episode after the other. Its screen can go while the film plays on in the small window
+ * ([PlayerPlace]), and iOS draws no screen of an app in the background: so what has to go on is here.
+ * Main thread only.
+ */
+internal class OpenPlayer(
+    request: PlayRequest,
+    engines: VideoEngineFactory,
+    private val show: (OpenPlayer, () -> Unit) -> Unit,
+    private val hide: () -> Unit,
+    private val onEnd: (OpenPlayer) -> Unit,
+) {
+    val scope = MainScope()
+    val screen = engines.screen()
+
+    /** What the system's buttons do with the video of now. */
+    private var keys: PlayerKeys? = null
+    val episodes = PlayerEpisodes(request, { VlcPlayback(screen.engine()) }, IosHost(screen) { keys = it }, scope, ::end, ::begin)
+    val isSmall get() = place.small
+
+    /** The small window can be opened now. */
+    var canBeSmall by mutableStateOf(false)
+        private set
+    private var ended = false
+    private val observers = ArrayList<NSObjectProtocol>()
+
+    private val place = PlayerPlace(object : PlayerPlace.Act {
+        override fun hideScreen() = hide()
+        override fun showScreen(done: () -> Unit) = show(this@OpenPlayer, done)
+        override fun pause() = pauseUnseen()
+        override fun makeFull() = screen.makeFull()
+        override fun seenAgain() = episodes.session.seenAgain()
+        override fun close() = finishing { episodes.session.close() }
+    })
+
+    init {
+        screen.listen(object : SmallWindowEvents {
+            override fun opened(asked: Boolean) {
+                episodes.nextUp.small = true
+                place.opened(asked, active = UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)
+            }
+
+            override fun back(done: () -> Unit) = place.back(done)
+            override fun closed(back: Boolean) {
+                episodes.nextUp.small = false
+                place.closed(back)
+                // Nothing starts while the app is not on screen.
+                if (!inFront()) episodes.nextUp.setActive(false)
+            }
+
+            override fun hidden(on: Boolean) = place.hidden(on)
+            override fun play() {
+                keys?.play()
+            }
+
+            override fun pause() {
+                keys?.pause()
+            }
+
+            override fun seekBy(ms: Long) {
+                keys?.seekBy(ms)
+            }
+        })
+        observe(UIApplicationDidEnterBackgroundNotification) {
+            val small = screen.isSmall()
+            if (!small) episodes.nextUp.setActive(false)
+            place.left(small)
+        }
+        observe(UIApplicationWillEnterForegroundNotification) {
+            episodes.nextUp.setActive(true)
+            place.returns()
+        }
+        observe(UIApplicationDidBecomeActiveNotification) { place.returned() }
+        episodes.nextUp.start(request)
+        begin(episodes.session)
+        scope.launch {
+            while (isActive) {
+                delay(250)
+                tick()
+            }
+        }
+    }
+
+    private fun inFront() = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground
+
+    private fun observe(name: String?, action: () -> Unit) {
+        observers += NSNotificationCenter.defaultCenter.addObserverForName(name, null, NSOperationQueue.mainQueue) { _ -> action() }
+    }
+
+    private fun begin(session: PlaybackSession) {
+        // The controls (title, time) stay 5 s after the player opens, then go while it plays.
+        session.ui.lastTouch = dev.streamdl.app.platform.monotonicMillis()
+        scope.launch {
+            session.load(null)
+            session.attachSubtitles()
+        }
+        scope.launch { session.followTorrent { false } }
+    }
+
+    private fun tick() {
+        episodes.tick()
+        if (ended) return
+        val session = episodes.session
+        val ui = session.ui
+        canBeSmall = screen.canBeSmall()
+        // The controls go away after 5 s without a touch while it plays.
+        if (ui.controls && ui.playing && !session.live.sound && ui.menu == null && dev.streamdl.app.platform.monotonicMillis() - ui.lastTouch > 5_000) ui.controls = false
+        if (ui.error != null || session.ended && episodes.nextUp.state.value.card != NextUpCard.Working) place.needsScreen()
+    }
+
+    /** Paused, with a report. (Not sound without a picture: radio goes on with the screen locked.) */
+    private fun pauseUnseen() {
+        val session = episodes.session
+        if (ended || session.live.sound) return
+        finishing {
+            if (session.engine.isPlaying()) session.togglePlay()
+            session.letDownloadsGoOn()
+        }
+    }
+
+    /**
+     * iOS suspends the app soon after it leaves the screen: a background task gives the report of [work] the
+     * time to go out, and the downloads that waited for the film to start.
+     */
+    private fun finishing(work: () -> Unit) {
+        val app = UIApplication.sharedApplication
+        var task = UIBackgroundTaskInvalid
+        val end: () -> Unit = {
+            if (task != UIBackgroundTaskInvalid) {
+                app.endBackgroundTask(task)
+                task = UIBackgroundTaskInvalid
+            }
+        }
+        task = app.beginBackgroundTaskWithName("streamdl.player.paused", expirationHandler = end)
+        work()
+        PlaybackReports.afterSent { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3_000_000_000L), dispatch_get_main_queue()) { end() } }
+    }
+
+    /** Closes it, with its screen and the small window. */
+    fun end() {
+        if (ended) return
+        ended = true
+        observers.forEach(NSNotificationCenter.defaultCenter::removeObserver)
+        observers.clear()
+        episodes.nextUp.stop()
+        // Also when it was closed from outside: the place is kept, and the lock screen lets go of it.
+        episodes.session.leave(finished = false)
+        screen.dispose()
+        scope.cancel()
+        onEnd(this)
+    }
+}
+
+/** The player's screen. */
 @Composable
-internal fun IosPlayerScreen(request: PlayRequest, engines: VideoEngineFactory, onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val episodes = remember { PlayerEpisodes(request, { VlcPlayback(engines.create()) }, IosHost, scope, onClose) }
+internal fun IosPlayerScreen(player: OpenPlayer) {
     val light = remember { ScreenLight() }
     DisposableEffect(Unit) {
-        val nextUp = episodes.nextUp
-        nextUp.start(request)
-        // Nothing starts while the app is not on screen.
         val center = NSNotificationCenter.defaultCenter
-        val observers = listOf(UIApplicationDidEnterBackgroundNotification to false, UIApplicationWillEnterForegroundNotification to true).map { (name, active) ->
-            center.addObserverForName(name, null, NSOperationQueue.mainQueue) { _ -> nextUp.setActive(active) }
-        } + listOf(UIApplicationWillResignActiveNotification to false, UIApplicationDidBecomeActiveNotification to true).map { (name, active) ->
+        val observers = listOf(UIApplicationWillResignActiveNotification to false, UIApplicationDidBecomeActiveNotification to true).map { (name, active) ->
             center.addObserverForName(name, null, NSOperationQueue.mainQueue) { _ -> light.setActive(active) }
         }
         onDispose {
             observers.forEach(center::removeObserver)
-            nextUp.stop()
             light.setActive(false)
         }
     }
-    key(episodes.session) { EpisodeScreen(episodes, light) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        UIKitView(
+            factory = { player.screen.view },
+            modifier = Modifier.fillMaxSize(),
+            properties = UIKitInteropProperties(interactionMode = null),
+        )
+        key(player.episodes.session) { EpisodeScreen(player, light) }
+    }
 }
 
-/** One video (VLC's view) with Compose controls, menus and the error screen. */
+/** The Compose controls, menus and the error screen over one video. */
 @Composable
-private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
+private fun EpisodeScreen(player: OpenPlayer, light: ScreenLight) {
+    val episodes = player.episodes
     val session = remember { episodes.session }
     val nextUp = episodes.nextUp
     val skipIntro = episodes.skipIntro
     val ui = session.ui
-    val engine = session.engine
     val request = session.request
     val next by nextUp.state.collectAsState()
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(Unit) {
-        session.load(null)
-        session.attachSubtitles()
-    }
-    LaunchedEffect(Unit) { session.followTorrent { false } }
-    LaunchedEffect(Unit) {
-        // The controls (title, time) stay 5 s after the player opens, then go while it plays.
-        ui.lastTouch = dev.streamdl.app.platform.monotonicMillis()
-        while (isActive) {
-            delay(250)
-            episodes.tick()
-            val now = dev.streamdl.app.platform.monotonicMillis()
-            // The controls go away after 5 s without a touch while it plays.
-            if (ui.controls && ui.playing && !session.live.sound && ui.menu == null && now - ui.lastTouch > 5_000) ui.controls = false
-        }
-    }
-    DisposableEffect(Unit) {
-        // To the background: paused (VLC cannot play on without a view), with a report.
-        val observer = NSNotificationCenter.defaultCenter.addObserverForName(
-            UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue,
-        ) { _ ->
-            // (Not sound without a picture: radio goes on with the screen locked.)
-            if (!session.live.sound) {
-                // iOS suspends the app soon after it leaves the screen: a background task gives the
-                // PAUSED report the time to go out, and the downloads that waited for the film to start.
-                val app = UIApplication.sharedApplication
-                var task = UIBackgroundTaskInvalid
-                val end: () -> Unit = {
-                    if (task != UIBackgroundTaskInvalid) {
-                        app.endBackgroundTask(task)
-                        task = UIBackgroundTaskInvalid
-                    }
-                }
-                task = app.beginBackgroundTaskWithName("streamdl.player.paused", expirationHandler = end)
-                if (engine.isPlaying()) session.togglePlay()
-                session.letDownloadsGoOn()
-                PlaybackReports.afterSent { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3_000_000_000L), dispatch_get_main_queue()) { end() } }
-            }
-        }
-        val back = NSNotificationCenter.defaultCenter.addObserverForName(
-            UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue,
-        ) { _ -> session.seenAgain() }
-        onDispose {
-            NSNotificationCenter.defaultCenter.removeObserver(observer)
-            NSNotificationCenter.defaultCenter.removeObserver(back)
-            // Also when it was closed from outside: the place is kept, and the lock screen lets go of it.
-            session.leave(finished = false)
-        }
-    }
 
     fun touched() {
         nextUp.touched()
@@ -285,12 +422,7 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
     }
 
     StreamDlTheme {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            UIKitView(
-                factory = { (engine as VlcPlayback).view },
-                modifier = Modifier.fillMaxSize(),
-                properties = UIKitInteropProperties(interactionMode = null),
-            )
+        Box(Modifier.fillMaxSize()) {
             // Taps on the video show or hide the controls. A finger that slides changes the time or the
             // brightness (an app cannot set the volume of an iPhone).
             Box(
@@ -349,7 +481,7 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
                 }
             }
             if (ui.controls && ui.error == null && !ui.over) {
-                Controls(request, ui, session, onTouch = ::touched, onSeekTo = session::seekTo, onNext = if (next.next != null) nextUp::next else null)
+                Controls(request, ui, session, onTouch = ::touched, onSeekTo = session::seekTo, onNext = if (next.next != null) nextUp::next else null, onSmall = if (player.canBeSmall) player.screen::makeSmall else null)
             }
             if (ui.error == null) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -368,7 +500,7 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
                     message = message,
                     canRetry = ui.canRetry && request.stream != null,
                     canOther = request.stream != null,
-                    onRetry = { scope.launch { session.retry() } },
+                    onRetry = { player.scope.launch { session.retry() } },
                     onOther = { session.otherStreams() },
                     onBack = { session.close() },
                 )
@@ -378,7 +510,7 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
             LaunchedEffect(style) {
                 delay(900)
                 // (Not cut off by the next tap.)
-                scope.launch { session.setSubtitleStyle(style) }
+                player.scope.launch { session.setSubtitleStyle(style) }
             }
             ui.menu?.let { menu ->
                 // Tracks are found, and loaded, a little at a time.
@@ -415,7 +547,7 @@ private fun EpisodeScreen(episodes: PlayerEpisodes, light: ScreenLight) {
 }
 
 @Composable
-private fun Controls(request: PlayRequest, ui: PlayerUi, session: PlaybackSession, onTouch: () -> Unit, onSeekTo: (Long) -> Unit, onNext: (() -> Unit)?) {
+private fun Controls(request: PlayRequest, ui: PlayerUi, session: PlaybackSession, onTouch: () -> Unit, onSeekTo: (Long) -> Unit, onNext: (() -> Unit)?, onSmall: (() -> Unit)?) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -448,6 +580,10 @@ private fun Controls(request: PlayRequest, ui: PlayerUi, session: PlaybackSessio
                 ui.menuContent = session.menuContent(PlayerMenu.SETTINGS)
                 ui.menu = PlayerMenu.SETTINGS
             }) { Icon(Icons.Rounded.Settings, contentDescription = "Speed", tint = Color.White) }
+            if (onSmall != null) IconButton(onClick = {
+                onTouch()
+                onSmall()
+            }) { Icon(Icons.Rounded.SmallWindow, contentDescription = "Picture in picture", tint = Color.White) }
         }
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!session.live.live) SkipButton(Icons.Rounded.Replay10, "Back 10 seconds") {

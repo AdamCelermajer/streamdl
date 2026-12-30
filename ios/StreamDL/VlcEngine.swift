@@ -2,29 +2,28 @@ import UIKit
 import MobileVLCKit
 import StreamDLShared
 
-/// Makes the player of each player screen (Kotlin: `VideoEngineFactory`).
+/// Makes what each player shows its videos on (Kotlin: `VideoEngineFactory`).
 final class VlcEngineFactory: NSObject, SharedVideoEngineFactory {
-    func create() -> SharedVideoEngine {
-        VlcEngine()
+    override init() {
+        VideoSurface.addToVLC()
+        super.init()
     }
+
+    func screen() -> SharedVideoScreen { VlcScreen() }
 }
 
 /// VLCKit (MobileVLCKit 3) behind Kotlin's `VideoEngine`: the Compose player screen
-/// (IosPlayer.kt) draws its controls over `view` and asks this for the state 4 times a second.
+/// (IosPlayer.kt) draws its controls over the video and asks this for the state 4 times a second.
 /// Main thread only.
 final class VlcEngine: NSObject, SharedVideoEngine {
     private let player = VLCMediaPlayer()
-    private let videoView: UIView = {
-        let v = UIView()
-        v.backgroundColor = .black
-        return v
-    }()
+    private let box: UIView
 
-    var view: UIView { videoView }
-
-    override init() {
+    /// `box`: where VLC draws (VideoSurface.h).
+    init(box: UIView) {
+        self.box = box
         super.init()
-        player.drawable = videoView
+        player.drawable = box
     }
 
     func open(url: String, userAgent: String?, referrer: String?, startMs: Int64, subtitleScale: Int32) {
@@ -53,17 +52,18 @@ final class VlcEngine: NSObject, SharedVideoEngine {
     private static let disposeQueue = DispatchQueue(label: "dev.streamdl.vlc.dispose")
 
     /// Stopping can wait for a stalled network stream, so it runs on a queue of its own. The
-    /// block keeps the player (and the view it draws into) alive until it has stopped, then lets
+    /// block keeps the player (and the box it draws into) alive until it has stopped, then lets
     /// go of both on the main thread, where UIKit objects must be released.
     func dispose() {
         if disposed { return }
         disposed = true
         let player = self.player
-        let view = self.videoView
+        let box = self.box
         Self.disposeQueue.async {
             player.stop()
             DispatchQueue.main.async {
-                withExtendedLifetime((player, view)) {}
+                box.removeFromSuperview()
+                withExtendedLifetime(player) {}
             }
         }
     }

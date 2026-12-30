@@ -19,6 +19,8 @@ internal class PlayerEpisodes(
     private val host: PlayerHost,
     private val scope: CoroutineScope,
     private val onClose: () -> Unit,
+    /** The next episode has taken over: it is to be loaded. (A screen that follows [session] may not be there.) */
+    private val onNext: (PlaybackSession) -> Unit = {},
 ) : NextUpPlayer {
     val nextUp: NextUp = NextUp(scope, CoreNextUpSource, this, autoplay = { session.prefs.autoplayNext })
     val skipIntro = SkipIntro()
@@ -64,6 +66,7 @@ internal class PlayerEpisodes(
         skipIntro.reset()
         reportedAt = 0
         session = open(request, before.choices(), follows = true)
+        onNext(session)
         nextUp.start(request)
     }
 
