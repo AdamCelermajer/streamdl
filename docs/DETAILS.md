@@ -141,7 +141,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 - **Linux** is a beta: tried with an Intel graphics chip only, not yet with cards of AMD or NVIDIA, nor on a screen in HDR.
   No picture-in-picture.
 - **Picture-in-picture on the iPhone and iPad** was tested on simulated ones, not yet on a real one. A video that is stored turned
-  by 90 degrees and a 360 degree video have none. On Windows it is not tested yet.
+  by 90 degrees and a 360 degree video have none.
 - **Windows and Mac**: not signed with a certificate, so both ask before the first start ([what to click](DESKTOP_INSTALL.md)).
   Radio and podcasts stop when their player is closed. Media keys on Linux only.
 - **Torrents** were tested on Linux with made-up seeders and with freely licensed films, not yet on
