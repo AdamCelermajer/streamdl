@@ -846,6 +846,13 @@ fun DetailScreen(
                         ) { vm.setWatched(null, !watched, app::say) },
                     )
                 }
+                // The whole season with one press, as far as it is out and not here yet.
+                else if (onTv) {
+                    val missing = state.episodes.filter { video -> video.id !in notOut && video.id !in queueByVideo && offlineKey(meta.id, video.id).let { it !in offlineFiles && it !in picking } }
+                    if (missing.isNotEmpty()) add(
+                        TitleAction(if (missing.size == 1) "Download 1 episode" else "Download ${missing.size} episodes", House.download) { app.smartDownloadAll(missing.map { targetOf(meta, it).snapshot }, meta.runtime) },
+                    )
+                }
                 meta.trailerUrl?.let { trailer ->
                     add(TitleAction("Trailer", Icons.Rounded.Movie, spoken = "Trailer. Opens ${placeOf(trailer)}") { if (!uriHandler.openOutside(trailer)) app.say("No app can open the trailer") })
                 }
@@ -873,9 +880,10 @@ fun DetailScreen(
                     val file = offlineFiles[offlineKey(meta.id, video.id)]
                     val queued = queueByVideo[video.id]
                     val day = remember(video.released, now) { releasedAt(video.released)?.let { (if (it > now) "Out " else "") + releaseDay(it, now, DeviceOffset).let { day -> if (day.last().isDigit()) day.substringAfter(' ') else day } } } ?: if (out) null else "Not out yet"
+                    val left = timeLeft(state, video.id).takeIf { it > 0 }?.let { formatEta(it / 1000) }
                     val note = when {
-                        file != null -> "Downloaded"
-                        queued == null -> if (video.watched) "Watched" else null
+                        file != null -> listOfNotNull("Downloaded", left).joinToString(", ")
+                        queued == null -> left ?: if (video.watched) "Watched" else null
                         queued.state == DownloadState.FAILED -> "Download failed"
                         queued.state == DownloadState.PAUSED -> "Download paused"
                         else -> "Downloading ${(queued.progress * 100).toInt()}%"
@@ -889,7 +897,9 @@ fun DetailScreen(
                     val icon = when (queued?.state) { null -> House.download; DownloadState.FAILED -> House.retry; DownloadState.PAUSED -> House.play; else -> House.pause }
                     val cancel = queued?.takeIf { fetch != null }?.let { item -> RowAction("Cancel the download", danger = true, icon = House.close) { app.askCancel(item) } }
                     val marks = remember(meta.videos, video) { if (fromDevice) emptyList() else markChoices(meta.videos, video, now) }
-                    EpisodeState(day, note, !out, listOfNotNull(fetch?.let { RowAction(it, icon = icon) { fetchEpisode(video) } }, cancel) + (if (out || video.watched) marks else emptyList()).map { RowAction(it.label, icon = House.watched) { vm.setWatched(it.videos, it.watched, app::say) } })
+                    // (Offline that is what OK does.)
+                    val fromHere = file?.takeIf { online && !fromDevice }?.let { RowAction("Play download", icon = House.play) { PlayerLauncher.play(offlineRequest(targetOf(meta, video), it)) } }
+                    EpisodeState(day, note, !out, listOfNotNull(fromHere, fetch?.let { RowAction(it, icon = icon) { fetchEpisode(video) } }, cancel) + (if (out || video.watched) marks else emptyList()).map { RowAction(it.label, icon = House.watched) { vm.setWatched(it.videos, it.watched, app::say) } })
                 },
                 onEpisode = openEpisode,
             )
