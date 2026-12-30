@@ -36,7 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -199,7 +201,9 @@ internal fun TvAddons(
             }
         }
         TopFade(list, 16.dp, 186.dp, 484.dp)
-        if (addon != null && !address) Details(addon, installedAs(addon, installed), busy, signedIn, vm, first, Modifier.padding(start = 520.dp, top = 190.dp).width(384.dp).onFocusChanged { inDetails = it.hasFocus }, onRemove = { leaving = addon.transportUrl }, ::back)
+        // The places of all that are installed, also while only one kind is shown.
+        val places = if (shelf == Shelf.Installed && query.isBlank()) shown.map { it.transportUrl } else emptyList()
+        if (addon != null && !address) Details(addon, installedAs(addon, installed), busy, signedIn, places, vm, first, Modifier.padding(start = 520.dp, top = 190.dp).width(384.dp).onFocusChanged { inDetails = it.hasFocus }, onRemove = { leaving = addon.transportUrl }, ::back)
     }
 }
 
@@ -243,7 +247,7 @@ internal fun AddonTile(addon: Addon, size: Dp, corner: Dp) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Details(addon: Addon, own: Addon?, busy: Set<String>, signedIn: Boolean, vm: AddonsViewModel, first: FocusRequester, modifier: Modifier, onRemove: () -> Unit, onClose: () -> Unit) = Column(modifier) {
+private fun Details(addon: Addon, own: Addon?, busy: Set<String>, signedIn: Boolean, places: List<String>, vm: AddonsViewModel, first: FocusRequester, modifier: Modifier, onRemove: () -> Unit, onClose: () -> Unit) = Column(modifier) {
     val browser = LocalUriHandler.current
     val page = own ?: addon
     Row(Modifier.heightIn(min = 76.dp), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -291,6 +295,16 @@ private fun Details(addon: Addon, own: Addon?, busy: Set<String>, signedIn: Bool
             }
         }
         Button(onClose, if (own != null && !sets && own.`protected`) begin else Modifier) { Text("Close", maxLines = 1) }
+    }
+    // The addons are asked, and their rows stand, in this order. (At the end of its way a key stays, with the remote on it.)
+    if (addon.transportUrl in places && places.size > 1) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (up in listOf(true, false)) {
+            val after = moved(places, addon.transportUrl, if (up) -1 else 1)
+            Button({ if (after != null) vm.arrange(after) }, Modifier.alpha(if (after != null) 1f else 0.5f)) {
+                Icon(House.down, null, Modifier.padding(end = 10.dp).size(20.dp).rotate(if (up) 180f else 0f))
+                Text(if (up) "Move up" else "Move down", maxLines = 1)
+            }
+        }
     }
     if (sure) Text(if (signedIn) "Press OK again. It is removed on all your devices." else "Press OK again to remove it.", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = Stage.Mid)
 }
