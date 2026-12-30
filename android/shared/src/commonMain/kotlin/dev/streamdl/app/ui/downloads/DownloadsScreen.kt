@@ -146,6 +146,9 @@ fun DownloadsScreen(
     }
     // The X sits next to Pause: a slip must not throw away gigabytes.
     val cancel = { item: DownloadItem -> app.askCancel(item) }
+    val cancelAll = { line: Line.Waiting ->
+        pending = PendingDelete("Cancel ${line.items.size} downloads?", line.which, "Cancel them") { line.items.forEach { app.cancel(it.id) } }
+    }
     val deleteShow = { show: OfflineShow ->
         pending = PendingDelete("Delete ${show.name}?", "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(show.sizeBytes)}") { app.deleteTitle(show.metaId) }
     }
@@ -155,7 +158,7 @@ fun DownloadsScreen(
     if (onTv) when {
         library == null -> LoadingBox()
         !hasOffline && downloads.isEmpty() -> MessageBox(House.download, "No downloads yet", detail = "Movies and episodes you download play without a connection.", actionLabel = if (online) "Browse" else null, onAction = if (online) onBrowse else null)
-        else -> TvDownloads(app, downloads, shows, movies, storage, folderNow, onOpenShow, onOpenTitle, otherStream, cancel, deleteShow, deleteMovie) { delete, request -> fileActions(app, delete, request) }
+        else -> TvDownloads(app, downloads, shows, movies, storage, folderNow, onOpenShow, onOpenTitle, otherStream, cancel, cancelAll, deleteShow, deleteMovie) { delete, request -> fileActions(app, delete, request) }
     }
     else Column(Modifier.fillMaxSize()) {
         val list = rememberLazyListState()

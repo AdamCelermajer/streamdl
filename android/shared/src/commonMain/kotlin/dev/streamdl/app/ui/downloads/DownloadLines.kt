@@ -13,7 +13,7 @@ import dev.streamdl.app.bridge.OfflineShow
 import dev.streamdl.app.ui.common.formatBytes
 import dev.streamdl.app.ui.common.formatSpeed
 
-// The rules of the page of downloads on a computer: its lines, what they say, and what is selected.
+// The rules of the page of downloads on a computer: its lines, what they say, and what is selected. (A television has its lines, too.)
 
 /** Something on the page that can be clicked and selected. */
 internal sealed interface Line {

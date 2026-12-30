@@ -70,13 +70,14 @@ import kotlin.coroutines.resume
 @Composable
 internal fun TvDownloads(
     app: AppViewModel, downloads: List<DownloadItem>, shows: List<OfflineShow>, movies: List<OfflineMovie>, stats: StorageStats?, folder: DownloadFolder.Now?,
-    onOpenShow: (String) -> Unit, onOpenTitle: (kind: String, metaId: String) -> Unit, onOtherStream: (DownloadItem) -> Unit, onCancel: (DownloadItem) -> Unit, onDeleteShow: (OfflineShow) -> Unit, onDeleteMovie: (OfflineMovie) -> Unit,
+    onOpenShow: (String) -> Unit, onOpenTitle: (kind: String, metaId: String) -> Unit, onOtherStream: (DownloadItem) -> Unit, onCancel: (DownloadItem) -> Unit, onCancelAll: (Line.Waiting) -> Unit, onDeleteShow: (OfflineShow) -> Unit, onDeleteMovie: (OfflineMovie) -> Unit,
     fileActions: (delete: () -> Unit, request: () -> PlayRequest) -> List<RowAction>,
 ) {
     val remote = rememberRemotePlace()
     val list = rememberLazyListState()
-    val first = downloads.firstOrNull()?.let { "q:${it.id}" } ?: shows.firstOrNull()?.let { "show:${it.metaId}" } ?: movies.firstOrNull()?.let { "movie:${it.downloadId}" }
-    RemoteStays(remote, remember(downloads, shows, movies) { downloads.map { "q:${it.id}" } + shows.map { "show:${it.metaId}" } + movies.map { "movie:${it.downloadId}" } })
+    val lines = remember(downloads) { loadingLines(downloads) }
+    val first = lines.firstOrNull()?.let { "q:${it.id}" } ?: shows.firstOrNull()?.let { "show:${it.metaId}" } ?: movies.firstOrNull()?.let { "movie:${it.downloadId}" }
+    RemoteStays(remote, remember(lines, shows, movies) { lines.map { "q:${it.id}" } + shows.map { "show:${it.metaId}" } + movies.map { "movie:${it.downloadId}" } })
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = TvSide, top = 79.dp).width(204.dp)) {
             Text("Downloads", style = MaterialTheme.typography.displayMedium, maxLines = 1, softWrap = false)
@@ -103,42 +104,9 @@ internal fun TvDownloads(
                 Modifier.padding(start = RowsFrom, top = MenuFoot).width(RowsWide).fillMaxHeight().focusRestorer(), list, contentPadding = PaddingValues(top = 12.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (downloads.isNotEmpty()) item(key = "downloading") { RowsHeading("Downloading", first = true) }
-                items(downloads, key = { "q:${it.id}" }, contentType = { "film" }) { item ->
-                    val failed = item.state == DownloadState.FAILED
-                    val menu = rememberRowMenu(
-                        listOf(
-                            RowAction("Open details", icon = House.info) { onOpenTitle(item.kind, item.metaId) },
-                            RowAction("Choose another version", icon = House.episodes) { onOtherStream(item) },
-                            RowAction(if (failed) "Remove" else "Cancel the download", danger = true, icon = House.close) { onCancel(item) },
-                        ),
-                        item.title, listOfNotNull(item.subtitle.takeIf { it.isNotBlank() }?.let(::spokenEpisode)),
-                    )
-                    FilmRow(
-                        stillOf(item.metaId, item.kind), item.poster, item.title, if (failed) "Failed. ${item.error?.let(::asSentence) ?: "Choose another version"}" else spokenEpisode(item.subtitle), stateOf(item).takeIf { !failed },
-                        progress = item.progress.takeIf { !failed || item.downloadedBytes > 0 },
-                        icon = when (item.state) {
-                            DownloadState.PAUSED -> House.play
-                            DownloadState.FAILED -> House.retry
-                            DownloadState.QUEUED -> House.close
-                            DownloadState.COMPLETED -> House.check
-                            else -> House.pause
-                        },
-                        does = when (item.state) {
-                            DownloadState.PAUSED -> "Resume"
-                            DownloadState.FAILED -> "Try again"
-                            DownloadState.QUEUED -> "Cancel"
-                            else -> "Pause"
-                        },
-                        Modifier.remotePlace(remote, "q:${item.id}", first = first == "q:${item.id}"), menu,
-                    ) {
-                        when (item.state) {
-                            DownloadState.PAUSED -> app.resume(item.id)
-                            DownloadState.FAILED -> app.retry(item.id)
-                            DownloadState.QUEUED -> onCancel(item)
-                            DownloadState.COMPLETED -> Unit
-                            else -> app.pause(item.id)
-                        }
-                    }
+                items(lines, key = { "q:${it.id}" }, contentType = { "film" }) { line ->
+                    val place = Modifier.remotePlace(remote, "q:${line.id}", first = first == "q:${line.id}")
+                    if (line is Line.Waiting) WaitingRow(app, line, place, onOpenTitle, onCancelAll) else downloads.firstOrNull { it.id == line.id }?.let { LoadingRow(app, it, place, onOpenTitle, onOtherStream, onCancel) }
                 }
                 if (shows.isNotEmpty() || movies.isNotEmpty()) item(key = "downloaded") { RowsHeading("Downloaded", first = downloads.isEmpty()) }
                 items(shows, key = { "show:${it.metaId}" }, contentType = { "film" }) { show ->
@@ -159,6 +127,52 @@ internal fun TvDownloads(
             }
         }
         TopFade(list, RowsFrom - 30.dp, MenuFoot, RowsWide + 60.dp)
+    }
+}
+
+@Composable
+private fun LoadingRow(app: AppViewModel, item: DownloadItem, modifier: Modifier, onOpenTitle: (kind: String, metaId: String) -> Unit, onOtherStream: (DownloadItem) -> Unit, onCancel: (DownloadItem) -> Unit) {
+    val failed = item.state == DownloadState.FAILED
+    val menu = rememberRowMenu(
+        listOf(
+            RowAction("Open details", icon = House.info) { onOpenTitle(item.kind, item.metaId) },
+            RowAction("Choose another version", icon = House.episodes) { onOtherStream(item) },
+            RowAction(if (failed) "Remove" else "Cancel the download", danger = true, icon = House.close) { onCancel(item) },
+        ),
+        item.title, listOfNotNull(item.subtitle.takeIf { it.isNotBlank() }?.let(::spokenEpisode)),
+    )
+    FilmRow(
+        stillOf(item.metaId, item.kind), item.poster, item.title, if (failed) "Failed. ${item.error?.let(::asSentence) ?: "Choose another version"}" else spokenEpisode(item.subtitle), stateOf(item).takeIf { !failed },
+        progress = item.progress.takeIf { !failed || item.downloadedBytes > 0 },
+        icon = when (item.state) {
+            DownloadState.PAUSED -> House.play
+            DownloadState.FAILED -> House.retry
+            DownloadState.COMPLETED -> House.check
+            else -> House.pause
+        },
+        does = when (item.state) {
+            DownloadState.PAUSED -> "Resume"
+            DownloadState.FAILED -> "Try again"
+            else -> "Pause"
+        },
+        modifier, menu,
+    ) { if (item.state != DownloadState.COMPLETED) app.pressDownload(item.id) }
+}
+
+/** Episodes of one season that wait for the same. */
+@Composable
+private fun WaitingRow(app: AppViewModel, line: Line.Waiting, modifier: Modifier, onOpenTitle: (kind: String, metaId: String) -> Unit, onCancelAll: (Line.Waiting) -> Unit) {
+    val paused = line.first.state == DownloadState.PAUSED
+    val which = line.which.removePrefix("${line.first.title}, ").replaceFirstChar(Char::uppercase)
+    val menu = rememberRowMenu(
+        listOf(
+            RowAction("Open details", icon = House.info) { onOpenTitle(line.first.kind, line.first.metaId) },
+            RowAction("Cancel the downloads", danger = true, icon = House.close) { onCancelAll(line) },
+        ),
+        line.first.title, listOf(which),
+    )
+    FilmRow(stillOf(line.first.metaId, line.first.kind), line.first.poster, line.first.title, which, waitingFor(line.first), null, if (paused) House.play else House.pause, if (paused) "Resume" else "Pause", modifier, menu) {
+        line.items.forEach { if (paused) app.resume(it.id) else app.pause(it.id) }
     }
 }
 
