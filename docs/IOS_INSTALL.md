@@ -110,8 +110,8 @@ normal; StreamDL reads its ids at run time.
 - **Stremio account:** Settings -> Account: sign in with your Stremio email and password. Your
   addons, library and progress sync. Without an account the standard catalogs still work, but most
   streams come from addons, so sign in or install addons (Settings -> Addons).
-- **Torrents:** the iPhone app plays and downloads links, not torrents. Streams that are torrents only
-  are shown as such.
+- **Torrents:** they are downloaded only while StreamDL is open: iOS stops the app when you leave it. The download goes on
+  when you open it again. Other downloads go on by themselves.
 - **Notifications:** the first time you download something, iOS asks whether StreamDL may send
   notifications. Allow it to get "Download finished".
 - **Where downloads go:** the **Files** app -> **On My iPhone** (or iPad) -> **StreamDL** ->
