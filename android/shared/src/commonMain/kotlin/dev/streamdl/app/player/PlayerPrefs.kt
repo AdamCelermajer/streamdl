@@ -64,6 +64,13 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putBoolean(KEY_MATCH_RATE, value)
         }
 
+    /** Settings, on televisions only: the sound is decoded in the app, never passed on to the television or amplifier as it is in the file. */
+    var decodeSound: Boolean
+        get() = prefs.getBoolean(KEY_DECODE_SOUND, false)
+        set(value) {
+            prefs.putBoolean(KEY_DECODE_SOUND, value)
+        }
+
     /** How many pictures a second [title] (a film, a series, a channel) had the last time; null: not known. */
     fun rateOf(title: String): Float? = rates().firstOrNull { it.first == title }?.second
 
@@ -81,6 +88,7 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
     private companion object {
         const val KEY_AUTOPLAY = "autoplay_next"
         const val KEY_MATCH_RATE = "match_rate"
+        const val KEY_DECODE_SOUND = "decode_sound"
         const val KEY_RATES = "rates"
         const val RATES_KEPT = 200
         const val KEY_HEIGHT = "subtitle_height"

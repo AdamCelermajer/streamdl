@@ -39,12 +39,14 @@ import dev.streamdl.app.live.LiveSigns
 import dev.streamdl.app.live.LiveTitles
 import dev.streamdl.app.live.Song
 import dev.streamdl.app.live.songOf
+import dev.streamdl.app.platform.SharedPrefsStore
 import dev.streamdl.app.platform.fileAddress
 import dev.streamdl.app.platform.isDownloadedFile
 import dev.streamdl.app.player.LiveKeeper
 import dev.streamdl.app.player.OpenedStream
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerIntents
+import dev.streamdl.app.player.PlayerPrefs
 import dev.streamdl.app.player.ProgressReports
 import dev.streamdl.app.player.buildPlayer
 import dev.streamdl.app.player.endTolerance
@@ -189,7 +191,9 @@ class ListenService : MediaSessionService() {
         private var resumedAtMs = 0L
 
         // (No subtitles.)
-        val player = buildPlayer(this@ListenService, headers, "", mutableSetOf(), emptySet(), stream, backBufferMs = 0, radio = true)
+        val player = PlayerPrefs(SharedPrefsStore(this@ListenService, "player")).decodeSound.let { decode ->
+            buildPlayer(this@ListenService, headers, "", mutableSetOf(), emptySet(), stream, backBufferMs = 0, radio = true, decodesSound = { decode })
+        }
         val keeper = LiveKeeper(player, request.kind, LIVE_RETRY_MS, this)
         val forSession = ForSession()
         val logo = squareLogo(this@ListenService, lifecycleScope, request.poster)

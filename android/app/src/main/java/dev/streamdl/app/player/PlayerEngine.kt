@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -29,9 +30,11 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.DefaultMediaCodecAdapterFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -103,6 +106,7 @@ private class PlayerRenderers(
     private val app: Context,
     private val ffmpeg: Boolean,
     failedDecoders: Set<String>,
+    private val decodesSound: () -> Boolean,
 ) : DefaultRenderersFactory(app) {
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
@@ -129,13 +133,16 @@ private class PlayerRenderers(
         if (ffmpeg) out += FfmpegAudioRenderer(eventHandler, eventListener, audioSink)
     }
 
-    /** As Media3 builds it, but for [SoonHeard]. */
+    /** As Media3 builds it, but for [SoonHeard] and [DecodedSound]. */
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
-        DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-            .setAudioTrackProvider(SoonHeard)
-            .build()
+        DecodedSound(
+            DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                .setAudioTrackProvider(SoonHeard)
+                .build(),
+            decodesSound,
+        )
 
     override fun buildVideoRenderers(
         context: Context,
@@ -197,6 +204,22 @@ private object SoonHeard : DefaultAudioSink.AudioTrackProvider {
             runCatching { it.startThresholdInFrames = minOf(BYTES, it.bufferSizeInFrames) }
         }
     }
+}
+
+/**
+ * As long as [always] says so, no sound goes out as it is in the file: the device or FFmpeg decodes it. Some televisions and
+ * amplifiers name formats that they then do not take. (Asked each time the tracks of a video are chosen.)
+ */
+@OptIn(UnstableApi::class)
+internal class DecodedSound(sink: AudioSink, private val always: () -> Boolean) : ForwardingAudioSink(sink) {
+    private fun refuses(format: Format) = format.sampleMimeType != MimeTypes.AUDIO_RAW && always()
+
+    override fun supportsFormat(format: Format): Boolean = !refuses(format) && super.supportsFormat(format)
+
+    override fun getFormatSupport(format: Format): Int = if (refuses(format)) AudioSink.SINK_FORMAT_UNSUPPORTED else super.getFormatSupport(format)
+
+    override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport =
+        if (refuses(format)) AudioOffloadSupport.DEFAULT_UNSUPPORTED else super.getFormatOffloadSupport(format)
 }
 
 /** True if the FFmpeg decoder libraries of this build load on this device. */
@@ -265,6 +288,7 @@ internal fun deviceLanguages(context: Context): List<String> {
  * - Audio focus and "headphones unplugged" are handled by the player itself: it pauses.
  * - [radio]: for sound only. Always the HTTP stack that also takes the "ICY 200 OK" of old radio servers.
  * - [held]: asked by the player's threads; as long as it is true, nothing starts to play (what plays already goes on).
+ * - [decodesSound]: asked by the player's threads; as long as it is true, sound is never passed on as it is in the file ([DecodedSound]).
  * - [onRate]: who puts the screen into the rate of the film ([ScreenRate.found]); null: nobody, or Android itself.
  */
 @OptIn(UnstableApi::class)
@@ -278,6 +302,7 @@ internal fun buildPlayer(
     backBufferMs: Int,
     radio: Boolean = false,
     held: () -> Boolean = { false },
+    decodesSound: () -> Boolean = { false },
     onRate: ((Float) -> Unit)? = null,
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
@@ -322,7 +347,7 @@ internal fun buildPlayer(
     val ffmpeg = ffmpegAvailable()
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
-    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders))
+    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, decodesSound))
         .setMediaSourceFactory(if (radio) mediaSources else FilmSources(mediaSources, held))
         .setTrackSelector(selector)
         .setLoadControl(FilmLoadControl(bufferBytes, if (little) 0 else backBufferMs, film, film?.let { FilmMemory(context, it) }, held = held))

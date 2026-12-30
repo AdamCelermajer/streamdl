@@ -243,6 +243,9 @@ class PlayerActivity : ComponentActivity() {
     private var screenAtMs = 0L        // when the screen was there last
     private var soundRetried = false   // the sound had failed while the screen changed
 
+    /** The sound is decoded here, not passed on: the setting, or it failed once ([retryDecoded]). Then for the episodes that follow, too. */
+    @Volatile private var decodesSound = false
+
     /** The next episode: which one, when and from what. This activity only does what it says ([nextUpPlayer]). */
     private val filmWatch by lazy { FilmWatch(lifecycleScope) }
     private val nextUp by lazy { NextUp(lifecycleScope, CoreNextUpSource, nextUpPlayer, autoplay = { prefs?.autoplayNext != false }) }
@@ -361,6 +364,7 @@ class PlayerActivity : ComponentActivity() {
         (savedInstanceState?.getFloat(STATE_BRIGHTNESS, -1f) ?: intent?.getFloatExtra(STATE_BRIGHTNESS, -1f))?.takeIf { it >= 0 }?.let { screenAndSound.brightness = it }
 
         val prefs = PlayerPrefs(SharedPrefsStore(this, "player")).also { this.prefs = it }
+        decodesSound = prefs.decodeSound
         ui.subtitleStyle = prefs.subtitleStyle
         // Before the player: what the title had the last time is asked for at once.
         screen = ScreenRate(this, prefs, ::screenChanges)
@@ -497,7 +501,7 @@ class PlayerActivity : ComponentActivity() {
         val screen = screen
         val player = buildPlayer(
             this, headers, prefs.subtitleLanguage, subtitleLinks, failedDecoders, stream, keepMs,
-            held = { screen?.holds == true }, onRate = if (onTv && prefs.matchRate) screen?.let { it::found } else null,
+            held = { screen?.holds == true }, decodesSound = { decodesSound }, onRate = if (onTv && prefs.matchRate) screen?.let { it::found } else null,
         )
         if (screen?.holds == true) player.setHandleAudioBecomingNoisy(false)
         this.player = player
@@ -580,14 +584,29 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun retryAfterScreen(error: PlaybackException): Boolean {
         val player = player ?: return false
-        val sound = error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED || error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
         val changes = screen?.holds == true || screenAtMs > 0 && SystemClock.elapsedRealtime() - screenAtMs < SCREEN_SOUND_MS
-        if (!sound || !changes || soundRetried) return false
+        if (!error.isOfSoundOutput() || !changes || soundRetried) return false
         soundRetried = true
         Log.w(TAG, "player: the sound failed while the screen changed, it is started again")
         if (foreground) player.prepare() else pendingPrepare = true
         return true
     }
+
+    /**
+     * The television or amplifier does not take the sound as it is in the file, though the device says it does: the film is
+     * opened again where it was, and its sound is decoded here. True if that was done.
+     */
+    private fun retryDecoded(error: PlaybackException): Boolean {
+        val player = player ?: return false
+        if (!error.isOfSoundOutput() || decodesSound) return false
+        decodesSound = true
+        Log.w(TAG, "player: the sound was not taken as it is, it is decoded here")
+        if (foreground) player.prepare() else pendingPrepare = true
+        return true
+    }
+
+    private fun PlaybackException.isOfSoundOutput() =
+        errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED || errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
 
     /** The player for [request], in the view that is there. */
     private fun putPlayer(request: PlayRequest, prefs: PlayerPrefs) {
@@ -2084,7 +2103,7 @@ class PlayerActivity : ComponentActivity() {
             goOnOrClose()
             return
         }
-        if (retryAfterScreen(error) || retryWithAnotherDecoder(error)) return
+        if (retryAfterScreen(error) || retryDecoded(error) || retryWithAnotherDecoder(error)) return
         // The codes of a network error say "server" and "link": a torrent has neither.
         val notSent = torrent && error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
         val paused = player?.playWhenReady == false && !pausedByStop && !waitsForScreen

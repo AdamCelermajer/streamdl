@@ -106,8 +106,9 @@ leaves the videos.
 - **Player**: AndroidX Media3 1.11.1 (`media3-exoplayer`, `-ui`, `-session`, `-hls`, `-dash`).
   The device's own decoders are used first; FFmpeg decoders from
   `io.github.anilbeesetti:nextlib-media3ext` take what the device cannot decode (AC-3, E-AC-3,
-  DTS, TrueHD sound, 10-bit H.264 and the like). On ARM they use the app's own build of FFmpeg, with NEON code for 10-bit
-  HEVC and H.264 ([patches](../android/ffmpeg/patches)). For video FFmpeg only decodes: `android/app/src/main/cpp/film.cpp`
+  DTS, TrueHD sound, 10-bit H.264 and the like). Sound that a television or amplifier says it takes goes there as it is in
+  the file; if it refuses it, or with "Decode sound in the app" in the settings of a television, it is decoded on the device.
+  On ARM the FFmpeg decoders are the app's own build, with NEON code for 10-bit HEVC and H.264 ([patches](../android/ffmpeg/patches)). For video FFmpeg only decodes: `android/app/src/main/cpp/film.cpp`
   gives its pictures to the graphics chip, which makes the colours (HDR as well) and shows each one at its time. Where the
   processor is too slow, the decoder leaves out what is seen least, step by step (`Pace.kt`).
 
