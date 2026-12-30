@@ -368,6 +368,16 @@ def player():
     time.sleep(1)
     shot("play-8-back")
 
+    if not windows:
+        before = place()
+        key("p")
+        until("P makes it small", 5, lambda: place()[2] < before[2] // 2)
+        until("the picture moves in the small window", 5, moves)
+        shot("play-small")
+        key("p")
+        until("P brings it back as it was", 5, lambda: place() == before)
+        until("the picture moves after the small window", 5, moves)
+
     if windows and not quick:
         hidden()
         click()
