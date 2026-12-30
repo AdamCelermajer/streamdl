@@ -83,6 +83,7 @@ interface VideoEngineFactory {
 /** [VideoEngine] for a [PlaybackSession]: what VLC needs to be told, and what it cannot do. */
 internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
     val view: UIView get() = vlc.view
+    private val place = SoughtPlace()
 
     /**
      * VLC sends only a User-Agent and a Referer: a stream that needs more (a cookie, a token
@@ -91,13 +92,16 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
     override fun refuses(headers: List<Pair<String, String>>): String? =
         "The iPhone player cannot open this stream.".takeIf { headers.any { (k, _) -> !k.equals("user-agent", true) && !k.equals("referer", true) } }
 
-    override fun open(video: EngineVideo) = vlc.open(
-        if (video.local) fileLink(video.url) ?: video.url else video.url,
-        video.headers.firstOrNull { it.first.equals("user-agent", true) }?.second,
-        video.headers.firstOrNull { it.first.equals("referer", true) }?.second,
-        video.startMs,
-        (video.style.size.scale * 100).toInt(),
-    )
+    override fun open(video: EngineVideo) {
+        place.forget()
+        vlc.open(
+            if (video.local) fileLink(video.url) ?: video.url else video.url,
+            video.headers.firstOrNull { it.first.equals("user-agent", true) }?.second,
+            video.headers.firstOrNull { it.first.equals("referer", true) }?.second,
+            video.startMs,
+            (video.style.size.scale * 100).toInt(),
+        )
+    }
 
     override fun addSubtitle(file: SubtitleFile, select: Boolean) {
         (if (file.local) fileLink(file.url) else file.url)?.let { vlc.addSubtitle(it, select) }
@@ -107,10 +111,16 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
 
     override fun play() = vlc.play()
     override fun pause() = vlc.pause()
-    override fun stop() = vlc.stop()
+    override fun stop() {
+        place.forget()
+        vlc.stop()
+    }
     override fun dispose() = vlc.dispose()
-    override fun seekTo(ms: Long) = vlc.seekTo(ms)
-    override fun positionMs() = vlc.positionMs()
+    override fun seekTo(ms: Long) {
+        place.sent(ms, vlc.positionMs())
+        vlc.seekTo(ms)
+    }
+    override fun positionMs() = place.at(vlc.positionMs())
     override fun durationMs() = vlc.durationMs()
 
     /** VLCMediaPlayerState values. */
