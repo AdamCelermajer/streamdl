@@ -24,6 +24,13 @@ pub(super) fn iptv_to_configure() -> Option<Addon> {
     Some(map::addon(&Descriptor { manifest, transport_url: crate::iptv::unconfigured(), flags: DescriptorFlags { official: true, protected: false } }))
 }
 
+/// The free live-TV addon, ready to install: its server is the app (`crate::opentv`), its channels are bundled, and
+/// its address carries no settings, so the Stremio account brings it to every device unchanged.
+pub(super) fn opentv() -> Option<Addon> {
+    let manifest = serde_json::from_value::<Manifest>(crate::opentv::manifest()).ok()?;
+    Some(map::addon(&Descriptor { manifest, transport_url: crate::opentv::manifest_url(), flags: DescriptorFlags { official: true, protected: false } }))
+}
+
 impl Stremio {
     /// Signs in to an IPTV subscription and installs its addon: in the place of the one at `replaces` (another login, or
     /// other settings), else of the one that the IPTV app on a device serves, else as a new one. The lists are downloaded

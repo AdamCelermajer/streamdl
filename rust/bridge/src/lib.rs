@@ -18,6 +18,7 @@ uniffi::setup_scaffolding!();
 pub mod ctx;
 pub mod downloads;
 mod iptv;
+mod opentv;
 pub mod offline;
 #[cfg(not(target_os = "ios"))]
 pub mod play;

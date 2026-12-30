@@ -436,7 +436,9 @@ fn the_public_list_has_addons() {
     let official = list.iter().filter(|a| a.official).count();
     assert!(official >= 4 && list.len() > official + 50, "{official} of {}", list.len());
     assert!(list[0].official && list.iter().any(|a| a.protected));
-    assert!(list[0].iptv && list[0].configuration_required);
+    assert_eq!(list[0].name, "OpenTV Live");
+    assert!(list[0].official && !list[0].configuration_required && list[0].host == "This app");
+    assert!(list[1].iptv && list[1].configuration_required);
     assert!(list.iter().all(|a| !a.name.is_empty() && !a.host.is_empty() && !a.host.starts_with("127.")));
     assert!(list.iter().any(|a| a.configuration_required && a.configure_url.is_some()));
     eprintln!("{} addons, {official} official, {} without a picture", list.len(), list.iter().filter(|a| a.logo.is_none()).count());

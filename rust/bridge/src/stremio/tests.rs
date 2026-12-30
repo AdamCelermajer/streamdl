@@ -19,6 +19,7 @@ mod browser_login;
 mod calendar;
 mod iptv;
 mod metas;
+mod opentv;
 mod profiles;
 mod waits;
 

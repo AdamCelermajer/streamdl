@@ -373,6 +373,17 @@ pub(crate) async fn page(url: String) -> Result<Arc<[u8]>, String> {
     Ok(bytes)
 }
 
+/// What the OpenTV add-on (free live TV, bundled in the app) answers, as a server would.
+async fn ask_opentv(parts: Vec<String>) -> Result<Vec<u8>, EnvError> {
+    let answer = crate::opentv::answer(&parts).await.map_err(|refusal| match refusal {
+        Refusal::NotThere => EnvError::Fetch(format!("{STATUS_REASON}404")),
+        Refusal::Because(reason) => EnvError::Fetch(reason),
+    })?;
+    let bytes = serde_json::to_vec(&answer).map_err(|e| EnvError::Serde(json_fault(e)))?;
+    super::guard::check(&bytes).map_err(|e| EnvError::Serde(json_fault(e)))?;
+    Ok(bytes)
+}
+
 /// What the app's own addon answers, as a server would.
 async fn ask_iptv(login: iptv::Login, parts: Vec<String>) -> Result<Vec<u8>, EnvError> {
     let answer = iptv()?.answer(&login, &parts).await.map_err(|refusal| match refusal {
@@ -392,6 +403,15 @@ impl Env for AppEnv {
     ) -> TryEnvFuture<OUT> {
         let (parts, body) = request.into_parts();
         let url = parts.uri.to_string();
+        if crate::opentv::is_ours(&url) {
+            return async move {
+                match crate::opentv::request(&url) {
+                    Some(asked) => from_addon(&ask_opentv(asked).await?),
+                    None => Err(EnvError::Fetch(format!("{STATUS_REASON}404"))),
+                }
+            }
+            .boxed_env();
+        }
         if iptv::is_ours(&url) {
             let online = state().is_ok_and(|state| state.ctx.is_online());
             return async move {

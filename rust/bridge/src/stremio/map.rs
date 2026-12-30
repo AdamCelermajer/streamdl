@@ -88,6 +88,7 @@ pub fn addon(d: &Descriptor) -> Addon {
         resources.insert(0, "catalog".to_owned());
     }
     let iptv = crate::iptv::is_ours(d.transport_url.as_str());
+    let builtin = iptv || crate::opentv::is_ours(d.transport_url.as_str());
     Addon {
         id: d.manifest.id.clone(),
         name: addons::addon_name(d),
@@ -101,7 +102,7 @@ pub fn addon(d: &Descriptor) -> Addon {
         protected: d.flags.protected,
         host: match crate::iptv::Login::of(&d.transport_url) {
             Some(login) => login.host(),
-            None if iptv => "This app".to_owned(),
+            None if builtin => "This app".to_owned(),
             None => addons::host_label(&d.transport_url),
         },
         configure_url: addons::configure_url(d),
