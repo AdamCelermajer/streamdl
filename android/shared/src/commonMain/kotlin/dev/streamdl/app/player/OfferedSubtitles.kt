@@ -24,6 +24,7 @@ internal class OfferedSubtitles(private val player: Tracks) {
 
     private class Offered(val id: Int, val file: SubtitleFile) {
         var track: Int? = null
+        var dead = false
     }
 
     private val offered = ArrayList<Offered>()
@@ -36,18 +37,25 @@ internal class OfferedSubtitles(private val player: Tracks) {
     private var before: Set<Int> = emptySet()
     private var patience = 0
 
+    /** Nobody chose what is being loaded: if it is not to be had, the next one in its language takes its place. */
+    private var byItself = false
+
+    /** That one is still to be offered. */
+    private var missing: String? = null
+
     val files: List<Pair<Int, SubtitleFile>> get() = offered.map { it.id to it.file }
 
     fun forget() {
         offered.clear()
         wanted = null
         loading = null
+        missing = null
     }
 
     fun add(file: SubtitleFile, select: Boolean) {
         val new = Offered(FIRST_ID + offered.size, file)
         offered += new
-        if (select) wanted = new
+        if (select || wanted == null && missing == languageCode(file.lang)) wanted = new
     }
 
     /** The tracks of the video itself. */
@@ -65,6 +73,8 @@ internal class OfferedSubtitles(private val player: Tracks) {
     fun select(id: Int) {
         wanted = null
         loading = null
+        missing = null
+        byItself = false
         val file = offered.firstOrNull { it.id == id } ?: return player.select(id)
         val track = file.track?.takeIf { it in player.ids() }
         if (track != null) return player.select(track)
@@ -83,14 +93,24 @@ internal class OfferedSubtitles(private val player: Tracks) {
         wanted?.takeIf { player.isOpen() }?.let { file ->
             wanted = null
             // The video has them itself: those fit it best.
-            if (player.shownLanguage() != languageCode(file.file.lang)) select(file.id)
+            if (player.shownLanguage() != languageCode(file.file.lang)) {
+                select(file.id)
+                byItself = true
+            }
             return
         }
         val file = loading ?: return
         val new = player.ids().filter { it !in before }
         if (new.isEmpty()) {
             // Nothing came of it: what is shown is what was shown.
-            if (--patience <= 0) loading = null
+            if (--patience <= 0) {
+                loading = null
+                file.dead = true
+                if (byItself) languageCode(file.file.lang).let { language ->
+                    wanted = offered.firstOrNull { !it.dead && languageCode(it.file.lang) == language }
+                    if (wanted == null) missing = language
+                }
+            }
             return
         }
         val track = player.current().takeIf { it in new } ?: new.last()

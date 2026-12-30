@@ -206,6 +206,31 @@ class MpvTest {
         }
     }
 
+    @Test
+    fun another_file_is_shown_where_the_first_is_not_to_be_had() =
+        SmallServer { path, _ -> if (path == "/a.wav") Reply(SmallServer.wav(60), "audio/wav") else if ("gone" in path) Reply(to = "http://127.0.0.1:1/") else Reply(SUBTITLE.toByteArray()) }.use { server ->
+            fun file(name: String, language: String) = SubtitleFile("${server.url}/$name", false, language, name, "Test")
+            fun Playing.shown() = mpv.state.value.tracks.firstOrNull { it.kind == "sub" && it.selected }?.title
+            play("${server.url}/a.wav", language = "de") {
+                engine.addSubtitle(file("gone1", "ger"), select = true)
+                engine.addSubtitle(file("english", "eng"), select = false)
+                engine.addSubtitle(file("gone2", "ger"), select = false)
+                assertTrue(wait { engine.state(); "/gone2" in server.asked })
+                delay(500)
+                // An addon answers later.
+                engine.addSubtitle(file("german", "ger"), select = false)
+                assertTrue(wait { engine.state(); shown() == "german" })
+                val german = engine.currentSubtitle()
+                // One chosen by hand: what is there stays.
+                engine.selectSubtitle(engine.subtitleTracks()[0].id)
+                assertTrue(wait { server.asked.count { it == "/gone1" } == 2 && engine.currentSubtitle() == german })
+                delay(500)
+                assertEquals("german", shown())
+                engine.selectSubtitle(-1)
+                assertTrue(wait { shown() == null })
+            }
+        }
+
     private fun withFile(name: String, bytes: ByteArray, test: (File) -> Unit) {
         val folder = Files.createTempDirectory("mpv").toFile()
         try {

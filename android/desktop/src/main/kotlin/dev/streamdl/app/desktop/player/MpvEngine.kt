@@ -169,6 +169,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         var path: String? = null
         var fetched: File? = null
         var compared = false
+        var dead = false
     }
 
     private val offered = ArrayList<Offered>()
@@ -181,6 +182,12 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     /** What was chosen last; null: what mpv shows by itself. */
     private var shown: Int? = null
 
+    /** The same before the one that is being fetched. */
+    private var before: Int? = null
+
+    /** The one in this language that was to be shown is not to be had: the next that is offered takes its place. */
+    private var missing: String? = null
+
     private fun forget() {
         fetching?.cancel()
         comparing?.cancel()
@@ -190,6 +197,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         offered.clear()
         wanted = null
         shown = null
+        missing = null
         files.forEach(File::delete)
     }
 
@@ -197,7 +205,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         if (disposed) return
         val new = Offered(OFFERED + offered.size, file).also { if (file.local) it.path = file.url }
         offered += new
-        if (select) wanted = new
+        if (select || missing == languageCode(file.lang)) wanted = new
         showWanted()
     }
 
@@ -208,7 +216,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         if (shown != null) return
         // The video has them itself: those fit it best.
         if (inside().any { it.selected && !it.forced && it.language?.let(::languageCode) == chosenLanguage }) return
-        selectSubtitle(file.id)
+        select(file.id, byItself = true)
     }
 
     /** The files that could take the place of the pictures that are shown, each with what is known of its times. */
@@ -262,9 +270,13 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     override val takesAllSubtitles: Boolean get() = true
     override fun currentSubtitle(): Int = shown ?: inside().firstOrNull { it.selected }?.id ?: -1
 
-    override fun selectSubtitle(id: Int) {
+    override fun selectSubtitle(id: Int) = select(id, byItself = false)
+
+    private fun select(id: Int, byItself: Boolean) {
         if (disposed) return
+        if (fetching?.isActive != true) before = shown
         fetching?.cancel()
+        missing = null
         shown = id
         val file = offered.firstOrNull { it.id == id } ?: return mpv.selectSubtitle(id)
         val there = now.tracks.firstOrNull { it.kind == "sub" && it.file != null && it.file == file.path }
@@ -273,7 +285,15 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
             val path = file.path ?: SubtitleFetch.get(file.file.url)?.also { file.fetched = it }?.path
             when {
                 shown != id || disposed -> Unit
-                path == null -> selectSubtitle(-1)
+                path == null -> {
+                    // What is there stays.
+                    shown = before
+                    file.dead = true
+                    if (byItself) languageCode(file.file.lang).let { language ->
+                        wanted = offered.firstOrNull { !it.dead && languageCode(it.file.lang) == language }
+                        if (wanted == null) missing = language
+                    }
+                }
                 else -> {
                     file.path = path
                     mpv.addSubtitle(path, file.file.label.orEmpty(), languageCode(file.file.lang))

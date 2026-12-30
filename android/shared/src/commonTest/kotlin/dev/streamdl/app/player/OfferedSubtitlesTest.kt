@@ -89,6 +89,37 @@ class OfferedSubtitlesTest {
     }
 
     @Test
+    fun anotherOneInTheWantedLanguageTakesItsPlace() {
+        vlc.shown = 4
+        files.add(file("1"), select = true)
+        files.add(file("2", "eng"), select = false)
+        files.add(file("3", "ro"), select = false)
+        repeat(200) { files.look() }
+        assertEquals(listOf("1", "3"), vlc.loaded.map { it.substringAfterLast('/') })
+        assertEquals(4, files.current())
+        // An addon answers later.
+        for (name in listOf("4", "5")) files.add(file(name), select = false)
+        files.look()
+        vlc.arrives(5)
+        files.look()
+        assertEquals(files.files[3].first, files.current())
+        files.add(file("6"), select = false)
+        repeat(200) { files.look() }
+        assertEquals(listOf("1", "3", "4"), vlc.loaded.map { it.substringAfterLast('/') })
+    }
+
+    @Test
+    fun offIsOffAlsoWhenTheWantedOneDidNotCome() {
+        files.add(file("1"), select = true)
+        repeat(100) { files.look() }
+        files.select(-1)
+        files.add(file("2"), select = false)
+        repeat(100) { files.look() }
+        assertEquals(1, vlc.loaded.size)
+        assertEquals(-1, files.current())
+    }
+
+    @Test
     fun offWhileAFileIsOnItsWay() {
         files.add(file("1"), select = false)
         files.select(files.files.single().first)
