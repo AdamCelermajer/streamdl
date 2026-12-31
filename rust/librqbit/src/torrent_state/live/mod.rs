@@ -50,6 +50,7 @@ use std::{
     collections::{HashMap, HashSet},
     net::{IpAddr, SocketAddr},
     num::NonZeroU32,
+    ops::Range,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -465,7 +466,10 @@ impl TorrentStateLive {
                     }
                 }
             }
-            let _ = tx.send(WriterRequest::ReadChunkRequest(ci));
+            // StreamDL: its data may have gone while it waited here.
+            if self.lock_read("still_there").get_chunks().is_ok_and(|c| c.is_chunk_ready_to_upload(&ci)) {
+                let _ = tx.send(WriterRequest::ReadChunkRequest(ci));
+            }
         }
         Ok(())
     }
@@ -814,20 +818,40 @@ impl TorrentStateLive {
     }
 
     /// StreamDL: see `ManagedTorrent::forget_files`.
-    pub(crate) fn forget_files(&self, files: &HashSet<usize>) -> anyhow::Result<()> {
+    pub(crate) fn forget_files(&self, files: &HashSet<usize>, remove: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        // Nothing is written until the data is gone: a stream can ask for it again at once.
+        let still = self.disk.hold();
         let mut g = self.lock_write("forget_files");
         let pieces = g.get_pieces_mut()?;
         pieces.forget_files(&self.metadata.file_infos, files);
         let finished = pieces.chunks().is_finished();
         pieces.flush_have_pieces(false)?;
         drop(g);
-        self.disk.settle();
+        let removed = remove();
+        drop(still);
         // (With the lock released: see update_only_files.)
         if !finished {
             self.reconnect_all_not_needed_peers();
         }
         self.streams.changed.notify_waiters();
-        Ok(())
+        removed
+    }
+
+    /// StreamDL: see `ManagedTorrent::forget_pieces`.
+    pub(crate) fn forget_pieces(&self, gone: Range<u32>, remove: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<bool> {
+        let _still = self.disk.hold();
+        {
+            let mut g = self.lock_write("forget_pieces");
+            let pieces = g.get_pieces_mut()?;
+            // (A stream says where it reads before it looks whether that is there, and it looks with this lock.)
+            if self.streams.want(&gone, &self.lengths) || pieces.chunks().is_any_selected(&gone) {
+                return Ok(false);
+            }
+            pieces.forget_pieces(&self.metadata.file_infos, gone);
+            pieces.flush_have_pieces(false)?;
+        }
+        remove()?;
+        Ok(true)
     }
 
     // If we have all selected pieces but not necessarily all pieces.
@@ -861,20 +885,6 @@ impl TorrentStateLive {
         }
         let mut g = self.lock_write("on_piece_completed");
         let locked = &mut **g;
-        let pieces = locked.get_pieces_mut()?;
-
-        // if we have all the pieces of the file, reopen it read only
-        // (StreamDL: empty files have no pieces, wherever they stand: they do not end the search.)
-        for (idx, file_info) in self
-            .metadata
-            .file_infos
-            .iter()
-            .enumerate()
-            .take_while(|(_, fi)| fi.piece_range.start <= id.get())
-            .filter(|(_, fi)| fi.piece_range.contains(&id.get()))
-        {
-            let _remaining = pieces.update_file_have_on_piece_completed(id, idx, file_info);
-        }
 
         self.streams
             .wake_streams_on_piece_completed(id, self.metadata.lengths());
@@ -1544,10 +1554,10 @@ impl PeerHandler {
             .get_chunks()?
             .is_chunk_ready_to_upload(&chunk_info)
         {
-            anyhow::bail!(
-                "got request for a chunk that is not ready to upload. chunk {:?}",
-                chunk_info
-            );
+            // StreamDL: it may have been there when this peer was told so (`forget_pieces`), and there is
+            // no message that takes it back. Upstream ends the connection.
+            debug!("got request for a chunk that is not there. chunk {:?}", chunk_info);
+            return Ok(());
         }
 
         // (Only this connection's own messages come here: nobody else counts up.)

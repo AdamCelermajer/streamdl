@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 use anyhow::Context;
 use librqbit_core::lengths::{ChunkInfo, Lengths, ValidPieceIndex};
@@ -207,6 +207,10 @@ impl ChunkTracker {
         self.selected[id.get() as usize]
     }
 
+    pub(crate) fn is_any_selected(&self, pieces: &Range<u32>) -> bool {
+        self.selected.get(pieces.start as usize..pieces.end as usize).is_some_and(|s| s.any())
+    }
+
     /// StreamDL: only if it is selected. Upstream also queues what only a stream asked for, and
     /// goes on downloading it after the stream has moved on.
     pub fn requeue_piece(&mut self, index: ValidPieceIndex) {
@@ -300,6 +304,27 @@ impl ChunkTracker {
         }
         self.recalculate_per_file_bytes(file_infos);
         self.hns = self.calc_hns();
+    }
+
+    /// StreamDL: the data of these pieces is gone: they count as missing again. (What it costs does not
+    /// depend on the size of the torrent: a long film gives its pieces back a few at a time.)
+    pub fn forget_pieces(&mut self, file_infos: &FileInfos, pieces: Range<u32>) {
+        let gone: Vec<ValidPieceIndex> =
+            pieces.filter_map(|p| self.lengths.validate_piece_index(p)).filter(|p| self.is_piece_have(*p)).collect();
+        for piece in &gone {
+            let id = piece.get_usize();
+            self.have.as_slice_mut().set(id, false);
+            let len = self.lengths.piece_length(*piece) as u64;
+            self.hns.have_bytes -= len;
+            if self.selected[id] {
+                self.hns.needed_bytes += len;
+                self.queue_pieces.set(id, true);
+            }
+        }
+        for (bytes, fi) in self.per_file_bytes.iter_mut().zip(file_infos.iter()) {
+            let of_file = gone.iter().map(|p| p.get()).filter(|p| fi.piece_range.contains(p));
+            *bytes -= of_file.map(|p| self.lengths.size_of_piece_in_file(p, fi.offset_in_torrent, fi.len)).sum::<u64>();
+        }
     }
 
     pub(crate) fn get_selected_pieces(&self) -> &BF {
@@ -537,6 +562,41 @@ mod tests {
             *ct.get_hns(),
             HaveNeededSelected { have_bytes: 0, selected_bytes: piece_len as u64 * 2, needed_bytes: piece_len as u64 * 2 }
         );
+    }
+
+    #[test]
+    fn a_few_pieces_are_forgotten() {
+        let piece_len = CHUNK_SIZE;
+        // The last piece is half as long as the others.
+        let total = piece_len as u64 * 5 + piece_len as u64 / 2;
+        let l = Lengths::new(total, piece_len).unwrap();
+        let first = piece_len as u64 * 2 + 10;
+        let file = |offset: u64, len: u64, piece_range| FileInfo {
+            relative_filename: "f".into(),
+            offset_in_torrent: offset,
+            piece_range,
+            len,
+            attrs: Default::default(),
+        };
+        let files = vec![file(0, first, 0..3), file(first, total - first, 2..6)];
+        let mut all = BF::from_boxed_slice(vec![0u8; l.piece_bitfield_bytes()].into_boxed_slice());
+        all.get_mut(0..6).unwrap().fill(true);
+        let mut have = all.clone();
+        have.set(4, false);
+        let mut ct = ChunkTracker::new(have.into_dyn(), all, l, &files).unwrap();
+        ct.update_only_files(&files, &HashSet::from_iter([1])).unwrap();
+        // Two of the first file, of which the second one needs the last; one that is not there; the end.
+        for pieces in [1..3, 4..5, 5..9] {
+            ct.forget_pieces(&files, pieces);
+        }
+        assert_eq!(ct.have.as_slice().iter_ones().collect::<Vec<_>>(), [0, 3]);
+        assert_eq!(ct.queue_pieces.iter_ones().collect::<Vec<_>>(), [2, 4, 5]);
+        // The same as if all was counted anew.
+        let (hns, bytes) = (*ct.get_hns(), ct.per_file_have_bytes().to_vec());
+        assert_eq!(hns, ct.calc_hns());
+        ct.recalculate_per_file_bytes(&files);
+        assert_eq!(bytes, ct.per_file_have_bytes());
+        assert_eq!(bytes, [piece_len as u64, piece_len as u64]);
     }
 
     // Between its last chunk arriving and its hash passing, a piece is neither queued,

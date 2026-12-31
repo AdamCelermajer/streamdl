@@ -121,10 +121,9 @@ impl Bytes for Reader {
                 Err(()) => return -1,
                 Ok(Some(Ok(n))) => {
                     self.watch.silent.store(false, SeqCst);
-                    self.watch.touch();
                     at.pos += n as u64;
                     at.begun = true;
-                    self.watch.read_to.store(at.pos, SeqCst);
+                    self.torrents.has_read(&self.watch, at.pos);
                     return n as i64;
                 }
                 // (In the middle of a video the player waits, and shows that nobody sends.)
@@ -145,7 +144,7 @@ impl Bytes for Reader {
         if can {
             self.at().pos = to;
             // (Now, not with the first byte: after a jump nothing of the old place counts.)
-            self.watch.reads_from(to);
+            self.torrents.reads_from(&self.watch, to);
         }
         can
     }

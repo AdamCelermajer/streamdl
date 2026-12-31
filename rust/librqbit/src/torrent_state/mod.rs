@@ -7,6 +7,7 @@ pub mod utils;
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Weak;
@@ -53,7 +54,7 @@ use initializing::TorrentStateInitializing;
 
 use self::paused::TorrentStatePaused;
 pub use self::stats::{TorrentStats, TorrentStatsState};
-pub use self::streaming::FileStream;
+pub use self::streaming::{FileStream, look_ahead};
 
 // State machine transitions.
 //
@@ -654,6 +655,12 @@ impl ManagedTorrent {
     /// rest of the torrent goes on without them. A piece they share with a file that is still
     /// wanted is downloaded once more.
     pub fn forget_files(&self, files: &HashSet<usize>) -> anyhow::Result<()> {
+        self.forget_files_and(files, || Ok(()))
+    }
+
+    /// The same, and `remove` deletes the data, while nothing is written: a stream that is open on such
+    /// a file asks for it again at once.
+    pub fn forget_files_and(&self, files: &HashSet<usize>, remove: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
         let selected: HashSet<usize> = {
             let metadata = self.metadata.load();
             let count = metadata.as_ref().context("torrent is not resolved")?.file_infos.len();
@@ -664,10 +671,29 @@ impl ManagedTorrent {
         match &mut self.locked.write().state {
             ManagedTorrentState::Paused(p) => {
                 p.chunk_tracker.forget_files(&p.metadata.file_infos, files);
-                p.chunk_tracker.get_have_pieces_mut().flush(false)
+                p.chunk_tracker.get_have_pieces_mut().flush(false)?;
+                remove()
             }
-            ManagedTorrentState::Live(l) => l.forget_files(files),
+            ManagedTorrentState::Live(l) => l.forget_files(files, remove),
             s => bail!("forget_files: invalid state {}", s.name()),
+        }
+    }
+
+    /// The data of these pieces is not needed any more, and `remove` deletes it: they count as missing.
+    /// False: nothing was done, because a stream needs one of them soon or it is part of a selected file.
+    pub fn forget_pieces(&self, pieces: Range<u32>, remove: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<bool> {
+        match &mut self.locked.write().state {
+            ManagedTorrentState::Paused(p) => {
+                if p.streams.want(&pieces, p.metadata.lengths()) || p.chunk_tracker.is_any_selected(&pieces) {
+                    return Ok(false);
+                }
+                p.chunk_tracker.forget_pieces(&p.metadata.file_infos, pieces);
+                p.chunk_tracker.get_have_pieces_mut().flush(false)?;
+                remove()?;
+                Ok(true)
+            }
+            ManagedTorrentState::Live(l) => l.forget_pieces(pieces, remove),
+            s => bail!("forget_pieces: invalid state {}", s.name()),
         }
     }
 }

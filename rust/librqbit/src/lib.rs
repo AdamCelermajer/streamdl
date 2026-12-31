@@ -81,7 +81,7 @@ pub use session::{
 pub use stream_connect::ConnectionOptions;
 pub use torrent_state::{
     FileStream, ManagedTorrent, ManagedTorrentShared, ManagedTorrentState, TorrentMetadata, TorrentStats,
-    TorrentStatsState,
+    TorrentStatsState, look_ahead,
 };
 pub use type_aliases::FileInfos;
 

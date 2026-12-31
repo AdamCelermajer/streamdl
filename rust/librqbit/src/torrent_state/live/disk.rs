@@ -12,7 +12,7 @@ use librqbit_core::{
     constants::CHUNK_SIZE,
     lengths::{ChunkInfo, ValidPieceIndex},
 };
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::{error, trace, warn};
 
@@ -77,7 +77,13 @@ impl Disk {
     /// Waits for the write that is under way. What the piece tracker has given up before is not
     /// written any more after it.
     pub fn settle(&self) {
-        drop(self.files.lock());
+        drop(self.hold());
+    }
+
+    /// The same, and nothing is written as long as this is held. (To be asked for before the torrent's
+    /// state is locked.)
+    pub fn hold(&self) -> MutexGuard<'_, ()> {
+        self.files.lock()
     }
 }
 
@@ -185,7 +191,7 @@ impl TorrentStateLive {
     /// `from`: who has sent the end of it.
     fn on_piece_verified(&self, piece: ValidPieceIndex, from: PeerHandle) -> anyhow::Result<()> {
         use std::sync::atomic::Ordering;
-        let Some(took) = self.lock_write("piece_verified").get_pieces_mut()?.piece_verified(piece) else { return Ok(()) };
+        let Some(took) = self.lock_write("piece_verified").get_pieces_mut()?.piece_verified(piece, &self.metadata.file_infos) else { return Ok(()) };
         let len = self.lengths.piece_length(piece) as u64;
         // (These two tell whether the torrent is finished, so with a stronger ordering.)
         self.stats.downloaded_and_checked_bytes.fetch_add(len, Ordering::Release);

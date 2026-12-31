@@ -132,6 +132,45 @@ fn a_torrent() {
     measure(StreamItem { kind: "movie".into(), ..stream(hash, None, None, tracker, "tt1") }, true);
 }
 
+/// The film is watched on a disk with only this much room (BIG_DISK_MB), as fast as it comes, or half a minute at
+/// this rate (BIG_RATE_MB).
+#[test]
+#[ignore = "watches many GB from big::seed"]
+fn a_small_disk() {
+    wait_long("the seeder", || dir().join("seed.txt").exists());
+    let line = std::fs::read_to_string(dir().join("seed.txt")).unwrap();
+    let (hash, tracker) = line.split_once(' ').unwrap();
+    let s = StreamItem { kind: "movie".into(), ..stream(hash, None, None, tracker, "tt1") };
+    let (size, room) = (number("BIG_GB", 60) * GB, number("BIG_DISK_MB", 1000) * 1_000_000);
+    let root = dir().join("app");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let app = app(&root, Rules { public: false, disk: Some(Arc::new(AtomicU64::new(room))), ..Default::default() });
+    let url = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+    let (from, folder) = (used(), app.torrents().folders.clone());
+    let mut most = 0;
+    let mut look = |player: &mut Child| {
+        while player.try_wait().unwrap().is_none() {
+            most = most.max(folder.size(hash));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(player.wait().unwrap().success());
+    };
+    let rate = number("BIG_RATE_MB", 0) * 1_000_000;
+    let whole = if rate == 0 { size } else { rate * 30 };
+    let limit = (rate > 0).then(|| rate.to_string());
+    look(&mut player(&url, 0, limit.as_deref(), Some(whole)));
+    // Jumps, one right after the other.
+    for tenth in [9, 1, 7, 3, 5, 0] {
+        let at = size / 10 * tenth;
+        look(&mut player(&url, at, None, Some(at + 100_000_000)));
+    }
+    report("watched on a small disk", from, whole + 600_000_000);
+    println!("of {} MB it took {} MB at most", room / 1_000_000, most / 1_000_000);
+    assert!(most < room);
+    app.close();
+}
+
 #[test]
 #[ignore = "downloads many GB from BIG_LINK"]
 fn a_link() {

@@ -278,7 +278,14 @@ impl TorrentEngine {
         let mut have = ready.have(file);
         job.progress.set_size(Some(len));
         job.progress.received.store(have, Relaxed);
-        self.torrents.make_room(len.saturating_sub(have)).await?;
+        self.torrents.make_room(len.saturating_sub(have), rules.spare_bytes).await?;
+        if ready.store.keep_whole(file) {
+            // It did not fit when it was watched, and is there in parts: from the start.
+            let r = ready.clone();
+            let _ = tokio::task::spawn_blocking(move || r.delete(file)).await;
+            have = 0;
+            job.progress.received.store(have, Relaxed);
+        }
         let chosen = Chosen::new(&self.torrents, &lease.slot, &ready, job.id, file).await;
         if have > 0 {
             job.progress.set_phase(Phase::Downloading);

@@ -1,6 +1,7 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io::SeekFrom,
+    ops::Range,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -42,11 +43,18 @@ const TAIL_WHILE_BEFORE: u64 = 16 * MB;
 const REOPENED_WITHIN: Duration = Duration::from_secs(30);
 const MB: u64 = 1024 * 1024;
 
+/// How far ahead of the reader a file of this length is fetched.
+pub fn look_ahead(file_len: u64) -> u64 {
+    (file_len / LOOK_AHEAD_PART).clamp(LOOK_AHEAD.start, LOOK_AHEAD.end)
+}
+
 struct StreamState {
     file_id: usize,
     file_len: u64,
     file_abs_offset: u64,
     position: u64,
+    /// Not more than this is fetched ahead (`ManagedTorrent::limit_look_ahead`).
+    limit: u64,
     /// Up to here the file is fetched. It moves on when half of what is ahead of the reader is
     /// used up, not with every byte: so the line has pauses, and a phone's radio can sleep.
     fetch_to: u64,
@@ -54,14 +62,14 @@ struct StreamState {
 }
 
 impl StreamState {
-    fn new(file_id: usize, file_len: u64, file_abs_offset: u64, position: u64) -> Self {
-        let mut s = StreamState { file_id, file_len, file_abs_offset, position, fetch_to: 0, waker: None };
+    fn new(file_id: usize, file_len: u64, file_abs_offset: u64, position: u64, limit: u64) -> Self {
+        let mut s = StreamState { file_id, file_len, file_abs_offset, position, limit, fetch_to: 0, waker: None };
         s.fetch_to = position + s.look_ahead();
         s
     }
 
     fn look_ahead(&self) -> u64 {
-        (self.file_len / LOOK_AHEAD_PART).clamp(LOOK_AHEAD.start, LOOK_AHEAD.end)
+        look_ahead(self.file_len).min(self.limit)
     }
 
     /// The reader is at `position` now. What that changes: nothing, more to fetch, or everything.
@@ -83,20 +91,32 @@ impl StreamState {
         lengths.compute_current_piece(self.position, self.file_abs_offset)
     }
 
-    fn pieces<'a>(&self, from: u64, to: u64, lengths: &'a Lengths) -> impl Iterator<Item = ValidPieceIndex> + use<'a> {
+    fn range(&self, from: u64, to: u64, lengths: &Lengths) -> Range<u64> {
         let dpl = lengths.default_piece_length() as u64;
         let to = to.min(self.file_len);
-        let (first, end) = if from < to {
-            ((self.file_abs_offset + from) / dpl, (self.file_abs_offset + to).div_ceil(dpl))
-        } else {
-            (0, 0)
-        };
-        (first..end).filter_map(|i| lengths.validate_piece_index(i.try_into().ok()?))
+        if from < to { (self.file_abs_offset + from) / dpl..(self.file_abs_offset + to).div_ceil(dpl) } else { 0..0 }
+    }
+
+    fn pieces<'a>(&self, from: u64, to: u64, lengths: &'a Lengths) -> impl Iterator<Item = ValidPieceIndex> + use<'a> {
+        self.range(from, to, lengths).filter_map(|i| lengths.validate_piece_index(i.try_into().ok()?))
+    }
+
+    /// From here on the end of the file is fetched too.
+    fn tail(&self) -> u64 {
+        if self.position < TAIL_WHILE_BEFORE { self.file_len.saturating_sub(TAIL) } else { self.file_len }
+    }
+
+    /// The same pieces as in `queue`.
+    fn wants(&self, pieces: &Range<u32>, lengths: &Lengths) -> bool {
+        let (first, end) = (u64::from(pieces.start), u64::from(pieces.end));
+        [self.range(self.position, self.fetch_to, lengths), self.range(self.tail(), self.file_len, lengths)]
+            .iter()
+            .any(|r| r.start.max(first) < r.end.min(end))
     }
 
     fn queue<'a>(&self, lengths: &'a Lengths) -> impl Iterator<Item = Wanted> + use<'a> {
         let near = (self.position + URGENT).min(self.fetch_to);
-        let tail = if self.position < TAIL_WHILE_BEFORE { self.file_len.saturating_sub(TAIL) } else { self.file_len };
+        let tail = self.tail();
         // (Pieces that come twice do no harm.)
         self.pieces(self.position, near, lengths)
             .chain(self.pieces(tail, self.file_len, lengths))
@@ -117,13 +137,15 @@ pub(crate) struct TorrentStreams {
     streams: DashMap<StreamId, StreamState>,
     /// There may be something new to ask the peers for.
     pub(crate) changed: Notify,
+    /// See `StreamState::limit`: for each file that has one.
+    limits: Mutex<HashMap<usize, u64>>,
     /// When the last stream was closed; at first, when the torrent was opened.
     last_closed: Mutex<Instant>,
 }
 
 impl Default for TorrentStreams {
     fn default() -> Self {
-        TorrentStreams { next_stream_id: Default::default(), streams: Default::default(), changed: Notify::new(), last_closed: Mutex::new(Instant::now()) }
+        TorrentStreams { next_stream_id: Default::default(), streams: Default::default(), changed: Notify::new(), limits: Default::default(), last_closed: Mutex::new(Instant::now()) }
     }
 }
 
@@ -195,6 +217,11 @@ impl TorrentStreams {
         let s = self.streams.remove(&stream_id).map(|s| s.1);
         *self.last_closed.lock() = Instant::now();
         s
+    }
+
+    /// A stream reads one of these pieces, or soon will.
+    pub(crate) fn want(&self, pieces: &Range<u32>, lengths: &Lengths) -> bool {
+        self.streams.iter().any(|s| s.wants(pieces, lengths))
     }
 
     pub(crate) fn is_streaming(&self) -> bool {
@@ -414,6 +441,15 @@ impl ManagedTorrent {
             .unwrap_or(false)
     }
 
+    /// StreamDL: streams of this file fetch at most so much ahead of the reader from now on. (What they have
+    /// asked for already still comes.)
+    pub fn limit_look_ahead(&self, file_id: usize, limit: u64) {
+        let Ok(streams) = self.streams() else { return };
+        if streams.limits.lock().insert(file_id, limit) != Some(limit) {
+            streams.streams.iter_mut().filter(|s| s.file_id == file_id).for_each(|mut s| s.limit = limit);
+        }
+    }
+
     /// StreamDL: how many bytes of the file from `position` on are there and checked, up to the
     /// first piece that is missing.
     pub fn bytes_ahead(&self, file_id: usize, position: u64) -> u64 {
@@ -499,7 +535,8 @@ impl ManagedTorrent {
             torrent: self,
             metadata,
         };
-        streams.streams.insert(s.stream_id, StreamState::new(file_id, fd_len, fd_offset, position));
+        let limit = streams.limits.lock().get(&file_id).copied().unwrap_or(u64::MAX);
+        streams.streams.insert(s.stream_id, StreamState::new(file_id, fd_len, fd_offset, position, limit));
         s.torrent.maybe_reconnect_needed_peers_for_file(file_id);
         s.on_jump();
 
@@ -554,12 +591,15 @@ mod tests {
     fn what_a_stream_wants() {
         // 2000 pieces of 1 MB; the file starts in the middle of piece 10 and has 1500 MB.
         let lengths = Lengths::new(2000 * MB, MB as u32).unwrap();
-        let mut s = StreamState::new(0, 1500 * MB, 10 * MB + MB / 2, 0);
+        let mut s = StreamState::new(0, 1500 * MB, 10 * MB + MB / 2, 0, u64::MAX);
         let p = pieces(&s, &lengths);
         // The first 2 MB, the last one, then 60 MB (a 25th).
         assert_eq!(p[..5], [(10, true), (11, true), (12, true), (1509, true), (1510, true)]);
         assert_eq!(p[5], (12, false));
         assert_eq!(p.last(), Some(&(70, false)));
+        let wants = |s: &StreamState, pieces: std::ops::Range<u32>| s.wants(&pieces, &lengths);
+        assert!(wants(&s, 0..11) && wants(&s, 70..80) && wants(&s, 1510..1600));
+        assert!(!wants(&s, 0..10) && !wants(&s, 71..1509) && !wants(&s, 1511..1600));
 
         // It is topped up when half of that is read, not before.
         assert_eq!(s.move_to(20 * MB), Moved::On);
@@ -568,7 +608,15 @@ mod tests {
         let p = pieces(&s, &lengths);
         assert_eq!((p[0], *p.last().unwrap()), ((41, true), (101, false)));
         assert!(p.iter().all(|(p, _)| *p < 1500));
+        assert!(!wants(&s, 0..41) && wants(&s, 41..42) && wants(&s, 101..102) && !wants(&s, 102..2000));
 
+        // Less, from when it moves on the next time.
+        s.limit = 20 * MB;
+        assert_eq!(s.move_to(75 * MB), Moved::On);
+        assert_eq!(s.move_to(82 * MB), Moved::FetchMore);
+        assert_eq!(pieces(&s, &lengths).last(), Some(&(112, false)));
+
+        s.limit = u64::MAX;
         assert_eq!(s.move_to(1000 * MB), Moved::Jumped);
         assert_eq!(pieces(&s, &lengths)[0], (1010, true));
         assert_eq!(s.move_to(999 * MB), Moved::Jumped);

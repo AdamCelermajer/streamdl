@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 
 use async_trait::async_trait;
 use librqbit::spawn_utils::BlockingSpawner;
@@ -191,6 +191,7 @@ fn rules() -> Rules {
         idle_session: Duration::from_secs(600),
         tick: Duration::from_millis(100),
         spare_bytes: MB,
+        part_bytes: MB / 2,
         ..Default::default()
     }
 }
@@ -913,7 +914,7 @@ fn one_torrent_on_two_drives() {
 #[test]
 fn a_copy_to_another_drive_can_be_stopped() {
     let tmp = tempfile::tempdir().unwrap();
-    let store = super::store::Store::new(tmp.path().to_path_buf());
+    let store = super::store::Store::new(tmp.path().to_path_buf(), MB);
     std::fs::write(tmp.path().join("3"), content(0, 5_000_000)).unwrap();
     let to = tmp.path().join("staging/film.mkv");
     let stop = std::sync::atomic::AtomicBool::new(true);
@@ -1065,12 +1066,182 @@ fn what_was_watched_makes_room() {
     t.sweep(100 * MB);
     std::thread::sleep(Duration::from_millis(200));
     assert!(folder.exists());
-    match block_on(t.make_room(u64::MAX / 2)) {
+    match block_on(t.make_room(u64::MAX / 2, 0)) {
         Err(m) => assert!(m.contains("Not enough free space"), "{m}"),
         Ok(()) => panic!("no disk is that big"),
     }
     assert!(!folder.exists());
     app.close();
+}
+
+/// A disk of this size that has only the torrents.
+fn small_disk(bytes: u64, spare_bytes: u64) -> (Rules, Arc<AtomicU64>) {
+    let disk = Arc::new(AtomicU64::new(bytes));
+    (Rules { spare_bytes, disk: Some(disk.clone()), ..rules() }, disk)
+}
+
+fn is_same(url: &str, film: &[u8], bytes: std::ops::Range<usize>) -> bool {
+    let (code, _, body) = get(url, "GET", Some(&format!("bytes={}-{}", bytes.start, bytes.end - 1)));
+    code == 206 && body == film[bytes]
+}
+
+/// A film that is larger than the disk plays from its start to its end, with jumps, and is gone after that.
+#[test]
+fn a_film_that_does_not_fit_is_watched() {
+    const LEN: usize = 40_000_000;
+    const DISK: u64 = 34 * MB;
+    let seeder = Seeder::new(&[("Film.mkv", LEN)], Some(20_000_000));
+    let film = content(0, LEN);
+    let tmp = tempfile::tempdir().unwrap();
+    let (rules, disk) = small_disk(12 * MB, 18 * MB);
+    let app = app(tmp.path(), rules);
+    let s = seeder.stream("Film.mkv", "tt1:1:1");
+    // Not even the part around the player fits: said, with the room that this takes.
+    match block_on(app.downloads.resolve_stream(s.clone())) {
+        Err(CoreError::Storage { reason }) => assert!(reason.contains("Not enough free space"), "{reason}"),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+    disk.store(DISK, SeqCst);
+    let url = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+
+    let (torrents, hash) = (app.torrents().clone(), hash_of(&seeder.handle.info_hash().as_string()).unwrap());
+    let used = || torrents.folders.size(&hash);
+    let done = AtomicBool::new(false);
+    let most = std::thread::scope(|scope| {
+        let looks = scope.spawn(|| {
+            let mut most = 0;
+            while !done.load(SeqCst) {
+                most = most.max(used());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            most
+        });
+        let plays = std::panic::catch_unwind(|| {
+            assert!(get(&url, "GET", None).2 == film, "from the start to the end");
+            // To the index at the end, back to what is gone, on, and back again.
+            for at in [LEN - 1_000_000, 0, 5_000_000, 5_100_000, 23_000_000, 10_000_001, 9_800_000, 18_000_000, 5] {
+                assert!(is_same(&url, &film, at..(at + 2_000_000).min(LEN)), "at {at}");
+            }
+        });
+        done.store(true, SeqCst);
+        (looks.join().unwrap(), plays)
+    });
+    assert!(most.1.is_ok());
+    assert!(most.0 <= DISK, "{} MB of {} MB were used", most.0 / MB, DISK / MB);
+    println!("the film of {} MB took {} MB of the disk at most", LEN as u64 / MB, most.0 / MB);
+    // It used the room there was.
+    assert!(most.0 > 14 * MB && used() > 12 * MB, "{} MB, {} MB", most.0 / MB, used() / MB);
+    // Something else takes room on the disk: the video gives it back, and plays on with what there is.
+    disk.store(14 * MB, SeqCst);
+    wait_for("the video gives room back", || used() <= 9 * MB);
+    assert!(is_same(&url, &film, 14_000_000..18_000_000));
+    disk.store(DISK, SeqCst);
+    // Nobody was sent away for asking, and nothing wrong came.
+    assert_eq!(seeder.people(), 1);
+
+    // Another player for it, as after "Try again"; the first one is gone.
+    let again = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+    app.downloads.release_stream(&url, false);
+    assert!(is_same(&again, &film, 12_000_000..14_000_000));
+    // The connections are made anew (an iPhone comes back): what is there stays.
+    let there = used();
+    block_on(torrents.connect_anew());
+    assert!(used() + 3 * MB > there, "{} MB are left of {} MB", used() / MB, there / MB);
+    assert!(is_same(&again, &film, 14_000_000..16_000_000));
+    // The player is paused for long, and a download needs the room: it goes on in parts all the same.
+    block_on(torrents.connect_anew());
+    wait_for("the torrent is closed", || !app.is_open() && torrents.lock().closing.is_empty());
+    torrents.sweep(0);
+    wait_for("its data is gone", || used() == 0);
+    assert!(is_same(&again, &film, 18_000_000..20_000_000));
+    assert!(torrents.folders.has_parts(&hash));
+
+    // Closed in the middle: nothing stays but the list of files, for the next time.
+    app.downloads.release_stream(&again, false);
+    wait_for("the torrent is closed", || !app.is_open() && torrents.lock().closing.is_empty());
+    assert!(used() < 100_000, "{} KB", used() / 1024);
+    assert!(app.folder(&s).join("info.torrent").is_file());
+    app.close();
+}
+
+/// There is room again: the film is downloaded while it is being watched in parts.
+#[test]
+fn a_film_in_parts_is_downloaded() {
+    let seeder = Seeder::new(&[("Film.mkv", 25_000_000)], None);
+    let film = content(0, 25_000_000);
+    let tmp = tempfile::tempdir().unwrap();
+    let (rules, disk) = small_disk(16 * MB, 6 * MB);
+    let app = app(tmp.path(), rules);
+    let s = seeder.stream("Film.mkv", "tt1:1:1");
+    let url = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+    assert!(is_same(&url, &film, 8_000_000..10_000_000));
+    let folder = app.folder(&s);
+    assert!(app.torrents().folders.has_parts(&hash_of(&seeder.handle.info_hash().as_string()).unwrap()));
+
+    // Not yet: a download needs all of it.
+    let id = app.start(&s, 1);
+    wait_for("the download says so", || app.item(&id).is_some_and(|i| i.state == DownloadState::Failed));
+    assert!(app.item(&id).unwrap().error.unwrap().contains("Not enough free space"));
+    assert!(is_same(&url, &film, 10_000_000..12_000_000));
+
+    disk.store(1000 * MB, SeqCst);
+    app.downloads.resume(id.clone());
+    wait_for("all of it is there", || app.item(&id).unwrap().downloaded_bytes == 25_000_000);
+    assert!(is_same(&url, &film, 0..25_000_000));
+    app.downloads.release_stream(&url, false);
+    wait_for("the film", || app.finished("tt1:1:1").is_some());
+    assert!(std::fs::read(app.finished("tt1:1:1").unwrap()).unwrap() == film);
+    wait_for("nothing is left", || !app.is_open() && !folder.exists());
+    app.close();
+}
+
+/// Two episodes of one torrent, one after the other, each larger than what is free.
+#[test]
+fn the_next_episode_does_not_fit_either() {
+    let seeder = Seeder::new(FILES, None);
+    let tmp = tempfile::tempdir().unwrap();
+    let (rules, disk) = small_disk(5 * MB, 3 * MB);
+    let app = app(tmp.path(), rules);
+    let (one, two) = (seeder.stream("Show.S01E01.mkv", "tt1:1:1"), seeder.stream("Show.S01E02.mkv", "tt1:1:2"));
+    let folder = app.folder(&one);
+    let parts = |name: &str| {
+        let begin = format!("{}-", seeder.index(name));
+        std::fs::read_dir(&folder).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&begin)).count()
+    };
+    let first = block_on(app.downloads.resolve_stream(one.clone())).unwrap().url;
+    assert!(get(&first, "GET", None).2 == content(0, 3_000_001));
+    assert!(parts("Show.S01E01.mkv") > 0);
+    disk.store(10 * MB, SeqCst);
+    // (Parts are given up all the time while it is opened.)
+    let opened = AtomicBool::new(false);
+    let second = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !opened.load(SeqCst) {
+                block_on(app.torrents().drop_watched_parts());
+            }
+        });
+        let second = block_on(app.downloads.resolve_stream(two.clone()));
+        opened.store(true, SeqCst);
+        second.unwrap().url
+    });
+    assert!(get(&second, "GET", None).2 == content(1, 5_000_003));
+    assert!(!folder.join(seeder.index("Show.S01E02.mkv").to_string()).exists(), "it is in parts");
+    // The first one was left in the middle: it goes, the second one plays on.
+    app.downloads.release_stream(&first, false);
+    wait_for("the first episode is gone", || parts("Show.S01E01.mkv") == 0);
+    assert!(parts("Show.S01E02.mkv") > 0 && get(&second, "GET", None).2 == content(1, 5_000_003));
+
+    // The app is ended in the middle of it: the next start finds the parts, and removes them.
+    app.close();
+    assert!(!app_left_something(&folder));
+    std::fs::write(folder.join("1-0"), b"a part").unwrap();
+    let app = self::app(tmp.path(), self::rules());
+    wait_for("the folder is gone", || !folder.exists());
+    app.close();
+}
+
+fn app_left_something(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut d| d.any(|e| e.unwrap().file_name().to_string_lossy().contains('-')))
 }
 
 /// Real people, a real network: Tears of Steel (CC-BY, Blender Foundation).

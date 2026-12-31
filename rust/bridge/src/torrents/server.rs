@@ -214,7 +214,7 @@ impl Torrents {
         }
 
         // (Now, not with the first byte: after a jump nothing of the old place counts.)
-        w.reads_from(from);
+        self.reads_from(w, from);
         // The answer begins with the first bytes: until then "nobody sends" can still be said.
         let wait = if w.silent.load(SeqCst) { SILENT_WAIT.min(self.rules.silence) } else { self.rules.silence };
         let Some(ready) = (tokio::select! {
@@ -264,9 +264,8 @@ impl Torrents {
                 Ok(done) => done?,
                 Err(_) => return Ok(()),
             }
-            w.touch();
             left -= n as u64;
-            w.read_to.store(end - left, SeqCst);
+            self.has_read(w, end - left);
         }
         out.shutdown().await
     }

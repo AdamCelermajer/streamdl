@@ -11,6 +11,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     time::{Duration, Instant},
 };
 
@@ -18,7 +19,6 @@ use librqbit_core::lengths::ValidPieceIndex;
 
 use crate::{
     chunk_tracker::ChunkTracker,
-    file_info::FileInfo,
     type_aliases::{FileInfos, FilePriorities, PeerHandle},
 };
 
@@ -432,11 +432,17 @@ impl PieceTracker {
     }
 
     /// How long the piece took. None: it was given up while its hash was checked, its file may be gone.
-    pub fn piece_verified(&mut self, piece: ValidPieceIndex) -> Option<Duration> {
+    pub fn piece_verified(&mut self, piece: ValidPieceIndex, file_infos: &FileInfos) -> Option<Duration> {
         if !self.is_written(piece) {
             return None;
         }
         self.chunks.mark_piece_downloaded(piece);
+        // (In one go with the line above: it can be given up again at any time.)
+        // (Empty files have no pieces, wherever they stand: they do not end the search.)
+        let files = file_infos.iter().enumerate().take_while(|(_, f)| f.piece_range.start <= piece.get());
+        for (id, file) in files.filter(|(_, f)| f.piece_range.contains(&piece.get())) {
+            self.chunks.update_file_have_on_piece_completed(piece, id, file);
+        }
         let s = self.started.remove(&piece)?;
         for peer in &s.from {
             self.suspicion.remove(peer);
@@ -516,15 +522,10 @@ impl PieceTracker {
         self.chunks.forget_files(file_infos, files);
     }
 
-    /// Update per-file have bytes when a piece completes. Returns remaining bytes for the file.
-    pub fn update_file_have_on_piece_completed(
-        &mut self,
-        piece_id: ValidPieceIndex,
-        file_id: usize,
-        file_info: &FileInfo,
-    ) -> u64 {
-        self.chunks
-            .update_file_have_on_piece_completed(piece_id, file_id, file_info)
+    /// The data of these pieces goes, also of those that are not finished: see `ChunkTracker::forget_pieces`.
+    pub fn forget_pieces(&mut self, file_infos: &FileInfos, pieces: Range<u32>) {
+        self.started.retain(|p, _| !pieces.contains(&p.get()));
+        self.chunks.forget_pieces(file_infos, pieces);
     }
 
     /// Flush the have pieces bitfield to disk.
@@ -645,11 +646,11 @@ mod tests {
         t.t.forget_files(&files, &HashSet::from_iter([0]));
         // Its hash was right, but its file is gone now.
         assert!(!t.t.is_written(p));
-        t.t.piece_verified(p);
+        t.t.piece_verified(p, &t.files);
         assert!(!t.t.chunks().is_piece_have(p));
         t.files = files;
         assert_eq!(t.ask(1, 8, &[], 50), Some((0, vec![0, 1, 2, 3])));
-        t.t.piece_verified(p);
+        t.t.piece_verified(p, &t.files);
         assert!(!t.t.chunks().is_piece_have(p));
     }
 
@@ -663,7 +664,7 @@ mod tests {
             assert_eq!(t.come(who, 1, chunk), (ALONE, complete));
         }
         let p = t.piece(1);
-        t.t.piece_verified(p);
+        t.t.piece_verified(p, &t.files);
         assert!(t.t.chunks().is_piece_have(p));
         // A copy that comes late is of no use, and does not touch the file.
         assert_eq!(t.come(2, 1, 0), (Claim::NotNeeded, false));

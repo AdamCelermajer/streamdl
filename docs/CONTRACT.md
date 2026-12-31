@@ -927,6 +927,12 @@ It is used when `Ctx::torrents_on()` (on and accepted).
   staging folder and goes on like any other download. What was only watched is deleted when the
   video was watched to its end (`release_stream(url, finished = true)`), else after 24 h, and at most
   4 GB of it stay. It counts in `StorageStats.downloads_bytes`. 300 MB of the disk always stay free.
+- **A video that does not fit** (`Torrents::room_to_watch`, `drop_watched_parts`) is watched all the same. It is kept in
+  files of 8 MB (`<n>-<k>`), and as many of them stay as leave 300 MB of the disk free: first those go that the player
+  left behind the longest ago, the last 64 MB behind it at the end. The first and the last 16 MB, and what is fetched
+  ahead (4 %, 48 to 160 MB; less on a disk that is nearly full), always stay. 220 MB have to be free to begin. A jump to
+  what is gone fetches it again. Nothing of it stays when it is closed. A download needs all of the room, and fetches
+  such a video from the start.
 - **After the system had stopped the app** (iOS; `Torrents::wake_up`, from `woke_up()`): when nothing was looked at for
   20 s, or the server's port is gone, the library is started anew and the port, the same one, is opened again. The player asks
   again from where it was, and a download begins again with what it has.

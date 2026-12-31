@@ -27,6 +27,9 @@ the video took 9 to over 90 seconds.
 - `ManagedTorrent::arrived_ahead(file, position, len)`: how much of what playing needs first has arrived, counted in
   blocks, for the bar while a video starts. The download speed is measured over 2 s, not half a second.
 - `ManagedTorrent::forget_files`: the data of a file was moved away; the torrent goes on without it.
+- `ManagedTorrent::forget_pieces`: the data of a few pieces is deleted while the torrent is open, for a video that is
+  larger than the free space. Not of those that a stream needs soon. A peer that asks for a piece that is gone gets no
+  answer (upstream ends the connection). `ManagedTorrent::limit_look_ahead` fetches less ahead for it.
 - **Writing** (`live/disk.rs`, new). Blocks wait in memory until their piece is complete (or there are 2 MB of them),
   and one thread writes them together and compares the checksum. Upstream writes each block of 16 KB from the thread
   that has received it. Requests go out several in a packet (`peer_connection.rs`). For 1 GB from 60 people: 3.5 s of

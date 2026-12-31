@@ -12,7 +12,8 @@
 //! - `store.rs`: the files; `pick.rs`: which file of a torrent is the video.
 //!
 //! What is on the disk stays while the download queue needs it. What was only watched goes when
-//! the video was watched to its end, else a day later (`Rules::keep_watched`).
+//! the video was watched to its end, else a day later (`Rules::keep_watched`). Of a video that does not
+//! fit on the disk only the part around the player is there (`Torrents::room_to_watch`).
 //!
 //! Never logged: names, info hashes, addresses.
 
@@ -100,8 +101,14 @@ pub(crate) struct Rules {
     pub keep_watched: Duration,
     /// ...and at most this much of it, the newest first.
     pub keep_bytes: u64,
-    /// Room that has to stay free on the disk.
+    /// Room that has to stay free on the disk. (At least a third of it at any moment, beside a video that
+    /// does not fit on it: such a video gives its room back.)
     pub spare_bytes: u64,
+    /// How long the parts of such a video are at least. (Its other sizes follow from this one: `watch.rs`.)
+    pub part_bytes: u64,
+    /// The size of a made-up disk that has only the torrents.
+    #[cfg(test)]
+    pub disk: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Default for Rules {
@@ -118,6 +125,9 @@ impl Default for Rules {
             keep_watched: Duration::from_secs(24 * 3600),
             keep_bytes: 4096 * MB,
             spare_bytes: 300 * MB,
+            part_bytes: 8 * MB,
+            #[cfg(test)]
+            disk: None,
         }
     }
 }
@@ -177,6 +187,14 @@ impl Ready {
     /// Bytes of the file that are there and checked.
     fn have(&self, file: usize) -> u64 {
         self.handle.stats().file_progress.get(file).copied().unwrap_or(0)
+    }
+
+    /// The data of a file is not needed any more. Can take a moment.
+    fn delete(&self, file: usize) {
+        let _ = self.handle.forget_files_and(&HashSet::from([file]), || {
+            let _ = self.store.delete(file);
+            Ok(())
+        });
     }
 
     /// Bytes received for the torrent since it was opened: changes while anybody sends.
@@ -437,7 +455,7 @@ impl Torrents {
         if trackers.is_empty() && self.rules.public {
             trackers = TRACKERS.map(String::from).to_vec();
         }
-        let store = Store::new(self.folders.of(hash));
+        let store = Store::new(self.folders.of(hash), self.rules.part_bytes);
         let options = || AddTorrentOptions {
             // Nothing by itself: a stream asks for what it plays, a download for its file.
             only_files: Some(vec![]),
@@ -545,13 +563,21 @@ impl Torrents {
     /// Closes a torrent (with the state locked): it leaves the list now, the rest follows.
     fn close(self: &Arc<Self>, st: &mut State, hash: &str) {
         let Some(slot) = st.slots.remove(hash) else { return };
-        slot.stage.send_replace(Stage::Closed);
+        let was = slot.stage.send_replace(Stage::Closed);
+        // (A player that is paused for long comes back to its video.)
+        let watched: HashSet<usize> = st.watches.values().filter(|w| w.hash == hash).map(|w| w.file).collect();
         let (me, hash) = (self.clone(), hash.to_string());
         self.shut(st, &hash.clone(), async move {
             let opening = slot.opening.lock().unwrap_or_else(|e| e.into_inner()).take();
             if let Some(task) = opening {
                 task.abort();
                 let _ = task.await;
+            }
+            if let Stage::Ready(ready) = was {
+                let _ = tokio::task::spawn_blocking(move || {
+                    ready.store.in_parts().into_iter().filter(|f| !watched.contains(f)).for_each(|f| ready.delete(f));
+                })
+                .await;
             }
             let session = me.session.lock().await.clone();
             if let (Some(session), Ok(id)) = (session, Id20::from_str(&hash)) {
@@ -596,6 +622,7 @@ impl Torrents {
                 _ = tokio::time::sleep(self.rules.tick) => {}
             }
             self.naps();
+            self.drop_watched_parts().await;
             let idle = {
                 let mut st = self.lock();
                 for w in st.watches.values() {
@@ -690,13 +717,16 @@ impl Torrents {
     }
 
     /// Removes the data no one needs: of torrents that are neither open, nor in the download
-    /// queue, nor watched lately. Of the last kind `keep` bytes stay, the newest first.
+    /// queue, nor watched lately. Of the last kind `keep` bytes stay, the newest first. (Parts of a video
+    /// that did not fit are of no use when nobody watches it.)
     fn sweep(self: &Arc<Self>, keep: u64) {
         let Some(queue) = self.in_queue.get().and_then(|f| f()) else { return };
+        let playing: HashSet<String> = self.lock().watches.values().map(|w| w.hash.clone()).collect();
+        let useful = |hash: &String| playing.contains(hash) || !self.folders.has_parts(hash);
         let mut watched = Vec::new();
         for hash in self.folders.hashes().into_iter().filter(|h| !queue.contains(h)) {
             match self.folders.watched_ago(&hash) {
-                Some(ago) if ago < self.rules.keep_watched => watched.push((ago, hash)),
+                Some(ago) if ago < self.rules.keep_watched && useful(&hash) => watched.push((ago, hash)),
                 _ => self.clear(&hash),
             }
         }
@@ -752,12 +782,20 @@ impl Torrents {
         }
     }
 
-    /// Ok if `bytes` more fit on the disk. What was only watched makes room if it has to.
-    async fn make_room(self: &Arc<Self>, bytes: u64) -> Result<(), String> {
-        let need = bytes + self.rules.spare_bytes;
+    /// Bytes that are free on the disk. (Not known: it is tried.)
+    fn free(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(disk) = &self.rules.disk {
+            return disk.load(SeqCst).saturating_sub(self.folders.hashes().iter().map(|h| self.folders.size(h)).sum());
+        }
+        fastdl::platform::free_space(self.folders.root()).unwrap_or(u64::MAX)
+    }
+
+    /// Ok if `bytes` more fit on the disk and `spare` stay free. What was only watched makes room if it has to.
+    async fn make_room(self: &Arc<Self>, bytes: u64, spare: u64) -> Result<(), String> {
+        let need = bytes + spare;
         for last in [false, true] {
-            // (Not known: it is tried.)
-            let free = fastdl::platform::free_space(self.folders.root()).unwrap_or(u64::MAX);
+            let free = self.free();
             if free >= need {
                 return Ok(());
             }
