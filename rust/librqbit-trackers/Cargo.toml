@@ -1,8 +1,8 @@
 # Takes the place of librqbit-tracker-comms 9.1.0 (Cargo.toml of the workspace, [patch.crates-io]):
 # a copy of it (https://github.com/ikatson/rqbit, Copyright Igor Katson and the rqbit contributors,
-# Apache-2.0: LICENSE) with one change: the answer of a web tracker has a largest size
-# (`read_answer` in src/tracker_comms.rs). Anybody can write a tracker's address into a torrent, and
-# upstream reads whatever comes into memory.
+# Apache-2.0: LICENSE). What is changed says "StreamDL": the answer of a web tracker has a largest size (anybody
+# can write a tracker's address into a torrent, and upstream reads whatever comes into memory), and what is asked by
+# UDP is sent again when it gets lost.
 [package]
 name = "librqbit-tracker-comms"
 version = "9.1.0"

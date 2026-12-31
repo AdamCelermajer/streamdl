@@ -455,11 +455,11 @@ impl TrackerComms {
     }
 }
 
-/// StreamDL: a tracker that did not answer is asked again after 20 s, 40 s, 80 s and so on, or as late as it
+/// StreamDL: a tracker that did not answer is asked again after 10 s, 20 s, 40 s and so on, or as late as it
 /// wanted when it answered before (upstream: 60 s).
 fn after_no_answer(last: Option<Duration>) -> Duration {
     match last {
-        None => Duration::from_secs(20),
+        None => Duration::from_secs(10),
         Some(l) if l < Duration::from_secs(120) => l * 2,
         Some(l) => l,
     }
@@ -512,7 +512,7 @@ mod tests {
                 last.unwrap().as_secs()
             })
             .collect();
-        assert_eq!(waits, [20, 40, 80, 160, 160]);
+        assert_eq!(waits, [10, 20, 40, 80, 160]);
         assert_eq!(after_no_answer(Some(Duration::from_secs(1800))).as_secs(), 1800);
     }
 

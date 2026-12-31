@@ -304,6 +304,8 @@ impl UdpTrackerClient {
                 Ok(r) => r,
                 Err(e) => {
                     warn!("error in UdpSocket::recv_from: {e:#}");
+                    // (StreamDL: not without a pause, if it fails for good.)
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
             };
