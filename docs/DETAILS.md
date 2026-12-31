@@ -175,7 +175,8 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 - Torrents: everybody who shares or gets the same torrent sees the device's internet address, and
   parts of the video are sent to them while it arrives. The player reads the video from an address
   on the device itself (127.0.0.1) with a secret in it, so other apps and computers cannot. What was only
-  watched is deleted a day later, or at once when it was watched to its end.
+  watched is deleted a day later, or at once when it was watched to its end; it takes at most a quarter of the free space, and
+  never more than 4 GB.
 - Plain `http://` addon and stream URLs are allowed (`usesCleartextTraffic`) but were not
   tested.
 - A stream's request headers from its addon go only to the server of the stream's own link, not

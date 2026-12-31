@@ -175,7 +175,7 @@ impl TorrentStateLive {
             let bytes = p.value().stats.counters.fetched_bytes.load(Ordering::Relaxed);
             now.insert(*p.key(), bytes);
             seeders += usize::from(live.seeder);
-            let new = bytes - rounds.sent.get(p.key()).copied().unwrap_or(bytes);
+            let new = bytes.saturating_sub(rounds.sent.get(p.key()).copied().unwrap_or(bytes));
             all += new;
             if live.since.elapsed() > TRIAL {
                 brought.push((*p.key(), new, live.seeder));
