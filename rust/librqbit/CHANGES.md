@@ -16,7 +16,8 @@ the video took 9 to over 90 seconds.
   not sent anything yet. A piece with a wrong checksum is fetched again from one peer alone, to
   find out who sends bad data. Only selected pieces are queued.
 - **How much is asked** (`src/torrent_state/live/pace.rs`, new; the requester in `live/mod.rs`). The requests at a
-  peer follow its measured speed and answer time. Peers that stop sending lose their requests to others.
+  peer follow its measured speed and answer time. Peers that stop sending lose their requests to others. For 2 s after a
+  start or a jump less waits at each one, so that whoever helps out with a late block sends it soon.
 - **Jumps** (`streaming.rs`, `live/mod.rs`). A jump in a stream takes back the requests outside its new window; what
   has arrived of the pieces is kept.
 - **Look-ahead** (`streaming.rs`). 4% of the file, 48 to 160 MB, filled up again when half of it is used (upstream:
@@ -63,6 +64,7 @@ the video took 9 to over 90 seconds.
 - A block that begins where a file begins no longer opens the file before it (`file_ops.rs`).
 - Trackers (`rust/librqbit-trackers`, a copy of `librqbit-tracker-comms`): a web tracker's answer is read up to 1 MB. What
   is asked by UDP is sent again after 1 s and 3 s. Upstream sends one packet, and asked again after 70 s when it got lost.
+  A tracker that stays silent is asked less and less, a web tracker never more often than every 5 s.
 
 ## Left out
 

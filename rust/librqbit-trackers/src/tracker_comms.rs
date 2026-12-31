@@ -332,8 +332,9 @@ impl TrackerComms {
         for peer in response.iter_peers() {
             self.tx.send(peer).await?;
         }
+        // (StreamDL: at least 5 s, as for UDP. With 0 it was asked again and again without a pause.)
         Ok(Duration::from_secs(
-            response.min_interval.unwrap_or(response.interval),
+            response.min_interval.unwrap_or(response.interval).max(5),
         ))
     }
 
@@ -386,7 +387,7 @@ impl TrackerComms {
                     {
                         Ok(sleep) => sleep_interval = Some(sleep),
                         Err(_) => {
-                            sleep_interval = Some(sleep_interval.unwrap_or(NO_ANSWER))
+                            sleep_interval = Some(after_no_answer(sleep_interval))
                         }
                     }
                 }
@@ -399,9 +400,7 @@ impl TrackerComms {
                     );
                     sleep_interval = Some(
                         r4.or(r6)
-                            .ok()
-                            .or(sleep_interval)
-                            .unwrap_or(NO_ANSWER),
+                            .unwrap_or_else(|_| after_no_answer(sleep_interval)),
                     )
                 }
             }
@@ -456,8 +455,15 @@ impl TrackerComms {
     }
 }
 
-/// StreamDL: a tracker that has never answered is asked again after this long (upstream: 60 s).
-const NO_ANSWER: Duration = Duration::from_secs(20);
+/// StreamDL: a tracker that did not answer is asked again after 20 s, 40 s, 80 s and so on, or as late as it
+/// wanted when it answered before (upstream: 60 s).
+fn after_no_answer(last: Option<Duration>) -> Duration {
+    match last {
+        None => Duration::from_secs(20),
+        Some(l) if l < Duration::from_secs(120) => l * 2,
+        Some(l) => l,
+    }
+}
 
 /// StreamDL: the largest answer of a web tracker that is read. 200 people, the usual number, are 1 to
 /// 20 KB of it.
@@ -495,6 +501,19 @@ mod tests {
             conn.shutdown().await
         });
         read_answer(reqwest::Client::new().get(url).send().await?).await
+    }
+
+    #[test]
+    fn a_silent_tracker_is_asked_less_and_less() {
+        let mut last = None;
+        let waits: Vec<_> = (0..5)
+            .map(|_| {
+                last = Some(after_no_answer(last));
+                last.unwrap().as_secs()
+            })
+            .collect();
+        assert_eq!(waits, [20, 40, 80, 160, 160]);
+        assert_eq!(after_no_answer(Some(Duration::from_secs(1800))).as_secs(), 1800);
     }
 
     #[tokio::test]
