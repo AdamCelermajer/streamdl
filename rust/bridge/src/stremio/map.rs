@@ -352,8 +352,8 @@ pub fn stream_item(s: &Stream, index: usize, o: &StreamOrigin) -> StreamItem {
     }
 }
 
-/// More than this comes with no video.
-const MAX_SUBTITLES: usize = 200;
+/// More than this comes with no video. (The longest real answer seen has 464, sorted by nothing: a language can be all at the end.)
+const MAX_SUBTITLES: usize = 3000;
 
 /// The subtitle files of an addon's answer. `id_prefix` makes the ids unique in the list they go to.
 pub fn subtitle_tracks(files: &[Subtitles], id_prefix: &str, addon_name: &str) -> Vec<SubtitleTrack> {
@@ -431,6 +431,15 @@ mod unit {
         // Nothing here plays it.
         assert!(item(&format!(r#"{{"externalUrl":"https://a.example/","subtitles":{files}}}"#)).subtitles.is_empty());
         assert!(item(r#"{"url":"https://a.example/film.mkv","subtitles":null}"#).subtitles.is_empty());
+    }
+
+    #[test]
+    fn a_long_list_keeps_its_last_languages() {
+        // The longest real answer for one film had 464 files, a language at its end.
+        let files: Vec<_> = (0..500).map(|i| format!(r#"{{"id":"{i}","lang":"{}","url":"https://a.example/{i}.srt"}}"#, if i < 480 { "eng" } else { "ron" })).collect();
+        let files: Vec<Subtitles> = serde_json::from_str(&format!("[{}]", files.join(","))).unwrap();
+        let tracks = subtitle_tracks(&files, "a0", "Subs");
+        assert_eq!((tracks.len(), tracks.iter().filter(|t| t.lang == "ron").count()), (500, 20));
     }
 
     #[test]
