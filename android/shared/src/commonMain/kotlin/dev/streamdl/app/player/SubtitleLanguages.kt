@@ -1,10 +1,7 @@
 package dev.streamdl.app.player
 
 /** An addon's language ("eng", "pol", "pt-br", "English") as a 2-letter code where it is known. */
-fun languageCode(lang: String): String {
-    val l = lang.trim().lowercase()
-    return ISO3[l] ?: languageOfName(l) ?: l.substringBefore('-').substringBefore('_')
-}
+fun languageCode(lang: String): String = languageTag(lang).substringBefore('-').substringBefore('_')
 
 /** The language that is named in a text ("English (SDH)", "Subs [Español]"); null: none that is known here. */
 fun languageOfName(name: String): String? {

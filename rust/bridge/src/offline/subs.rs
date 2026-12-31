@@ -102,6 +102,17 @@ const LANGUAGES: &str = "\
     uk ukr Ukrainian|ur urd Urdu|uz uzb Uzbek|vi vie Vietnamese|wo wol Wolof|xh xho Xhosa|\
     yi yid Yiddish|yo yor Yoruba|yue yue Cantonese|zh zho,chi Chinese|zu zul Zulu";
 
+/// The names of those that films have subtitles in, in the language itself (as in `LanguageNames.kt`).
+const NATIVE_NAMES: &str = "\
+    af Afrikaans|ar العربية|az Azərbaycanca|be Беларуская|bg Български|bn বাংলা|bs Bosanski|ca Català|cs Čeština|cy Cymraeg|\
+    da Dansk|de Deutsch|el Ελληνικά|en English|eo Esperanto|es Español|es-419 Español (Latinoamérica)|et Eesti|eu Euskara|\
+    fa فارسی|fi Suomi|fil Filipino|fr Français|fr-ca Français (Canada)|ga Gaeilge|gl Galego|gu ગુજરાતી|he עברית|hi हिन्दी|\
+    hr Hrvatski|hu Magyar|hy Հայերեն|id Bahasa Indonesia|is Íslenska|it Italiano|ja 日本語|ka ქართული|kk Қазақша|km ខ្មែរ|\
+    kn ಕನ್ನಡ|ko 한국어|ku Kurdî|lo ລາວ|lt Lietuvių|lv Latviešu|me Crnogorski|mk Македонски|ml മലയാളം|mn Монгол|mr मराठी|\
+    ms Bahasa Melayu|my မြန်မာ|ne नेपाली|nl Nederlands|no Norsk|pa ਪੰਜਾਬੀ|pl Polski|pt Português|pt-br Português (Brasil)|\
+    ro Română|ru Русский|si සිංහල|sk Slovenčina|sl Slovenščina|so Soomaali|sq Shqip|sr Српски|sv Svenska|sw Kiswahili|\
+    ta தமிழ்|te తెలుగు|th ไทย|tl Tagalog|tr Türkçe|uk Українська|ur اردو|uz Oʻzbekcha|vi Tiếng Việt|zh-hans 简体中文|zh-hant 繁體中文";
+
 /// Codes that only subtitle addons use.
 const OWN_CODES: &[(&str, &str)] = &[
     ("pob", "pt-br"),
@@ -136,7 +147,7 @@ const VARIANTS: &[(&str, &[&str])] = &[
 ];
 
 /// An addon's language ("rum", "ro-RO", "Romanian") as the app's code ("ro", "pt-br"). What is not known stays as it is.
-fn tag(lang: &str) -> String {
+pub fn tag(lang: &str) -> String {
     let text = lang.trim().to_lowercase();
     if let Some((_, tag)) = OWN_CODES.iter().find(|(code, _)| *code == text) {
         return tag.to_string();
@@ -144,10 +155,19 @@ fn tag(lang: &str) -> String {
     let words: Vec<&str> =
         text.split([' ', '-', '_', '(', ')', '[', ']', ',', '.', '/']).filter(|w| !w.is_empty()).collect();
     let rows = || LANGUAGES.split('|').filter_map(|row| row.split_once(' ').and_then(|(code, rest)| Some((code, rest.split_once(' ')?))));
-    let by_code = |word: &str| rows().find(|(code, (long, _))| *code == word || long.split(',').any(|l| l == word));
-    let by_name = |name: &str| rows().find(|(_, (_, known))| known.eq_ignore_ascii_case(name));
-    let found = words.first().and_then(|first| by_code(first)).or_else(|| by_name(&text)).or_else(|| words.iter().find_map(|w| by_name(w)));
-    let Some((base, _)) = found else { return text };
+    let code_of = |row: Option<(&'static str, (&'static str, &'static str))>| row.map(|(code, _)| code);
+    let by_code = |word: &str| code_of(rows().find(|(code, (long, _))| *code == word || long.split(',').any(|l| l == word)));
+    let by_name = |name: &str| code_of(rows().find(|(_, (_, known))| known.eq_ignore_ascii_case(name)));
+    let by_native_name = |name: &str| NATIVE_NAMES.split('|').filter_map(|row| row.split_once(' ')).find(|(_, known)| known.to_lowercase() == name);
+    let mut found = words.first().and_then(|first| by_code(first));
+    if found.is_none() {
+        // (One of these says the kind of the language as well.)
+        if let Some((tag, _)) = by_native_name(&text) {
+            return tag.to_string();
+        }
+        found = by_name(&text).or_else(|| words.iter().find_map(|w| by_name(w).or_else(|| Some(by_native_name(w)?.0))));
+    }
+    let Some(base) = found else { return text };
     VARIANTS
         .iter()
         .find(|(tag, names)| tag.split('-').next() == Some(base) && words.iter().any(|w| names.contains(w)))
@@ -210,8 +230,12 @@ mod unit {
         for lang in ["", "spa", "ger", "enm", "french"] {
             assert!(!is(lang, "en"), "{lang}");
         }
-        for lang in ["rum", "ron", "ro", "ro-RO", "Romanian"] {
+        for lang in ["rum", "ron", "ro", "ro-RO", "Romanian", "Română", "ROMÂNĂ (SDH)"] {
             assert_eq!(closeness(lang, "ro"), Some(0), "{lang}");
+        }
+        for row in NATIVE_NAMES.split('|') {
+            let (code, name) = row.split_once(' ').unwrap();
+            assert_eq!(tag(name), code, "{name}");
         }
         assert!(is("cze", "cs") && is("gre", "el") && is("scc", "sr") && is("per", "fa"));
         assert!(!is("eng", "") && !is("rus", "ro"));

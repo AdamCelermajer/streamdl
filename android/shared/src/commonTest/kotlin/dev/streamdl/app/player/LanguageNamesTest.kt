@@ -43,6 +43,13 @@ class LanguageNamesTest {
     }
 
     @Test
+    fun addonsWriteThemInTheirOwnWords() {
+        for (lang in listOf("ro", "ron", "rum", "Romanian", "ro-RO", "Română", "română (forced)", "ROMÂNĂ")) assertEquals("ro", languageTag(lang), lang)
+        assertEquals(listOf("pt-br", "pt-br", "es-419", "cs", "id", "vi", "zh-hans"), listOf("Português (Brasil)", "Português do Brasil", "Español (Latinoamérica)", "Čeština", "Bahasa Indonesia", "Tiếng Việt", "简体中文").map(::languageTag))
+        for (code in subtitleLanguages) assertEquals(code, languageTag(nativeLanguageName(code)!!))
+    }
+
+    @Test
     fun theVariantsBelongToTheirLanguage() {
         assertEquals("pt-br", languageTag("pob"))
         assertEquals("zh-hant", languageTag("zht"))

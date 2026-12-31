@@ -8,8 +8,8 @@ fun languageTag(lang: String): String {
     val text = lang.trim().lowercase()
     val words = text.split(' ', '-', '_', '(', ')', '[', ']', ',', '.', '/').filter { it.isNotEmpty() }
     val first = words.firstOrNull() ?: return ""
-    OWN_CODES[text]?.let { return it }
-    val base = CODES[first] ?: languageOfName(text) ?: words.firstNotNullOfOrNull { BY_NAME[it] } ?: return text
+    (OWN_CODES[text] ?: BY_NATIVE_NAME[text])?.let { return it }
+    val base = CODES[first] ?: languageOfName(text) ?: words.firstNotNullOfOrNull { BY_NAME[it] ?: BY_NATIVE_NAME[it] } ?: return text
     return VARIANTS.firstOrNull { it.of == base && words.any(it.words::contains) }?.tag ?: base
 }
 
@@ -80,5 +80,7 @@ private const val NATIVE_NAMES =
         "hu Magyar|hy Հայերեն|id Bahasa Indonesia|is Íslenska|it Italiano|ja 日本語|ka ქართული|kk Қазақша|km ខ្មែរ|kn ಕನ್ನಡ|ko 한국어|ku Kurdî|lo ລາວ|lt Lietuvių|lv Latviešu|me Crnogorski|mk Македонски|" +
         "ml മലയാളം|mn Монгол|mr मराठी|ms Bahasa Melayu|my မြန်မာ|ne नेपाली|nl Nederlands|no Norsk|pa ਪੰਜਾਬੀ|pl Polski|pt Português|pt-br Português (Brasil)|ro Română|ru Русский|si සිංහල|sk Slovenčina|" +
         "sl Slovenščina|so Soomaali|sq Shqip|sr Српски|sv Svenska|sw Kiswahili|ta தமிழ்|te తెలుగు|th ไทย|tl Tagalog|tr Türkçe|uk Українська|ur اردو|uz Oʻzbekcha|vi Tiếng Việt|zh-hans 简体中文|zh-hant 繁體中文"
+
+private val BY_NATIVE_NAME by lazy { NATIVE.entries.associate { (code, name) -> name.lowercase() to code } }
 
 private val NATIVE by lazy { NATIVE_NAMES.split('|').associate { it.substringBefore(' ') to it.substringAfter(' ') } + ("zh" to "中文") }
