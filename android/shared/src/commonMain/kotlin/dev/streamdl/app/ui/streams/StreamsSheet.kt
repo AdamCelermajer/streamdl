@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.DownloadItem
@@ -292,7 +293,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     val resolving = state.resolvingId == stream.id
                     val taken = offlineFile != null || (queuedForVideo != null && queuedForVideo.state != DownloadState.FAILED)
                     Version(
-                        stream, row.look, row.addon.orEmpty(), remember(stream) { wordsOf(stream, row.addon.orEmpty()) }, arrow, downloads = !target.channel,
+                        stream, row.look, row.addon.orEmpty(), remember(stream) { wordsOf(stream) }, arrow, downloads = !target.channel,
                         whyNot = if (taken) "This video is already downloaded or in the queue" else if (!stream.downloadable) "This stream can only be played" else null,
                         last = streamKey.isNotEmpty() && streamKey == state.lastKey && (state.lastSource == null || state.lastSource == stream.source), resolving = resolving,
                         onPlay = { if (resolving) vm.cancelPlay() else playStream(stream) }, onDownload = { fetchStream(stream, arrow, item) }, choices = downloadActions(app, item),
@@ -309,6 +310,9 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
         // With a row of addons the sheet keeps its full height, also for one with few streams: the
         // buttons must not move away under the finger, nor the streams when only one addon has any in the end. (The buttons of an episode that is not out go when all have answered.)
         if (choices.isNotEmpty() && !target.notOut) wasFull = true
+        // Read before the finger is there: an addon can have hundreds.
+        val reader = remember(target) { Looks(target.title) }
+        val looks by produceState(emptyMap<String, PanelRow>(), reader, sections) { value = reader.parts(sections, null, StreamOrder.Addons).flatMap { it.rows }.associateBy { it.key } }
         LazyColumn((if (choices.isEmpty() && !target.notOut && !wasFull) Modifier.fillMaxWidth() else Modifier.fillMaxSize()).scrolls(listState), state = listState, contentPadding = PaddingValues(bottom = 28.dp)) {
             item(key = "header") {
                 // The page of a film or a channel has just shown its picture and what it is about.
@@ -458,7 +462,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     )
                     StreamRow(
                         stream = stream,
-                        addon = section.group?.addonName ?: section.addonName,
+                        look = looks["${section.key}:${stream.id}"]?.takeIf { it.stream == stream }?.look ?: remember(stream) { lookOf(stream, section.addonName, target.title) },
                         arrow = arrow,
                         offersDownload = !target.channel,
                         // This video is downloaded, or in the queue, with another stream: the
@@ -634,11 +638,11 @@ private fun Banner(
     }
 }
 
+/** How sharp it is, what kind of copy and how large; then what is spoken in it, and what its addon wrote. */
 @Composable
 private fun StreamRow(
     stream: StreamItem,
-    /** Its name stands above its streams already. */
-    addon: String,
+    look: StreamLook,
     arrow: ArrowState,
     resolving: Boolean,
     onPlay: () -> Unit,
@@ -658,7 +662,8 @@ private fun StreamRow(
 ) {
     val external = stream.source is StreamSource.External
     val canPlay = stream.playable || external
-    val words = remember(stream, addon) { wordsOf(stream, addon) }
+    val words = remember(stream) { wordsOf(stream) }
+    val color = if (canPlay) Palette.Text else Palette.TextFaint
     Row(
         modifier
             .fillMaxWidth()
@@ -670,23 +675,27 @@ private fun StreamRow(
         RowMenuPopup(menu)
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             if (lastPlayed) Tag("Last played", Palette.Amber, Modifier.padding(bottom = 4.dp))
-            if (words.title.isNotEmpty()) {
-                Text(
-                    words.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (canPlay) Palette.Text else Palette.TextFaint,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+            Row {
+                // (It grows with the size of the text.)
+                if (look.quality.isNotEmpty()) Text(
+                    look.quality, style = MaterialTheme.typography.titleSmall, fontWeight = if (look.sharp) FontWeight.ExtraBold else FontWeight.Medium, color = if (look.sharp) color else Palette.TextDim,
+                    maxLines = 1, softWrap = false, modifier = Modifier.width(60.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
                 )
-            }
-            // A long release or file name is cut short, the line with the size and the
-            // seeders never: it is what streams are compared by.
-            if (words.body.isNotEmpty()) {
-                Text(words.body, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-            if (words.facts.isNotEmpty()) {
-                Text(words.facts, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-            val more = listOfNotNull(words.own, if (stream.source is StreamSource.Torrent && !stream.downloadable) Torrents.gate.whyNot else null).joinToString("  ·  ")
-            if (more.isNotBlank()) {
-                Text(more, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, modifier = Modifier.padding(top = 3.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f)) {
+                    Text(look.kind, style = MaterialTheme.typography.titleSmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // What streams are compared by.
+                    if (look.size != null || look.ready == true || look.seeders != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val figures = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+                        look.size?.let { Text(it, style = figures, color = color, maxLines = 1) }
+                        if (look.ready == true) Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(House.bolt, contentDescription = null, tint = Palette.Mint, modifier = Modifier.size(14.dp))
+                            Text("Ready", style = figures, color = Palette.Mint, maxLines = 1)
+                        } else look.seeders?.let { Text(if (it == 1) "1 seeder" else "$it seeders", style = figures, color = Palette.TextDim, maxLines = 1) }
+                    }
+                    look.under?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    val more = listOfNotNull(look.written.ifEmpty { null }, if (stream.source is StreamSource.Torrent && !stream.downloadable) Torrents.gate.whyNot else null).joinToString("\n")
+                    if (more.isNotEmpty()) Text(more, style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, modifier = Modifier.padding(top = 2.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         // One place at the end, always of the same width: that the row is starting, that it leads
@@ -711,40 +720,18 @@ private fun StreamRow(
     }
 }
 
-/** What a row says of its stream. */
+/** What a screen reader calls a row by. */
 internal class StreamWords(
-    /** The addon's name is not in it: it is above the streams. */
-    val title: String,
-    val body: String,
-    val facts: String,
-    /** The app's own words: the size if the addon does not say it, where a link leads. */
-    val own: String?,
-    /** What a screen reader calls the row's buttons by: the name and the first line of the description (usually the release), so that rows can be told apart. */
+    /** The name and the first line of the description (usually the release), so that rows can be told apart. */
     val spoken: String,
     val play: String,
 )
 
-private fun wordsOf(stream: StreamItem, addon: String): StreamWords {
+private fun wordsOf(stream: StreamItem): StreamWords {
     val source = stream.source
-    val description = stream.description?.trim().orEmpty()
     val name = stream.name?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-    val spoken = listOfNotNull(name.joinToString(" ").ifEmpty { null }, description.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }).joinToString(", ").ifBlank { "this stream" }
-    val whole = name.joinToString("  ·  ")
-    val (body, facts) = if (description.isEmpty()) "" to "" else splitDescription(description)
-    val own = listOfNotNull(
-        // Most addons say it in their own words already.
-        stream.sizeBytes?.takeIf { it > 0 && !SaysSize.containsMatchIn(description) }?.let(::formatBytes),
-        when (source) {
-            is StreamSource.External -> "Opens ${placeOf(source.url)}".takeIf { it !in description }
-            is StreamSource.Unsupported -> source.reason
-            else -> null
-        },
-    ).joinToString("  ·  ").ifEmpty { null }
-    return StreamWords(
-        title = withoutAddon(whole, addon).ifEmpty { if (description.isEmpty()) whole else "" },
-        body = body, facts = facts, own = own, spoken = spoken,
-        play = if (source is StreamSource.External) "Open ${placeOf(source.url)}: $spoken" else "Play $spoken",
-    )
+    val spoken = listOfNotNull(name.joinToString(" ").ifEmpty { null }, stream.description?.lines()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }).joinToString(", ").ifBlank { "this stream" }
+    return StreamWords(spoken, play = if (source is StreamSource.External) "Open ${placeOf(source.url)}: $spoken" else "Play $spoken")
 }
 
 /** A line of an addon's description with the file's size or its seeders ("👤 12 💾 1.4 GB ⚙️ Example"). */
@@ -767,6 +754,3 @@ internal fun asSentence(text: String): String {
     val t = text.trim().replaceFirstChar { it.uppercaseChar() }
     return if (t.isEmpty() || t.last() in ".!?") t else "$t."
 }
-
-/** "1.4 GB", as addons write it. */
-private val SaysSize = Regex("""\d\s?[GM]i?B\b""", RegexOption.IGNORE_CASE)
