@@ -1264,7 +1264,8 @@ fn the_next_episode_does_not_fit_either() {
     let first = block_on(app.downloads.resolve_stream(one.clone())).unwrap().url;
     assert!(get(&first, "GET", None).2 == content(0, 3_000_001));
     assert!(parts("Show.S01E01.mkv") > 0);
-    disk.store(10 * MB, SeqCst);
+    // (Of the first one 1.3 to 3 MB are still there: with all of that the second one fits in parts, and with the least of it not whole.)
+    disk.store(8 * MB + 800_000, SeqCst);
     // (Parts are given up all the time while it is opened.)
     let opened = AtomicBool::new(false);
     let second = std::thread::scope(|scope| {
