@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 /// How long requests may wait behind each other: while somebody watches, ...
 const QUEUE_STREAM: Duration = Duration::from_millis(500);
+/// ... in the first moments after a jump: whoever is asked to help out must not have much else to send before, ...
+const QUEUE_JUMP: Duration = Duration::from_millis(200);
 /// ... and while files are only downloaded.
 const QUEUE_DOWNLOAD: Duration = Duration::from_secs(2);
 const FIRST_WINDOW: usize = 3;
@@ -22,6 +24,14 @@ const UNKNOWN_EACH: Duration = Duration::from_millis(100);
 const SAMPLE: Duration = Duration::from_millis(300);
 /// The least that a peer that sends nothing is waited for.
 const STALLED: Duration = Duration::from_secs(2);
+
+/// What the peers are asked for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Need {
+    Jump,
+    Stream,
+    Download,
+}
 
 /// Chunks per second, and how it was measured.
 #[derive(Debug, Default)]
@@ -137,12 +147,16 @@ impl Pace {
         self.first() + self.each() * u32::try_from(owed).unwrap_or(u32::MAX)
     }
 
-    fn window(&self, streaming: bool) -> usize {
+    fn window(&self, need: Need) -> usize {
         if self.stalled {
             return 1;
         }
         let steady = self.meter.rate.zip(self.latency).map(|(r, l)| {
-            let queue = if streaming { QUEUE_STREAM } else { QUEUE_DOWNLOAD };
+            let queue = match need {
+                Need::Jump => QUEUE_JUMP,
+                Need::Stream => QUEUE_STREAM,
+                Need::Download => QUEUE_DOWNLOAD,
+            };
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let w = (r * (l + queue).as_secs_f64()).ceil() as usize;
             // (Two, so that the next one is under way when one arrives.)
@@ -157,11 +171,11 @@ impl Pace {
     }
 
     /// How many more chunks it can be asked for. Not every single one: a few at a time.
-    pub fn room(&mut self, owed: usize, streaming: bool) -> usize {
+    pub fn room(&mut self, owed: usize, need: Need) -> usize {
         if self.is_choked() {
             return 0;
         }
-        let window = self.window(streaming);
+        let window = self.window(need);
         let room = window.saturating_sub(owed);
         if room < (window / 8).max(1) {
             self.full = true;
@@ -184,7 +198,7 @@ impl Pace {
 
     /// A chunk came; `waited` since it was asked for, if that is known. `owed`: what is still to
     /// come.
-    pub fn came(&mut self, waited: Option<Duration>, owed: usize, streaming: bool) {
+    pub fn came(&mut self, waited: Option<Duration>, owed: usize, need: Need) {
         let now = Instant::now();
         self.stalled = false;
         self.waiting_since = (owed > 0).then_some(now);
@@ -195,7 +209,7 @@ impl Pace {
         self.meter.chunk(now, full);
         if let Some(s) = self.starting {
             self.starting = None;
-            let steady = self.window(streaming);
+            let steady = self.window(need);
             if self.meter.rate.is_none() || s < steady {
                 self.starting = Some(if full { s + 1 } else { s });
             }
@@ -270,12 +284,12 @@ mod tests {
         let (mut t, mut free) = (0.0f64, 0.0f64);
         let mut owed = std::collections::VecDeque::<(f64, f64)>::new();
         while t < seconds {
-            let room = p.room(owed.len(), true);
+            let room = p.room(owed.len(), Need::Stream);
             for _ in 0..room {
                 free = free.max(t + latency) + 1.0 / rate;
                 owed.push_back((t, free));
             }
-            p.room(owed.len(), true);
+            p.room(owed.len(), Need::Stream);
             let (asked, came) = owed.pop_front().unwrap();
             t = came;
             // (`came` takes the time from the clock, so its parts are called here.)
@@ -284,12 +298,12 @@ mod tests {
             let full = std::mem::take(&mut p.full);
             p.meter.chunk(at(t), full);
             if let Some(s) = p.starting.take() {
-                if p.meter.rate.is_none() || s < p.window(true) {
+                if p.meter.rate.is_none() || s < p.window(Need::Stream) {
                     p.starting = Some(if full { s + 1 } else { s });
                 }
             }
         }
-        p.window(true)
+        p.window(Need::Stream)
     }
 
     #[test]
@@ -308,9 +322,9 @@ mod tests {
     #[test]
     fn choked_and_stalled_peers() {
         let mut p = Pace::new(100);
-        assert_eq!(p.room(0, true), 0);
+        assert_eq!(p.room(0, Need::Stream), 0);
         p.set_choked(false);
-        assert_eq!(p.room(0, true), FIRST_WINDOW);
+        assert_eq!(p.room(0, Need::Stream), FIRST_WINDOW);
         p.asked();
         assert!(!p.has_stalled());
         p.waiting_since = Some(Instant::now() - Duration::from_secs(3));
@@ -318,9 +332,9 @@ mod tests {
         assert!(!p.has_stalled());
         p.nothing_owed();
         assert!(p.silent_for() >= Duration::from_secs(3));
-        assert_eq!(p.room(0, true), 1);
-        p.came(None, 0, true);
-        assert!(p.room(0, true) > 1);
+        assert_eq!(p.room(0, Need::Stream), 1);
+        p.came(None, 0, Need::Stream);
+        assert!(p.room(0, Need::Stream) > 1);
         assert_eq!(p.silent_for(), Duration::ZERO);
     }
 }

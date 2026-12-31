@@ -41,6 +41,8 @@ const TAIL_WHILE_BEFORE: u64 = 16 * MB;
 /// Players close one stream and open another to jump: nobody is sent away in between, nor in the
 /// moment between the opening of a torrent and its first stream.
 const REOPENED_WITHIN: Duration = Duration::from_secs(30);
+/// What a player needs first after a jump is there by then, mostly.
+const JUST_JUMPED: Duration = Duration::from_secs(2);
 const MB: u64 = 1024 * 1024;
 
 /// How far ahead of the reader a file of this length is fetched.
@@ -141,11 +143,13 @@ pub(crate) struct TorrentStreams {
     limits: Mutex<HashMap<usize, u64>>,
     /// When the last stream was closed; at first, when the torrent was opened.
     last_closed: Mutex<Instant>,
+    /// When a stream was opened or jumped.
+    last_jump: Mutex<Instant>,
 }
 
 impl Default for TorrentStreams {
     fn default() -> Self {
-        TorrentStreams { next_stream_id: Default::default(), streams: Default::default(), changed: Notify::new(), limits: Default::default(), last_closed: Mutex::new(Instant::now()) }
+        TorrentStreams { next_stream_id: Default::default(), streams: Default::default(), changed: Notify::new(), limits: Default::default(), last_closed: Mutex::new(Instant::now()), last_jump: Mutex::new(Instant::now()) }
     }
 }
 
@@ -226,6 +230,10 @@ impl TorrentStreams {
 
     pub(crate) fn is_streaming(&self) -> bool {
         !self.streams.is_empty()
+    }
+
+    pub(crate) fn has_just_jumped(&self) -> bool {
+        self.last_jump.lock().elapsed() < JUST_JUMPED
     }
 
     /// No stream is open, but there was one a moment ago, or the torrent has just been opened: the
@@ -567,6 +575,7 @@ impl FileStream {
 
     /// What was asked for at the old place is in the way now.
     fn on_jump(&self) {
+        *self.streams.last_jump.lock() = Instant::now();
         self.torrent.with_state(|s| {
             if let crate::ManagedTorrentState::Live(l) = s {
                 l.on_stream_jumped();

@@ -104,7 +104,7 @@ use crate::{
 };
 
 use self::{
-    pace::{LineMeter, Pace},
+    pace::{LineMeter, Need, Pace},
     places::Seat,
     peer::{
         PeerRx, PeerState, PeerTx, RemoveInflightRequestResult,
@@ -221,6 +221,14 @@ pub struct TorrentStateLive {
 }
 
 impl TorrentStateLive {
+    fn need(&self) -> Need {
+        match () {
+            () if !self.streams.is_streaming() => Need::Download,
+            () if self.streams.has_just_jumped() => Need::Jump,
+            () => Need::Stream,
+        }
+    }
+
     fn max_request_window(&self) -> usize {
         self.shared
             .options
@@ -1740,7 +1748,7 @@ impl PeerHandler {
                 if owed == 0 {
                     pace.nothing_owed();
                 }
-                (pace.room(owed, self.state.streams.is_streaming()), pace.silent_for(), pace.choked_for())
+                (pace.room(owed, self.state.need()), pace.silent_for(), pace.choked_for())
             };
             if silent_for > SILENT || (choked_for > CHOKED && self.state.peers.stats().queued > 0) {
                 return Err(Error::Anyhow(anyhow::anyhow!("the peer does not send anything")));
@@ -1837,7 +1845,7 @@ impl PeerHandler {
             .context("peer not found")??;
         {
             let mut pace = self.pace.lock();
-            pace.came(asked.map(|a| a.elapsed()), owed, self.state.streams.is_streaming());
+            pace.came(asked.map(|a| a.elapsed()), owed, self.state.need());
             self.state.line.lock().came(pace.alone());
         }
 

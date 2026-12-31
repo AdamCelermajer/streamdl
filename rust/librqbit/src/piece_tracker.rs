@@ -27,7 +27,7 @@ const MAX_SUSPICION: u8 = 3;
 /// A chunk that has not come this long after it was due is asked of another peer too.
 const OVERDUE: Duration = Duration::from_millis(500);
 /// Where a stream reads next it is this long, ...
-const OVERDUE_URGENT: Duration = Duration::from_millis(250);
+const OVERDUE_URGENT: Duration = Duration::from_millis(100);
 /// ... and this long after it was asked of a peer that has not sent anything yet: many never do.
 const UNPROVEN: Duration = Duration::from_millis(300);
 /// The same for a piece no stream waits for.
