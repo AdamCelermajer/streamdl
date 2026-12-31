@@ -395,11 +395,11 @@ private fun TrackRow(name: String, facts: List<String?>, chosen: Boolean, begins
     }
 }
 
-/** More languages than these that are not the person's own stand behind one line. */
+/** More languages than these that are no favorites stand behind one line. */
 private const val FEW_LANGUAGES = 3
 
 /**
- * One line for each language, the person's own first. OK shows its usual subtitles at once, and under it stand all it has.
+ * One line for each language, the favorites first. OK shows its usual subtitles at once, and under it stand all it has.
  * The panel stays: what was chosen is seen beside it.
  */
 @Composable
@@ -409,7 +409,8 @@ private fun SubtitlePanel(content: PlayerMenuContent, look: SubtitleLook, onChoo
     val start = remember { shown?.language }
     val none = remember { content.languages.isEmpty() }
     var more by remember { mutableStateOf(false) }
-    val (near, far) = remember(content.languages) { content.languages.partition { it.own || it.language == start }.let { (near, far) -> if (near.isEmpty() || far.size <= FEW_LANGUAGES) content.languages to emptyList() else near to far } }
+    val (favorites, others) = remember(content.languages) { content.languages.partition { it.own } }
+    val (near, far) = remember(content.languages) { others.partition { it.language == start }.let { (near, far) -> if (favorites.isEmpty() && near.isEmpty() || far.size <= FEW_LANGUAGES) others to emptyList() else near to far } }
     val language: @Composable (SubtitleGroup) -> Unit = { group ->
         key(group.language) {
             val on = group.language == shown?.language
@@ -423,8 +424,12 @@ private fun SubtitlePanel(content: PlayerMenuContent, look: SubtitleLook, onChoo
     SidePanel("Subtitles", onDismiss, film = true) {
         if (content.languages.isEmpty()) Text("No subtitles found", Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.labelLarge, color = Stage.Mid)
         else PanelRow("Off", { onChoose(-1) }, chosen = shown == null, begins = start == null && !none)
+        if (favorites.isNotEmpty() && others.isNotEmpty()) SmallHeading(FAVORITES)
+        favorites.forEach { language(it) }
+        if (favorites.isNotEmpty() && near.isNotEmpty()) SmallHeading(OTHER_LANGUAGES)
         near.forEach { language(it) }
         if (far.isNotEmpty()) {
+            if (near.isEmpty()) Spacer(Modifier.height(20.dp))
             PanelRow("${far.size} more languages", { more = !more }, sign = if (more) House.down else House.right)
             if (more) far.forEach { language(it) }
         }

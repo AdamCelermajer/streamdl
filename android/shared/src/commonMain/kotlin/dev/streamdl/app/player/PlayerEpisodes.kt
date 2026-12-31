@@ -24,14 +24,14 @@ internal class PlayerEpisodes(
 ) : NextUpPlayer {
     val nextUp: NextUp = NextUp(scope, CoreNextUpSource, this, autoplay = { session.prefs.autoplayNext })
     val skipIntro = SkipIntro()
-    var session by mutableStateOf(open(request, CarriedChoices.of(request.metaId, request.videoId), follows = false))
+    var session by mutableStateOf(open(request, CarriedChoices.of(request.metaId, request.videoId)))
         private set
 
     /** When the place in the video was reported last. */
     private var reportedAt = 0L
 
-    private fun open(request: PlayRequest, choices: PlayerChoices, follows: Boolean) =
-        PlaybackSession(request, engines(), host, choices, follows, ::onChapters, onOver = { nextUp.onEnded() }, onClose = ::closed, launch = { work -> scope.launch { work() } })
+    private fun open(request: PlayRequest, choices: PlayerChoices) =
+        PlaybackSession(request, engines(), host, choices, ::onChapters, onOver = { nextUp.onEnded() }, onClose = ::closed, launch = { work -> scope.launch { work() } })
 
     private fun onChapters(chapters: List<Chapter>) {
         nextUp.onChapters(chapters)
@@ -65,7 +65,7 @@ internal class PlayerEpisodes(
         host.keepScreenOn(true)
         skipIntro.reset()
         reportedAt = 0
-        session = open(request, before.choices(), follows = true)
+        session = open(request, before.choices())
         onNext(session)
         nextUp.start(request)
     }

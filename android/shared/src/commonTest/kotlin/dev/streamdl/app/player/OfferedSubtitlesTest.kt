@@ -96,7 +96,7 @@ class OfferedSubtitlesTest {
         files.add(file("3", "ro"), select = false)
         repeat(200) { files.look() }
         assertEquals(listOf("1", "3"), vlc.loaded.map { it.substringAfterLast('/') })
-        assertEquals(4, files.current())
+        assertEquals(-1, files.current(), "nobody asked for what the video shows by itself")
         // An addon answers later.
         for (name in listOf("4", "5")) files.add(file(name), select = false)
         files.look()

@@ -94,6 +94,8 @@ internal class OfferedSubtitles(private val player: Tracks) {
             wanted = null
             // The video has them itself: those fit it best.
             if (player.shownLanguage() != languageCode(file.file.lang)) {
+                // (Nobody asked for the one that the video shows meanwhile.)
+                if (player.current() >= 0) player.select(-1)
                 select(file.id)
                 byItself = true
             }

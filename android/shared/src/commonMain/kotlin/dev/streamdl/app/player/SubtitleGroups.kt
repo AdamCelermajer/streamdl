@@ -17,7 +17,7 @@ private val HEARING = Regex("\\bsdh\\b|\\bcc\\b|\\bhearing\\b|\\bhoh\\b", RegexO
 /** One of the subtitle tracks in a language: where it is from, and what else tells it from the others. [format]: "SRT", where it is known. */
 data class SubtitleVersion(val id: Int, val name: String, val detail: String?, val kind: SubtitleKind?, val format: String? = null)
 
-/** A language and its subtitle tracks. [own]: one the person reads. [native]: its name in the language itself. */
+/** A language and its subtitle tracks. [own]: one of the favorites ([favoriteLanguages]). [native]: its name in the language itself. */
 data class SubtitleGroup(val language: String, val own: Boolean, val versions: List<SubtitleVersion>, val native: String = language) {
     /** The one that is shown when only the language is chosen: all that is said, and nothing else. */
     val usual: SubtitleVersion get() = versions.minBy { when (it.kind) { null -> 0; SubtitleKind.Hearing -> 1; SubtitleKind.Foreign -> 2 } }
@@ -42,6 +42,10 @@ fun subtitleGroups(tracks: List<PlayerTrack>, own: List<String>): List<SubtitleG
 /** The same for a list of the languages by their own names: those that are not [SubtitleGroup.own] in the order of these. */
 fun List<SubtitleGroup>.byNativeName(): List<SubtitleGroup> =
     sortedWith(compareBy({ !it.own }, { it.language == UNKNOWN_LANGUAGE }, { if (it.own) "" else alphabetical(it.native) }))
+
+/** What the two parts of the menu are called, where there is something in both. */
+const val FAVORITES = "Favorites"
+const val OTHER_LANGUAGES = "Other languages"
 
 private const val UNKNOWN_LANGUAGE = "Unknown language"
 

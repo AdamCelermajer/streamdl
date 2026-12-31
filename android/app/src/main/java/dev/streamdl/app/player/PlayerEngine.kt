@@ -301,9 +301,8 @@ internal fun deviceLanguages(context: Context): List<String> {
     return out.filter { code -> code.length in 2..3 && code.all { it in 'a'..'z' } }
 }
 
-/** The languages of subtitles, best first: [chosen], what the user chose last, then those of the downloads, if they were set, then the device's. */
-internal fun preferredSubtitleLanguages(context: Context, chosen: String?): List<String> =
-    (listOfNotNull(chosen?.takeIf { it.isNotEmpty() }) + chosenLanguages(downloadLanguages()) + deviceLanguages(context)).map(Util::normalizeLanguageCode)
+/** The languages that stand on top of the subtitle menu. */
+internal fun favoriteSubtitleLanguages(context: Context): List<String> = favoriteLanguages(downloadLanguages(), deviceLanguages(context)).map(Util::normalizeLanguageCode)
 
 /**
  * The ExoPlayer for one video.
@@ -315,8 +314,8 @@ internal fun preferredSubtitleLanguages(context: Context, chosen: String?): List
  *   everywhere.
  * - Sound: several audio tracks -> the device's languages first, then English (without this the
  *   track the file marks as default wins, e.g. the dub of a dual-audio release).
- * - Subtitles: [subtitleLanguage] is what the user chose last: null = never chosen, "" = off (only forced
- *   subtitles are shown), else a language code, tried before the others ([preferredSubtitleLanguages]).
+ * - Subtitles: only those in [subtitleLanguage], what was chosen in the episode before. Null: none (but for the forced
+ *   ones, which say what is spoken in a foreign language).
  * - [side]: shows a subtitle file in the place of the video's own subtitles.
  * - [stream]: the stream being played, null for a downloaded file. An addon's placeholder
  *   clip in its place is not opened: the player fails with a [PlaceholderClipException].
@@ -372,11 +371,7 @@ internal fun buildPlayer(
     val languages = deviceLanguages(context).toTypedArray()
     val selector = DefaultTrackSelector(context)
     val parameters = selector.buildUponParameters().setPreferredAudioLanguages(*languages)
-    when (subtitleLanguage) {
-        // Exactly what "None" in the controller's subtitle menu sets.
-        "" -> parameters.setPreferredTextLanguages().setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv())
-        else -> parameters.setPreferredTextLanguages(*preferredSubtitleLanguages(context, subtitleLanguage).toTypedArray())
-    }
+    parameters.setPreferredTextLanguages(*listOfNotNull(subtitleLanguage).toTypedArray()).setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv())
     selector.setParameters(parameters)
 
     val ffmpeg = ffmpegAvailable()

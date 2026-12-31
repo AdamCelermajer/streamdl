@@ -30,10 +30,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 // They share the names MX Player gave the extras (mx.j2inter.com/api, mpv-android's intent.html);
 // VLC reads "title" and "position", and has names of its own for "from_start" and its answer.
 
-/** The subtitle files that go along. [on]: the first one is shown at once. */
-internal class OutsideSubtitles(val files: List<Uri>, val names: List<String>, val on: Boolean) {
+/** The subtitle files that go along. The other app lists them; none is shown by itself. */
+internal class OutsideSubtitles(val files: List<Uri>, val names: List<String>) {
     companion object {
-        val NONE = OutsideSubtitles(emptyList(), emptyList(), false)
+        val NONE = OutsideSubtitles(emptyList(), emptyList())
     }
 }
 
@@ -54,7 +54,6 @@ internal fun otherPlayerIntent(context: Context, request: PlayRequest, startMs: 
         if (files.isNotEmpty()) {
             putExtra("subs", files.toTypedArray<Parcelable>())
             putExtra("subs.name", subtitles.names.toTypedArray())
-            if (subtitles.on) putExtra("subs.enable", arrayOf<Parcelable>(files.first()))
         }
         val own = (listOf(video) + files).filter { it.scheme == "content" }
         if (own.isNotEmpty()) {
@@ -95,7 +94,6 @@ class OtherPlayerActivity : Activity() {
         val subtitles = OutsideSubtitles(
             IntentCompat.getParcelableArrayListExtra(intent, EXTRA_SUBTITLES, Uri::class.java).orEmpty(),
             intent.getStringArrayListExtra(EXTRA_SUBTITLE_NAMES).orEmpty(),
-            intent.getBooleanExtra(EXTRA_SUBTITLES_ON, false),
         )
         try {
             @Suppress("DEPRECATION")
@@ -130,7 +128,6 @@ class OtherPlayerActivity : Activity() {
     companion object {
         private const val EXTRA_SUBTITLES = "dev.streamdl.app.player.SUBTITLES"
         private const val EXTRA_SUBTITLE_NAMES = "dev.streamdl.app.player.SUBTITLE_NAMES"
-        private const val EXTRA_SUBTITLES_ON = "dev.streamdl.app.player.SUBTITLES_ON"
 
         /** Another app gets the subtitles only when it is opened: those of the addons that have answered by then. */
         private const val SUBTITLES_WAIT_MS = 2_000L
@@ -151,7 +148,6 @@ class OtherPlayerActivity : Activity() {
                 PlayerIntents.intent(front, request, startMs).setClass(front, OtherPlayerActivity::class.java)
                     .putParcelableArrayListExtra(EXTRA_SUBTITLES, ArrayList(subtitles.files))
                     .putStringArrayListExtra(EXTRA_SUBTITLE_NAMES, ArrayList(subtitles.names))
-                    .putExtra(EXTRA_SUBTITLES_ON, subtitles.on),
             )
             PlayerActivity.closeCurrent()
             return null
@@ -165,15 +161,12 @@ class OtherPlayerActivity : Activity() {
             }
             var found = emptyList<SubtitleTrack>()
             withTimeoutOrNull(SUBTITLES_WAIT_MS) { AddonSubtitles.request(request.kind, request.videoId, request.stream)?.collect { found = it } }
-            val chosen = PlayerPrefs(SharedPrefsStore(context, "player")).subtitleLanguage
-            val preferred = preferredSubtitleLanguages(context, chosen)
             // (An Intent has little room.)
-            val files = addonSubtitles(found, preferred, saved, request.stream?.subtitles.orEmpty(), perLanguage = 2, most = 60)
+            val files = addonSubtitles(found, favoriteSubtitleLanguages(context), saved, request.stream?.subtitles.orEmpty(), perLanguage = 2, most = 60)
             if (files.isEmpty()) return OutsideSubtitles.NONE
             return OutsideSubtitles(
                 files = files.map { it.uri },
                 names = files.map { listOfNotNull(it.language, it.label).joinToString(" · ") },
-                on = chosen != "" && files.first().language in preferred, // "": the user turned subtitles off
             )
         }
     }

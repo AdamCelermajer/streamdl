@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -76,7 +77,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.player.FAVORITES
+import dev.streamdl.app.player.OTHER_LANGUAGES
 import dev.streamdl.app.player.PlaybackSession
 import dev.streamdl.app.player.PlayerMenu
 import dev.streamdl.app.player.SubtitleSize
@@ -90,7 +92,6 @@ import dev.streamdl.app.ui.desk.handOverLink
 import dev.streamdl.app.ui.desk.press
 import dev.streamdl.app.ui.desk.scrolls
 import dev.streamdl.app.ui.icons.Ph
-import dev.streamdl.app.ui.streams.SmartPrefsStore
 import dev.streamdl.app.ui.theme.Palette
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -208,8 +209,7 @@ private val MostHeight = 562.dp
 
 @Composable
 private fun Subtitles(player: DesktopPlayer, session: PlaybackSession, controls: ControlsWindow, first: FocusRequester) {
-    val wanted = remember { SmartPrefsStore(Platform.current.settings("downloads")).load().subtitles }
-    val (now, read) = lines(player) { session.subtitleGroups(wanted) to session.engine.currentSubtitle() }
+    val (now, read) = lines(player) { session.subtitleGroups() to session.engine.currentSubtitle() }
     val (groups, shown) = now
     val group = groups.firstOrNull { it.versions.any { version -> version.id == shown } }
     fun choose(id: Int) {
@@ -222,9 +222,11 @@ private fun Subtitles(player: DesktopPlayer, session: PlaybackSession, controls:
             fun Modifier.starts(on: Boolean) = if (on) focusRequester(first).focusRequester(chosen) else this
             Line("Off", Modifier.starts(group == null), on = group == null) { choose(-1) }
             Rule()
-            groups.forEachIndexed { place, one ->
-                if (place > 0 && groups[place - 1].own && !one.own) Rule()
-                key(one.language) {
+            val (favorites, others) = groups.partition { it.own }
+            val parted = favorites.isNotEmpty() && others.isNotEmpty()
+            for (part in listOf(favorites, others)) {
+                if (parted) key(part === favorites) { Part(if (part === favorites) FAVORITES else OTHER_LANGUAGES) }
+                for (one in part) key(one.language) {
                     Line(one.language, Modifier.starts(one === group), on = one === group, count = one.versions.size) { if (one !== group) choose(one.usual.id) }
                 }
             }
@@ -358,6 +360,10 @@ private fun MenuList(modifier: Modifier, chosen: FocusRequester, content: @Compo
 
 @Composable
 private fun Rule() = Box(Modifier.padding(horizontal = 14.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(Hair))
+
+/** What the lines below it are. */
+@Composable
+private fun Part(name: String) = Text(name, Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp).semantics { heading() }, style = DeskText.Small, color = Dim, maxLines = 1)
 
 /** One of several of which one is chosen. [count]: how many there are of it. */
 @Composable

@@ -26,16 +26,6 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putBoolean(KEY_BACKGROUND, value.background)
         }
 
-    /**
-     * The subtitle choice made last in the player's subtitle menu: null = never chosen,
-     * "" = subtitles off, else the language code of the chosen track ("en", "pl", ...).
-     */
-    var subtitleLanguage: String?
-        get() = prefs.getString(KEY_LANGUAGE)
-        set(value) {
-            prefs.putString(KEY_LANGUAGE, value)
-        }
-
     /** How far above their usual place subtitles stand, in percent of the picture. */
     var subtitleHeight: Int
         get() = prefs.getString(KEY_HEIGHT)?.toIntOrNull() ?: 0
@@ -109,6 +99,5 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
         const val KEY_FILL = "fill_screen"
         const val KEY_SIZE = "subtitle_size"
         const val KEY_BACKGROUND = "subtitle_background"
-        const val KEY_LANGUAGE = "subtitle_language"
     }
 }

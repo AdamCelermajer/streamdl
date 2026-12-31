@@ -176,15 +176,13 @@ internal interface PlayerKeys {
 
 /**
  * The playback of one request: Android's PlayerActivity rules on a [PlaybackEngine]. [carried]: what
- * was chosen in the episode before; [follows]: that one played here just now. [onOver] is asked
- * at the end: true = the player stays open. Main thread only.
+ * was chosen in the episode before. [onOver] is asked at the end: true = the player stays open. Main thread only.
  */
 internal class PlaybackSession(
     var request: PlayRequest,
     val engine: PlaybackEngine,
     private val host: PlayerHost,
     private val carried: PlayerChoices,
-    private val follows: Boolean,
     private val onChapters: (List<Chapter>) -> Unit,
     val onOver: () -> Boolean,
     val onClose: () -> Unit,
@@ -282,7 +280,8 @@ internal class PlaybackSession(
 
     private fun openLink(startMs: Long) {
         loaded = LoadedPart(startMs)
-        engine.open(EngineVideo(request.url, localFile, sanitizeHeaders(request.headers), startMs, prefs.subtitleStyle, shownLanguage()))
+        choosingTicks = CHOOSING_TICKS
+        engine.open(EngineVideo(request.url, localFile, sanitizeHeaders(request.headers), startMs, prefs.subtitleStyle, subtitle?.language))
     }
 
     private fun giveBack(finished: Boolean) = source.giveBack(request.url, finished)
@@ -290,7 +289,7 @@ internal class PlaybackSession(
     /**
      * Adds the subtitle files of the video that [load] has just opened: those saved with a
      * download or sent with the stream at once, those of each addon when it has answered (the engine takes
-     * them while it plays). One in the [shownLanguage] is shown, unless the user has picked a track meanwhile.
+     * them while it plays). None is shown by itself: only one in the language of the [subtitle] of the episode before.
      */
     suspend fun attachSubtitles() {
         val mine = opening
@@ -298,7 +297,7 @@ internal class PlaybackSession(
         if (gone()) return
         val saved = savedSubtitles()
         if (gone()) return
-        val chosen = shownLanguage()?.takeIf { it.isNotEmpty() }
+        val chosen = shownLanguage()
         val savedFirst = saved.firstOrNull { chosen != null && languageCode(it.lang) == chosen }
         saved.forEach { track -> engine.addSubtitle(track.file(local = true), track === savedFirst) }
         // Those that came with the stream are there already.
@@ -319,8 +318,8 @@ internal class PlaybackSession(
         }
     }
 
-    /** The language that is shown without being asked for: the one chosen last ("": none). Before the first choice that of the downloads, if one was set. */
-    private fun shownLanguage(): String? = (prefs.subtitleLanguage ?: chosenLanguages(host.downloadLanguages()).firstOrNull())?.let(::languageCode)
+    /** The language of the subtitles chosen by hand. Null: none are shown. */
+    private fun shownLanguage(): String? = subtitle?.language?.let(::languageCode)
 
     private val most = if (engine.takesAllSubtitles) MOST_SUBTITLES else MAX_FILES
 
@@ -340,18 +339,16 @@ internal class PlaybackSession(
         }
     }
 
-    /** The languages of subtitles, the most wanted first: the one chosen last, those of the downloads, the user's, then English. */
-    private fun subtitleLanguages(): List<String> =
-        (listOfNotNull(prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }) + chosenLanguages(host.downloadLanguages()) + host.languages() + "en").map(::languageCode)
+    private fun favorites(): List<String> = favoriteLanguages(host.downloadLanguages(), host.languages())
 
     /**
      * The subtitle files that came with the stream or from the subtitle addons, as on
-     * Android: at most [perLanguage] of an addon in a language and [most] in all, the preferred languages
+     * Android: at most [perLanguage] of an addon in a language and [most] in all, the [favorites]
      * first; the first file in the [shownLanguage] is to be shown at once.
      */
     private fun remoteSubtitles(tracks: List<SubtitleTrack>, perLanguage: Int): List<Pair<SubtitleTrack, Boolean>> {
-        val chosen = shownLanguage()?.takeIf { it.isNotEmpty() }
-        val preferred = subtitleLanguages()
+        val chosen = shownLanguage()
+        val preferred = favorites().map(::languageCode)
         val counts = HashMap<Pair<String, String>, Int>()
         val seen = HashSet<String>()
         val kept = tracks.filter { t ->
@@ -411,8 +408,10 @@ internal class PlaybackSession(
             else -> if (state == EngineState.PLAYING || playing) onPlaying()
         }
         if (started && !failed && !ended && !closed) tellSystem(playing && !ui.waiting)
-        if (shownBefore != null && (playing || state == EngineState.PAUSED)) showAsBefore()
-        if (started && choosingTicks > 0) chooseAsBefore()
+        if (playing || state == EngineState.PAUSED) {
+            if (shownBefore != null) showAsBefore()
+            if (started && choosingTicks > 0) chooseAsBefore()
+        }
         if (started && chapterTicks > 0) lookForChapters()
     }
 
@@ -449,8 +448,11 @@ internal class PlaybackSession(
     private var audio = carried.audio
     private var subtitle = carried.subtitle
 
-    /** The engine finds the tracks one after the other: they are looked through for the first 3 s. */
-    private var choosingTicks = if (follows || carried != PlayerChoices()) 12 else 0
+    /** One without a language was chosen in this video: that says nothing about the next one. */
+    private var nameless = false
+
+    /** How often the tracks of the video that has just been opened are still looked through: the engine finds them one after the other. */
+    private var choosingTicks = 0
 
     private fun chooseAsBefore() {
         choosingTicks--
@@ -462,16 +464,21 @@ internal class PlaybackSession(
             at?.let { tracks[it].id }?.takeIf { it != engine.currentAudio() }?.let(engine::selectAudio)
         }
         if (subtitleChosen) return
-        if (prefs.subtitleLanguage == "") {
-            // Turned off: not on again by a track the file shows by itself.
-            if (follows && engine.currentSubtitle() >= 0) engine.selectSubtitle(-1)
+        val wanted = subtitle
+        if (wanted == null) {
+            // Nobody has asked for the track that a file shows by itself.
+            if (!nameless && engine.currentSubtitle() >= 0) engine.selectSubtitle(-1)
             return
         }
-        subtitle?.let { wanted ->
-            val tracks = engine.subtitleTracks()
-            val at = sameTrack(wanted, tracks.map { it.choice }) ?: return
+        val tracks = engine.subtitleTracks()
+        val at = sameTrack(wanted, tracks.map { it.choice })
+        if (at != null) {
             subtitleChosen = true
             engine.selectSubtitle(tracks[at].id)
+        } else if (choosingTicks == 0) {
+            // Another one in its language, but none in another language.
+            val same = tracks.filter { it.choice.language?.let(::languageCode) == shownLanguage() }
+            if (same.none { it.id == engine.currentSubtitle() }) engine.selectSubtitle(subtitleGroups(same, emptyList()).firstOrNull()?.usual?.id ?: -1)
         }
     }
 
@@ -739,7 +746,7 @@ internal class PlaybackSession(
             val current = engine.currentSubtitle()
             val tracks = engine.subtitleTracks()
             PlayerMenuContent(
-                languages = subtitleGroups(tracks, host.downloadLanguages() + listOfNotNull(prefs.subtitleLanguage) + host.languages() + "en").byNativeName(), subtitle = current,
+                languages = subtitleGroups(tracks, favorites()).byNativeName(), subtitle = current,
             )
         }
         PlayerMenu.AUDIO -> {
@@ -756,8 +763,8 @@ internal class PlaybackSession(
         }
     }
 
-    /** For a menu that has the languages apart from their tracks. [chosen]: those set in the settings. */
-    fun subtitleGroups(chosen: List<String>): List<SubtitleGroup> = subtitleGroups(engine.subtitleTracks(), chosen + host.languages())
+    /** For a menu that has the languages apart from their tracks. */
+    fun subtitleGroups(): List<SubtitleGroup> = subtitleGroups(engine.subtitleTracks(), favorites())
 
     fun chooseAudio(id: Int) {
         choosingTicks = 0
@@ -770,8 +777,7 @@ internal class PlaybackSession(
         engine.selectSubtitle(id)
         // An addon's file is just "Track 3" to VLC: that says nothing about the next episode.
         subtitle = engine.subtitleTracks().firstOrNull { it.id == id }?.choice?.takeIf { it.language != null }
-        // The language is remembered when the track says it.
-        if (id < 0) prefs.subtitleLanguage = "" else subtitle?.language?.let { prefs.subtitleLanguage = it }
+        nameless = id >= 0 && subtitle == null
     }
 
     fun chooseSpeed(value: Float) {
@@ -810,6 +816,7 @@ internal class PlaybackSession(
         resumeChecked = true
         load(at)
         shownBefore = shown
+        choosingTicks = 0
         if (!wasPlaying) engine.pause()
         attachSubtitles()
     }
@@ -906,6 +913,9 @@ internal class PlaybackSession(
         const val NOT_PLAYED = "This stream could not be played."
         private const val MAX_FILES = 12
         private const val TOLD_AGAIN_MS = 2_000L
+
+        /** 3 s. */
+        private const val CHOOSING_TICKS = 12
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
     }
 }
@@ -915,7 +925,10 @@ const val SUBTITLES_PER_LANGUAGE = 30
 const val MOST_SUBTITLES = 1000
 
 /** The languages chosen for the subtitles of [downloads]. None, if nobody has chosen: English is only what they begin with. */
-fun chosenLanguages(downloads: List<String>): List<String> = if (downloads == SmartPrefs().subtitles) emptyList() else downloads
+private fun chosenLanguages(downloads: List<String>): List<String> = if (downloads == SmartPrefs().subtitles) emptyList() else downloads
+
+/** The languages that stand on top of the subtitle menu: those of the [downloads]. If nobody has chosen any: those of the [device], and English. */
+fun favoriteLanguages(downloads: List<String>, device: List<String>): List<String> = chosenLanguages(downloads).ifEmpty { device + "en" }
 
 /** [PlayerHost.downloadLanguages] as they are set. */
 fun downloadLanguages(): List<String> = SmartPrefsStore(Platform.current.settings("downloads")).load().subtitles

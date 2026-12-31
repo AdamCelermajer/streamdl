@@ -304,7 +304,7 @@ class PlayerActivity : ComponentActivity() {
     private var wantedFile: MediaItem.SubtitleConfiguration? = null
     private var fetchingFile: Job? = null
 
-    /** The file was chosen in the menu or in the episode before, and not because of its language. */
+    /** The file was chosen in the menu, or it is the same one as in the episode before: not only one in its language. */
     private var fileByHand = false
 
     /** They did not come: not taken again by themselves. */
@@ -545,7 +545,7 @@ class PlayerActivity : ComponentActivity() {
         )
         val screen = screen
         val player = buildPlayer(
-            this, headers, prefs.subtitleLanguage, failedDecoders, stream, keepMs,
+            this, headers, wantedLanguage, failedDecoders, stream, keepMs,
             held = { screen?.holds == true }, decodesSound = { decodesSound }, onRate = if (onTv && prefs.matchRate) screen?.let { it::found } else null,
             subtitleDelayMs = { ui.subtitleDelay }, soundDelayMs = { ui.soundDelay }, side = side,
         )
@@ -1052,19 +1052,19 @@ class PlayerActivity : ComponentActivity() {
         AddonSubtitles.request(request.kind, request.videoId, request.stream)?.collect { if (it.isNotEmpty()) offerSubtitles(request, it) }
     }
 
-    /** They are in the menu, and one is shown if it is what the user wants. */
+    /** They are in the menu. One is shown only if subtitles were chosen in the episode before. */
     private suspend fun offerSubtitles(request: PlayRequest, fromAddons: List<SubtitleTrack>) {
-        val preferred = preferredSubtitleLanguages()
+        val favorites = favoriteSubtitleLanguages(this)
         val saved = savedSubtitles
         // (There can be hundreds.)
         val (found, infos) = withContext(Dispatchers.Default) {
-            addonSubtitles(fromAddons, preferred + downloadLanguages(), saved, request.stream?.subtitles.orEmpty()).let { all -> all to all.map { subtitleInfo(it) } }
+            addonSubtitles(fromAddons, favorites, saved, request.stream?.subtitles.orEmpty()).let { all -> all to all.map { subtitleInfo(it) } }
         }
         if (found.isEmpty() || player == null || failed || ended) return
         files = found
         fileInfos = infos
         // Those that are the most likely to be asked for are here before they are.
-        if (prefs?.subtitleLanguage != "") files.filter { it.language == preferred.firstOrNull() && it.uri !in deadFiles }.take(FILES_AHEAD).forEach(subtitleFiles::get)
+        aheadOf(wantedLanguage)
         // Its subtitle button may have to be turned on (see [createView]), also when nothing moves.
         playerView?.invalidate()
         refreshMenu()
@@ -1072,23 +1072,30 @@ class PlayerActivity : ComponentActivity() {
         showBestFile()
     }
 
+    private fun aheadOf(language: String?) {
+        if (language != null) files.filter { it.language == language && it.uri !in deadFiles }.take(FILES_AHEAD).forEach(subtitleFiles::get)
+    }
+
+    /** The language of the subtitles chosen by hand, in this video or in the episode before. Null: none are shown by themselves. */
+    private val wantedLanguage: String? get() = choices.subtitle?.language?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }?.let(Util::normalizeLanguageCode)
+
     private fun ownSubtitleChosen(player: ExoPlayer) = player.trackSelectionParameters.overrides.values.any { it.type == C.TRACK_TYPE_TEXT }
 
     /**
-     * A file is shown by itself if it is in a language the user prefers to what is shown now. Not when subtitles are off,
-     * not when something was chosen by hand in this video, and not before the video's own subtitles are known.
+     * A file is shown by itself if it is in the language that was chosen in the episode before, and what is shown is not. Not
+     * when something was chosen by hand in this video, and not before the video's own subtitles are known.
      */
     private fun showBestFile() {
         val player = player ?: return
-        if (failed || ended || fileByHand || prefs?.subtitleLanguage == "" || player.currentTracks.isEmpty || ownSubtitleChosen(player)) return
+        if (failed || ended || fileByHand || player.currentTracks.isEmpty || ownSubtitleChosen(player)) return
+        val wanted = listOf(wantedLanguage ?: return)
         val there = files.filter { it.uri !in deadFiles }
-        val preferred = preferredSubtitleLanguages()
         val shown = menuTracks(player.currentTracks, C.TRACK_TYPE_TEXT).firstOrNull { (group, i) -> group.isTrackSelected(i) }
         // A track with no language counts as one that is not known, not as "none".
         val language = (wantedFile ?: shownFile)?.let { it.language ?: C.LANGUAGE_UNDETERMINED }
             ?: shown?.let { (group, i) -> group.getTrackFormat(i).language ?: C.LANGUAGE_UNDETERMINED }
-        if (!lateSubtitlesHelp(language, there.map { it.language }, preferred)) return
-        bestSubtitle(there.map { it.language }, preferred)?.let { showFile(there[it], byHand = false) }
+        if (!lateSubtitlesHelp(language, there.map { it.language }, wanted)) return
+        bestSubtitle(there.map { it.language }, wanted)?.let { showFile(there[it], byHand = false) }
     }
 
     /** What is shown stays until [file] is here. */
@@ -1415,7 +1422,7 @@ class PlayerActivity : ComponentActivity() {
                 ?.let { (group, i) -> parameters.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)) }
         }
         // Only the very same one: else the best by language is shown already.
-        choices.subtitle?.takeIf { prefs?.subtitleLanguage != "" }?.let { wanted ->
+        choices.subtitle?.let { wanted ->
             val subtitles = menuTracks(tracks, C.TRACK_TYPE_TEXT)
             sameTrack(wanted, subtitles.map { (group, i) -> trackChoice(group.getTrackFormat(i)) })?.let { subtitles[it] }
                 ?.let { (group, i) -> parameters.showSubtitle(group, i) }
@@ -1429,7 +1436,7 @@ class PlayerActivity : ComponentActivity() {
     private fun chooseFileAsBefore() {
         val player = player ?: return
         val wanted = choices.subtitle ?: return
-        if (!choicesMade || fileByHand || prefs?.subtitleLanguage == "" || ownSubtitleChosen(player)) return
+        if (!choicesMade || fileByHand || ownSubtitleChosen(player)) return
         val there = files.filter { it.uri !in deadFiles }
         sameTrack(wanted, there.map { TrackChoice(it.language, it.label) })?.let { showFile(there[it], byHand = true) }
     }
@@ -1687,29 +1694,6 @@ class PlayerActivity : ComponentActivity() {
         if (subtitles.translationY != target) subtitles.animate().translationY(target).setDuration(150).start()
     }
 
-    /**
-     * Remembers what the user chose in the subtitle menu, for the next video: a track's language,
-     * or "off". The choice itself is made by the controller, through the player's track
-     * selection parameters.
-     */
-    private fun noteSubtitleChoice(parameters: TrackSelectionParameters) {
-        val prefs = prefs ?: return
-        val chosen = parameters.overrides.values.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.trackIndices.isNotEmpty() }
-        if (chosen != null) {
-            noteSubtitleLanguage(chosen.mediaTrackGroup.getFormat(chosen.trackIndices[0]).language)
-        } else if (parameters.ignoredTextSelectionFlags and C.SELECTION_FLAG_DEFAULT != 0) {
-            // "None" in the menu.
-            prefs.subtitleLanguage = ""
-        }
-    }
-
-    private fun noteSubtitleLanguage(of: String?) {
-        val prefs = prefs ?: return
-        val language = of?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }
-        // A track with no language says nothing about the next video, except "subtitles on".
-        if (language != null) prefs.subtitleLanguage = language else if (prefs.subtitleLanguage == "") prefs.subtitleLanguage = null
-    }
-
     // ------------------------------------------------------------------------------------
     // Menus: subtitles, audio track, speed
     // ------------------------------------------------------------------------------------
@@ -1726,6 +1710,9 @@ class PlayerActivity : ComponentActivity() {
         if (failed || ui.inPip) return
         ui.menuContent = menuContent(player)
         ui.menu = menu
+        // What is the most likely to be chosen is here before it is.
+        if (menu == PlayerMenu.SUBTITLES) ui.menuContent.languages.filter { it.own }.mapNotNull { menuFiles.getOrNull(it.usual.id - menuSubtitles.size) }
+            .filter { it.uri !in deadFiles }.take(FILES_AHEAD).forEach(subtitleFiles::get)
         if (onTv) hideControls() else playerView?.hideController()
     }
 
@@ -1764,16 +1751,13 @@ class PlayerActivity : ComponentActivity() {
         return PlayerMenuContent(
             audio = soundLines(audio.mapIndexed(::soundTrack), audio.indexOfFirst { (group, i) -> group.isTrackSelected(i) }),
             speeds = if (ui.live) emptyList() else SPEEDS, speed = player.playbackParameters.speed,
-            languages = subtitleGroups(infos.mapIndexed { id, info -> PlayerTrack(id, info.languageName.orEmpty(), info = info) }, downloadLanguages() + preferredSubtitleLanguages()).byNativeName(), subtitle = shown,
+            languages = subtitleGroups(infos.mapIndexed { id, info -> PlayerTrack(id, info.languageName.orEmpty(), info = info) }, favoriteSubtitleLanguages(this)).byNativeName(), subtitle = shown,
         )
     }
 
     private fun soundTrack(id: Int, track: Pair<Tracks.Group, Int>): SoundTrack = track.first.getTrackFormat(track.second).let { format ->
         SoundTrack(id, format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }, format.label, format.channelCount.coerceAtLeast(0), soundFormat(format.sampleMimeType))
     }
-
-    /** The languages of the subtitles that are shown by themselves, the most wanted first. (The menu begins with those of the downloads.) */
-    private fun preferredSubtitleLanguages(): List<String> = preferredSubtitleLanguages(this, prefs?.subtitleLanguage)
 
     /**
      * What the subtitle menu says about a track inside the video. A subtitle file ([addonSubtitles]) has the
@@ -1812,7 +1796,7 @@ class PlayerActivity : ComponentActivity() {
         chosenInMenu { it.copy(subtitle = id) }
         val player = player ?: return
         menuFiles.getOrNull(id - menuSubtitles.size)?.let { file ->
-            noteSubtitleLanguage(file.language)
+            choices = choices.copy(subtitle = TrackChoice(file.language, file.label))
             showFile(file, byHand = true)
             return
         }
@@ -1821,13 +1805,13 @@ class PlayerActivity : ComponentActivity() {
         val track = menuSubtitles.getOrNull(id)
         if (track == null) {
             choices = choices.copy(subtitle = null)
-            // What the controller's own "None" sets: [noteSubtitleChoice] knows it by this.
             parameters.clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv())
                 .setPreferredTextLanguage(null)
                 .setPreferredTextRoleFlags(0)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         } else {
+            choices = choices.copy(subtitle = trackChoice(track.first.getTrackFormat(track.second)))
             parameters.showSubtitle(track.first, track.second)
         }
         player.trackSelectionParameters = parameters.build()
@@ -2021,7 +2005,6 @@ class PlayerActivity : ComponentActivity() {
             }
         }
 
-        override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) = noteSubtitleChoice(parameters)
     }
 
     /** Not while the video is being opened: the screen shows its own spinner then ([PlayerUiState.waiting]). */

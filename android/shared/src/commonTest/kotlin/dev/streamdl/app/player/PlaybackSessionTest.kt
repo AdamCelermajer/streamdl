@@ -234,7 +234,6 @@ class PlaybackSessionTest {
         val engine: Engine = Engine(),
         val source: Source = Source(),
         carried: PlayerChoices = PlayerChoices(),
-        follows: Boolean = false,
         var staysOpen: Boolean = false,
         val host: Host = Host(),
         val store: Store = Store(),
@@ -245,7 +244,7 @@ class PlaybackSessionTest {
         val said = ArrayList<Playing>()
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val session = PlaybackSession(
-            request, engine, host, carried, follows, onChapters = { chapters += it }, onOver = { staysOpen }, onClose = { closes++ },
+            request, engine, host, carried, onChapters = { chapters += it }, onOver = { staysOpen }, onClose = { closes++ },
             source = source, prefs = PlayerPrefs(store), clock = { clock.ms }, film = FilmFirst(false, { clock.ms }) { said += it }, launch = { work -> scope.launch { work() } },
         )
         val ui get() = session.ui
@@ -601,23 +600,23 @@ class PlaybackSessionTest {
                 listOf(subtitle("fre"), subtitle("eng"), subtitle("eng", "https://s.example/2"), subtitle("eng", "https://s.example/3"), subtitle("pol"), subtitle("ger", "file:///etc/passwd"), subtitle("ger")),
             )
         }
-        val p = Player(source = source, store = Store().apply { values["subtitle_language"] = "en" }).open()
-        assertEquals(listOf("eng", "eng", "pol", "ger", "fre"), p.engine.subtitles.map { it.first.lang })
-        assertEquals(listOf(true, false, false, false, false), p.engine.subtitles.map { it.second })
+        val p = Player(source = source, carried = PlayerChoices(subtitle = TrackChoice("en", null))).open()
+        assertEquals(listOf("pol", "ger", "eng", "eng", "fre"), p.engine.subtitles.map { it.first.lang })
+        assertEquals(listOf(false, false, true, false, false), p.engine.subtitles.map { it.second })
     }
 
     @Test
     fun savedSubtitlesAndThoseOfTheStreamGoFirst() {
-        val store = Store().apply { values["subtitle_language"] = "en" }
+        val carried = PlayerChoices(subtitle = TrackChoice("en", null))
         val saved = Source().apply {
             saved = listOf(subtitle("eng", "/d/film.srt"))
             addons = flowOf(listOf(subtitle("eng")))
         }
-        val file = Player(request("/d/film.mkv", stream = null), source = saved, host = Host().apply { files = setOf("/d/film.mkv") }, store = store).open()
+        val file = Player(request("/d/film.mkv", stream = null), source = saved, host = Host().apply { files = setOf("/d/film.mkv") }, carried = carried).open()
         assertEquals(listOf(true to true, false to false), file.engine.subtitles.map { it.first.local to it.second })
 
         val both = Source().apply { addons = flowOf(listOf(subtitle("eng"), subtitle("pol"))) }
-        val stream = Player(request(stream = stream(subtitles = listOf(subtitle("eng")))), source = both, store = store).open()
+        val stream = Player(request(stream = stream(subtitles = listOf(subtitle("eng")))), source = both, carried = carried).open()
         assertEquals(listOf("eng" to true, "pol" to false), stream.engine.subtitles.map { it.first.lang to it.second })
     }
 
@@ -626,7 +625,7 @@ class PlaybackSessionTest {
         fun of(addon: String, count: Int, lang: String = "eng") = (1..count).map { SubtitleTrack("$it", lang, null, "https://$addon.example/$lang$it.srt", addon) }
         val answers = MutableSharedFlow<List<SubtitleTrack>>()
         val engine = Engine().apply { takesAllSubtitles = true }
-        val p = Player(engine = engine, source = Source().apply { addons = answers }, store = Store().apply { values["subtitle_language"] = "ro" }).open()
+        val p = Player(engine = engine, source = Source().apply { addons = answers }, carried = PlayerChoices(subtitle = TrackChoice("ro", null))).open()
         fun there() = engine.subtitles.groupingBy { (file, _) -> file.addon to file.lang }.eachCount()
         // The slow one is the first in the list, and it alone has the language.
         p.run { answers.emit(of("Quick", 40)) }
@@ -641,38 +640,88 @@ class PlaybackSessionTest {
     }
 
     @Test
-    fun theLanguageOfTheDownloadsIsShownUntilAnotherOneIsChosen() {
-        fun shown(forDownloads: List<String>, store: Store = Store()): List<String> {
+    fun subtitlesNeverStartByThemselves() {
+        fun shown(forDownloads: List<String>, carried: PlayerChoices = PlayerChoices()): Pair<List<String>, String?> {
             val source = Source().apply { addons = flowOf(listOf(subtitle("eng"), subtitle("rum"))) }
-            return Player(source = source, host = Host().apply { this.forDownloads = forDownloads }, store = store).open().engine.subtitles.filter { it.second }.map { it.first.lang }
+            val own = stream(subtitles = listOf(subtitle("eng", "https://s.example/own.srt")))
+            val engine = Player(request(stream = own), source = source, host = Host().apply { this.forDownloads = forDownloads }, carried = carried).open().engine
+            return engine.subtitles.filter { it.second }.map { it.first.lang } to engine.opened.single().subtitleLanguage
         }
-        assertEquals(listOf("rum"), shown(listOf("ro", "en")))
-        assertEquals(emptyList(), shown(listOf("en")), "nobody has chosen that")
-        assertEquals(listOf("eng"), shown(listOf("ro"), Store().apply { values["subtitle_language"] = "en" }))
-        assertEquals(emptyList(), shown(listOf("ro"), Store().apply { values["subtitle_language"] = "" }))
+        for (languages in listOf(listOf("en"), listOf("ro", "en"), emptyList())) assertEquals(emptyList<String>() to null, shown(languages))
+        // Unless they were chosen in the episode before: then in that language, and in no other.
+        assertEquals(listOf("rum") to "ro", shown(listOf("en"), PlayerChoices(subtitle = TrackChoice("ro", "Other"))))
+        assertEquals(emptyList<String>() to "hu", shown(listOf("en"), PlayerChoices(subtitle = TrackChoice("hu", null))))
     }
 
     @Test
-    fun theMenuBeginsWithTheLanguagesOfTheDownloads() {
-        fun menu(forDownloads: List<String>, last: String?): List<String> {
-            val engine = Engine().apply { texts = listOf("ces", "deu", "eng", "spa", "rum").mapIndexed { i, code -> PlayerTrack(i, code, null, SubtitleTrackInfo(code, code, null, null)) } }
-            val store = Store().apply { last?.let { values["subtitle_language"] = it } }
-            return Player(engine = engine, host = Host().apply { this.forDownloads = forDownloads }, store = store).playing().session.menuContent(PlayerMenu.SUBTITLES).languages.map { it.native }
+    fun aTrackTheFileShowsByItselfIsTurnedOff() {
+        fun track(id: Int, language: String?) = PlayerTrack(id, "Track $id", null, SubtitleTrackInfo(language, language, null, null))
+        fun engine() = Engine().apply {
+            texts = listOf(track(1, "eng"), track(2, null))
+            textId = 1
         }
-        assertEquals(listOf("Română", "English", "Español", "Deutsch", "Čeština"), menu(listOf("ro", "en"), last = "es"))
-        assertEquals(listOf("Română", "English", "Deutsch", "Čeština", "Español"), menu(listOf("ro", "en"), last = "en"))
-        assertEquals(listOf("English", "Română", "Deutsch", "Čeština", "Español"), menu(listOf("en", "ro"), last = "ro"))
-        assertEquals(listOf("Español", "Deutsch", "English", "Čeština", "Română"), menu(emptyList(), last = "es"), "none are saved with downloads")
+        val p = Player(engine = engine()).playing()
+        assertEquals(-1, p.engine.textId)
+        p.engine.textId = 2
+        p.ticks()
+        assertEquals(-1, p.engine.textId)
+        // What is chosen stays, also when nobody knows its language.
+        p.session.chooseSubtitle(2)
+        p.ticks(20)
+        assertEquals(2, p.engine.textId)
+        assertNull(p.session.choices().subtitle)
+        // One in another language than that of the episode before.
+        val next = Player(engine = engine(), carried = PlayerChoices(subtitle = TrackChoice("ro", null))).playing().ticks(20)
+        assertEquals(-1, next.engine.textId)
+        val same = Player(engine = engine(), carried = PlayerChoices(subtitle = TrackChoice("en", "Full"))).playing().ticks(20)
+        assertEquals(1, same.engine.textId)
+    }
+
+    /** The files of two episodes seldom name their tracks alike. */
+    @Test
+    fun anotherTrackInTheChosenLanguageTakesItsPlace() {
+        fun track(id: Int, language: String, label: String?) = PlayerTrack(id, language, null, SubtitleTrackInfo(languageCode(language), languageName(language), label, null, subtitleKind(label)))
+        val engine = Engine().apply {
+            texts = listOf(track(1, "rum", null), track(2, "eng", "Forced"), track(3, "eng", "SDH"), track(4, "eng", null))
+            textId = 1
+        }
+        val p = Player(engine = engine, carried = PlayerChoices(subtitle = TrackChoice("en", "Web"))).playing().ticks(20)
+        assertEquals(4, engine.textId)
+        assertEquals(TrackChoice("en", "Web"), p.session.choices().subtitle)
+    }
+
+    @Test
+    fun aVideoThatIsOpenedAgainShowsNoneByItselfEither() {
+        val engine = Engine().apply { texts = listOf(PlayerTrack(1, "Track 1", null, SubtitleTrackInfo("en", "English", null, null))) }
+        val p = Player(engine = engine).playing().ticks(20)
+        engine.textId = 1
+        p.playing().ticks(20)
+        assertEquals(-1, engine.textId)
+    }
+
+    @Test
+    fun theMenuBeginsWithTheFavorites() {
+        fun menu(forDownloads: List<String>, chosen: Int? = null): Pair<List<String>, List<String>> {
+            val engine = Engine().apply { texts = listOf("ces", "deu", "eng", "spa", "rum").mapIndexed { i, code -> PlayerTrack(i, code, null, SubtitleTrackInfo(code, code, null, null)) } }
+            val session = Player(engine = engine, host = Host().apply { this.forDownloads = forDownloads }).playing().session
+            chosen?.let(session::chooseSubtitle)
+            val (favorites, others) = session.menuContent(PlayerMenu.SUBTITLES).languages.partition { it.own }
+            return favorites.map { it.native } to others.map { it.native }
+        }
+        assertEquals(listOf("Română", "English") to listOf("Čeština", "Deutsch", "Español"), menu(listOf("ro", "en")))
+        assertEquals(listOf("Română", "English") to listOf("Čeština", "Deutsch", "Español"), menu(listOf("ro", "en"), chosen = 3), "a choice moves nothing")
+        // Nobody has set any: those of the device (Polish, German) and English.
+        for (languages in listOf(listOf("en"), emptyList())) assertEquals(listOf("Deutsch", "English") to listOf("Čeština", "Español", "Română"), menu(languages))
     }
 
     @Test
     fun aChoiceIsNotUndoneByFilesThatComeLate() {
         val late = CompletableDeferred<List<SubtitleTrack>>()
-        val p = Player(source = Source().apply { addons = flow { emit(late.await()) } }, store = Store().apply { values["subtitle_language"] = "en" }).open()
+        val p = Player(source = Source().apply { addons = flow { emit(late.await()) } }, carried = PlayerChoices(subtitle = TrackChoice("en", null))).open()
         p.session.chooseSubtitle(-1)
         late.complete(listOf(subtitle("eng")))
         assertEquals(listOf(false), p.engine.subtitles.map { it.second })
-        assertEquals("", p.session.prefs.subtitleLanguage)
+        assertNull(p.session.choices().subtitle)
     }
 
     @Test
@@ -683,7 +732,7 @@ class PlaybackSessionTest {
             texts = listOf(track(1, "eng", "Full"), track(2, "eng", "SDH"))
         }
         val carried = PlayerChoices(speed = 1.5f, audio = TrackChoice("ja", "Original"), subtitle = TrackChoice("en", "SDH"))
-        val p = Player(engine = engine, carried = carried, follows = true, store = Store().apply { values["subtitle_language"] = "en" }).playing()
+        val p = Player(engine = engine, carried = carried).playing()
         assertEquals(1.5f, engine.speed)
         assertEquals(2, engine.audioId)
         assertEquals(2, engine.textId)
@@ -693,7 +742,7 @@ class PlaybackSessionTest {
     @Test
     fun subtitlesThatWereTurnedOffStayOffInTheNextEpisode() {
         val engine = Engine().apply { textId = 3 }
-        Player(engine = engine, follows = true, store = Store().apply { values["subtitle_language"] = "" }).playing()
+        Player(engine = engine).playing()
         assertEquals(-1, engine.textId)
     }
 
@@ -702,9 +751,9 @@ class PlaybackSessionTest {
         val engine = Engine().apply { texts = listOf(PlayerTrack(4, "Track 1"), PlayerTrack(5, "SDH - [English]")) }
         val p = Player(engine = engine).playing()
         p.session.chooseSubtitle(5)
-        assertEquals("en", p.session.prefs.subtitleLanguage)
+        assertEquals("en", p.session.choices().subtitle?.language)
         p.session.chooseSubtitle(4)
-        assertEquals("en", p.session.prefs.subtitleLanguage)
+        assertNull(p.session.choices().subtitle)
     }
 
     @Test

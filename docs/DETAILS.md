@@ -35,6 +35,10 @@
   with the stream and from subtitle addons (named by language and addon), subtitle delay, size, height and background (on the iPhone delay and size), picture-in-picture (it begins when you leave the app; on the iPhone and iPad also with a button, once it is turned on in Settings),
   headset and Bluetooth buttons (on the iPhone also Control Center and the lock screen), a loading spinner until the first picture, Try again (with a
   fresh link from the addon) / Other streams on errors. Progress is reported back for continue watching.
+- **Subtitles start only when you choose them.** The choice, also "Off", goes on in the next episode, in the same language and in no
+  other. The menu begins with your favorites: the languages of Settings > Downloads > Subtitles in the order you ticked them, or
+  the languages of the device and English if you never set any there. The other languages come below, by name. On Android the
+  parts that the video marks as always shown (a sentence in a foreign language) appear also with "Off".
 - **Player on Windows, Mac and Linux**: mpv, with the graphics card where it can decode the video. Audio track, sound delay, subtitles
   (the same three kinds, with delay, size, height and background), playback speed, volume with the wheel, and full screen. Keys: space for pause, left and
   right for 10 s, up and down for the volume, F for full screen, M for mute, N for the next episode, C for the subtitles, A for the sound,

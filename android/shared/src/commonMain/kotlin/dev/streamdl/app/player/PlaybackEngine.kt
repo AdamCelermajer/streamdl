@@ -90,7 +90,7 @@ internal class EngineVideo(
     val headers: List<Pair<String, String>>,
     val startMs: Long,
     val style: SubtitleStyle,
-    /** [PlayerPrefs.subtitleLanguage]. */
+    /** Subtitles in this language are shown from the start. Null: none. */
     val subtitleLanguage: String?,
 )
 

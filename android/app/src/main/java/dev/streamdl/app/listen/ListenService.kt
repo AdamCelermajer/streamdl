@@ -192,7 +192,7 @@ class ListenService : MediaSessionService() {
 
         // (No subtitles.)
         val player = PlayerPrefs(SharedPrefsStore(this@ListenService, "player")).decodeSound.let { decode ->
-            buildPlayer(this@ListenService, headers, "", emptySet(), stream, backBufferMs = 0, radio = true, decodesSound = { decode })
+            buildPlayer(this@ListenService, headers, null, emptySet(), stream, backBufferMs = 0, radio = true, decodesSound = { decode })
         }
         val keeper = LiveKeeper(player, request.kind, LIVE_RETRY_MS, this)
         val forSession = ForSession()

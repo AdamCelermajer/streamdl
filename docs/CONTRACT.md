@@ -775,7 +775,7 @@ data class PlayRequest(
 // from the ui: it reads the saved position (`resume_position`), asks for the subtitle addons'
 // files (`subtitles(kind, videoId)`), reports progress (`report_progress`: STARTED at the first
 // "ready", PROGRESS about every 10 s while playing, PAUSED, STOPPED, ENDED) and keeps its own
-// settings (subtitle size and background, last subtitle language) in the app's preferences.
+// settings (subtitle size and background) in the app's preferences.
 // `headers` are sent with the requests for the video, never with those for subtitle files.
 
 // live/Listening.kt  [platform: AppPlatform.listening; null = everything opens in the player]

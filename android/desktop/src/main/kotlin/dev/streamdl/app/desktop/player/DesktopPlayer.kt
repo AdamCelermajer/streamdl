@@ -69,6 +69,7 @@ import javax.swing.SwingUtilities
 /** This computer around the player. (The app keeps the screen on, unless [DesktopPlatform.paused].) */
 private object DesktopHost : PlayerHost {
     override fun languages(): List<String> = listOf(Locale.getDefault().language).filter { it.isNotBlank() }
+    override fun downloadLanguages() = dev.streamdl.app.player.downloadLanguages()
     override fun fileExists(path: String) = File(path).isFile
     override fun onScreen() = true
     override fun keepScreenOn(on: Boolean) = Unit

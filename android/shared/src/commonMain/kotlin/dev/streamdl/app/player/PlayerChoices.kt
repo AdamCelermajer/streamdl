@@ -8,7 +8,7 @@ data class PlayerChoices(
     val speed: Float = 1f,
     /** Null: not chosen ("Auto"). */
     val audio: TrackChoice? = null,
-    /** Its language is remembered for every video ([PlayerPrefs.subtitleLanguage]); this tells "English" from "English SDH". */
+    /** Null: none are shown. Subtitles never start by themselves; those of the next episode are in this language. */
     val subtitle: TrackChoice? = null,
 )
 

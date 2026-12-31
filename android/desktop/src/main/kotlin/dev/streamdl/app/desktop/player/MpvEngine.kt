@@ -39,14 +39,16 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     override fun open(video: EngineVideo) {
         if (disposed) return
         forget()
-        chosenLanguage = video.subtitleLanguage?.takeIf { it.isNotEmpty() }
+        chosenLanguage = video.subtitleLanguage?.let(::languageCode)
         val options = HashMap<String, String>(if (video.local) FILE else NETWORK)
         if (!video.local) options["network-timeout"] = if (isTorrentAddress(video.url)) "75" else "30"
         options["alang"] = languages.joinToString(",")
         options["slang"] = chosenLanguage.orEmpty()
-        options["sid"] = if (video.subtitleLanguage == "") "no" else "auto"
+        options["sid"] = if (chosenLanguage == null) "no" else "auto"
+        // (Not one in another language, which the file shows by itself.)
+        options["subs-fallback"] = "no"
         // (Who chose a language wants all that is said, also where the sound is in it. mpv would take the track with the foreign speech only.)
-        if (chosenLanguage != null) options["subs-fallback-forced"] = "no"
+        options["subs-fallback-forced"] = "no"
         options["aid"] = "auto"
         options += styled(video.style)
         rate = 1f

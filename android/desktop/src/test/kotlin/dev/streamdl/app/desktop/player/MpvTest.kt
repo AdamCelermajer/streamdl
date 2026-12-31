@@ -108,6 +108,24 @@ class MpvTest {
         }
     }
 
+    /** The film's own are English, and marked as those that a player shows by itself. */
+    @Test
+    fun no_subtitle_starts_by_itself() {
+        val bytes = checkNotNull(javaClass.getResourceAsStream("/disc-subtitles.mkv")).readBytes()
+        // Matroska's "FlagDefault", and the length and the value of it: "no" for both tracks of this film, which stand at its beginning.
+        val flags = (0 until 600).filter { bytes[it] == 0x88.toByte() && bytes[it + 1] == 0x81.toByte() && bytes[it + 2] == 0.toByte() }
+        assertEquals(2, flags.size)
+        flags.forEach { bytes[it + 2] = 1 }
+        val film = Reply(bytes, "video/x-matroska")
+        SmallServer { _, _ -> film }.use { server ->
+            for ((language, shown) in listOf(null to false, "ro" to false, "en" to true)) play("${server.url}/film.mkv", language = language) {
+                assertTrue(wait { engine.subtitleTracks().isNotEmpty() && engine.isPlaying() })
+                delay(500)
+                assertEquals(shown, engine.currentSubtitle() >= 0, "$language")
+            }
+        }
+    }
+
     @Test
     fun a_secret_stays_where_it_was_meant_to_go() = SmallServer { _, _ -> video }.use { other ->
         assumeTrue(knowsRedirects())

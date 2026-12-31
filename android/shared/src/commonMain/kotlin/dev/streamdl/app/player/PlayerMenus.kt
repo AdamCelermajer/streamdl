@@ -73,6 +73,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
@@ -271,17 +272,30 @@ private fun SheetRow(title: String, on: Boolean?, first: Boolean, detail: String
     }
 }
 
+/** What the lines below it are. */
+@Composable
+private fun PartName(name: String) = Text(
+    name, Modifier.fillMaxWidth().lineAbove().padding(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 4.dp).semantics { heading() },
+    color = Palette.TextDim, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+)
+
 // ---- Subtitles -----------------------------------------------------------------------------------
 
 /** The languages, the versions of the chosen one beside them, and how they look: beside these where there is room, else below. */
 @Composable
 private fun ColumnScope.SubtitleSheet(content: PlayerMenuContent, look: SubtitleLook, wide: Boolean, onSubtitle: (Int) -> Unit) {
     val shown = content.languages.firstOrNull { group -> group.versions.any { it.id == content.subtitle } }
+    val (favorites, others) = content.languages.partition { it.own }
+    val parted = favorites.isNotEmpty() && others.isNotEmpty()
     val lists: @Composable RowScope.() -> Unit = {
-        LazyColumn(Modifier.weight(if (wide) 5f else 4f).fillMaxHeight().selectableGroup(), rememberLazyListState(content.languages.indexOf(shown).let { if (it < 3) 0 else it }), contentPadding = PaddingValues(bottom = 16.dp)) {
+        val start = (favorites + others).indexOf(shown).let { if (it < 3) 0 else if (parted) it + 2 else it }
+        LazyColumn(Modifier.weight(if (wide) 5f else 4f).fillMaxHeight().selectableGroup(), rememberLazyListState(start), contentPadding = PaddingValues(bottom = 16.dp)) {
             item(key = "off") { SheetRow("Off", on = shown == null, first = true, check = wide) { onSubtitle(-1) } }
-            items(content.languages, key = { it.language }) { group ->
-                SheetRow(group.native, on = group === shown, first = false, check = wide) { if (group !== shown) onSubtitle(group.usual.id) }
+            for (part in listOf(favorites, others)) {
+                if (parted) (if (part === favorites) FAVORITES else OTHER_LANGUAGES).let { name -> item(key = "part $name") { PartName(name) } }
+                items(part, key = { it.language }) { group ->
+                    SheetRow(group.native, on = group === shown, first = parted && group === part.first(), check = wide) { if (group !== shown) onSubtitle(group.usual.id) }
+                }
             }
         }
         Spacer(Modifier.width(if (wide) 16.dp else 8.dp))
