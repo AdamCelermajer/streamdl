@@ -63,8 +63,8 @@ impl Places {
 
 /// How many addresses are called at a time. At most one in four answers, often one in fifteen.
 fn calls(free: usize, limit: usize, finished: bool) -> usize {
-    // (With everything there, others are only called to give them something.)
-    let most = if finished { limit.div_ceil(10) } else { limit * 5 / 2 };
+    // (With everything there, others are only called to give them something: one after the other.)
+    let most = if finished { 1 } else { limit * 5 / 2 };
     (free * 4).min(most)
 }
 
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(calls(60, 60, false), 150);
         assert_eq!(calls(10, 60, false), 40);
         assert_eq!(calls(0, 60, false), 0);
-        assert_eq!(calls(60, 60, true), 6);
+        assert_eq!(calls(60, 60, true), 1);
         assert_eq!(calls(1, 1, false), 2);
     }
 

@@ -1077,6 +1077,9 @@ const CHOKED: Duration = Duration::from_secs(60);
 const MAX_WAITING_UPLOADS: usize = 512;
 /// Addresses that are taken from one peer (they are sent 50 a minute at most) ...
 const MAX_PEX_FROM_PEER: usize = 1000;
+/// StreamDL: an address that never answered is called again after this long, if so many others are known.
+const NO_ANSWER: Duration = Duration::from_secs(300);
+const MANY_PEERS: usize = 100;
 /// ... while no more people than this are known.
 const MAX_PEERS_FOR_PEX: usize = 5000;
 /// People known in one torrent, wherever they come from.
@@ -1421,6 +1424,12 @@ impl PeerHandler {
 
         // Prevent deadlocks.
         drop(pe);
+
+        // StreamDL: hardly any address that did not answer does so the second time. (With few of them, or when nobody
+        // is connected, it may be the network.)
+        let answered = [&self.counters.outgoing_connections, &self.counters.incoming_connections].iter().any(|c| c.load(Ordering::Relaxed) > 0);
+        let is_hopeless = !answered && self.state.peers.states.len() >= MANY_PEERS && self.state.peers.stats().live > 0;
+        let backoff = backoff.map(|d| if is_hopeless { d.max(NO_ANSWER) } else { d });
 
         if let Some(dur) = backoff {
             if cfg!(feature = "_disable_reconnect_test") {
@@ -1905,8 +1914,9 @@ impl PeerHandler {
         if left == 0 || self.state.peers.states.len() >= MAX_PEERS_FOR_PEX {
             return;
         }
-        msg.dropped_peers()
-            .chain(msg.added_peers())
+        // (StreamDL: those it has now first. Upstream took those that had left first, and the limit was used up by them.)
+        msg.added_peers()
+            .chain(msg.dropped_peers())
             .take(left)
             .for_each(|peer| {
                 had.fetch_add(1, Ordering::Relaxed);
