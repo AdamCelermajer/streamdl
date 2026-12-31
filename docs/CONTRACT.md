@@ -559,9 +559,10 @@ download_log() -> String                              // when downloads stopped 
 has_active_downloads() -> bool                        // of any profile; also true while videos are moved (3.11)
 save_subtitles(download_id, language: String) async -> i32   // NotFound, Storage, InvalidInput
     // fetches the files of that language ("en"), or of several ("ro,en"): those that came with the
-    // stream first, then the subtitle addons', at most 3 of each, and keeps them in the app's private
-    // folder until the download is removed; the number of files there are now. A language with none
-    // is looked for once more when the download finishes.
+    // stream first, then the subtitle addons' in turns (one of each, a second one of each, ...), at most 10 of each language
+    // and none twice, and keeps them in the app's private folder until the download is removed; the number of files there are
+    // now. A slow server holds up nobody, and the video waits for none of it. A language with none is looked for once more when
+    // the download finishes.
 
 record MetaSnapshot {
   meta_id, kind, name: String; year: i32?

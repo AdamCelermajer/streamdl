@@ -199,21 +199,19 @@ pub fn languages(list: &str) -> Vec<String> {
     out
 }
 
-/// The file extension for what an addon sent, or None if it is no subtitle file (an error page,
-/// an archive, an empty answer).
-pub fn extension(bytes: &[u8]) -> Option<&'static str> {
-    // Only what the checks need: the start of the text, whatever its encoding (UTF-16 has NULs).
-    let head: String =
-        bytes.iter().take(64 * 1024).filter(|b| **b != 0).map(|b| if b.is_ascii() { *b as char } else { '?' }).collect();
-    let head = head.trim_start_matches(['?', ' ', '\r', '\n', '\t']);
-    if head.starts_with("WEBVTT") {
-        Some("vtt")
-    } else if head.contains("[Script Info]") {
-        Some("ass")
-    } else if head.starts_with('<') {
+/// The file extension for what an addon sent, or None if it is no subtitle file (an error page, an empty answer), or one that
+/// nobody could read.
+pub fn extension(text: &str) -> Option<&'static str> {
+    let text = text.trim_start_matches(['\u{feff}', ' ', '\r', '\n', '\t']);
+    let lost = text.chars().filter(|c| matches!(c, '\u{fffd}' | '\0')).count();
+    if text.starts_with('<') || lost * 50 > text.len() {
+        None
+    } else if text.contains("[Script Info]") {
+        text.contains("Dialogue:").then_some("ass")
+    } else if !text.contains("-->") {
         None
     } else {
-        head.contains("-->").then_some("srt")
+        Some(if text.starts_with("WEBVTT") { "vtt" } else { "srt" })
     }
 }
 
@@ -258,14 +256,15 @@ mod unit {
 
     #[test]
     fn only_subtitle_files_are_kept() {
-        assert_eq!(extension(b"\xef\xbb\xbf1\r\n00:00:01,000 --> 00:00:02,000\r\nHi\r\n"), Some("srt"));
-        assert_eq!(extension(b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi"), Some("vtt"));
-        assert_eq!(extension(b"\xef\xbb\xbf[Script Info]\nTitle: x"), Some("ass"));
-        let utf16: Vec<u8> = "\u{feff}1\n00:00:01,000 --> 00:00:02,000\nHi".encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert_eq!(extension(&utf16), Some("srt"));
-        assert_eq!(extension(b"<!DOCTYPE html><html>--></html>"), None);
-        assert_eq!(extension(b"PK\x03\x04 zip"), None);
-        assert_eq!(extension(b""), None);
+        assert_eq!(extension("\u{feff}1\r\n00:00:01,000 --> 00:00:02,000\r\nHi\r\n"), Some("srt"));
+        assert_eq!(extension("WEBVTT\n\n00:01.000 --> 00:02.000\nHi"), Some("vtt"));
+        assert_eq!(extension("[Script Info]\nTitle: x\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,,,,,,,Hi"), Some("ass"));
+        assert_eq!(extension("<!DOCTYPE html><html>--></html>"), None);
+        for nothing in ["", "WEBVTT\n\n", "[Script Info]\nTitle: x", "Rar! and so on", r#"{"error":"too many requests"}"#] {
+            assert_eq!(extension(nothing), None, "{nothing}");
+        }
+        // More holes than letters.
+        assert_eq!(extension(&format!("1\n00:00:01,000 --> 00:00:02,000\n{}", "\u{fffd}a".repeat(100))), None);
     }
 
     #[test]

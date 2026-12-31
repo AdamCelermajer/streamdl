@@ -1536,9 +1536,65 @@ fn subtitle(lang: &str, url: String) -> SubtitleTrack {
 
 const SRT: &[u8] = b"1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\n";
 
+fn srt(line: &str) -> String {
+    format!("1\r\n00:00:01,000 --> 00:00:02,000\r\n{line}\r\n")
+}
+
+/// Gives each address a subtitle of its own, which says that address. "/same/": all the same; "/page/": a page in the place
+/// of it; "/dead/": nothing; "/hangs/": no answer.
+struct SubtitleSite {
+    port: u16,
+    asked: Arc<Mutex<Vec<String>>>,
+    /// Requests at a time, the most there were.
+    most: Arc<AtomicUsize>,
+}
+
+impl SubtitleSite {
+    fn new() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = Self { port: listener.local_addr().unwrap().port(), asked: Arc::default(), most: Arc::default() };
+        let (asked, most, now) = (site.asked.clone(), site.most.clone(), Arc::new(AtomicUsize::new(0)));
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let (asked, most, now) = (asked.clone(), most.clone(), now.clone());
+                std::thread::spawn(move || {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") && conn.read(&mut byte).is_ok_and(|n| n == 1) {
+                        head.push(byte[0]);
+                    }
+                    let path = String::from_utf8_lossy(&head).split(' ').nth(1).unwrap_or_default().to_owned();
+                    asked.lock().unwrap().push(path.clone());
+                    most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+                    std::thread::sleep(if path.contains("/hangs/") { Duration::from_secs(90) } else { Duration::from_millis(40) });
+                    now.fetch_sub(1, SeqCst);
+                    let (status, body) = match path.as_str() {
+                        p if p.contains("/dead/") => ("404 Not Found", String::new()),
+                        p if p.contains("/page/") => ("200 OK", "<html>Too many requests</html>".into()),
+                        p if p.contains("/same/") => ("200 OK", srt("The same")),
+                        p => ("200 OK", srt(p)),
+                    };
+                    let _ = conn.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        site
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    /// The files of an addon in a language: "/<place>/<addon><n>.srt".
+    fn of(&self, addon: &str, lang: &str, place: &str, count: usize) -> Vec<SubtitleTrack> {
+        let one = |n| SubtitleTrack { addon_name: addon.into(), ..subtitle(lang, self.url(&format!("/{place}/{addon}-{lang}{n}.srt"))) };
+        (1..=count).map(one).collect()
+    }
+}
+
 #[test]
 fn subtitles_are_saved_with_a_download_and_go_with_it() {
-    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let subs = SubtitleSite::new();
     let video = serve(test_content(4 * 1024 * 1024), 0);
     let tmp = tempfile::tempdir().unwrap();
     let (ctx, _events) = test_ctx(tmp.path());
@@ -1557,26 +1613,28 @@ fn subtitles_are_saved_with_a_download_and_go_with_it() {
 
     let show = || snapshot("tt60", "series", "Subbed", None, Some((1, 1)), None);
     let id = start(&d, url_stream(&video.url("/live/a.mkv")), show()).unwrap();
-    // English only, the dead link skipped, three at most; there already while it downloads.
-    assert_eq!(save(&id).unwrap(), 3);
+    // English only, the dead link skipped; there already while it downloads.
+    assert_eq!(save(&id).unwrap(), 4);
     let saved = offline.saved_subtitles("tt60", "tt60:1:1");
-    assert_eq!(saved.iter().map(|t| t.lang.as_str()).collect::<Vec<_>>(), vec!["eng", "English", "en"]);
-    assert!(saved.iter().all(|t| std::fs::read(&t.url).unwrap() == SRT && t.addon_name == "Subs"));
+    assert_eq!(saved.iter().map(|t| t.lang.as_str()).collect::<Vec<_>>(), vec!["eng", "English", "en", "en"]);
+    let texts: Vec<_> = saved.iter().map(|t| std::fs::read_to_string(&t.url).unwrap()).collect();
+    assert_eq!(texts, (1..5).map(|n| srt(&format!("/live/{n}.srt"))).collect::<Vec<_>>());
+    assert!(saved.iter().all(|t| t.addon_name == "Subs"));
     assert!(offline.saved_subtitles("tt60", "tt60:1:2").is_empty());
     let index = std::fs::read_to_string(offline.subs_dir(&id).join("index.json")).unwrap();
     assert!(!index.contains("http"), "a link was stored: {index}");
     // Asked again: they are there.
-    assert_eq!(save(&id).unwrap(), 3);
+    assert_eq!(save(&id).unwrap(), 4);
 
     wait_for("the download", 60, || d.list().is_empty());
-    assert_eq!(offline.saved_subtitles("tt60", "tt60:1:1").len(), 3);
+    assert_eq!(offline.saved_subtitles("tt60", "tt60:1:1").len(), 4);
     offline.delete(vec![id.clone()]).unwrap();
     assert!(!offline.subs_dir(&id).exists());
     assert!(matches!(save(&id), Err(CoreError::NotFound { .. })));
 
     // A cancelled download takes them along too.
     let id = start(&d, url_stream(&video.url("/live/a.mkv")), show()).unwrap();
-    assert_eq!(save(&id).unwrap(), 3);
+    assert_eq!(save(&id).unwrap(), 4);
     d.cancel(id.clone());
     assert!(!offline.subs_dir(&id).exists());
     d.shutdown();
@@ -1611,29 +1669,28 @@ fn missing_subtitles_are_asked_for_again_when_the_download_is_finished() {
 /// Several languages: each has its files, and the one that was not there at first is looked for again at the end.
 #[test]
 fn each_language_has_its_own_subtitles() {
-    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let subs = SubtitleSite::new();
     let video = serve(test_content(2 * 1024 * 1024), 0);
     let tmp = tempfile::tempdir().unwrap();
     let (ctx, _events) = test_ctx(tmp.path());
     let offline = Offline::open(ctx.clone()).unwrap();
     let addon = fresh(None);
-    let english = (1..6).map(|i| subtitle("eng", subs.url(&format!("/live/en{i}.srt"))));
+    let english = (1..13).map(|i| subtitle("eng", subs.url(&format!("/live/en{i}.srt"))));
     *addon.subtitles.lock().unwrap() = english.clone().collect();
     addon.hold(true);
     addon.set(Reply::Link(video.url("/live/a.mkv")));
     let d = Downloads::with_refetch(ctx.clone(), offline.clone(), addon.clone()).unwrap();
     let id = start(&d, url_stream(&video.url("/dead/a.mkv")), snapshot("tt68", "movie", "Two Languages", None, None, None)).unwrap();
     let save = || crate::ctx::runtime().block_on(d.save_subtitles(&id, "ro,en")).unwrap();
-    assert_eq!(save(), 3);
+    assert_eq!(save(), 10);
     let mut all: Vec<_> = english.collect();
     all.extend(["por", "rum", "Romanian"].map(|lang| subtitle(lang, subs.url(&format!("/live/{lang}.srt")))));
     *addon.subtitles.lock().unwrap() = all;
     addon.hold(false);
     let langs = || offline.saved_subtitles("tt68", "tt68").into_iter().map(|t| t.lang).collect::<Vec<_>>();
-    wait_for("the subtitles", 60, || d.list().is_empty() && langs() == ["eng", "eng", "eng", "rum", "Romanian"]);
-    assert!(offline.saved_subtitles("tt68", "tt68").iter().all(|t| std::fs::read(&t.url).unwrap() == SRT));
+    wait_for("the subtitles", 60, || d.list().is_empty() && langs() == [["eng"; 10].as_slice(), &["rum", "Romanian"]].concat());
     // Nothing is missing: nothing is fetched twice.
-    assert_eq!(save(), 5);
+    assert_eq!(save(), 12);
     d.shutdown();
 }
 
@@ -1665,7 +1722,7 @@ fn saved_subtitles_have_the_letters_of_their_language() {
 /// The stream's own files come before the addons', and a link with them keeps them in the queue.
 #[test]
 fn the_subtitles_of_a_stream_are_saved_first() {
-    let subs = serve(Arc::new(SRT.to_vec()), 0);
+    let subs = SubtitleSite::new();
     let video = serve(test_content(2 * 1024 * 1024), 0);
     let tmp = tempfile::tempdir().unwrap();
     let (ctx, _events) = test_ctx(tmp.path());
@@ -1677,11 +1734,11 @@ fn the_subtitles_of_a_stream_are_saved_first() {
     let mut s = url_stream(&video.url("/live/a.mkv"));
     s.subtitles = vec![own("pol", subs.url("/live/pl.srt")), own("English", subs.url("/live/own.srt"))];
     let id = start(&d, s, snapshot("tt63", "movie", "Own Subs", None, None, None)).unwrap();
-    assert_eq!(crate::ctx::runtime().block_on(d.save_subtitles(&id, "en")).unwrap(), 3);
+    assert_eq!(crate::ctx::runtime().block_on(d.save_subtitles(&id, "en")).unwrap(), 5);
     let from = |meta: &str| offline.saved_subtitles(meta, meta).into_iter().map(|t| t.addon_name).collect::<Vec<_>>();
-    assert_eq!(from("tt63"), ["Addon", "Subs", "Subs"]);
+    assert_eq!(from("tt63"), ["Addon", "Subs", "Subs", "Subs", "Subs"]);
     wait_for("the download", 60, || d.list().is_empty());
-    assert_eq!(from("tt63"), ["Addon", "Subs", "Subs"]);
+    assert_eq!(from("tt63"), ["Addon", "Subs", "Subs", "Subs", "Subs"]);
 
     // They could not be fetched at the start: those of the stream are asked for again at the end.
     addon.subtitles.lock().unwrap().clear();
@@ -1693,6 +1750,59 @@ fn the_subtitles_of_a_stream_are_saved_first() {
     subs::write(&offline.subs_dir(&id), &subs::Index { language: "en".into(), files: Vec::new() }).unwrap();
     addon.hold(false);
     wait_for("the subtitles", 60, || from("tt64") == ["Addon"]);
+    d.shutdown();
+}
+
+/// Ten of each language: the stream's first, then of the addons in turns. The same file counts once, and a page or a dead link
+/// does not count.
+#[test]
+fn ten_subtitles_of_all_addons_are_saved() {
+    let (one, two) = (SubtitleSite::new(), SubtitleSite::new());
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let addon = fresh(None);
+    addon.hold(true);
+    let mut offered = one.of("One", "por", "live", 2);
+    offered.extend(one.of("One", "pob", "live", 30));
+    offered.extend(two.of("Two", "pt-BR", "same", 5));
+    offered.extend(two.of("Two", "pt-BR", "page", 1));
+    offered.extend(two.of("Two", "pt-BR", "dead", 1));
+    offered.extend(two.of("Three", "Português (Brasil)", "live", 3));
+    *addon.subtitles.lock().unwrap() = offered;
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), addon).unwrap();
+    let mut s = url_stream("http://127.0.0.1:1/a.mkv");
+    s.subtitles = two.of("Addon", "pob", "live", 2);
+    let id = start(&d, s, snapshot("tt70", "movie", "Ten", None, None, None)).unwrap();
+    assert_eq!(crate::ctx::runtime().block_on(d.save_subtitles(&id, "pt-br")).unwrap(), 10);
+    let saved = offline.saved_subtitles("tt70", "tt70");
+    let from: Vec<_> = saved.iter().map(|t| t.addon_name.as_str()).collect();
+    assert_eq!(from[..5], ["Addon", "Addon", "One", "Two", "Three"]);
+    let count = |name: &str| from.iter().filter(|f| **f == name).count();
+    assert_eq!((count("Addon"), count("One"), count("Two"), count("Three")), (2, 4, 1, 3));
+    assert!(saved.iter().all(|t| t.lang != "por"), "another kind of the language is only for the places that are left");
+    assert!(one.most.load(SeqCst) + two.most.load(SeqCst) <= 4);
+    d.shutdown();
+}
+
+/// Servers that say nothing, or are not there, hold up nobody.
+#[test]
+fn a_slow_server_does_not_hold_up_the_subtitles_of_another() {
+    let (site, slow) = (SubtitleSite::new(), SubtitleSite::new());
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let addon = fresh(None);
+    addon.hold(true);
+    let gone = |n| SubtitleTrack { addon_name: "Gone".into(), ..subtitle("ron", format!("http://127.0.0.1:1/{n}.srt")) };
+    *addon.subtitles.lock().unwrap() = [slow.of("Slow", "ron", "hangs", 20), (1..20).map(gone).collect(), site.of("Good", "ron", "live", 20), site.of("Good", "eng", "live", 3)].concat();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), addon).unwrap();
+    let id = start(&d, url_stream("http://127.0.0.1:1/a.mkv"), snapshot("tt71", "movie", "Slow Server", None, None, None)).unwrap();
+    let began = Instant::now();
+    assert_eq!(crate::ctx::runtime().block_on(d.save_subtitles(&id, "ro,en")).unwrap(), 13);
+    assert!(began.elapsed() < Duration::from_secs(12), "{:?}", began.elapsed());
+    assert!(offline.saved_subtitles("tt71", "tt71").iter().all(|t| t.addon_name == "Good"));
+    assert_eq!(slow.asked.lock().unwrap().len(), 2);
     d.shutdown();
 }
 

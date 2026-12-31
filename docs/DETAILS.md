@@ -129,8 +129,9 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 
 ## Known limitations
 
-- At most three subtitle files of each chosen language are saved with a download. They do not decide which
-  stream is picked: of two that are alike, the one that names a chosen language is taken. Downloads made before version 0.2.4 have only the subtitles inside their file when offline.
+- At most ten subtitle files of each chosen language are saved with a download, from all subtitle addons in turns (older downloads
+  have at most three). They do not decide which stream is picked: of two that are alike, the one that names a chosen language is
+  taken. Downloads made before version 0.2.4 have only the subtitles inside their file when offline.
 - Smart download reads size, resolution and language from the text the addons write about a
   stream. A stream that does not say its size is never picked while a size limit is set.
 - **Slow first picture for remote streams on the emulator**: 5 to 20 s from tapping a stream to
