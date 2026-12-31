@@ -51,6 +51,7 @@ pub(crate) async fn read_metainfo_from_peer(
     spawner: BlockingSpawner,
     connector: Arc<StreamConnector>,
     client_name_and_version: String,
+    calls: &tokio::sync::Semaphore,
     turns: &tokio::sync::Semaphore,
 ) -> anyhow::Result<TorrentAndInfoBytes> {
     let (result_tx, result_rx) = tokio::sync::oneshot::channel::<
@@ -61,6 +62,7 @@ pub(crate) async fn read_metainfo_from_peer(
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let writer = writer_tx.clone();
     let handler = Handler {
+        calls,
         ready_tx: Mutex::new(Some(ready_tx)),
         progress: progress.clone(),
         addr,
@@ -209,7 +211,9 @@ impl HandlerLocked {
 
 pub type TorrentAndInfoBytes = (TorrentMetaV1Info<ByteBufOwned>, ByteBufOwned);
 
-struct Handler {
+struct Handler<'a> {
+    /// StreamDL: each call has a place in it.
+    calls: &'a tokio::sync::Semaphore,
     /// The list can be asked for: so many pieces.
     ready_tx: Mutex<Option<tokio::sync::oneshot::Sender<u32>>>,
     // How many useful messages have come.
@@ -226,9 +230,14 @@ struct Handler {
     client_name_and_version: String,
 }
 
-impl PeerConnectionHandler for Handler {
+impl PeerConnectionHandler for Handler<'_> {
     fn should_send_bitfield(&self) -> bool {
         false
+    }
+
+    /// Others who were not called yet come first.
+    fn may_call_again(&self, likely: bool) -> bool {
+        likely || self.calls.available_permits() > 0
     }
 
     fn serialize_bitfield_message_to_buf(&self, _buf: &mut [u8]) -> anyhow::Result<usize> {

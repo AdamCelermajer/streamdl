@@ -71,6 +71,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
                 BlockingSpawner::new(1),
                 connector,
                 client_name_and_version,
+                semaphore,
                 turns,
             )
             .instrument(debug_span!("read_metainfo_from_peer", ?addr))

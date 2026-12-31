@@ -59,9 +59,7 @@ pub trait PeerConnectionHandler {
         Ok(())
     }
     /// StreamDL: it hung up, and could be called the other way (`likely`: with a good chance).
-    fn may_call_again(&self, _likely: bool) -> bool {
-        true
-    }
+    fn may_call_again(&self, likely: bool) -> bool;
     fn client_name_and_version(&self) -> &str {
         crate::client_name_and_version()
     }

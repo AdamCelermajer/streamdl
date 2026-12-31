@@ -16,6 +16,9 @@
 //!
 //! (S is the secret that both have computed.)
 
+// (Cutting numbers in halves is what most of this does.)
+#![allow(clippy::cast_possible_truncation)]
+
 use std::{
     io::{ErrorKind, IoSliceMut, Result},
     ops::Range,
