@@ -43,6 +43,8 @@ const TAIL_WHILE_BEFORE: u64 = 16 * MB;
 const REOPENED_WITHIN: Duration = Duration::from_secs(30);
 /// What a player needs first after a jump is there by then, mostly.
 const JUST_JUMPED: Duration = Duration::from_secs(2);
+/// While a video starts, players read its begin, its end and its begin again: that is no jump yet.
+const STARTS: Duration = Duration::from_secs(5);
 const MB: u64 = 1024 * 1024;
 
 /// How far ahead of the reader a file of this length is fetched.
@@ -143,13 +145,13 @@ pub(crate) struct TorrentStreams {
     limits: Mutex<HashMap<usize, u64>>,
     /// When the last stream was closed; at first, when the torrent was opened.
     last_closed: Mutex<Instant>,
-    /// When a stream was opened or jumped.
-    last_jump: Mutex<Instant>,
+    /// When a stream was opened or jumped: for the first time, and the last time.
+    jumps: Mutex<Option<(Instant, Instant)>>,
 }
 
 impl Default for TorrentStreams {
     fn default() -> Self {
-        TorrentStreams { next_stream_id: Default::default(), streams: Default::default(), changed: Notify::new(), limits: Default::default(), last_closed: Mutex::new(Instant::now()), last_jump: Mutex::new(Instant::now()) }
+        TorrentStreams { next_stream_id: Default::default(), streams: Default::default(), changed: Notify::new(), limits: Default::default(), last_closed: Mutex::new(Instant::now()), jumps: Default::default() }
     }
 }
 
@@ -233,7 +235,7 @@ impl TorrentStreams {
     }
 
     pub(crate) fn has_just_jumped(&self) -> bool {
-        self.last_jump.lock().elapsed() < JUST_JUMPED
+        self.jumps.lock().is_some_and(|(first, last)| last.elapsed() < JUST_JUMPED && last > first + STARTS)
     }
 
     /// No stream is open, but there was one a moment ago, or the torrent has just been opened: the
@@ -575,7 +577,8 @@ impl FileStream {
 
     /// What was asked for at the old place is in the way now.
     fn on_jump(&self) {
-        *self.streams.last_jump.lock() = Instant::now();
+        let now = Instant::now();
+        self.streams.jumps.lock().get_or_insert((now, now)).1 = now;
         self.torrent.with_state(|s| {
             if let crate::ManagedTorrentState::Live(l) = s {
                 l.on_stream_jumped();

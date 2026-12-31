@@ -64,6 +64,7 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
+    let opened = Instant::now();
     let mut s = t.clone().stream(id).await?;
     let head = read(&mut s, 2 << 20).await;
     s.seek(SeekFrom::Start(len - (1 << 20))).await?;
@@ -72,7 +73,8 @@ async fn main() -> anyhow::Result<()> {
     let back = read(&mut s, 4 << 20).await;
     println!("first 2 MB {head}, the end {tail}, 4 MB again {back}: starts after {:.1} s", started.elapsed().as_secs_f32());
     if std::env::var("QUICK").is_ok() {
-        // Only the start and one jump, to be repeated often.
+        // Only the start and one jump, to be repeated often. (Nobody jumps in the first moment.)
+        tokio::time::sleep_until((opened + Duration::from_secs(6)).into()).await;
         drop(s);
         s = t.clone().stream_from(id, len / 2).await?;
         println!("jump to 50%: {}", read(&mut s, 3 << 20).await);
