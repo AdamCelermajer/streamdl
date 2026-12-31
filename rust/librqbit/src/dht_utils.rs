@@ -1,4 +1,4 @@
-use std::{collections::HashSet, net::SocketAddr, sync::Arc};
+use std::{collections::HashSet, net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use buffers::ByteBufOwned;
@@ -31,6 +31,12 @@ pub enum ReadMetainfoResult<Rx> {
 /// can name millions, and each costs memory from the moment it is here.
 const MAX_WAITING: usize = 512;
 
+/// StreamDL: so many KB of file lists may be on their way at once, and so many more every 100 ms. When everybody who
+/// answered sent the whole list, one of 300 KB from 60 people took 7 s on a line of 20 Mbit/s, and 17 MB came for it.
+/// (A small one still comes from all of them: the quickest wins.)
+pub(crate) const LISTS_KB: u32 = 1000;
+const LISTS_MORE_KB: usize = 300;
+
 pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unpin>(
     peer_id: Id20,
     info_hash: Id20,
@@ -45,8 +51,12 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
 
     let semaphore = tokio::sync::Semaphore::new(128);
 
+    let turns = tokio::sync::Semaphore::new(LISTS_KB as usize);
+    let mut more = tokio::time::interval(Duration::from_millis(100));
+
     let read_info_guarded = |addr| {
         let semaphore = &semaphore;
+        let turns = &turns;
         let connector = connector.clone();
         let client_name_and_version = client_name_and_version.clone();
         async move {
@@ -61,6 +71,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
                 BlockingSpawner::new(1),
                 connector,
                 client_name_and_version,
+                turns,
             )
             .instrument(debug_span!("read_metainfo_from_peer", ?addr))
             .await
@@ -94,6 +105,8 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
                     None => unreachable!()
                 }
             }
+
+            _ = more.tick() => turns.add_permits(LISTS_MORE_KB),
 
             next_addr = addrs.next(), if !addrs_completed && unordered.len() < MAX_WAITING => {
                 match next_addr {

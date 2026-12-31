@@ -31,6 +31,7 @@ use anyhow::Context;
 use tracing::trace;
 
 use crate::{
+    dht_utils::LISTS_KB,
     peer_connection::{
         PeerConnection, PeerConnectionHandler, PeerConnectionOptions, WriterRequest,
     },
@@ -50,13 +51,17 @@ pub(crate) async fn read_metainfo_from_peer(
     spawner: BlockingSpawner,
     connector: Arc<StreamConnector>,
     client_name_and_version: String,
+    turns: &tokio::sync::Semaphore,
 ) -> anyhow::Result<TorrentAndInfoBytes> {
     let (result_tx, result_rx) = tokio::sync::oneshot::channel::<
         Result<(TorrentMetaV1Info<ByteBufOwned>, ByteBufOwned), bencode::DeserializeError>,
     >();
     let (writer_tx, writer_rx) = tokio::sync::mpsc::unbounded_channel::<WriterRequest>();
     let progress = Arc::new(AtomicUsize::new(0));
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let writer = writer_tx.clone();
     let handler = Handler {
+        ready_tx: Mutex::new(Some(ready_tx)),
         progress: progress.clone(),
         addr,
         info_hash,
@@ -78,6 +83,19 @@ pub(crate) async fn read_metainfo_from_peer(
     let result_reader = result_rx;
     let (_, brx) = tokio::sync::broadcast::channel(1);
     let connection_runner = async move { connection.manage_peer_outgoing(writer_rx, brx).await };
+    // StreamDL: all of them send all of the list over one line, so each waits for its turn.
+    let ask = async move {
+        let mut _turn = None;
+        if let Ok(pieces) = ready_rx.await {
+            _turn = turns.acquire_many((pieces * CHUNK_SIZE / 1024).clamp(1, LISTS_KB)).await.ok();
+            for i in 0..pieces {
+                let request = Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(i)));
+                let _ = writer.send(WriterRequest::Message(request));
+            }
+        }
+        // (The turn ends with the connection.)
+        std::future::pending::<()>().await
+    };
     let no_progress = async move {
         let mut before = 0;
         loop {
@@ -93,6 +111,7 @@ pub(crate) async fn read_metainfo_from_peer(
     tokio::select! {
         result = result_reader => Ok(result??),
         _ = no_progress => anyhow::bail!("the peer sends no metadata"),
+        () = ask => anyhow::bail!("not possible"),
         whatever = connection_runner => match whatever {
             Ok(_) => anyhow::bail!("connection runner completed first"),
             Err(e) => Err(e.into())
@@ -191,6 +210,8 @@ impl HandlerLocked {
 pub type TorrentAndInfoBytes = (TorrentMetaV1Info<ByteBufOwned>, ByteBufOwned);
 
 struct Handler {
+    /// The list can be asked for: so many pieces.
+    ready_tx: Mutex<Option<tokio::sync::oneshot::Sender<u32>>>,
     // How many useful messages have come.
     progress: Arc<AtomicUsize>,
     addr: SocketAddr,
@@ -295,11 +316,8 @@ impl PeerConnectionHandler for Handler {
 
         self.locked.write().replace(inner);
 
-        for i in 0..total_pieces {
-            self.writer_tx
-                .send(WriterRequest::Message(Message::Extended(
-                    ExtendedMessage::UtMetadata(UtMetadata::Request(i.try_into()?)),
-                )))?;
+        if let Some(ready) = self.ready_tx.lock().take() {
+            let _ = ready.send(total_pieces.try_into()?);
         }
         Ok(())
     }
