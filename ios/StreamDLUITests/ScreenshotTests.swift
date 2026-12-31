@@ -96,9 +96,9 @@ final class ScreenshotTests: XCTestCase {
         row.tap()
         // The controls (title, clock) show for the first 5 s.
         sleep(3)
-        let hasSmall = element(app, label: "Picture in picture").exists
+        let smallButton = element(app, label: "Picture in picture")
+        var hasSmall = smallButton.exists
         save(XCUIScreen.main.screenshot(), name: "player-offline")
-        XCTAssertEqual(hasSmall, isSmall, "the player's button for the small window")
         let failure = app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@ OR label CONTAINS[c] %@",
             "could not be played", "moved or deleted", "stopped before the end"))
@@ -110,6 +110,14 @@ final class ScreenshotTests: XCTestCase {
             predicate: NSPredicate(format: "exists == true AND hittable == true"), object: downloaded)], timeout: 45)
         save(XCUIScreen.main.screenshot(), name: "after-playback")
         XCTAssertEqual(back, .completed, "the player did not close at the end of the 10 s clip")
+        // On a device that was just started the system allows the small window only after the first film: once more then.
+        if isSmall && !hasSmall && back == .completed {
+            row.tap()
+            hasSmall = smallButton.waitForExistence(timeout: 5)
+            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND hittable == true"), object: downloaded)], timeout: 45)
+        }
+        XCTAssertEqual(hasSmall, isSmall, "the player's button for the small window")
         XCTAssertEqual(failure.count, 0, "the player shows an error")
         XCTAssertEqual(app.state, .runningForeground, "the app is not running after playback")
     }
