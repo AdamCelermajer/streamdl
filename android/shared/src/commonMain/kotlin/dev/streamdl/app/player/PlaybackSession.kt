@@ -739,7 +739,7 @@ internal class PlaybackSession(
             val current = engine.currentSubtitle()
             val tracks = engine.subtitleTracks()
             PlayerMenuContent(
-                languages = subtitleGroups(tracks, listOfNotNull(prefs.subtitleLanguage) + host.downloadLanguages() + host.languages() + "en").byNativeName(), subtitle = current,
+                languages = subtitleGroups(tracks, host.downloadLanguages() + listOfNotNull(prefs.subtitleLanguage) + host.languages() + "en").byNativeName(), subtitle = current,
             )
         }
         PlayerMenu.AUDIO -> {

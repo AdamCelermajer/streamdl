@@ -1764,7 +1764,7 @@ class PlayerActivity : ComponentActivity() {
         return PlayerMenuContent(
             audio = soundLines(audio.mapIndexed(::soundTrack), audio.indexOfFirst { (group, i) -> group.isTrackSelected(i) }),
             speeds = if (ui.live) emptyList() else SPEEDS, speed = player.playbackParameters.speed,
-            languages = subtitleGroups(infos.mapIndexed { id, info -> PlayerTrack(id, info.languageName.orEmpty(), info = info) }, listOfNotNull(prefs?.subtitleLanguage) + downloadLanguages() + preferredSubtitleLanguages()).byNativeName(), subtitle = shown,
+            languages = subtitleGroups(infos.mapIndexed { id, info -> PlayerTrack(id, info.languageName.orEmpty(), info = info) }, downloadLanguages() + preferredSubtitleLanguages()).byNativeName(), subtitle = shown,
         )
     }
 
@@ -1772,7 +1772,7 @@ class PlayerActivity : ComponentActivity() {
         SoundTrack(id, format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }, format.label, format.channelCount.coerceAtLeast(0), soundFormat(format.sampleMimeType))
     }
 
-    /** The languages the subtitle menu lists first. */
+    /** The languages of the subtitles that are shown by themselves, the most wanted first. (The menu begins with those of the downloads.) */
     private fun preferredSubtitleLanguages(): List<String> = preferredSubtitleLanguages(this, prefs?.subtitleLanguage)
 
     /**

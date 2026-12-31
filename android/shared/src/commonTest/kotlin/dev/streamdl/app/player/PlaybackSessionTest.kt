@@ -653,6 +653,19 @@ class PlaybackSessionTest {
     }
 
     @Test
+    fun theMenuBeginsWithTheLanguagesOfTheDownloads() {
+        fun menu(forDownloads: List<String>, last: String?): List<String> {
+            val engine = Engine().apply { texts = listOf("ces", "deu", "eng", "spa", "rum").mapIndexed { i, code -> PlayerTrack(i, code, null, SubtitleTrackInfo(code, code, null, null)) } }
+            val store = Store().apply { last?.let { values["subtitle_language"] = it } }
+            return Player(engine = engine, host = Host().apply { this.forDownloads = forDownloads }, store = store).playing().session.menuContent(PlayerMenu.SUBTITLES).languages.map { it.native }
+        }
+        assertEquals(listOf("Română", "English", "Español", "Deutsch", "Čeština"), menu(listOf("ro", "en"), last = "es"))
+        assertEquals(listOf("Română", "English", "Deutsch", "Čeština", "Español"), menu(listOf("ro", "en"), last = "en"))
+        assertEquals(listOf("English", "Română", "Deutsch", "Čeština", "Español"), menu(listOf("en", "ro"), last = "ro"))
+        assertEquals(listOf("Español", "Deutsch", "English", "Čeština", "Română"), menu(emptyList(), last = "es"), "none are saved with downloads")
+    }
+
+    @Test
     fun aChoiceIsNotUndoneByFilesThatComeLate() {
         val late = CompletableDeferred<List<SubtitleTrack>>()
         val p = Player(source = Source().apply { addons = flow { emit(late.await()) } }, store = Store().apply { values["subtitle_language"] = "en" }).open()
