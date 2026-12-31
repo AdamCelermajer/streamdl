@@ -263,6 +263,19 @@ class SmartPickTest {
         )
     }
 
+    /** They only tell two alike apart: a video is picked whatever is said about its subtitles, or if nothing is. */
+    @Test
+    fun aVideoIsPickedAlsoWhereNobodyNamesTheSubtitles() {
+        val romanian = wish.copy(subtitles = listOf("ro"))
+        val silent = examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL.H.264-ONE", "1.5 GB")
+        val others = examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL.H.264.Subs.ENG.ITA-TWO", "1.5 GB")
+        for (offered in listOf(listOf(silent), listOf(others), listOf(silent, others)))
+            assertEquals(pick(*offered.toTypedArray(), wish = wish.copy(subtitles = emptyList())), assertNotNull(pick(*offered.toTypedArray(), wish = romanian)))
+        // Nor is a worse picture taken for them.
+        val small = examplio("480p", "Some.Show.S01E02.480p.WEB-DL.H.264.Romanian.Subs-THREE", "0.3 GB")
+        assertEquals(pick(silent), pick(silent, small, wish = romanian))
+    }
+
     @Test
     fun subtitlesInThePicture() {
         val plain = examplio("720p", "Some.Show.S01E02.720p.WEB-DL.H.264-ONE", "1.5 GB")

@@ -996,6 +996,13 @@ fn subtitles_come_from_the_subtitle_addons() {
     ids.dedup();
     assert_eq!(ids.len(), subtitles.len());
 
+    // A film with a long list: the languages at its end are there, and their letters are right.
+    let long = runtime().block_on(s.subtitles("movie", "tt0111161", None));
+    let romanian = long.iter().find(|x| crate::offline::subs::closeness(&x.lang, "ro").is_some()).expect("Romanian");
+    let text = runtime().block_on(crate::subtitle_text::fetch(&s.ctx.http, &romanian.url, &romanian.lang)).unwrap();
+    eprintln!("a long list: {} files; the Romanian one has {} characters", long.len(), text.len());
+    assert!(text.contains("-->") && text.contains('ă') && !text.contains('\u{fffd}'), "{:?}", text.chars().filter(|c| !c.is_ascii()).take(40).collect::<String>());
+
     // Nothing has subtitles for a video that does not exist, and that is not an error.
     let none = runtime().block_on(s.subtitles("movie", "tt0000000999", None));
     assert!(none.is_empty());
