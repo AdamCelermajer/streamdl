@@ -25,9 +25,8 @@ pub(super) fn check(json: &[u8]) -> Result<(), serde_json::Error> {
     de.end()
 }
 
-/// stremio-core drops a subtitle file that has no `id` or no `lang`, or a number there. Many addons
-/// send such files with their streams, and the link is all that is needed: the answer with those
-/// filled in. None: it has none, and was not read. (An answer that was read is handed on in any case: reading it
+/// stremio-core drops a subtitle file that has no `id` or no `lang`, or something it does not expect in a field that is not
+/// needed here. Many addons send such files, and the link is all that is needed: the answer with those filled in. None: it has none, and was not read. (An answer that was read is handed on in any case: reading it
 /// again takes as long as all the rest.)
 pub(super) fn with_whole_subtitles(json: &[u8]) -> Option<Value> {
     const NAME: &[u8] = b"\"subtitles\"";
@@ -45,6 +44,7 @@ pub(super) fn with_whole_subtitles(json: &[u8]) -> Option<Value> {
             };
             let id = text(file.get("id")).unwrap_or_else(|| i.to_string());
             let lang = text(file.get("lang")).or_else(|| text(file.get("label"))).unwrap_or_default();
+            file.retain(|name, value| matches!(name.as_str(), "id" | "lang" | "url") || name == "label" && value.is_string());
             for (name, value) in [("id", id), ("lang", lang)] {
                 if file.get(name).and_then(Value::as_str) != Some(&value) {
                     file.insert(name.to_owned(), Value::String(value));
