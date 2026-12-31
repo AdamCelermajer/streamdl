@@ -58,7 +58,7 @@ async fn main() -> anyhow::Result<()> {
             for at in [1, 3, 5, 10, 15] {
                 tokio::time::sleep_until((started + Duration::from_secs(at)).into()).await;
                 let Some(p) = t.live().map(|l| l.stats_snapshot().peer_stats) else { break };
-                lines.push(format!("after {at} s: {} known, {} called, {} connected", p.seen, p.connecting, p.live));
+                lines.push(format!("after {at} s: {} known, {} called, {} connected ({} encrypted)", p.seen, p.connecting, p.live, p.live_encrypted));
             }
             lines.join("\n")
         }
