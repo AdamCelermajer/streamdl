@@ -53,7 +53,7 @@ object AddonSubtitles {
 }
 
 /** What stands in a subtitle file, whatever it is written in. Null: it is not to be had, or there is nothing in it. */
-internal suspend fun subtitleText(url: String, lang: String): String? = try {
+suspend fun subtitleText(url: String, lang: String): String? = try {
     CoreProvider.await().subtitleText(url, lang)
 } catch (t: Throwable) {
     if (t is CancellationException) throw t
