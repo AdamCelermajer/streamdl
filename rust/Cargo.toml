@@ -1,12 +1,13 @@
 # Workspace: bridge (the Android cdylib, UniFFI) + fastdl (downloader)
 # + uniffi-bindgen (host tool that generates the Kotlin bindings) + librqbit (the torrent
-# engine: a changed copy of librqbit 9.1.0, see librqbit/CHANGES.md) + librqbit-sha1,
-# librqbit-sockets and librqbit-trackers (three of its parts, changed).
+# engine: a changed copy of librqbit 9.1.0, see librqbit/CHANGES.md) + librqbit-dht,
+# librqbit-sha1, librqbit-sockets and librqbit-trackers (four of its parts, changed).
 [workspace]
 resolver = "2"
-members = ["bridge", "fastdl", "librqbit", "librqbit-sha1", "librqbit-sockets", "librqbit-trackers", "uniffi-bindgen"]
+members = ["bridge", "fastdl", "librqbit", "librqbit-dht", "librqbit-sha1", "librqbit-sockets", "librqbit-trackers", "uniffi-bindgen"]
 
 [patch.crates-io]
+librqbit-dht = { path = "librqbit-dht" }
 librqbit-dualstack-sockets = { path = "librqbit-sockets" }
 librqbit-sha1-wrapper = { path = "librqbit-sha1" }
 librqbit-tracker-comms = { path = "librqbit-trackers" }

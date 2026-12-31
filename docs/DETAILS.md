@@ -187,7 +187,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 The app is under the GNU General Public License, version 3 ([LICENSE](../LICENSE)), except for the parts
 below, which keep their own licence:
 
-- `rust/librqbit`, `rust/librqbit-sha1`, `rust/librqbit-sockets`, `rust/librqbit-trackers`: changed copies of parts of
+- `rust/librqbit`, `rust/librqbit-dht`, `rust/librqbit-sha1`, `rust/librqbit-sockets`, `rust/librqbit-trackers`: changed copies of parts of
   [librqbit](https://github.com/ikatson/rqbit) by Igor Katson, Apache-2.0
   ([licence](../rust/librqbit/LICENSE), [changes](../rust/librqbit/CHANGES.md)).
 

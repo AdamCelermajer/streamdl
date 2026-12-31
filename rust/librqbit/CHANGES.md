@@ -17,7 +17,7 @@ the video took 9 to over 90 seconds.
   find out who sends bad data. Only selected pieces are queued.
 - **How much is asked** (`src/torrent_state/live/pace.rs`, new; the requester in `live/mod.rs`). The requests at a
   peer follow its measured speed and answer time. Peers that stop sending lose their requests to others. For 2 s after a
-  start or a jump less waits at each one, so that whoever helps out with a late block sends it soon.
+  jump less waits at each one, so that whoever helps out with a late block sends it soon.
 - **Jumps** (`streaming.rs`, `live/mod.rs`). A jump in a stream takes back the requests outside its new window; what
   has arrived of the pieces is kept.
 - **Look-ahead** (`streaming.rs`). 4% of the file, 48 to 160 MB, filled up again when half of it is used (upstream:
@@ -65,6 +65,15 @@ the video took 9 to over 90 seconds.
 - Trackers (`rust/librqbit-trackers`, a copy of `librqbit-tracker-comms`): a web tracker's answer is read up to 1 MB. What
   is asked by UDP is sent again after 1 s and 3 s. Upstream sends one packet, and asked again after 70 s when it got lost.
   A tracker that stays silent is asked less and less, a web tracker never more often than every 5 s.
+- **The directory** (`rust/librqbit-dht`, a copy of `librqbit-dht`): only the 16 nodes nearest to a torrent are asked for its
+  people, and the next ones after half a second until 100 people are named. Upstream asks nodes that have answered
+  before those that are nearer: 700 to 800 for a film, and often not the ones that know the people. It also checks its whole
+  saved table first; now after 5 s. The first address comes after 0.2 to 0.4 s instead of 1.1 to 1.3. The table is saved after 15 s
+  already, the one for IPv6 is read again, and an error of the socket no longer ends the search until the next start.
+- **Large file lists** (`dht_utils.rs`): at most 1 MB of them is on its way at once, and 300 KB more every 100 ms. When 60 people sent
+  one of 300 KB at once, it took 7 s on a line of 20 Mbit/s, now 1 s (`examples/list.rs`).
+- An address that never answered is called again after 5 minutes, not after 10 s, when many others are known. With everything
+  there, one is called at a time. Of the addresses another peer names, those it is connected to come first.
 
 ## Left out
 

@@ -1,0 +1,37 @@
+# Takes the place of librqbit-dht 9.1.0 (Cargo.toml of the workspace, [patch.crates-io]): a copy of it
+# (https://github.com/ikatson/rqbit, Copyright Igor Katson and the rqbit contributors, Apache-2.0: LICENSE), changed so
+# that the first people are found sooner, with fewer questions. What is changed says "StreamDL": see
+# ../librqbit/CHANGES.md.
+[package]
+name = "librqbit-dht"
+version = "9.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "librqbit_dht"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+backon = { version = "1.5", features = ["tokio-sleep"] }
+bencode = { version = "9.1.0", default-features = false, package = "librqbit-bencode" }
+buffers = { version = "9.1.0", package = "librqbit-buffers" }
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clone_to_owned = { version = "9.1.0", package = "librqbit-clone-to-owned" }
+dashmap = { version = "6", features = ["serde"] }
+futures = "0.3"
+leaky-bucket = "1.1"
+librqbit-core = { version = "9.1.0", default-features = false }
+librqbit-dualstack-sockets = "0.7"
+parking_lot = "0.12"
+rand = "0.10"
+serde = "1"
+serde_derive = "1"
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }
+tokio-util = "0.7"
+tracing = "0.1"
