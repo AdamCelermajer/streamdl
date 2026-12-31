@@ -281,6 +281,8 @@ pub(crate) struct LivePeerState {
     pub tx: PeerTx,
 
     pub connection_kind: ConnectionKind,
+    /// StreamDL: since when it is connected.
+    pub since: Instant,
 }
 
 impl LivePeerState {
@@ -301,6 +303,7 @@ impl LivePeerState {
             request_slots_changed: Default::default(),
             tx,
             connection_kind,
+            since: Instant::now(),
         }
     }
 

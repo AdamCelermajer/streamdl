@@ -30,6 +30,10 @@ the video took 9 to over 90 seconds.
 - `ManagedTorrent::forget_pieces`: the data of a few pieces is deleted while the torrent is open, for a video that is
   larger than the free space. Not of those that a stream needs soon. A peer that asks for a piece that is gone gets no
   answer (upstream ends the connection). `ManagedTorrent::limit_look_ahead` fetches less ahead for it.
+- **Places** (`live/places.rs`, new). Upstream gives an address one of the places for connections before it calls it, and
+  most addresses never answer: with 60 places, 50 were held by nobody while a video started. Now a place is taken by who
+  has answered, and up to 150 addresses are called at a time. When all places are taken and the peers do not send
+  enough, the slowest tenth makes room for others every 10 s, until that brings nothing more.
 - **Writing** (`live/disk.rs`, new). Blocks wait in memory until their piece is complete (or there are 2 MB of them),
   and one thread writes them together and compares the checksum. Upstream writes each block of 16 KB from the thread
   that has received it. Requests go out several in a packet (`peer_connection.rs`). For 1 GB from 60 people: 3.5 s of

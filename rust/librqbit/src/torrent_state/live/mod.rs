@@ -43,6 +43,7 @@ mod disk;
 mod pace;
 pub mod peer;
 pub mod peers;
+mod places;
 pub mod stats;
 
 use std::{
@@ -104,6 +105,7 @@ use crate::{
 
 use self::{
     pace::{LineMeter, Pace},
+    places::Seat,
     peer::{
         PeerRx, PeerState, PeerTx, RemoveInflightRequestResult,
         stats::{
@@ -192,6 +194,8 @@ pub struct TorrentStateLive {
 
     // Limits how many active (occupying network resources) peers there are at a moment in time.
     peer_semaphore: Arc<Semaphore>,
+    /// Who may be called, and who has to make room (`places.rs`).
+    places: places::Places,
 
     // The queue for peer manager to connect to them.
     peer_queue_tx: UnboundedSender<SocketAddr>,
@@ -292,6 +296,7 @@ impl TorrentStateLive {
             peer_semaphore: Arc::new(Semaphore::new(
                 paused.shared.options.peer_limit.unwrap_or(128),
             )),
+            places: places::Places::new(paused.shared.options.peer_limit.unwrap_or(128)),
             line: Default::default(),
             peer_queue_tx,
             finished_notify: Notify::new(),
@@ -345,6 +350,12 @@ impl TorrentStateLive {
             debug_span!(parent: state.shared.span.clone(), "upload_scheduler"),
             format!("[{}]upload_scheduler", state.shared.id),
             state.clone().task_upload_scheduler(ratelimit_upload_rx),
+        );
+
+        state.spawn(
+            debug_span!(parent: state.shared.span.clone(), "slow_peers"),
+            format!("[{}]slow_peers", state.shared.id),
+            Self::task_slow_peers(Arc::downgrade(&state)),
         );
         Ok(state)
     }
@@ -483,6 +494,7 @@ impl TorrentStateLive {
         permit: OwnedSemaphorePermit,
     ) -> crate::Result<()> {
         let handler = PeerHandler {
+            seat: Seat::taken(self.clone(), permit),
             addr: checked_peer.addr,
             incoming: true,
             on_bitfield_notify: Default::default(),
@@ -532,14 +544,13 @@ impl TorrentStateLive {
                 handler.on_peer_died(Some(e))?;
             }
         };
-        drop(permit);
         Ok(())
     }
 
     async fn task_manage_outgoing_peer(
         self: Arc<Self>,
         addr: SocketAddr,
-        permit: OwnedSemaphorePermit,
+        seat: Seat,
     ) -> crate::Result<()> {
         let state = self;
         let (rx, tx) = state.peers.mark_peer_connecting(addr)?;
@@ -549,6 +560,7 @@ impl TorrentStateLive {
             .ok_or(Error::BugPeerNotFound)?;
 
         let handler = PeerHandler {
+            seat,
             addr,
             incoming: false,
             on_bitfield_notify: Default::default(),
@@ -608,7 +620,6 @@ impl TorrentStateLive {
                 handler.on_peer_died(Some(e))?;
             }
         }
-        drop(permit);
         Ok(())
     }
 
@@ -646,11 +657,11 @@ impl TorrentStateLive {
                 continue;
             }
 
-            let permit = state.peer_semaphore.clone().acquire_owned().await?;
+            let seat = state.may_call().await;
             state.spawn(
                 debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
                 format!("[{}][addr={addr}]manage_peer", state.shared.id),
-                aframe!(state.clone().task_manage_outgoing_peer(addr, permit)),
+                aframe!(state.clone().task_manage_outgoing_peer(addr, seat)),
             );
         }
     }
@@ -957,6 +968,7 @@ impl TorrentStateLive {
             .map(|socket_addr| self.peer_queue_tx.send(socket_addr))
             .take_while(|r| r.is_ok())
             .last();
+        self.places.look_again();
     }
 
     async fn task_send_pex_to_peer(
@@ -1091,6 +1103,8 @@ struct PeerHandler {
     addr: SocketAddr,
     incoming: bool,
     tx: PeerTx,
+    /// StreamDL: the place this connection takes.
+    seat: Seat,
 
     first_message_received: AtomicBool,
     /// StreamDL: we end the connection, as neither side needs the other.
@@ -1196,6 +1210,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
     }
 
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()> {
+        anyhow::ensure!(self.seat.sit(), "all places are taken");
         self.state.set_peer_live(self.addr, handshake, ckind);
         Ok(())
     }
@@ -1488,7 +1503,12 @@ impl PeerHandler {
                 };
                 let Work { piece, chunks, late } = match work {
                     Ok(w) => w,
-                    Err(none) => return Ok(Err(none)),
+                    Err(none) => {
+                        if live.seeder && !none.waiting {
+                            self.state.places.has_enough();
+                        }
+                        return Ok(Err(none));
+                    }
                 };
                 if late {
                     self.state.peers.count_late();

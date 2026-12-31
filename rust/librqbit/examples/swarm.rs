@@ -199,6 +199,10 @@ struct Scenario {
     video_mbit: f64,
     /// (how many, Mbit/s each, round trip ms, stalls after n blocks)
     seeders: &'static [(usize, f64, u64, Option<usize>)],
+    /// For each seeder, so many addresses before it that never answer.
+    silent: usize,
+    /// How long the video is played.
+    seconds: u32,
 }
 
 const SCENARIOS: &[Scenario] = &[
@@ -209,6 +213,8 @@ const SCENARIOS: &[Scenario] = &[
         line_mbit: 25.0,
         video_mbit: 5.0,
         seeders: &[(60, 4.0, 60, None)],
+        silent: 0,
+        seconds: 25,
     },
     Scenario {
         name: "phone, big pieces: 25 Mbit line, 60 seeders, 8 MB pieces",
@@ -217,6 +223,8 @@ const SCENARIOS: &[Scenario] = &[
         line_mbit: 25.0,
         video_mbit: 8.0,
         seeders: &[(60, 4.0, 60, None)],
+        silent: 0,
+        seconds: 25,
     },
     Scenario {
         name: "home: 200 Mbit line, 40 seeders of all kinds",
@@ -225,6 +233,8 @@ const SCENARIOS: &[Scenario] = &[
         line_mbit: 200.0,
         video_mbit: 10.0,
         seeders: &[(5, 40.0, 30, None), (15, 5.0, 80, None), (20, 0.5, 150, None)],
+        silent: 0,
+        seconds: 25,
     },
     Scenario {
         name: "few: 6 seeders, 12 Mbit together",
@@ -233,6 +243,8 @@ const SCENARIOS: &[Scenario] = &[
         line_mbit: 50.0,
         video_mbit: 5.0,
         seeders: &[(6, 2.0, 80, None)],
+        silent: 0,
+        seconds: 25,
     },
     Scenario {
         name: "bad ones: 10 good, 20 that stop sending, 10 very slow",
@@ -241,6 +253,48 @@ const SCENARIOS: &[Scenario] = &[
         line_mbit: 50.0,
         video_mbit: 5.0,
         seeders: &[(10, 3.0, 60, None), (20, 3.0, 60, Some(8)), (10, 0.1, 200, None)],
+        silent: 0,
+        seconds: 25,
+    },
+    Scenario {
+        name: "silent: 40 seeders among 600 addresses",
+        size_mb: 3000,
+        piece_kb: 4096,
+        line_mbit: 100.0,
+        video_mbit: 20.0,
+        seeders: &[(40, 2.0, 80, None)],
+        silent: 14,
+        seconds: 25,
+    },
+    Scenario {
+        name: "uneven: 3 fast ones among 50",
+        size_mb: 1500,
+        piece_kb: 512,
+        line_mbit: 300.0,
+        video_mbit: 10.0,
+        seeders: &[(20, 0.3, 250, None), (3, 80.0, 50, None), (12, 3.0, 100, None), (15, 0.3, 250, None)],
+        silent: 5,
+        seconds: 5,
+    },
+    Scenario {
+        name: "three: only the 3 fast ones",
+        size_mb: 1500,
+        piece_kb: 512,
+        line_mbit: 300.0,
+        video_mbit: 10.0,
+        seeders: &[(3, 80.0, 50, None)],
+        silent: 0,
+        seconds: 5,
+    },
+    Scenario {
+        name: "popular: 200 seeders, the first 100 slow",
+        size_mb: 3000,
+        piece_kb: 4096,
+        line_mbit: 100.0,
+        video_mbit: 20.0,
+        seeders: &[(100, 0.1, 80, None), (100, 2.0, 80, None)],
+        silent: 0,
+        seconds: 90,
     },
 ];
 
@@ -275,6 +329,13 @@ async fn run(sc: &Scenario) -> anyhow::Result<()> {
             let me = Seeder { rate: mbit * 125_000.0, round_trip: Duration::from_millis(*round_trip), stalls_after: *stalls_after };
             let l = TcpListener::bind("127.0.0.1:0").await?;
             let id = peers.len() as u8;
+            // (Networks for documentation only.)
+            let nets = [[192, 0, 2], [198, 51, 100], [203, 0, 113]];
+            let there = peers.len();
+            peers.extend((there..there + sc.silent).map(|n| {
+                let [a, b, c] = nets[n / 250 % 3];
+                SocketAddr::from(([a, b, c, 1 + (n % 250) as u8], 6881))
+            }));
             peers.push(l.local_addr()?);
             let (t, line) = (t.clone(), line.clone());
             tokio::spawn(async move {
@@ -314,11 +375,11 @@ async fn run(sc: &Scenario) -> anyhow::Result<()> {
     let back = read(&mut s, 4 << 20).await;
     println!("  start: first 2 MB {}, the end {}, 4 MB again {}; the video can start after {:.1} s", show(head), show(tail), show(back), started.elapsed().as_secs_f64());
 
-    // 25 s of the video, 1 s of it at a time.
+    // The video, 1 s of it at a time.
     let second = (sc.video_mbit * 125_000.0) as u64;
     let (mut stalls, mut stalled) = (0, Duration::ZERO);
     let mut clock = Instant::now();
-    for _ in 0..25 {
+    for _ in 0..sc.seconds {
         clock += Duration::from_secs(1);
         read(&mut s, second).await;
         let late = Instant::now().saturating_duration_since(clock);
@@ -329,7 +390,7 @@ async fn run(sc: &Scenario) -> anyhow::Result<()> {
         }
         tokio::time::sleep_until(clock.into()).await;
     }
-    println!("  25 s of the video: {stalls} stalls, {:.1} s", stalled.as_secs_f64());
+    println!("  {} s of the video: {stalls} stalls, {:.1} s", sc.seconds, stalled.as_secs_f64());
 
     let mut jumps = Vec::new();
     for pct in [50, 85, 25] {

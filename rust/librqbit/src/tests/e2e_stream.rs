@@ -117,3 +117,36 @@ async fn e2e_stream() -> anyhow::Result<()> {
 async fn test_e2e_stream() -> anyhow::Result<()> {
     timeout(Duration::from_secs(10), e2e_stream()).await?
 }
+
+/// StreamDL: people who do not answer do not keep others from being called.
+#[tokio::test(flavor = "multi_thread")]
+async fn silent_addresses_take_no_place() -> anyhow::Result<()> {
+    setup_test_logging();
+    let files = create_default_random_dir_with_torrents(1, 8192, Some("test_silent_addresses"));
+    let options = CreateTorrentOptions { piece_length: Some(1024), ..Default::default() };
+    let torrent = create_torrent(files.path(), options, &BlockingSpawner::new(1)).await?;
+    let listen = crate::ListenerOptions { listen_addr: (Ipv4Addr::LOCALHOST, 0).into(), ..Default::default() };
+    let options = crate::SessionOptions { dht: None, listen: Some(listen), ..Default::default() };
+    let sender = Session::new_with_opts(files.path().into(), options).await?;
+    let options = crate::AddTorrentOptions {
+        output_folder: Some(files.path().to_str().unwrap().to_owned()),
+        overwrite: true,
+        ..Default::default()
+    };
+    let there = sender.add_torrent(AddTorrent::from_bytes(torrent.as_bytes()?), Some(options)).await?.into_handle().unwrap();
+    timeout(Duration::from_secs(5), there.wait_until_completed()).await??;
+
+    // They take the connection and never say a word: each one is waited for 10 s.
+    let mut silent = Vec::new();
+    for _ in 0..8 {
+        silent.push(tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?);
+    }
+    let mut peers = silent.iter().map(|l| l.local_addr()).collect::<Result<Vec<_>, _>>()?;
+    peers.push((Ipv4Addr::LOCALHOST, sender.listen_addr().unwrap().port()).into());
+    let dir = TempDir::with_prefix("test_silent_addresses")?;
+    let session = Session::new_with_opts(dir.path().into(), crate::SessionOptions { dht: None, ..Default::default() }).await?;
+    let options = crate::AddTorrentOptions { initial_peers: Some(peers), peer_limit: Some(4), ..Default::default() };
+    let handle = session.add_torrent(AddTorrent::from_bytes(torrent.as_bytes()?), Some(options)).await?.into_handle().unwrap();
+    timeout(Duration::from_secs(5), handle.wait_until_completed()).await.context("the one that has it was not reached")??;
+    Ok(())
+}
