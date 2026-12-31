@@ -85,10 +85,13 @@ internal class PanelRow(val key: String, val stream: StreamItem, val look: Strea
 /** What stands under one heading; all of it without one ([section] null) in an order that mixes the addons. [rest]: what is not ready, behind a line of its own. */
 internal class PanelPart(val section: StreamSection?, val rows: List<PanelRow>, val rest: List<PanelRow> = emptyList())
 
-/** Reads each stream once, whatever is chosen. */
+/** Reads each stream once, whatever is chosen. (An addon that is asked again can have another stream in the same place.) */
 internal class Looks(private val title: String) {
     private val one = Mutex()
-    private val known = HashMap<String, StreamLook>()
+    private val known = HashMap<String, Pair<StreamItem, StreamLook>>()
+
+    private fun of(key: String, stream: StreamItem, addon: String): StreamLook =
+        (known[key]?.takeIf { it.first == stream } ?: (stream to lookOf(stream, addon, title)).also { known[key] = it }).second
 
     /** [named]: each row says its addon, also where that stands above it. */
     suspend fun parts(sections: List<StreamSection>, chosen: String?, order: StreamOrder, named: Boolean = false): List<PanelPart> = withContext(Dispatchers.Default) {
@@ -98,7 +101,7 @@ internal class Looks(private val title: String) {
             val parts = shown.map { section ->
                 PanelPart(section, section.streams.map { stream ->
                     val key = "${section.key}:${stream.id}"
-                    PanelRow(key, stream, known.getOrPut(key) { lookOf(stream, section.addonName, title) }, section.addonName.takeIf { named || (mixed && shown.size > 1) })
+                    PanelRow(key, stream, of(key, stream, section.addonName), section.addonName.takeIf { named || (mixed && shown.size > 1) })
                 })
             }
             if (mixed) listOf(PanelPart(null, parts.flatMap { it.rows }.inOrder(order) { it.look })) else parts.filter { it.rows.isNotEmpty() || it.section?.error != null }
