@@ -914,6 +914,8 @@ It is used when `Ctx::torrents_on()` (on and accepted).
   last. No port is opened, there is no UPnP and no local discovery; peers come from the torrent's
   trackers (six public ones when the addon names none) and the DHT. At most 60 people (40 on a
   metered network); at most 200 KB/s are sent, 30 KB/s on a metered network.
+- **People** (`people.rs`): the 50 who sent the most of a torrent are remembered in `<data_dir>/torrent-people` and are
+  asked first the next time: for 14 days, for the last 200 torrents, and not when torrents are turned off.
 - **Watching** (`watch.rs`, `server.rs`): a small HTTP server on 127.0.0.1 with a secret in the path.
   It answers ranges. No byte for 60 s: 503, or the end of the connection in the middle of an answer
   (the player asks again from there, and that request gets 10 s). A player that has not read for

@@ -9,6 +9,7 @@
 //! - `watch.rs`: a video that is played while it arrives, through an address on this device
 //!   (`http://127.0.0.1:...`, `server.rs`).
 //! - `engine.rs`: the downloads, as an `Engine` of the download queue.
+//! - `people.rs`: who sent something, for the next time.
 //! - `store.rs`: the files; `pick.rs`: which file of a torrent is the video.
 //!
 //! What is on the disk stays while the download queue needs it. What was only watched goes when
@@ -18,6 +19,7 @@
 //! Never logged: names, info hashes, addresses.
 
 mod engine;
+mod people;
 mod pick;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod read;
@@ -33,7 +35,7 @@ use std::num::NonZeroU32;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::str::FromStr;
-use std::sync::atomic::Ordering::SeqCst;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -53,6 +55,7 @@ use crate::stremio::{is_local, is_local_ip};
 use crate::types::*;
 
 pub(crate) use engine::{TorrentEngine, FIRST_ID};
+use people::People;
 use pick::TorrentFile;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) use read::{is_ours, read};
@@ -104,6 +107,8 @@ pub(crate) struct Rules {
     /// Room that has to stay free on the disk. (At least a third of it at any moment, beside a video that
     /// does not fit on it: such a video gives its room back.)
     pub spare_bytes: u64,
+    /// The people of an open torrent are remembered for the first time after this long, and when it is closed.
+    pub remember_after: Duration,
     /// How long the parts of such a video are at least. (Its other sizes follow from this one: `watch.rs`.)
     pub part_bytes: u64,
     /// The size of a made-up disk that has only the torrents.
@@ -125,6 +130,7 @@ impl Default for Rules {
             keep_watched: Duration::from_secs(24 * 3600),
             keep_bytes: 4096 * MB,
             spare_bytes: 300 * MB,
+            remember_after: Duration::from_secs(60),
             part_bytes: 8 * MB,
             #[cfg(test)]
             disk: None,
@@ -181,6 +187,9 @@ struct Ready {
     handle: Arc<ManagedTorrent>,
     store: Arc<Store>,
     files: Vec<TorrentFile>,
+    since: Instant,
+    /// Its people were noted down since then (`people.rs`).
+    remembered: AtomicBool,
 }
 
 impl Ready {
@@ -321,6 +330,7 @@ pub(crate) struct Torrents {
     ctx: Arc<Ctx>,
     rules: Rules,
     folders: Folders,
+    people: People,
     state: Mutex<State>,
     session: tokio::sync::Mutex<Option<Arc<Session>>>,
     server: tokio::sync::OnceCell<server::Address>,
@@ -359,6 +369,7 @@ impl Torrents {
         let folders = Folders::new(paths::torrents_root(&ctx.downloads_dir), before.map(paths::torrents_root).collect());
         Arc::new_cyclic(|me| Torrents {
             me: me.clone(),
+            people: People::new(ctx.data_dir.join("torrent-people")),
             ctx,
             rules,
             folders,
@@ -456,10 +467,12 @@ impl Torrents {
             trackers = TRACKERS.map(String::from).to_vec();
         }
         let store = Store::new(self.folders.of(hash), self.rules.part_bytes);
+        let people = self.people.of(hash);
         let options = || AddTorrentOptions {
             // Nothing by itself: a stream asks for what it plays, a download for its file.
             only_files: Some(vec![]),
             overwrite: true,
+            initial_peers: Some(people.clone()),
             output_folder: Some(self.folders.of(hash).to_string_lossy().into_owned()),
             storage_factory: Some(store.factory()),
             trackers: Some(trackers.clone()),
@@ -497,7 +510,7 @@ impl Torrents {
             };
             m.file_infos.iter().map(file).collect()
         })?;
-        Ok(Ready { handle, store, files })
+        Ok(Ready { handle, store, files, since: Instant::now(), remembered: Default::default() })
     }
 
     /// The library, started when it is needed.
@@ -558,6 +571,7 @@ impl Torrents {
         // (The end of a lease locks the state.)
         drop(st);
         watches.into_values().for_each(|w| w.end());
+        self.people.forget();
     }
 
     /// Closes a torrent (with the state locked): it leaves the list now, the rest follows.
@@ -574,7 +588,9 @@ impl Torrents {
                 let _ = task.await;
             }
             if let Stage::Ready(ready) = was {
+                let (me, hash) = (me.clone(), hash.clone());
                 let _ = tokio::task::spawn_blocking(move || {
+                    me.remember(&hash, &ready);
                     ready.store.in_parts().into_iter().filter(|f| !watched.contains(f)).for_each(|f| ready.delete(f));
                 })
                 .await;
@@ -593,6 +609,30 @@ impl Torrents {
             })
             .await;
         });
+    }
+
+    /// Notes down who sent something of an open torrent. Can take a moment.
+    fn remember(&self, hash: &str, ready: &Ready) {
+        if let Some(live) = ready.handle.live().filter(|_| self.ctx.torrents_on()) {
+            self.people.remember(hash, live.who_sent());
+        }
+    }
+
+    /// (Also while it is open: an app can end at any time.)
+    async fn remember_people(self: &Arc<Self>) {
+        let is_due = |r: &Ready| r.since.elapsed() >= self.rules.remember_after && !r.remembered.swap(true, SeqCst);
+        let due: Vec<_> = {
+            let st = self.lock();
+            let ready = |s: &Arc<Slot>| match &*s.stage.borrow() {
+                Stage::Ready(r) if is_due(r) => Some((s.hash.clone(), r.clone())),
+                _ => None,
+            };
+            st.slots.values().filter_map(ready).collect()
+        };
+        if !due.is_empty() {
+            let me = self.clone();
+            let _ = tokio::task::spawn_blocking(move || due.iter().for_each(|(hash, ready)| me.remember(hash, ready))).await;
+        }
     }
 
     /// Runs `work` on a torrent that is not open. Whoever opens it, or closes it again, waits
@@ -623,6 +663,7 @@ impl Torrents {
             }
             self.naps();
             self.drop_watched_parts().await;
+            self.remember_people().await;
             let idle = {
                 let mut st = self.lock();
                 for w in st.watches.values() {

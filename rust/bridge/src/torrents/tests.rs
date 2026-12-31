@@ -585,6 +585,38 @@ fn a_player_without_the_server_waits() {
     app.close();
 }
 
+/// The second time nobody has to name the people who sent it the first time.
+#[test]
+fn people_are_known_the_second_time() {
+    let seeder = Seeder::new(&[("Movie.mkv", 3_000_000)], None);
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), rules());
+    let mut s = seeder.stream("Movie.mkv", "tt1");
+    let watch = |s: &StreamItem| {
+        let url = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+        assert_eq!(get(&url, "GET", None).2, content(0, 3_000_000));
+        app.downloads.release_stream(&url, true);
+        wait_for("the torrent to close", || !app.is_open() && app.torrents().lock().closing.is_empty());
+    };
+    watch(&s);
+    assert!(!app.folder(&s).exists(), "it was watched to its end");
+    let nobody = Arc::new(AtomicUsize::new(0));
+    s.source = StreamSource::Torrent {
+        info_hash: seeder.handle.info_hash().as_string(),
+        file_idx: Some(0),
+        trackers: vec![tracker(vec![], nobody)],
+    };
+    watch(&s);
+
+    // Torrents are turned off: nothing about them stays.
+    let file = app.ctx.data_dir.join("torrent-people");
+    assert!(file.exists());
+    app.ctx.set_torrent_options(TorrentOptions { enabled: false, accepted: false, mobile_data: false });
+    app.downloads.torrent_options_changed();
+    assert!(!file.exists());
+    app.close();
+}
+
 #[test]
 fn nobody_shares_it() {
     let tmp = tempfile::tempdir().unwrap();
