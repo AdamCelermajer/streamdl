@@ -14,6 +14,9 @@ use rand::RngExt;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, debug_span, trace, warn};
 
+/// StreamDL: what is not answered is sent again after these times, the last one is the end of it.
+const SENT_AGAIN_AFTER: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(6)];
+
 const ACTION_CONNECT: u32 = 0;
 const ACTION_ANNOUNCE: u32 = 1;
 // const ACTION_SCRAPE: u32 = 2;
@@ -354,21 +357,26 @@ impl UdpTrackerClient {
     }
 
     async fn request(&self, addr: SocketAddr, request: Request) -> anyhow::Result<Response> {
-        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
         let tid_g = self.reserve_transaction_id(tx)?;
 
         let mut write_buf = [0u8; 1024];
         let len = request.serialize(tid_g.tid, &mut write_buf)?;
-        self.state
-            .sock
-            .send_to(&write_buf[..len], addr)
-            .await
-            .with_context(|| format!("error sending to {addr:?}"))?;
-
-        let response = tokio::time::timeout(Duration::from_secs(10), rx)
-            .await
-            .context("timeout connecting")?
-            .context("sender dead")?;
+        // StreamDL: a packet can get lost, so it is sent again. Upstream sends it once, and a torrent with
+        // one tracker found nobody for more than a minute.
+        let mut response = None;
+        for wait in SENT_AGAIN_AFTER {
+            self.state
+                .sock
+                .send_to(&write_buf[..len], addr)
+                .await
+                .with_context(|| format!("error sending to {addr:?}"))?;
+            if let Ok(r) = tokio::time::timeout(wait, &mut rx).await {
+                response = Some(r.context("sender dead")?);
+                break;
+            }
+        }
+        let response = response.context("timeout connecting")?;
         match &response {
             Response::Error(e) => {
                 anyhow::bail!("remote errored: {e}")
@@ -426,6 +434,43 @@ mod tests {
     use crate::tracker_comms_udp::{
         AnnounceFields, EVENT_NONE, Request, Response, new_transaction_id,
     };
+
+    /// StreamDL: every packet gets lost once.
+    #[tokio::test]
+    async fn a_lost_packet_is_sent_again() {
+        let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let tracker = sock.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut buf, mut seen) = ([0u8; 1024], std::collections::HashSet::new());
+            loop {
+                let (len, from) = sock.recv_from(&mut buf).await.unwrap();
+                let (action, tid) = (buf[8..12].to_vec(), buf[12..16].to_vec());
+                assert!(len >= 16);
+                if seen.insert(tid.clone()) {
+                    continue;
+                }
+                let answer = match action[3] {
+                    0 => [&[0, 0, 0, 0], &tid[..], &[7; 8]].concat(),
+                    _ => [&[0, 0, 0, 1], &tid[..], &[0, 0, 7, 8], &[0; 8], &[1, 2, 3, 4, 0, 80]].concat(),
+                };
+                sock.send_to(&answer, from).await.unwrap();
+            }
+        });
+        let client = super::UdpTrackerClient::new(Default::default(), None).await.unwrap();
+        let fields = AnnounceFields {
+            info_hash: Id20::default(),
+            peer_id: generate_peer_id(b"-xx1234-"),
+            downloaded: 0,
+            left: 0,
+            uploaded: 0,
+            event: EVENT_NONE,
+            key: 0,
+            port: 0,
+        };
+        let response = client.announce(tracker, fields).await.unwrap();
+        assert_eq!(response.addrs, ["1.2.3.4:80".parse().unwrap()]);
+        assert_eq!(response.interval, 0x708);
+    }
 
     #[test]
     fn test_parse_announce() {

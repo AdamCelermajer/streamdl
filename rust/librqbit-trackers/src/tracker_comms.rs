@@ -386,7 +386,7 @@ impl TrackerComms {
                     {
                         Ok(sleep) => sleep_interval = Some(sleep),
                         Err(_) => {
-                            sleep_interval = Some(sleep_interval.unwrap_or(Duration::from_secs(60)))
+                            sleep_interval = Some(sleep_interval.unwrap_or(NO_ANSWER))
                         }
                     }
                 }
@@ -401,7 +401,7 @@ impl TrackerComms {
                         r4.or(r6)
                             .ok()
                             .or(sleep_interval)
-                            .unwrap_or(Duration::from_secs(60)),
+                            .unwrap_or(NO_ANSWER),
                     )
                 }
             }
@@ -455,6 +455,9 @@ impl TrackerComms {
         }
     }
 }
+
+/// StreamDL: a tracker that has never answered is asked again after this long (upstream: 60 s).
+const NO_ANSWER: Duration = Duration::from_secs(20);
 
 /// StreamDL: the largest answer of a web tracker that is read. 200 people, the usual number, are 1 to
 /// 20 KB of it.

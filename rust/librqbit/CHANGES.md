@@ -61,8 +61,8 @@ the video took 9 to over 90 seconds.
   in `ip_ranges.rs`). Trackers and other peers can name any address and port.
 - A file that shares its piece with an empty one is counted as complete (`on_piece_completed` in `live/mod.rs`).
 - A block that begins where a file begins no longer opens the file before it (`file_ops.rs`).
-- A web tracker's answer is read up to 1 MB (`rust/librqbit-trackers`, a copy of `librqbit-tracker-comms` with this
-  one change).
+- Trackers (`rust/librqbit-trackers`, a copy of `librqbit-tracker-comms`): a web tracker's answer is read up to 1 MB. What
+  is asked by UDP is sent again after 1 s and 3 s. Upstream sends one packet, and asked again after 70 s when it got lost.
 
 ## Left out
 
