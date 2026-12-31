@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Error, Result, session::CheckedIncomingConnection, stream_connect::ConnectionKind};
+use crate::{Error, Result, mse, session::CheckedIncomingConnection, stream_connect::ConnectionKind};
 use buffers::{ByteBuf, ByteBufOwned};
 use futures::TryFutureExt;
 use librqbit_core::{
@@ -35,6 +35,7 @@ use crate::{
 
 /// How long a peer may send nothing at all.
 const QUIET: Duration = Duration::from_secs(150);
+const HANDSHAKE_LEN: usize = 68;
 /// Bytes of a request, and of one that is taken back.
 const REQUEST_LEN: usize = 17;
 
@@ -119,6 +120,15 @@ pub(crate) async fn with_timeout<T>(
     fut: impl std::future::Future<Output = Result<T>>,
 ) -> crate::Result<T> {
     fut.await
+}
+
+/// StreamDL: a connection on which the other side has said its handshake.
+struct Greeted {
+    kind: ConnectionKind,
+    handshake: Handshake,
+    read_buf: ReadBuf,
+    read: BoxAsyncReadVectored,
+    write: BoxAsyncWrite,
 }
 
 struct ManagePeerArgs {
@@ -212,11 +222,8 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         .await
     }
 
-    pub async fn manage_peer_outgoing(
-        &self,
-        outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
-        have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
-    ) -> Result<()> {
+    /// StreamDL: calls, and says hello in this way. `again`: right after the other way.
+    async fn greet(&self, kind: ConnectionKind, again: bool) -> Result<Greeted> {
         use tokio::io::AsyncWriteExt;
         let rwtimeout = self
             .options
@@ -229,30 +236,61 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             .unwrap_or_else(|| Duration::from_secs(10));
 
         let now = Instant::now();
-        let (ckind, mut read, mut write) = with_timeout(
+        let mut stream = with_timeout(
             "connecting",
             connect_timeout,
             self.connector.connect(self.addr),
         )
         .await?;
+        if !again {
+            self.handler.on_connected(now.elapsed());
+        }
+
+        let mut hello = [0u8; HANDSHAKE_LEN];
+        let _ = Handshake::new(self.info_hash, self.peer_id).serialize_unchecked_len(&mut hello);
+        let greeting = async {
+            let mut read_buf = ReadBuf::new();
+            let (mut read, write): (BoxAsyncReadVectored, BoxAsyncWrite) = if kind == ConnectionKind::Tcp {
+                with_timeout("writing", rwtimeout, stream.write_all(&hello).map_err(Error::WriteHandshake)).await?;
+                let (read, write) = stream.into_split();
+                (Box::new(read), Box::new(write))
+            } else {
+                let call = read_buf.begin(async |buf| {
+                    mse::call(&mut stream, mse::Secret::new(), &self.info_hash.0, &hello, buf).await.map_err(Error::ReadHandshake)
+                });
+                let keys = with_timeout("encrypting", rwtimeout, call).await?;
+                let (read, write) = stream.into_split();
+                match keys {
+                    Some(k) => (Box::new(mse::Decrypted { from: read, key: k.receive }), Box::new(mse::Encrypted::new(write, k.send))),
+                    None => (Box::new(read), Box::new(write)),
+                }
+            };
+            let handshake = read_buf.read_handshake(&mut read, rwtimeout).await?;
+            Ok(Greeted { kind, handshake, read_buf, read, write })
+        };
+        let greeted = greeting.await;
+        self.connector.ways.called(self.addr, kind, greeted.is_ok());
+        greeted
+    }
+
+    pub async fn manage_peer_outgoing(
+        &self,
+        outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
+        have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
+    ) -> Result<()> {
+        // StreamDL: who hangs up at once may accept encrypted connections only (or, in a network where those come
+        // first, plain ones only).
+        let kind = self.connector.ways.first(self.addr);
+        let greeted = match self.greet(kind, false).await {
+            Err(e) if e.is_hung_up() => {
+                debug!("{e:#}, calling again: {}", kind.other());
+                self.greet(kind.other(), true).await?
+            }
+            greeted => greeted?,
+        };
+        let Greeted { kind: ckind, handshake: h, read_buf, read, write } = greeted;
 
         async move {
-            self.handler.on_connected(now.elapsed());
-
-            let mut write_buf = Box::new([0u8; MAX_MSG_LEN]);
-            let handshake = Handshake::new(self.info_hash, self.peer_id);
-            let hsz = handshake.serialize_unchecked_len(&mut *write_buf);
-            with_timeout(
-                "writing",
-                rwtimeout,
-                write
-                    .write_all(&write_buf[..hsz])
-                    .map_err(Error::WriteHandshake),
-            )
-            .await?;
-
-            let mut read_buf = ReadBuf::new();
-            let h = read_buf.read_handshake(&mut read, rwtimeout).await?;
             let handshake_supports_extended = h.supports_extended();
             trace!(
                 peer_id=?h.peer_id,
@@ -272,7 +310,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             self.manage_peer(ManagePeerArgs {
                 handshake_supports_extended,
                 read_buf,
-                write_buf,
+                write_buf: Box::new([0u8; MAX_MSG_LEN]),
                 read,
                 write,
                 outgoing_chan,

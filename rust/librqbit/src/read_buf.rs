@@ -47,8 +47,16 @@ impl ReadBuf {
         }
     }
 
+    /// StreamDL: for an encrypted connection. `read` fills the buffer and says where in it the BT handshake begins,
+    /// and where it ends so far.
+    pub async fn begin<T>(&mut self, read: impl AsyncFnOnce(&mut [u8]) -> Result<(std::ops::Range<usize>, T)>) -> Result<T> {
+        let (there, more) = read(&mut self.buf[..]).await?;
+        (self.start, self.len) = (there.start, there.len());
+        Ok(more)
+    }
+
     // Read the BT handshake.
-    // This MUST be run as the first operation on the buffer.
+    // This MUST be run as the first operation on the buffer (or after `begin`).
     //
     // The 68-byte handshake may arrive split across several reads (e.g. when the
     // peer, or a proxy in between, writes it in more than one chunk), so keep
@@ -58,26 +66,25 @@ impl ReadBuf {
         conn: &mut BoxAsyncReadVectored,
         timeout: Duration,
     ) -> Result<Handshake> {
-        self.start = 0;
-        self.len = 0;
         with_timeout("reading", timeout, async {
             loop {
+                let end = self.start + self.len;
+                match Handshake::deserialize(&self.buf[self.start..end]) {
+                    Ok((h, size)) => {
+                        self.advance(size);
+                        return Ok(h);
+                    }
+                    Err(MessageDeserializeError::NotEnoughData(..)) => {}
+                    Err(e) => return Err(Error::DeserializeHandshake(e)),
+                }
                 let n = conn
-                    .read(&mut self.buf[self.len..])
+                    .read(&mut self.buf[end..])
                     .await
                     .map_err(Error::ReadHandshake)?;
                 if n == 0 {
                     return Err(Error::PeerDisconnectedReadingHandshake);
                 }
                 self.len += n;
-                match Handshake::deserialize(&self.buf[..self.len]) {
-                    Ok((h, size)) => {
-                        self.advance(size);
-                        return Ok(h);
-                    }
-                    Err(MessageDeserializeError::NotEnoughData(..)) => continue,
-                    Err(e) => return Err(Error::DeserializeHandshake(e)),
-                }
             }
         })
         .await
