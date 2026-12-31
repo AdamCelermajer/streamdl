@@ -147,8 +147,9 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
   Radio and podcasts stop when their player is closed. Media keys on Linux only.
 - **Torrents** were tested on Linux with made-up seeders and with freely licensed films, not yet on
   a phone. How fast one starts depends on the people who share it: with one or two of them it
-  can stop to load, and with none it does not start. The app takes no incoming connections and
-  has no encrypted ones, so a network that blocks torrents blocks it.
+  can stop to load, and with none it does not start. The app takes no incoming connections.
+  Who hangs up is called once more over an encrypted connection. That also helps in a network that
+  cuts plain ones, but a network can still block torrents in other ways.
 - YouTube and other non-HTTP stream types are not played. Streams that are a web page open in
   the browser.
 - Subtitles from subtitle addons: at most thirty files per language of each addon; a file is read as SubRip unless

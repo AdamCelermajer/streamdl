@@ -74,6 +74,27 @@ the video took 9 to over 90 seconds.
   one of 300 KB at once, it took 7 s on a line of 20 Mbit/s, now 1 s (`examples/list.rs`).
 - An address that never answered is called again after 5 minutes, not after 10 s, when many others are known. With everything
   there, one is called at a time. Of the addresses another peer names, those it is connected to come first.
+- **Encrypted connections** (`mse.rs`, new; `greet` in `peer_connection.rs`, `Ways` in `stream_connect.rs`): Message Stream
+  Encryption, also called Protocol Encryption, for the connections the app makes. Some people accept nothing else, and some
+  networks cut the connections in which they recognize the usual first words. It hides what is said from such a network, no
+  more.
+  - The plain call comes first. Who hangs up before the handshake is complete is called again at once, encrypted, one time for
+    each address. Of 156 real people who had ended the connection politely 44 took that call; of 794 who had cut it only 6:
+    those are called when nobody else waits for a call. A call that nobody answers is not repeated.
+  - The second call is a part of the first: it counts for the same address, and takes a place only after the handshake. Of all
+    the time that calls take it is 3 %.
+  - How an address has to be called is remembered while the session runs, so the list of files and the data need one plain call
+    together. After 10 encrypted handshakes without a plain one the encrypted call comes first, until a plain one works again:
+    then the network cuts plain connections. When 20 plain calls in a row failed, those that were never answered are made again
+    encrypted, too: in a network that lets them wait for ever the video starts after 12 s (before: never).
+  - RC4 and "plain after the handshake" are offered, and the other side chooses: about one in six takes the second. Decrypting
+    is done where the data was read to and takes 1.2 s of processor time for 1 GB (all the rest: 2.4 s). A plain connection
+    does nothing more than before.
+  - What a stranger sends is limited: 512 bytes of padding at each place, 520 bytes in which the start of the encrypted part
+    has to be, the time limit of the plain handshake, and the buffer that the connection has anyway.
+  - With real people (three free films, 45 starts with each engine in turns) 4 to 6 % more of them are connected, and 4 % of the
+    data comes over encrypted connections. The start (2.1 s), jumps (0.6 s) and the speed are the same as without. It is worth
+    it where nobody accepts anything else: there nothing came before. The app's library grows by 24 KB.
 
 ## Left out
 
@@ -101,6 +122,9 @@ start, and for a jump, in seconds:
 With 40 seeders among 600 addresses that mostly never answer it starts after 3.6 s (8.6 s when an address takes a place
 before it answers), with 3 fast seeders among 50 after 0.8 s (12.5 s). Of 200 seeders whose first 100 are slow, the
 fast ones take over within a minute.
+
+Without encrypted connections these never start: 10 seeders who accept nothing else (now after 2.1 s), and 40 seeders in a
+network that cuts plain connections (1.5 s) or lets them wait for ever (11.7 s).
 
 Real torrents on a line held at 25 Mbit/s: Debian starts after 4.3 s and jumps in 3.5 to 4.3 s, Tears of Steel after
 5.8 s and in 3.7 to 5.6 s (upstream there: 20 s, and 81 to over 90 s). When none of 140 addresses sends anything

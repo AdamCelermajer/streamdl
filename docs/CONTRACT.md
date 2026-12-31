@@ -917,7 +917,8 @@ It is used when `Ctx::torrents_on()` (on and accepted).
   received or sent. The library's session starts with the first torrent and stops 5 min after the
   last. No port is opened, there is no UPnP and no local discovery; peers come from the torrent's
   trackers (six public ones when the addon names none) and the DHT. At most 60 people (40 on a
-  metered network); at most 200 KB/s are sent, 30 KB/s on a metered network.
+  metered network); at most 200 KB/s are sent, 30 KB/s on a metered network. Who hangs up on a
+  plain connection is called encrypted (`rust/librqbit/CHANGES.md`); there is no setting for it.
 - **People** (`people.rs`): the 50 who sent the most of a torrent are remembered in `<data_dir>/torrent-people` and are
   asked first the next time: for 14 days, for the last 200 torrents, and not when torrents are turned off. Encrypted
   (`Ctx::seal`).
