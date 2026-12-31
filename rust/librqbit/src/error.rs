@@ -103,14 +103,26 @@ pub enum Error {
     Core(#[from] librqbit_core::Error),
 }
 
+/// StreamDL: how the other side ended a connection before it had said its handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HungUp {
+    /// It had read what we said.
+    Politely,
+    /// It (or the network) cut the connection.
+    Reset,
+}
+
 impl Error {
-    /// StreamDL: the other side has ended the connection before it had said its handshake.
-    pub(crate) fn is_hung_up(&self) -> bool {
+    pub(crate) fn hung_up(&self) -> Option<HungUp> {
         use std::io::ErrorKind::*;
         match self {
-            Error::PeerDisconnectedReadingHandshake => true,
-            Error::ReadHandshake(e) | Error::WriteHandshake(e) => matches!(e.kind(), ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof),
-            _ => false,
+            Error::PeerDisconnectedReadingHandshake => Some(HungUp::Politely),
+            Error::ReadHandshake(e) | Error::WriteHandshake(e) => match e.kind() {
+                UnexpectedEof => Some(HungUp::Politely),
+                ConnectionReset | ConnectionAborted | BrokenPipe => Some(HungUp::Reset),
+                _ => None,
+            },
+            _ => None,
         }
     }
 }

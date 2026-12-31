@@ -10,7 +10,7 @@ use serde::Serialize;
 use tokio::net::TcpStream;
 use tracing::debug;
 
-use crate::{Error, PeerConnectionOptions, Result};
+use crate::{Error, PeerConnectionOptions, Result, error::HungUp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ConnectionKind {
@@ -60,9 +60,12 @@ gen_stats!(ConnectStatsAtomic ConnectStatsSnapshot, [], [
     v6 SingleStatAtomic SingleStatSnapshot
 ]);
 
-/// StreamDL: so many plain calls in a row, to people who take calls, without a handshake: the network seems to
-/// cut plain connections.
-const ALL_CUT: u32 = 20;
+/// StreamDL: after so many encrypted handshakes without a plain one the network seems to cut plain connections,
+/// and the encrypted call comes first.
+const ENCRYPTED_FIRST: u32 = 10;
+/// It may do so when so many plain calls in a row were taken and brought no handshake. (With real people there were
+/// up to 104 in a row: that alone means little.)
+const MANY_FAILED: u32 = 20;
 /// Addresses that are remembered.
 const MAX_REMEMBERED: usize = 2000;
 
@@ -71,17 +74,30 @@ const MAX_REMEMBERED: usize = 2000;
 pub(crate) struct Ways {
     /// With whom an encrypted connection worked, and a plain one did not (or was not tried).
     encrypted: Mutex<HashSet<SocketAddr>>,
-    /// Plain calls in a row that brought no handshake.
-    cut: AtomicU32,
+    /// Since the last plain handshake: encrypted ones, and plain calls that brought none.
+    worked: AtomicU32,
+    failed: AtomicU32,
 }
 
 impl Ways {
     /// How an address is called first.
     pub fn first(&self, addr: SocketAddr) -> ConnectionKind {
-        if self.cut.load(Ordering::Relaxed) >= ALL_CUT || self.encrypted.lock().contains(&addr) {
+        if self.worked.load(Ordering::Relaxed) >= ENCRYPTED_FIRST || self.encrypted.lock().contains(&addr) {
             ConnectionKind::Encrypted
         } else {
             ConnectionKind::Tcp
+        }
+    }
+
+    /// Whether the other way can be tried after this one, and if there is a good chance. Of 156 real people who had
+    /// ended the connection politely 44 took an encrypted call, of 794 who had cut it 6. (Those are full, mostly.)
+    pub fn other_way(&self, kind: ConnectionKind, error: &Error) -> Option<bool> {
+        let many_failed = self.failed.load(Ordering::Relaxed) >= MANY_FAILED;
+        match error.hung_up() {
+            Some(HungUp::Politely) => Some(true),
+            Some(HungUp::Reset) => Some(many_failed),
+            // Never answered: there are networks that let such a connection wait for ever.
+            None => (kind == ConnectionKind::Tcp && many_failed && matches!(error, Error::Timeout("reading"))).then_some(true),
         }
     }
 
@@ -89,13 +105,15 @@ impl Ways {
     pub fn called(&self, addr: SocketAddr, kind: ConnectionKind, answered: bool) {
         match (kind, answered) {
             (ConnectionKind::Tcp, true) => {
-                self.cut.store(0, Ordering::Relaxed);
+                self.worked.store(0, Ordering::Relaxed);
+                self.failed.store(0, Ordering::Relaxed);
                 self.encrypted.lock().remove(&addr);
             }
             (ConnectionKind::Tcp, false) => {
-                self.cut.fetch_add(1, Ordering::Relaxed);
+                self.failed.fetch_add(1, Ordering::Relaxed);
             }
             (ConnectionKind::Encrypted, true) => {
+                self.worked.fetch_add(1, Ordering::Relaxed);
                 let mut known = self.encrypted.lock();
                 if known.len() < MAX_REMEMBERED {
                     known.insert(addr);

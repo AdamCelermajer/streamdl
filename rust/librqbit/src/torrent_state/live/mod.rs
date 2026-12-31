@@ -1333,6 +1333,12 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         Ok(())
     }
 
+    /// Only one time for each address: of 270 who were called this way once more, one answered. And others who were
+    /// not called yet come first.
+    fn may_call_again(&self, likely: bool) -> bool {
+        (likely || self.state.peers.stats().queued == 0) && !self.counters.called_again.swap(true, Ordering::Relaxed)
+    }
+
     fn client_name_and_version(&self) -> &str {
         &self.client_name_and_version
     }

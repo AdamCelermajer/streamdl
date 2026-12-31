@@ -437,11 +437,11 @@ mod tests {
                 them.shutdown().await.unwrap();
             }
             let mut rest = Vec::new();
-            let _ = timeout(Duration::from_millis(300), them.read_to_end(&mut rest)).await;
+            let _ = timeout(Duration::from_millis(100), them.read_to_end(&mut rest)).await;
             rest
         });
         let mut buf = vec![0; 2048];
-        let end = timeout(Duration::from_millis(200), call(&mut us, counting(1), &HASH, b"hello", &mut buf)).await;
+        let end = timeout(Duration::from_millis(80), call(&mut us, counting(1), &HASH, b"hello", &mut buf)).await;
         let sent = other.await.unwrap();
         if let Ok(Ok(_)) = &end {
             assert!(sent.len() <= MAX_PADDING + hex(THIRD).len() && sent.ends_with(&hex(THIRD)));

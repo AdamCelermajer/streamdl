@@ -58,6 +58,10 @@ pub trait PeerConnectionHandler {
     ) -> anyhow::Result<()> {
         Ok(())
     }
+    /// StreamDL: it hung up, and could be called the other way (`likely`: with a good chance).
+    fn may_call_again(&self, _likely: bool) -> bool {
+        true
+    }
     fn client_name_and_version(&self) -> &str {
         crate::client_name_and_version()
     }
@@ -255,9 +259,10 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 let (read, write) = stream.into_split();
                 (Box::new(read), Box::new(write))
             } else {
-                let call = read_buf.begin(async |buf| {
+                // (Boxed: few connections are encrypted, and the others need no memory for it.)
+                let call = Box::pin(read_buf.begin(async |buf| {
                     mse::call(&mut stream, mse::Secret::new(), &self.info_hash.0, &hello, buf).await.map_err(Error::ReadHandshake)
-                });
+                }));
                 let keys = with_timeout("encrypting", rwtimeout, call).await?;
                 let (read, write) = stream.into_split();
                 match keys {
@@ -280,13 +285,16 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
     ) -> Result<()> {
         // StreamDL: who hangs up at once may accept encrypted connections only (or, in a network where those come
         // first, plain ones only).
-        let kind = self.connector.ways.first(self.addr);
-        let greeted = match self.greet(kind, false).await {
-            Err(e) if e.is_hung_up() => {
-                debug!("{e:#}, calling again: {}", kind.other());
-                self.greet(kind.other(), true).await?
+        let ways = &self.connector.ways;
+        let (mut kind, mut again) = (ways.first(self.addr), false);
+        let greeted = loop {
+            match self.greet(kind, again).await {
+                Err(e) if !again && ways.other_way(kind, &e).is_some_and(|likely| self.handler.may_call_again(likely)) => {
+                    debug!("{e:#}, calling again: {}", kind.other());
+                    (kind, again) = (kind.other(), true);
+                }
+                greeted => break greeted?,
             }
-            greeted => greeted?,
         };
         let Greeted { kind: ckind, handshake: h, read_buf, read, write } = greeted;
 

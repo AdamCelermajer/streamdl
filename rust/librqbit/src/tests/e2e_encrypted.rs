@@ -21,7 +21,7 @@ use super::{
     test_util::{create_default_random_dir_with_torrents, setup_test_logging},
 };
 use crate::{
-    AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerOptions, ManagedTorrent, Session, SessionOptions, create_torrent,
+    AddTorrent, AddTorrentOptions, CreateTorrentOptions, ListenerOptions, ManagedTorrent, PeerConnectionOptions, Session, SessionOptions, create_torrent,
     mse::{Decrypted, Encrypted, PLAIN, RC4, Secret},
     spawn_utils::BlockingSpawner,
 };
@@ -30,7 +30,9 @@ use crate::{
 #[derive(Clone, Copy, PartialEq)]
 enum Plain {
     Accept,
+    /// Ends the connection, or cuts it (that happens when something was not read).
     HangUp,
+    Cut,
     Ignore,
 }
 
@@ -38,6 +40,13 @@ enum Plain {
 struct Calls {
     plain: AtomicUsize,
     encrypted: AtomicUsize,
+}
+
+impl Calls {
+    /// (plain, encrypted)
+    fn count(&self) -> (usize, usize) {
+        (self.plain.load(Relaxed), self.encrypted.load(Relaxed))
+    }
 }
 
 /// Somebody who has the file.
@@ -86,7 +95,10 @@ async fn front(seeder: &Seeder, plain: Plain, choose: Option<u32>, calls: &Arc<C
                 let is_plain = first[0] == 19;
                 (if is_plain { &calls.plain } else { &calls.encrypted }).fetch_add(1, Relaxed);
                 match (is_plain, choose) {
-                    (true, _) if plain == Plain::HangUp => {}
+                    (true, _) if plain == Plain::HangUp => {
+                        conn.read_exact(&mut [0; 68]).await?;
+                    }
+                    (true, _) if plain == Plain::Cut => {}
                     (true, _) if plain == Plain::Ignore => std::future::pending().await,
                     (true, _) => {
                         copy_bidirectional(&mut conn, &mut TcpStream::connect(behind).await?).await?;
@@ -125,7 +137,8 @@ impl Viewer {
     }
 
     async fn open(&self, torrent: AddTorrent<'_>, people: Vec<SocketAddr>) -> anyhow::Result<Arc<ManagedTorrent>> {
-        let options = AddTorrentOptions { only_files: Some(vec![]), initial_peers: Some(people), disable_trackers: true, overwrite: true, ..Default::default() };
+        let peer_opts = Some(PeerConnectionOptions { read_write_timeout: Some(Duration::from_secs(1)), ..Default::default() });
+        let options = AddTorrentOptions { only_files: Some(vec![]), initial_peers: Some(people), disable_trackers: true, overwrite: true, peer_opts, ..Default::default() };
         let handle = self.session.add_torrent(torrent, Some(options)).await?.into_handle().unwrap();
         handle.wait_until_initialized().await?;
         Ok(handle)
@@ -143,10 +156,10 @@ async fn watch(handle: &Arc<ManagedTorrent>, content: &[u8]) -> anyhow::Result<(
 #[tokio::test(flavor = "multi_thread")]
 async fn who_accepts_encrypted_connections_only() -> anyhow::Result<()> {
     let seeder = seeder().await?;
-    for choose in [RC4, PLAIN] {
+    for (choose, plain) in [(RC4, Plain::HangUp), (PLAIN, Plain::Cut)] {
         for magnet in [false, true] {
             let calls = Default::default();
-            let addr = front(&seeder, Plain::HangUp, Some(choose), &calls).await;
+            let addr = front(&seeder, plain, Some(choose), &calls).await;
             let viewer = Viewer::new().await?;
             let torrent = if magnet { AddTorrent::from_url(&seeder.magnet) } else { AddTorrent::from_bytes(seeder.torrent.clone()) };
             let handle = timeout(Duration::from_secs(5), viewer.open(torrent, vec![addr])).await??;
@@ -154,7 +167,7 @@ async fn who_accepts_encrypted_connections_only() -> anyhow::Result<()> {
             let people = handle.live().unwrap().stats_snapshot().peer_stats;
             assert_eq!((people.live, people.live_encrypted, people.live_tcp), (1, 1, 0));
             // (The list of files is asked for in a connection of its own. Then it is known how to call.)
-            assert_eq!((calls.plain.load(Relaxed), calls.encrypted.load(Relaxed)), (1, 1 + usize::from(magnet)));
+            assert_eq!(calls.count(), (1, 1 + usize::from(magnet)));
         }
     }
     Ok(())
@@ -164,20 +177,20 @@ async fn who_accepts_encrypted_connections_only() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_who_hangs_up_is_called_again() -> anyhow::Result<()> {
     let seeder = seeder().await?;
-    let calls: [Arc<Calls>; 3] = Default::default();
+    let calls: [Arc<Calls>; 4] = Default::default();
     let people = vec![
         front(&seeder, Plain::Accept, Some(RC4), &calls[0]).await,
         front(&seeder, Plain::HangUp, None, &calls[1]).await,
-        front(&seeder, Plain::Ignore, Some(RC4), &calls[2]).await,
+        front(&seeder, Plain::Cut, None, &calls[2]).await,
+        front(&seeder, Plain::Ignore, Some(RC4), &calls[3]).await,
     ];
     let viewer = Viewer::new().await?;
     let handle = viewer.open(AddTorrent::from_bytes(seeder.torrent.clone()), people).await?;
     watch(&handle, &seeder.content).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let count = |c: &Calls| (c.plain.load(Relaxed), c.encrypted.load(Relaxed));
-    assert_eq!(calls.each_ref().map(|c| count(c)), [(1, 0), (1, 1), (1, 0)]);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(calls.each_ref().map(|c| c.count()), [(1, 0), (1, 1), (1, 1), (1, 0)]);
     let people = handle.live().unwrap().stats_snapshot().peer_stats;
-    assert_eq!((people.live, people.live_encrypted, people.connecting), (1, 0, 1));
+    assert_eq!((people.live, people.live_encrypted, people.connecting), (1, 0, 0));
     Ok(())
 }
 
@@ -187,35 +200,45 @@ async fn only_who_hangs_up_is_called_again() -> anyhow::Result<()> {
 async fn a_network_that_cuts_plain_connections() -> anyhow::Result<()> {
     let seeder = seeder().await?;
     let viewer = Viewer::new().await?;
-    let calls = Arc::new(Calls::default());
     let mut people = Vec::new();
-    for _ in 0..25 {
-        people.push(front(&seeder, Plain::HangUp, None, &calls).await);
+    for _ in 0..10 {
+        people.push(front(&seeder, Plain::Cut, Some(RC4), &Default::default()).await);
     }
     let handle = viewer.open(AddTorrent::from_bytes(seeder.torrent.clone()), people).await?;
-    let began = Instant::now();
-    while calls.encrypted.load(Relaxed) < 25 {
-        assert!(began.elapsed() < Duration::from_secs(5));
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    // Known by now: this one is not even tried the other way.
     let live = handle.live().unwrap();
-    let of_one: Arc<Calls> = Default::default();
-    live.add_peer_if_not_seen(front(&seeder, Plain::HangUp, Some(RC4), &of_one).await)?;
-    watch(&handle, &seeder.content).await?;
-    assert_eq!((of_one.plain.load(Relaxed), of_one.encrypted.load(Relaxed)), (0, 1));
-
-    // Somebody who hangs up on what is encrypted is reached too, and then the plain one comes first again.
-    for expected in [(1, 1), (1, 0)] {
-        let calls: Arc<Calls> = Default::default();
-        live.add_peer_if_not_seen(front(&seeder, Plain::Accept, None, &calls).await)?;
+    let wait_for = async |all: u32| {
         let began = Instant::now();
-        while calls.plain.load(Relaxed) == 0 {
+        while live.stats_snapshot().peer_stats.live < all {
             assert!(began.elapsed() < Duration::from_secs(5));
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!((calls.plain.load(Relaxed), calls.encrypted.load(Relaxed)), expected);
+    };
+    wait_for(10).await;
+    // Known by now: this one is not even tried the other way.
+    let calls: [Arc<Calls>; 3] = Default::default();
+    live.add_peer_if_not_seen(front(&seeder, Plain::Cut, Some(RC4), &calls[0]).await)?;
+    wait_for(11).await;
+    // Somebody who hangs up on what is encrypted is reached too, and then the plain one comes first again.
+    live.add_peer_if_not_seen(front(&seeder, Plain::Accept, None, &calls[1]).await)?;
+    wait_for(12).await;
+    live.add_peer_if_not_seen(front(&seeder, Plain::Accept, None, &calls[2]).await)?;
+    wait_for(13).await;
+    assert_eq!(calls.each_ref().map(|c| c.count()), [(0, 1), (1, 1), (1, 0)]);
+    Ok(())
+}
+
+/// A network in which nothing ever comes after the usual first words.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_network_that_swallows_plain_connections() -> anyhow::Result<()> {
+    let seeder = seeder().await?;
+    let calls = Default::default();
+    let mut people = Vec::new();
+    for _ in 0..22 {
+        people.push(front(&seeder, Plain::Ignore, Some(RC4), &calls).await);
     }
+    let handle = Viewer::new().await?;
+    let handle = handle.open(AddTorrent::from_bytes(seeder.torrent.clone()), people).await?;
+    watch(&handle, &seeder.content).await?;
+    assert_eq!(calls.count(), (22, 3));
     Ok(())
 }

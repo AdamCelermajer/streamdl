@@ -1,7 +1,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -16,6 +16,8 @@ pub(crate) struct PeerCountersAtomic {
     pub incoming_connections: AtomicU32,
     pub outgoing_connection_attempts: AtomicU32,
     pub outgoing_connections: AtomicU32,
+    /// StreamDL: encrypted right after a plain call, or the other way round.
+    pub called_again: AtomicBool,
     pub errors: AtomicU32,
     pub fetched_chunks: AtomicU32,
     pub downloaded_and_checked_pieces: AtomicU32,
