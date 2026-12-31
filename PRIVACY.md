@@ -4,10 +4,11 @@ StreamDL has no server of its own. It has no advertising, no analytics, no crash
 tracking of any kind. The people who make it get no data from it.
 
 **What stays on your device:** the list of your addons, your library and progress (without an account),
-downloads, settings, and the details of the last 100 titles you opened. The session of a Stremio account, the addresses
-of your addons and the links of what you played or are downloading are encrypted with a key that the system keeps for the app
-(Android Keystore, iOS and macOS Keychain, the keyring of a Linux desktop) or locks for your user (Windows data protection). The list of your downloads, the
-settings and saved pictures are not encrypted.
+downloads, settings, the details of the last 100 titles you opened, and for 14 days the internet addresses that sent
+you a torrent, so that it starts faster the next time. The session of a Stremio account, the addresses of your addons,
+the links of what you played or are downloading and those internet addresses are encrypted with a key that the system
+keeps for the app (Android Keystore, iOS and macOS Keychain, the keyring of a Linux desktop) or locks for your user
+(Windows data protection). The list of your downloads, the settings and saved pictures are not encrypted.
 
 The folder of the downloads has the names and descriptions of the videos, no links.
 

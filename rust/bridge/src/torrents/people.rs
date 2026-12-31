@@ -2,13 +2,15 @@
 //! and the directory (DHT) name hundreds of addresses, and most of those never answer.
 //!
 //! One small file, a line for each torrent, the last used first: `<info hash> <day> <address> <address> ...`.
+//! Encrypted (`Ctx::seal`), as it tells what was watched; without a storage key nothing is kept.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::store::write_whole;
+use crate::ctx::Ctx;
 
 const TORRENTS: usize = 200;
 const PEOPLE: usize = 50;
@@ -18,6 +20,7 @@ const ENOUGH: usize = 10;
 const DAYS: u64 = 14;
 
 pub(super) struct People {
+    ctx: Arc<Ctx>,
     file: Mutex<PathBuf>,
 }
 
@@ -34,16 +37,22 @@ fn people_of(line: &str) -> impl Iterator<Item = SocketAddr> + '_ {
 }
 
 impl People {
-    pub fn new(file: PathBuf) -> Self {
-        People { file: Mutex::new(file) }
+    pub fn new(ctx: Arc<Ctx>) -> Self {
+        let file = Mutex::new(ctx.data_dir.join("torrent-people"));
+        People { ctx, file }
     }
 
     fn file(&self) -> MutexGuard<'_, PathBuf> {
         self.file.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn read(&self, file: &PathBuf) -> String {
+        let text = std::fs::read(file).ok().and_then(|sealed| self.ctx.open(&sealed));
+        text.and_then(|t| String::from_utf8(t).ok()).unwrap_or_default()
+    }
+
     pub fn of(&self, hash: &str) -> Vec<SocketAddr> {
-        let all = std::fs::read_to_string(&*self.file()).unwrap_or_default();
+        let all = self.read(&self.file());
         let line = all.lines().find(|l| l.split(' ').next() == Some(hash));
         line.filter(|l| day_of(l) + DAYS >= today()).map(|l| people_of(l).take(PEOPLE).collect()).unwrap_or_default()
     }
@@ -57,7 +66,7 @@ impl People {
         sent.sort_unstable_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
         let mut people: Vec<SocketAddr> = sent.into_iter().map(|(who, _)| who).collect();
         let file = self.file();
-        let all = std::fs::read_to_string(&*file).unwrap_or_default();
+        let all = self.read(&file);
         let (mine, others): (Vec<&str>, Vec<&str>) = all.lines().partition(|l| l.split(' ').next() == Some(hash));
         if people.len() < ENOUGH {
             let before: Vec<_> = mine.into_iter().flat_map(people_of).filter(|who| !people.contains(who)).collect();
@@ -68,7 +77,8 @@ impl People {
         for line in others.into_iter().filter(|l| day_of(l) + DAYS >= today()).take(TORRENTS - 1) {
             text.extend(["\n", line]);
         }
-        if let Err(e) = write_whole(&file, text.as_bytes()) {
+        let Some(sealed) = self.ctx.seal(text.as_bytes()) else { return };
+        if let Err(e) = write_whole(&file, &sealed) {
             log::debug!("the people of a torrent were not saved: {}", e.kind());
         }
     }
@@ -81,12 +91,15 @@ impl People {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::offline::tests::test_ctx_with;
 
     #[test]
     fn people_are_remembered() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("people");
-        let people = People::new(file.clone());
+        let (ctx, _) = test_ctx_with(dir.path(), true, Some(vec![7; 32]));
+        let people = People::new(ctx.clone());
+        let file = people.file().clone();
+        let write = |text: &str| std::fs::write(&file, ctx.seal(text.as_bytes()).unwrap()).unwrap();
         let who = |n: u16| SocketAddr::from(([1, 2, 3, 4], n));
         let (a, b) = ("a".repeat(40), "b".repeat(40));
         assert!(people.of(&a).is_empty());
@@ -104,20 +117,28 @@ mod tests {
         assert!(people.of(&a).len() == 10 && !people.of(&a).contains(&who(3)));
 
         // Not for ever, and not more than fits.
-        let old = std::fs::read_to_string(&file).unwrap().replace(&format!(" {} ", today()), &format!(" {} ", today() - DAYS - 1));
-        std::fs::write(&file, old).unwrap();
+        write(&people.read(&file).replace(&format!(" {} ", today()), &format!(" {} ", today() - DAYS - 1)));
         assert!(people.of(&a).is_empty());
         for n in 0..250 {
             people.remember(&format!("{n:040}"), (1..=60).map(|n| (who(n), 1)).collect());
         }
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = people.read(&file);
         assert!(text.lines().count() == TORRENTS && !text.contains(&b) && text.len() < 250_000, "{}", text.len());
         assert!(people.of(&format!("{:040}", 10)).is_empty() && !people.of(&format!("{:040}", 249)).is_empty());
 
         // Nonsense in the file is no trouble.
-        std::fs::write(&file, format!("{a}\n{b} x y 1.2.3.4:5\n\n \u{0}")).unwrap();
-        assert!(people.of(&a).is_empty() && people.of(&b).is_empty());
+        for text in [ctx.seal(format!("{a}\n{b} x y 1.2.3.4:5\n\n \u{0}").as_bytes()).unwrap(), a.clone().into_bytes(), vec![]] {
+            std::fs::write(&file, text).unwrap();
+            assert!(people.of(&a).is_empty() && people.of(&b).is_empty());
+        }
         people.remember(&a, vec![(who(1), 1)]);
+        assert_eq!(people.of(&a), [who(1)]);
+        // Nobody can read in it what was watched, and without a key it is not written.
+        let on_disk = std::fs::read(&file).unwrap();
+        assert!(crate::ctx::is_sealed(&on_disk) && !on_disk.windows(20).any(|w| w == &a.as_bytes()[..20]));
+        let without = People::new(test_ctx_with(dir.path(), true, None).0);
+        without.remember(&b, vec![(who(1), 1)]);
+        assert!(without.of(&a).is_empty() && without.of(&b).is_empty());
         assert_eq!(people.of(&a), [who(1)]);
         people.forget();
         assert!(people.of(&a).is_empty() && !file.exists());

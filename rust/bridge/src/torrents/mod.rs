@@ -369,7 +369,7 @@ impl Torrents {
         let folders = Folders::new(paths::torrents_root(&ctx.downloads_dir), before.map(paths::torrents_root).collect());
         Arc::new_cyclic(|me| Torrents {
             me: me.clone(),
-            people: People::new(ctx.data_dir.join("torrent-people")),
+            people: People::new(ctx.clone()),
             ctx,
             rules,
             folders,
