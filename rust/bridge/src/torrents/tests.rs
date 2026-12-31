@@ -1112,6 +1112,27 @@ fn small_disk(bytes: u64, spare_bytes: u64) -> (Rules, Arc<AtomicU64>) {
     (Rules { spare_bytes, disk: Some(disk.clone()), ..rules() }, disk)
 }
 
+/// What was watched takes at most a quarter of the room until it is deleted.
+#[test]
+fn a_small_disk_keeps_little() {
+    let seeder = Seeder::new(&[("Movie.mkv", 3_000_000)], None);
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), rules());
+    let s = seeder.stream("Movie.mkv", "tt1");
+    let url = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+    assert_eq!(get(&url, "GET", None).0, 200);
+    app.downloads.release_stream(&url, false);
+    let folder = app.folder(&s);
+    app.close();
+    for (disk, stays) in [(13 * MB, true), (11 * MB, false)] {
+        let app = self::app(tmp.path(), small_disk(disk, MB).0);
+        std::thread::sleep(Duration::from_millis(300));
+        wait_for("the torrents were looked through", || app.torrents().lock().closing.is_empty());
+        assert_eq!(folder.exists(), stays, "{disk}");
+        app.close();
+    }
+}
+
 fn is_same(url: &str, film: &[u8], bytes: std::ops::Range<usize>) -> bool {
     let (code, _, body) = get(url, "GET", Some(&format!("bytes={}-{}", bytes.start, bytes.end - 1)));
     code == 206 && body == film[bytes]

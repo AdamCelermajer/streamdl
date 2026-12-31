@@ -102,7 +102,7 @@ pub(crate) struct Rules {
     pub asleep: Duration,
     /// What was watched, not to its end, stays this long...
     pub keep_watched: Duration,
-    /// ...and at most this much of it, the newest first.
+    /// ...and at most this much of it, the newest first: a quarter of the disk's free room, and never more than this.
     pub keep_bytes: u64,
     /// Room that has to stay free on the disk. (At least a third of it at any moment, beside a video that
     /// does not fit on it: such a video gives its room back.)
@@ -772,9 +772,11 @@ impl Torrents {
             }
         }
         watched.sort();
-        let mut left = keep;
-        for (_, hash) in watched {
-            match left.checked_sub(self.folders.size(&hash)) {
+        let sizes: Vec<u64> = watched.iter().map(|(_, hash)| self.folders.size(hash)).collect();
+        // (Free, if none of it were there.)
+        let mut left = keep.min(sizes.iter().fold(self.free(), |sum, size| sum.saturating_add(*size)) / 4);
+        for ((_, hash), size) in watched.into_iter().zip(sizes) {
+            match left.checked_sub(size) {
                 Some(l) => left = l,
                 None => self.clear(&hash),
             }

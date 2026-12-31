@@ -928,7 +928,7 @@ It is used when `Ctx::torrents_on()` (on and accepted).
 - **Files** (`store.rs`): `<downloads_dir>/.torrents/<info hash>/`. A finished file is moved to the
   staging folder and goes on like any other download. What was only watched is deleted when the
   video was watched to its end (`release_stream(url, finished = true)`), else after 24 h, and at most
-  4 GB of it stay. It counts in `StorageStats.downloads_bytes`. 300 MB of the disk always stay free.
+  a quarter of the free room, or 4 GB, of it stays. It counts in `StorageStats.downloads_bytes`. 300 MB of the disk always stay free.
 - **A video that does not fit** (`Torrents::room_to_watch`, `drop_watched_parts`) is watched all the same. It is kept in
   files of 8 MB (`<n>-<k>`), and as many of them stay as leave 300 MB of the disk free: first those go that the player
   left behind the longest ago, the last 64 MB behind it at the end. The first and the last 16 MB, and what is fetched
