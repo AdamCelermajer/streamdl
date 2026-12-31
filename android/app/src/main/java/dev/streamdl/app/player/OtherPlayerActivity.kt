@@ -132,7 +132,7 @@ class OtherPlayerActivity : Activity() {
         private const val EXTRA_SUBTITLE_NAMES = "dev.streamdl.app.player.SUBTITLE_NAMES"
         private const val EXTRA_SUBTITLES_ON = "dev.streamdl.app.player.SUBTITLES_ON"
 
-        /** The subtitle addons were asked when the streams were: most often this waits for nothing. */
+        /** Another app gets the subtitles only when it is opened: those of the addons that have answered by then. */
         private const val SUBTITLES_WAIT_MS = 2_000L
 
         /** Returns what went wrong, in words, or null (also when the app was left meanwhile). */
@@ -163,10 +163,12 @@ class OtherPlayerActivity : Activity() {
             val saved: List<SubtitleTrack> = if (!isDownloadedFile(request.url)) emptyList() else withContext(Dispatchers.IO) {
                 runCatching { CoreProvider.get().savedSubtitles(request.metaId, request.videoId) }.getOrDefault(emptyList())
             }
-            val found = AddonSubtitles.request(request.kind, request.videoId)?.let { withTimeoutOrNull(SUBTITLES_WAIT_MS) { it.await() } }.orEmpty()
+            var found = emptyList<SubtitleTrack>()
+            withTimeoutOrNull(SUBTITLES_WAIT_MS) { AddonSubtitles.request(request.kind, request.videoId, request.stream)?.collect { found = it } }
             val chosen = PlayerPrefs(SharedPrefsStore(context, "player")).subtitleLanguage
-            val preferred = (listOfNotNull(chosen?.takeIf { it.isNotEmpty() }) + deviceLanguages(context)).map(Util::normalizeLanguageCode)
-            val files = addonSubtitles(found, preferred, saved, request.stream?.subtitles.orEmpty())
+            val preferred = preferredSubtitleLanguages(context, chosen)
+            // (An Intent has little room.)
+            val files = addonSubtitles(found, preferred, saved, request.stream?.subtitles.orEmpty(), perLanguage = 2, most = 60)
             if (files.isEmpty()) return OutsideSubtitles.NONE
             return OutsideSubtitles(
                 files = files.map { it.uri },

@@ -5,6 +5,7 @@
 //!   stremio/   account, addons, catalogs, meta, streams, library, progress
 //!   downloads/ the download queue (fastdl Manager), playable links
 //!   offline/   finished downloads (SQLite + files), storage
+//!   subtitle_text.rs  subtitle files as text in UTF-8
 //!   torrents/  the built-in torrent engine (Android): watching and downloading
 //!   play/      films from the net: their bytes for mpv (on a computer) and Media3 (Android), without a server in between
 //! docs/CONTRACT.md describes it.
@@ -21,6 +22,7 @@ pub mod offline;
 #[cfg(not(target_os = "ios"))]
 pub mod play;
 pub mod stremio;
+mod subtitle_text;
 mod torrents;
 pub mod types;
 
@@ -513,15 +515,36 @@ impl Bridge {
         self.offline.last_stream(&meta_id, &video_id)
     }
 
-    /// The subtitle files that the installed subtitle addons offer for this video (the addons'
-    /// `subtitles` resource), in addon order; `kind` and `video_id` as for `request_streams`.
-    /// The player adds them to the tracks of the video. Never fails: an addon that does not
-    /// answer within a few seconds is left out, and with no subtitle addon the list is empty.
-    /// The links can carry a token: never log them.
-    pub async fn subtitles(&self, kind: String, video_id: String) -> Vec<SubtitleTrack> {
+    /// The installed addons that can have subtitles for this video (their `subtitles` resource), by their addresses, in addon
+    /// order; `kind` and `video_id` as for `request_streams`. No network. For `subtitles`; the addresses can hold a key:
+    /// never log them.
+    pub fn subtitle_addons(&self, kind: String, video_id: String) -> Vec<String> {
+        self.stremio.subtitle_addons(&kind, &video_id)
+    }
+
+    /// The subtitle files that one of the `subtitle_addons` offers for this video. `stream`: what is played; addons find the
+    /// files made for it by its name and size. Never fails: none is an empty list. An addon may need a minute: ask each by
+    /// itself, and show what is there. The links can carry a token: never log them.
+    pub async fn subtitles(&self, addon_url: String, kind: String, video_id: String, stream: Option<StreamItem>) -> Vec<SubtitleTrack> {
         let s = self.stremio.clone();
         // `on_runtime` fails only if the task panicked: no subtitles then.
-        on_runtime(async move { Ok(s.subtitles(kind, video_id).await) }).await.unwrap_or_default()
+        on_runtime(async move { Ok(s.subtitles_of(&addon_url, &kind, &video_id, stream.as_ref()).await) }).await.unwrap_or_default()
+    }
+
+    /// The text of a subtitle file, in UTF-8 and out of its archive if it is in one. `url` and `lang` are those of its track
+    /// (from `subtitles`, `saved_subtitles` or a stream): an old file is in the encoding of its language. None: it is not to
+    /// be had, or there is nothing in it.
+    pub async fn subtitle_text(&self, url: String, lang: String) -> Option<String> {
+        let (ctx, saved) = (self.ctx.clone(), self.offline.saved_subtitle(&url));
+        on_runtime(async move {
+            Ok(match saved {
+                Some(path) => tokio::fs::read(path).await.ok().and_then(|bytes| subtitle_text::read(&bytes, &lang)),
+                None => subtitle_text::fetch(&ctx.http, &url, &lang).await.ok(),
+            })
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     // ---------------------------------------------------------------------------------------

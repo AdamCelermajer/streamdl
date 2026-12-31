@@ -493,7 +493,7 @@ class DetailViewModel : ViewModel() {
         }
         _state.update { if (it.meta?.id == metaId) it.copy(directVideoId = videoId.takeIf { last != null }) else it }
         // One tap starts this video: the player finds its subtitles ready.
-        if (last != null && videoId != null) AddonSubtitles.prefetch(kind, videoId)
+        if (last != null && videoId != null) AddonSubtitles.prefetch(kind, videoId, last)
         warmSoon(last.takeIf { !s.fromDevice && !s.channel && !Kinds.hasLogo(s.meta.kind) && LiveTitles.shared.of(metaId) == null })
     }
 

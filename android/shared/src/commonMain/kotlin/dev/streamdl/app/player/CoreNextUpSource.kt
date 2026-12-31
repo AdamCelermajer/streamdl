@@ -106,7 +106,7 @@ object CoreNextUpSource : NextUpSource {
 
     override fun isOnline(): Boolean = Platform.current.isOnline()
 
-    override fun prefetchSubtitles(kind: String, videoId: String) = AddonSubtitles.prefetch(kind, videoId)
+    override fun prefetchSubtitles(kind: String, videoId: String, stream: StreamItem?) = AddonSubtitles.prefetch(kind, videoId, stream)
 
     /** The core gives an addon less than this; it only guards against an event that got lost. */
     private const val LIMIT_MS = 60_000L

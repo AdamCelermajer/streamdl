@@ -11,6 +11,9 @@ use super::*;
 
 /// A page with this text is refused with 403.
 const FORBIDDEN: &str = "forbidden";
+/// What comes after this text takes a while.
+const SLOW: &str = "slow:";
+const SLOW_FOR: Duration = Duration::from_millis(4500);
 
 /// A local web server: what it answers for each path (the text after "GET "), 404 for the rest.
 pub(super) struct Site {
@@ -42,7 +45,11 @@ impl Site {
                 if path == "/stop" {
                     break;
                 }
-                let page = served.lock().unwrap().get(&path).cloned();
+                let mut page = served.lock().unwrap().get(&path).cloned();
+                if let Some(late) = page.as_deref().and_then(|p| p.strip_prefix(SLOW)).map(str::to_owned) {
+                    std::thread::sleep(SLOW_FOR);
+                    page = Some(late);
+                }
                 let (status, body) = match page {
                     Some(p) if p == FORBIDDEN => ("403 Forbidden", p),
                     Some(p) => ("200 OK", p),
@@ -489,6 +496,49 @@ fn a_dead_link_is_asked_for_again() {
     assert_eq!(fresh(&old), old);
     runtime().block_on(s.remove_addon(url)).expect("remove");
     assert_eq!(fresh(&old), old);
+}
+
+/// Subtitles: an addon that needs long is waited for, is told what plays, and one that knows only the plain page is asked for it.
+#[test]
+fn every_addon_gives_its_subtitles() {
+    let _home = home_lock();
+    let s = stremio();
+    let site = Site::new();
+    let install = |id: &str, resources: &str| {
+        let manifest = manifest(id, id, "1.0.0", "{}").replace(r#"["stream"]"#, resources);
+        let url = site.put(&format!("/{id}/manifest.json"), manifest);
+        runtime().block_on(s.install_addon(url.clone())).expect("install");
+        url
+    };
+    let slow = install("test.subs.slow", r#"[{"name":"subtitles","types":["movie"],"idPrefixes":["tt"]}]"#);
+    let plain = install("test.subs.plain", r#"["subtitles"]"#);
+    let streams_only = install("test.no.subs", r#"["stream"]"#);
+    let asked = s.subtitle_addons("movie", "tt1");
+    let mine: Vec<_> = asked.iter().filter(|url| [&slow, &plain, &streams_only].contains(url)).collect();
+    assert_eq!(mine, [&slow, &plain]);
+    assert!(!s.subtitle_addons("series", "tt1:1:1").contains(&slow));
+
+    let origin = map::StreamOrigin { addon_url: "", addon_name: "", kind: "movie", meta_id: "tt1", video_id: "tt1", id_prefix: "0", torrents: true };
+    let film = r#"{"url":"https://files.example/a","behaviorHints":{"filename":"A Film-GROUP.mkv","videoSize":7}}"#;
+    let film = map::stream_item(&serde_json::from_str(film).unwrap(), 0, &origin);
+    let of = |url: &str, stream: Option<&StreamItem>| {
+        let found = runtime().block_on(s.subtitles_of(url, "movie", "tt1", stream));
+        found.into_iter().map(|t| format!("{} {} {}", t.addon_name, t.lang, t.url)).collect::<Vec<_>>()
+    };
+    let answer = |files: &str| format!(r#"{{"subtitles":[{files}],"cacheMaxAge":60}}"#);
+    // (One entry nobody can read does not spoil the list.)
+    let files = r#"{"id":"1","lang":"ron","url":"https://s.example/1.srt","label":7,"subGroup":"x","fonts":null},{"id":"2","lang":"ron"},{"id":3,"lang":"ro-RO","url":"https://s.example/3.srt"}"#;
+    site.put("/test.subs.slow/subtitles/movie/tt1/filename=A%20Film-GROUP.mkv&videoSize=7.json", format!("{SLOW}{}", answer(files)));
+    let start = Instant::now();
+    assert_eq!(of(&slow, Some(&film)), ["test.subs.slow ron https://s.example/1.srt", "test.subs.slow ro-RO https://s.example/3.srt"]);
+    assert!(start.elapsed() > SLOW_FOR);
+    site.put("/test.subs.plain/subtitles/movie/tt1.json", answer(r#"{"id":"1","lang":"ron","url":"https://s.example/p.srt"}"#));
+    assert_eq!(of(&plain, Some(&film)), ["test.subs.plain ron https://s.example/p.srt"]);
+    assert_eq!(of(&plain, None), ["test.subs.plain ron https://s.example/p.srt"]);
+    assert!(of(&streams_only, None).is_empty());
+    for url in [slow, plain, streams_only] {
+        runtime().block_on(s.remove_addon(url)).expect("remove");
+    }
 }
 
 #[test]

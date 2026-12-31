@@ -82,14 +82,6 @@ private const val HTTP_TIMEOUT_MS = 30_000
 /** A server that is there accepts the connection in a moment. */
 private const val CONNECT_TIMEOUT_MS = 10_000
 
-/** For subtitle files. */
-private const val SUBTITLE_TIMEOUT_MS = 8_000
-
-/** For a file with subtitles, on the device or on a web server. */
-@OptIn(UnstableApi::class)
-internal fun subtitleSource(context: Context): DataSource =
-    DefaultDataSource.Factory(context, httpFactory(SUBTITLE_TIMEOUT_MS).setConnectTimeoutMs(SUBTITLE_TIMEOUT_MS)).createDataSource()
-
 /**
  * The same for a torrent the app fetches itself (an address on this device): the core answers
  * when bytes have arrived, or after a minute without any (`Rules::silence` in rust/bridge/src/torrents).
@@ -309,6 +301,10 @@ internal fun deviceLanguages(context: Context): List<String> {
     return out.filter { code -> code.length in 2..3 && code.all { it in 'a'..'z' } }
 }
 
+/** The languages of subtitles, best first: [chosen], what the user chose last, then those of the downloads, if they were set, then the device's. */
+internal fun preferredSubtitleLanguages(context: Context, chosen: String?): List<String> =
+    (listOfNotNull(chosen?.takeIf { it.isNotEmpty() }) + chosenLanguages(downloadLanguages()) + deviceLanguages(context)).map(Util::normalizeLanguageCode)
+
 /**
  * The ExoPlayer for one video.
  *
@@ -319,9 +315,8 @@ internal fun deviceLanguages(context: Context): List<String> {
  *   everywhere.
  * - Sound: several audio tracks -> the device's languages first, then English (without this the
  *   track the file marks as default wins, e.g. the dub of a dual-audio release).
- * - Subtitles: [subtitleLanguage] is what the user chose last: null = never chosen (the device's
- *   languages, then English), "" = off (only forced subtitles are shown), else a language code,
- *   tried before the device's languages.
+ * - Subtitles: [subtitleLanguage] is what the user chose last: null = never chosen, "" = off (only forced
+ *   subtitles are shown), else a language code, tried before the others ([preferredSubtitleLanguages]).
  * - [side]: shows a subtitle file in the place of the video's own subtitles.
  * - [stream]: the stream being played, null for a downloaded file. An addon's placeholder
  *   clip in its place is not opened: the player fails with a [PlaceholderClipException].
@@ -380,8 +375,7 @@ internal fun buildPlayer(
     when (subtitleLanguage) {
         // Exactly what "None" in the controller's subtitle menu sets.
         "" -> parameters.setPreferredTextLanguages().setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv())
-        null -> parameters.setPreferredTextLanguages(*languages)
-        else -> parameters.setPreferredTextLanguages(subtitleLanguage, *languages)
+        else -> parameters.setPreferredTextLanguages(*preferredSubtitleLanguages(context, subtitleLanguage).toTypedArray())
     }
     selector.setParameters(parameters)
 
@@ -716,18 +710,14 @@ private class VideoDataSource(private val media: DataSource, private val stream:
     }
 }
 
-/** At most this many of the addons' subtitle files are offered of one language, and in all. (Each is loaded only when it is shown.) */
-private const val MAX_SUBTITLES_PER_LANGUAGE = 2
-private const val MAX_ADDON_SUBTITLES = 60
-
 /**
  * The subtitle files of a video: those saved with a download ([saved];
  * their `url` is a path on the device), those that came with its stream ([ofStream]: made for this
  * file, so all of them, and first) and those the subtitle addons have for it ([tracks]).
  *
  * Addons return long lists (every language, several files each). So: the languages in
- * [preferred] come first, then the others in the addon's order; a few files per language ([mostOfOwn]
- * in one of [preferred]), the saved ones first. Each is labelled with its addon's name (and the addon's own label for the
+ * [preferred] come first, then the others in the addon's order; of each addon at most [perLanguage] in one language, and
+ * [most] in all, the saved ones first. Each is labelled with its addon's name (and the addon's own label for the
  * file, if any): the player's subtitle menu names it by language and addon from that ([subtitleGroups]).
  * The file type is taken from the link (WebVTT, SSA/ASS, TTML), else SubRip, what addons serve.
  */
@@ -737,19 +727,18 @@ internal fun addonSubtitles(
     preferred: List<String>,
     saved: List<SubtitleTrack> = emptyList(),
     ofStream: List<SubtitleTrack> = emptyList(),
-    mostOfOwn: Int = MAX_SUBTITLES_PER_LANGUAGE,
+    perLanguage: Int = SUBTITLES_PER_LANGUAGE,
+    most: Int = MOST_SUBTITLES,
 ): List<MediaItem.SubtitleConfiguration> {
     data class Kept(val language: String, val track: SubtitleTrack, val uri: Uri)
 
     fun languageOf(track: SubtitleTrack) = Util.normalizeLanguageCode(addonLanguage(track.lang)).ifBlank { C.LANGUAGE_UNDETERMINED }
 
-    val wanted = preferred.map { Util.normalizeLanguageCode(it) }
-    val perLanguage = HashMap<String, Int>()
+    val wanted = preferred.map { Util.normalizeLanguageCode(addonLanguage(it)) }
+    val counts = HashMap<Pair<String, String>, Int>()
     val kept = ArrayList<Kept>()
     for (track in saved) {
-        val language = languageOf(track)
-        perLanguage[language] = (perLanguage[language] ?: 0) + 1
-        kept += Kept(language, track, Uri.fromFile(File(track.url)))
+        kept += Kept(languageOf(track), track, Uri.fromFile(File(track.url)))
     }
     val seen = HashSet<String>()
     for ((at, track) in (ofStream + tracks).withIndex()) {
@@ -759,14 +748,15 @@ internal fun addonSubtitles(
         if ((scheme != "http" && scheme != "https") || !seen.add(track.url)) continue
         val language = languageOf(track)
         if (at >= ofStream.size) {
-            val count = perLanguage[language] ?: 0
-            if (count >= if (language in wanted) mostOfOwn else MAX_SUBTITLES_PER_LANGUAGE) continue
-            perLanguage[language] = count + 1
+            val of = track.addonName to language
+            val count = counts[of] ?: 0
+            if (count >= perLanguage) continue
+            counts[of] = count + 1
         }
         kept += Kept(language, track, uri)
     }
     val ordered = kept.sortedBy { wanted.indexOf(it.language).let { at -> if (at < 0) Int.MAX_VALUE else at } }
-    return ordered.take(MAX_ADDON_SUBTITLES).map { (language, track, uri) ->
+    return ordered.take(most).map { (language, track, uri) ->
         MediaItem.SubtitleConfiguration.Builder(uri)
             .setMimeType(subtitleMimeType(track.url))
             .setLanguage(language)
@@ -796,7 +786,7 @@ private fun addonLanguage(lang: String): String = when (val code = lang.trim().l
     "zhe" -> "zh"
     "ze" -> "zh"
     // (Media3 knows the codes, but not the names some addons send.)
-    else -> languageOfName(code)?.let { if (it == "pt" && "brazil" in code) "pt-br" else it } ?: code
+    else -> languageTag(code).let { if (it == "zh-hant") "zh-tw" else if (it == "zh-hans") "zh-cn" else it }
 }
 
 /** A type named after the "?" ("?url=https%3A%2F%2Fa.example%2F1.vtt", "&format=vtt"). */

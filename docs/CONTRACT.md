@@ -426,16 +426,19 @@ record TorrentStatus {
   size: i64               // of the whole video; 0: not known yet
 }
 
-// Subtitle files from the installed subtitle addons (their `subtitles` resource), in addon order.
-// Never fails: what has not answered within 4 s is left out; no subtitle addon -> [].
-// Asked when the streams sheet opens (`player/AddonSubtitles.kt`). A film on Android does not wait for the answer:
-// the files are shown beside it, not as tracks of it, whenever they come (`player/SideSubtitles.kt`).
-subtitles(kind, video_id: String) async -> [SubtitleTrack]
+// Subtitle files from the installed subtitle addons (their `subtitles` resource). Each is asked by itself, because one can need
+// a minute: what is there is offered at once, and the film waits for none (`player/AddonSubtitles.kt`). Asked as soon as it is
+// known what will be played: many addons sort by the name and the size of the file, which go along. On Android the files are
+// shown beside the film, not as tracks of it, whenever they come (`player/SideSubtitles.kt`).
+subtitle_addons(kind, video_id: String) -> [String]          // their addresses, in addon order; no network; never log them
+subtitles(addon_url, kind, video_id: String, stream: StreamItem?) async -> [SubtitleTrack]   // never fails: none -> []
+subtitle_text(url, lang: String) async -> String?            // a file of any track (also a saved one) in UTF-8: out of its gzip or
+                          // zip, and an old one read in the encoding of its language. None: not to be had, or nothing in it
 record SubtitleTrack {
   id: String (unique in its list)
   lang: String            // as the addon gives it: usually ISO 639-2 ("eng"), sometimes a name
   label: String?
-  url: String             // http(s) link to the file (SubRip or WebVTT); may carry a token: never log it.
+  url: String             // http(s) link to the file (SubRip or WebVTT; read it with subtitle_text); may carry a token: never log it.
                           // From saved_subtitles (3.11): the absolute path of the file
   addon_name: String
 }

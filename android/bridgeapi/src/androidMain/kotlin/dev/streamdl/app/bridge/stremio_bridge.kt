@@ -1056,6 +1056,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_stream_key(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_subtitle_addons(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_subtitle_text(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_subtitles(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_switch_profile(
@@ -1301,7 +1305,11 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_stream_key(`ptr`: Long,`stream`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_stremio_bridge_fn_method_bridge_subtitles(`ptr`: Long,`kind`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,
+    external fun uniffi_stremio_bridge_fn_method_bridge_subtitle_addons(`ptr`: Long,`kind`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_subtitle_text(`ptr`: Long,`url`: RustBuffer.ByValue,`lang`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_subtitles(`ptr`: Long,`addonUrl`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,`stream`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_switch_profile(`ptr`: Long,`id`: RustBuffer.ByValue,`pin`: RustBuffer.ByValue,
     ): Long
@@ -1732,7 +1740,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_stream_key() and 0xFFFF) != 41001) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_subtitles() and 0xFFFF) != 10087) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_subtitle_addons() and 0xFFFF) != 5546) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_subtitle_text() and 0xFFFF) != 41247) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_subtitles() and 0xFFFF) != 53895) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_switch_profile() and 0xFFFF) != 52765) {
@@ -4062,21 +4076,68 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
-     * The subtitle files that the installed subtitle addons offer for this video (the addons'
-     * `subtitles` resource), in addon order; `kind` and `video_id` as for `request_streams`.
-     * The player adds them to the tracks of the video. Never fails: an addon that does not
-     * answer within a few seconds is left out, and with no subtitle addon the list is empty.
-     * The links can carry a token: never log them.
+     * The installed addons that can have subtitles for this video (their `subtitles` resource), by their addresses, in addon
+     * order; `kind` and `video_id` as for `request_streams`. No network. For `subtitles`; the addresses can hold a key:
+     * never log them.
+     */override fun `subtitleAddons`(`kind`: kotlin.String, `videoId`: kotlin.String): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_subtitle_addons(
+        it,
+        
+        FfiConverterString.lower(`kind`),
+        FfiConverterString.lower(`videoId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The text of a subtitle file, in UTF-8 and out of its archive if it is in one. `url` and `lang` are those of its track
+     * (from `subtitles`, `saved_subtitles` or a stream): an old file is in the encoding of its language. None: it is not to
+     * be had, or there is nothing in it.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `subtitles`(`kind`: kotlin.String, `videoId`: kotlin.String) : List<SubtitleTrack> {
+    override suspend fun `subtitleText`(`url`: kotlin.String, `lang`: kotlin.String) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_subtitle_text(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`url`),
+        FfiConverterString.lower(`lang`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The subtitle files that one of the `subtitle_addons` offers for this video. `stream`: what is played; addons find the
+     * files made for it by its name and size. Never fails: none is an empty list. An addon may need a minute: ask each by
+     * itself, and show what is there. The links can carry a token: never log them.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `subtitles`(`addonUrl`: kotlin.String, `kind`: kotlin.String, `videoId`: kotlin.String, `stream`: StreamItem?) : List<SubtitleTrack> {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_stremio_bridge_fn_method_bridge_subtitles(
                 uniffiHandle,
                 
+        FfiConverterString.lower(`addonUrl`),
         FfiConverterString.lower(`kind`),
         FfiConverterString.lower(`videoId`),
+        FfiConverterOptionalTypeStreamItem.lower(`stream`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },

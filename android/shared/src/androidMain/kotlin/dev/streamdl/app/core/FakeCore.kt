@@ -44,6 +44,10 @@ import dev.streamdl.app.bridge.TorrentStatus
 import dev.streamdl.app.bridge.Transfer
 import dev.streamdl.app.bridge.User
 import dev.streamdl.app.bridge.Video
+import dev.streamdl.app.player.isWebLink
+import java.io.File
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,7 +58,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.withContext
 
 /**
  * In-memory stand-in for the Rust core (built with `-PskipRust`): a small catalog of open
@@ -733,7 +737,11 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
     override fun resumePosition(metaId: String, videoId: String): Long = positions[videoId]?.first ?: 0
 
     /** The sample data has no subtitle addon. */
-    override suspend fun subtitles(kind: String, videoId: String): List<SubtitleTrack> = emptyList()
+    override fun subtitleAddons(kind: String, videoId: String): List<String> = emptyList()
+    override suspend fun subtitles(addonUrl: String, kind: String, videoId: String, stream: StreamItem?): List<SubtitleTrack> = emptyList()
+    override suspend fun subtitleText(url: String, lang: String): String? = withContext(Dispatchers.IO) {
+        runCatching { (if (isWebLink(url)) URL(url).readBytes() else File(url).readBytes()).decodeToString() }.getOrNull()
+    }
     override suspend fun saveSubtitles(downloadId: String, language: String): Int = 0
     override fun savedSubtitles(metaId: String, videoId: String): List<SubtitleTrack> = emptyList()
 

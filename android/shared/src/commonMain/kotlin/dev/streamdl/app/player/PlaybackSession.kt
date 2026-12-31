@@ -25,13 +25,15 @@ import dev.streamdl.app.torrents.isTorrentAddress
 import dev.streamdl.app.torrents.releaseTorrent
 import dev.streamdl.app.torrents.torrentErrorMessage
 import dev.streamdl.app.torrents.torrentStatusText
+import dev.streamdl.app.ui.streams.SmartPrefs
 import dev.streamdl.app.ui.streams.SmartPrefsStore
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -80,8 +82,11 @@ internal interface SessionSource {
     fun remember(stream: StreamItem)
     suspend fun savedSubtitles(metaId: String, videoId: String): List<SubtitleTrack>
 
-    /** What the subtitle addons have, on its way or there already. Null: nothing can be asked. */
-    fun addonSubtitles(kind: String, videoId: String): Deferred<List<SubtitleTrack>>?
+    /** What the subtitle addons have for [stream]: all that is there, again after each answer. Null: nothing can be asked. */
+    fun addonSubtitles(kind: String, videoId: String, stream: StreamItem?): Flow<List<SubtitleTrack>>?
+
+    /** The same, for later. */
+    fun prefetchSubtitles(kind: String, videoId: String, stream: StreamItem?)
     fun report(report: ProgressReport)
 
     /** What [metaId] turned out to be. */
@@ -104,7 +109,8 @@ internal object CoreSessionSource : SessionSource {
     }
 
     override suspend fun savedSubtitles(metaId: String, videoId: String) = withContext(ioDispatcher) { CoreProvider.get().savedSubtitles(metaId, videoId) }
-    override fun addonSubtitles(kind: String, videoId: String) = AddonSubtitles.request(kind, videoId)
+    override fun addonSubtitles(kind: String, videoId: String, stream: StreamItem?) = AddonSubtitles.request(kind, videoId, stream)
+    override fun prefetchSubtitles(kind: String, videoId: String, stream: StreamItem?) = AddonSubtitles.prefetch(kind, videoId, stream)
     override fun report(report: ProgressReport) = PlaybackReports.send(report)
     override fun saw(metaId: String, live: Boolean, sound: Boolean) = LiveTitles.shared.saw(metaId, live = live, sound = sound)
     override fun isOnline() = Platform.current.isOnline()
@@ -243,7 +249,7 @@ internal class PlaybackSession(
             return
         }
         // On their way while the saved position is read (most often they are there already).
-        source.addonSubtitles(request.kind, request.videoId)
+        source.prefetchSubtitles(request.kind, request.videoId, request.stream)
         val refused = engine.refuses(sanitizeHeaders(request.headers))
         if (refused != null) {
             fail(refused, canRetry = false)
@@ -276,15 +282,15 @@ internal class PlaybackSession(
 
     private fun openLink(startMs: Long) {
         loaded = LoadedPart(startMs)
-        engine.open(EngineVideo(request.url, localFile, sanitizeHeaders(request.headers), startMs, prefs.subtitleStyle, prefs.subtitleLanguage))
+        engine.open(EngineVideo(request.url, localFile, sanitizeHeaders(request.headers), startMs, prefs.subtitleStyle, shownLanguage()))
     }
 
     private fun giveBack(finished: Boolean) = source.giveBack(request.url, finished)
 
     /**
      * Adds the subtitle files of the video that [load] has just opened: those saved with a
-     * download or sent with the stream at once, the addons' when they are there (the engine takes
-     * them while it plays). One in the language chosen last is shown, unless the user has picked a track meanwhile.
+     * download or sent with the stream at once, those of each addon when it has answered (the engine takes
+     * them while it plays). One in the [shownLanguage] is shown, unless the user has picked a track meanwhile.
      */
     suspend fun attachSubtitles() {
         val mine = opening
@@ -292,7 +298,7 @@ internal class PlaybackSession(
         if (gone()) return
         val saved = savedSubtitles()
         if (gone()) return
-        val chosen = prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }
+        val chosen = shownLanguage()?.takeIf { it.isNotEmpty() }
         val savedFirst = saved.firstOrNull { chosen != null && languageCode(it.lang) == chosen }
         saved.forEach { track -> engine.addSubtitle(track.file(local = true), track === savedFirst) }
         // Those that came with the stream are there already.
@@ -300,14 +306,23 @@ internal class PlaybackSession(
         val ofStream = remoteSubtitles(own, perLanguage = most)
         val ownShown = savedFirst == null && !subtitleChosen && ofStream.any { it.second }
         ofStream.forEach { (track, select) -> engine.addSubtitle(track.file(local = false), select && ownShown) }
-        val asked = source.addonSubtitles(request.kind, request.videoId)?.await().orEmpty()
-        if (gone()) return
-        val known = own.map { it.url }.toSet()
-        val undecided = savedFirst == null && !ownShown && !subtitleChosen
-        remoteSubtitles(asked.filter { it.url !in known }, perLanguage = if (engine.takesAllSubtitles) 12 else 2).forEach { (track, select) -> engine.addSubtitle(track.file(local = false), select && undecided) }
+        val ofOwn = own.map { it.url }.toSet()
+        val added = HashSet<String>()
+        var shown = savedFirst != null || ownShown
+        source.addonSubtitles(request.kind, request.videoId, request.stream)?.takeWhile { !gone() }?.collect { there ->
+            remoteSubtitles(there.filter { it.url !in ofOwn }, perLanguage = if (engine.takesAllSubtitles) SUBTITLES_PER_LANGUAGE else 2).forEach { (track, first) ->
+                if (added.size >= most || !added.add(track.url)) return@forEach
+                val select = first && !shown && !subtitleChosen
+                if (select) shown = true
+                engine.addSubtitle(track.file(local = false), select)
+            }
+        }
     }
 
-    private val most = if (engine.takesAllSubtitles) 400 else MAX_FILES
+    /** The language that is shown without being asked for: the one chosen last ("": none). Before the first choice that of the downloads, if one was set. */
+    private fun shownLanguage(): String? = (prefs.subtitleLanguage ?: chosenLanguages(host.downloadLanguages()).firstOrNull())?.let(::languageCode)
+
+    private val most = if (engine.takesAllSubtitles) MOST_SUBTITLES else MAX_FILES
 
     private fun SubtitleTrack.file(local: Boolean) = SubtitleFile(url, local, lang, label, addonName)
 
@@ -325,24 +340,25 @@ internal class PlaybackSession(
         }
     }
 
-    /** The languages of subtitles, the most wanted first: the one chosen last, the user's, then English. */
-    private fun subtitleLanguages(): List<String> = listOfNotNull(prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }) + host.languages() + "en"
+    /** The languages of subtitles, the most wanted first: the one chosen last, those of the downloads, the user's, then English. */
+    private fun subtitleLanguages(): List<String> =
+        (listOfNotNull(prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }) + chosenLanguages(host.downloadLanguages()) + host.languages() + "en").map(::languageCode)
 
     /**
      * The subtitle files that came with the stream or from the subtitle addons, as on
-     * Android: at most [perLanguage] in a language and [most] in all, the preferred languages
-     * first; the first file in the language chosen last is to be shown at once.
+     * Android: at most [perLanguage] of an addon in a language and [most] in all, the preferred languages
+     * first; the first file in the [shownLanguage] is to be shown at once.
      */
     private fun remoteSubtitles(tracks: List<SubtitleTrack>, perLanguage: Int): List<Pair<SubtitleTrack, Boolean>> {
-        val chosen = prefs.subtitleLanguage?.takeIf { it.isNotEmpty() }
+        val chosen = shownLanguage()?.takeIf { it.isNotEmpty() }
         val preferred = subtitleLanguages()
-        val counts = HashMap<String, Int>()
+        val counts = HashMap<Pair<String, String>, Int>()
         val seen = HashSet<String>()
         val kept = tracks.filter { t ->
             if (!isWebLink(t.url) || !seen.add(t.url)) return@filter false
-            val lang = languageCode(t.lang)
-            val n = counts[lang] ?: 0
-            counts[lang] = n + 1
+            val of = t.addonName to languageCode(t.lang)
+            val n = counts[of] ?: 0
+            counts[of] = n + 1
             n < perLanguage
         }.sortedBy { t -> preferred.indexOf(languageCode(t.lang)).let { if (it < 0) Int.MAX_VALUE else it } }.take(most)
         var selected = false
@@ -893,6 +909,13 @@ internal class PlaybackSession(
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
     }
 }
+
+/** At most so many files of an addon are offered in one language, and so many in all. (Each is loaded only when it is shown.) */
+const val SUBTITLES_PER_LANGUAGE = 30
+const val MOST_SUBTITLES = 1000
+
+/** The languages chosen for the subtitles of [downloads]. None, if nobody has chosen: English is only what they begin with. */
+fun chosenLanguages(downloads: List<String>): List<String> = if (downloads == SmartPrefs().subtitles) emptyList() else downloads
 
 /** [PlayerHost.downloadLanguages] as they are set. */
 fun downloadLanguages(): List<String> = SmartPrefsStore(Platform.current.settings("downloads")).load().subtitles

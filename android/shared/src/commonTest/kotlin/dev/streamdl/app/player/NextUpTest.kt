@@ -52,7 +52,7 @@ class NextUpTest {
         var streams: suspend (String) -> List<StreamItem> = { video -> listOf(stream(link(video), id = video)) }
         var resolve: suspend (StreamItem) -> PlayableStream = { PlayableStream("https://cdn.example/${it.id}", emptyMap()) }
         var searches = 0
-        val subtitles = ArrayList<String>()
+        val subtitles = ArrayList<Pair<String, StreamItem?>>()
 
         override suspend fun episodes(kind: String, metaId: String) = episodes
         override suspend fun download(metaId: String, videoId: String) = downloads[videoId]
@@ -71,8 +71,8 @@ class NextUpTest {
 
         override fun asksFirst(stream: StreamItem) = mobileData
         override fun isOnline() = online
-        override fun prefetchSubtitles(kind: String, videoId: String) {
-            subtitles += videoId
+        override fun prefetchSubtitles(kind: String, videoId: String, stream: StreamItem?) {
+            subtitles += videoId to stream
         }
     }
 
@@ -137,7 +137,7 @@ class NextUpTest {
         at(offered - 60_000)
         at(offered - 59_000)
         assertEquals(1, source.searches)
-        assertEquals(listOf("tt1:1:2"), source.subtitles)
+        assertEquals(listOf("tt1:1:2" to "tt1:1:2"), source.subtitles.map { (video, stream) -> video to stream?.id }, "with the file that will be played")
         assertNull(card)
         at(offered)
         assertEquals(NextUpCard.Offer(24), card)

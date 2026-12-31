@@ -693,13 +693,25 @@ public interface BridgeInterface {
     fun `streamKey`(`stream`: StreamItem): kotlin.String
     
     /**
-     * The subtitle files that the installed subtitle addons offer for this video (the addons'
-     * `subtitles` resource), in addon order; `kind` and `video_id` as for `request_streams`.
-     * The player adds them to the tracks of the video. Never fails: an addon that does not
-     * answer within a few seconds is left out, and with no subtitle addon the list is empty.
-     * The links can carry a token: never log them.
+     * The installed addons that can have subtitles for this video (their `subtitles` resource), by their addresses, in addon
+     * order; `kind` and `video_id` as for `request_streams`. No network. For `subtitles`; the addresses can hold a key:
+     * never log them.
      */
-    suspend fun `subtitles`(`kind`: kotlin.String, `videoId`: kotlin.String): List<SubtitleTrack>
+    fun `subtitleAddons`(`kind`: kotlin.String, `videoId`: kotlin.String): List<kotlin.String>
+    
+    /**
+     * The text of a subtitle file, in UTF-8 and out of its archive if it is in one. `url` and `lang` are those of its track
+     * (from `subtitles`, `saved_subtitles` or a stream): an old file is in the encoding of its language. None: it is not to
+     * be had, or there is nothing in it.
+     */
+    suspend fun `subtitleText`(`url`: kotlin.String, `lang`: kotlin.String): kotlin.String?
+    
+    /**
+     * The subtitle files that one of the `subtitle_addons` offers for this video. `stream`: what is played; addons find the
+     * files made for it by its name and size. Never fails: none is an empty list. An addon may need a minute: ask each by
+     * itself, and show what is there. The links can carry a token: never log them.
+     */
+    suspend fun `subtitles`(`addonUrl`: kotlin.String, `kind`: kotlin.String, `videoId`: kotlin.String, `stream`: StreamItem?): List<SubtitleTrack>
     
     /**
      * Opens another profile of the account. Everything of the open one that waits is sent first,

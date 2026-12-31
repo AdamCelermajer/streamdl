@@ -25,6 +25,7 @@ mod metas;
 mod profiles;
 mod saved_titles;
 mod searches;
+mod subtitles;
 
 pub(crate) use addons::{is_local, is_local_ip};
 #[cfg(test)]
@@ -77,9 +78,6 @@ const META_TIMEOUT: Duration = Duration::from_secs(15);
 /// "Try again" waits this long for a new link before it takes the old one.
 const FRESH_LINK_TIMEOUT: Duration = Duration::from_secs(10);
 const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
-/// Short: somebody waits for the subtitle list. This is the time for all subtitle addons
-/// together: an addon that does not answer must not cost the answers of the others.
-const SUBTITLES_TIMEOUT: Duration = Duration::from_secs(4);
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(20);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
 const SYNC_TIMEOUT: Duration = Duration::from_secs(25);
@@ -1557,27 +1555,6 @@ impl Stremio {
             Ok(Ok(fresh)) if matches!(fresh.source, StreamSource::Url { .. }) => fresh,
             _ => stream,
         }
-    }
-
-    // ---- subtitles ----
-
-    /// The subtitle files that the installed subtitle addons (e.g. OpenSubtitles) offer for this
-    /// video, in addon order. An addon that fails or does not answer in time is left out:
-    /// subtitles are an extra and the video plays without them, so this never fails.
-    pub async fn subtitles(&self, kind: String, video_id: String) -> Vec<SubtitleTrack> {
-        let addons = self.askable();
-        let path = ResourcePath::without_extra(SUBTITLES_RESOURCE_NAME, &kind, &video_id);
-        let plan = AggrRequest::AllOfResource(path).plan(&addons);
-        let names: Vec<String> = plan.iter().map(|(addon, _)| addons::addon_name(addon)).collect();
-        // One time limit for all of them: what has answered by then is the list.
-        let requests = plan.into_iter().map(|(_, request)| async move { resource_future(&request.base, &request.path).await });
-        let answers = answered_within(requests, SUBTITLES_TIMEOUT).await;
-        let mut out = Vec::new();
-        for (index, (addon_name, answer)) in names.into_iter().zip(answers).enumerate() {
-            let Some(Ok(ResourceResponse::Subtitles { subtitles })) = answer else { continue };
-            out.extend(map::subtitle_tracks(&subtitles, &format!("a{index}"), &addon_name));
-        }
-        out
     }
 
     // ---- library ----

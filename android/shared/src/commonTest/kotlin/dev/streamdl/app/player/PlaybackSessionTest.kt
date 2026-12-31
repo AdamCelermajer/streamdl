@@ -14,6 +14,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,6 +74,7 @@ class PlaybackSessionTest {
             playing = false
         }
 
+        override var takesAllSubtitles = false
         override fun addSubtitle(file: SubtitleFile, select: Boolean) {
             subtitles += file to select
         }
@@ -132,7 +138,7 @@ class PlaybackSessionTest {
         var link: suspend (StreamItem) -> PlayableStream = { PlayableStream(LINK, it.headers) }
         var fresh: suspend (StreamItem) -> StreamItem = { it.copy(id = "fresh") }
         var saved: List<SubtitleTrack> = emptyList()
-        var addons: CompletableDeferred<List<SubtitleTrack>>? = CompletableDeferred(emptyList())
+        var addons: Flow<List<SubtitleTrack>>? = emptyFlow()
         val reports = ArrayList<ProgressReport>()
         val events get() = reports.map { it.event }
         val remembered = ArrayList<StreamItem>()
@@ -151,7 +157,8 @@ class PlaybackSessionTest {
         }
 
         override suspend fun savedSubtitles(metaId: String, videoId: String) = saved
-        override fun addonSubtitles(kind: String, videoId: String) = addons
+        override fun addonSubtitles(kind: String, videoId: String, stream: StreamItem?) = addons
+        override fun prefetchSubtitles(kind: String, videoId: String, stream: StreamItem?) = Unit
         override fun report(report: ProgressReport) {
             reports += report
         }
@@ -169,7 +176,9 @@ class PlaybackSessionTest {
         var files = setOf<String>()
         var seen = true
         var awake = true
+        var forDownloads = listOf("en")
         override fun languages() = listOf("pl", "de")
+        override fun downloadLanguages() = forDownloads
         override fun fileExists(path: String) = path in files
         override fun onScreen() = seen
         override fun keepScreenOn(on: Boolean) {
@@ -588,7 +597,7 @@ class PlaybackSessionTest {
     @Test
     fun subtitlesComeInTheWantedLanguagesFirst() {
         val source = Source().apply {
-            addons = CompletableDeferred(
+            addons = flowOf(
                 listOf(subtitle("fre"), subtitle("eng"), subtitle("eng", "https://s.example/2"), subtitle("eng", "https://s.example/3"), subtitle("pol"), subtitle("ger", "file:///etc/passwd"), subtitle("ger")),
             )
         }
@@ -602,20 +611,51 @@ class PlaybackSessionTest {
         val store = Store().apply { values["subtitle_language"] = "en" }
         val saved = Source().apply {
             saved = listOf(subtitle("eng", "/d/film.srt"))
-            addons = CompletableDeferred(listOf(subtitle("eng")))
+            addons = flowOf(listOf(subtitle("eng")))
         }
         val file = Player(request("/d/film.mkv", stream = null), source = saved, host = Host().apply { files = setOf("/d/film.mkv") }, store = store).open()
         assertEquals(listOf(true to true, false to false), file.engine.subtitles.map { it.first.local to it.second })
 
-        val both = Source().apply { addons = CompletableDeferred(listOf(subtitle("eng"), subtitle("pol"))) }
+        val both = Source().apply { addons = flowOf(listOf(subtitle("eng"), subtitle("pol"))) }
         val stream = Player(request(stream = stream(subtitles = listOf(subtitle("eng")))), source = both, store = store).open()
         assertEquals(listOf("eng" to true, "pol" to false), stream.engine.subtitles.map { it.first.lang to it.second })
     }
 
     @Test
+    fun eachAddonsFilesComeWhenItHasAnswered() {
+        fun of(addon: String, count: Int, lang: String = "eng") = (1..count).map { SubtitleTrack("$it", lang, null, "https://$addon.example/$lang$it.srt", addon) }
+        val answers = MutableSharedFlow<List<SubtitleTrack>>()
+        val engine = Engine().apply { takesAllSubtitles = true }
+        val p = Player(engine = engine, source = Source().apply { addons = answers }, store = Store().apply { values["subtitle_language"] = "ro" }).open()
+        fun there() = engine.subtitles.groupingBy { (file, _) -> file.addon to file.lang }.eachCount()
+        // The slow one is the first in the list, and it alone has the language.
+        p.run { answers.emit(of("Quick", 40)) }
+        assertEquals(mapOf(("Quick" to "eng") to 30), there())
+        p.run { answers.emit(of("Slow", 40, "Română") + of("Slow", 40) + of("Quick", 40)) }
+        assertEquals(mapOf(("Quick" to "eng") to 30, ("Slow" to "Română") to 30, ("Slow" to "eng") to 30), there())
+        assertEquals(listOf("https://Slow.example/Română1.srt"), engine.subtitles.filter { it.second }.map { it.first.url })
+        // What comes after that does not take its place.
+        p.run { answers.emit(of("First", 1, "ron") + of("Slow", 40, "Română") + of("Slow", 40) + of("Quick", 40)) }
+        assertEquals(1, engine.subtitles.count { it.second })
+        assertEquals(91, engine.subtitles.size)
+    }
+
+    @Test
+    fun theLanguageOfTheDownloadsIsShownUntilAnotherOneIsChosen() {
+        fun shown(forDownloads: List<String>, store: Store = Store()): List<String> {
+            val source = Source().apply { addons = flowOf(listOf(subtitle("eng"), subtitle("rum"))) }
+            return Player(source = source, host = Host().apply { this.forDownloads = forDownloads }, store = store).open().engine.subtitles.filter { it.second }.map { it.first.lang }
+        }
+        assertEquals(listOf("rum"), shown(listOf("ro", "en")))
+        assertEquals(emptyList(), shown(listOf("en")), "nobody has chosen that")
+        assertEquals(listOf("eng"), shown(listOf("ro"), Store().apply { values["subtitle_language"] = "en" }))
+        assertEquals(emptyList(), shown(listOf("ro"), Store().apply { values["subtitle_language"] = "" }))
+    }
+
+    @Test
     fun aChoiceIsNotUndoneByFilesThatComeLate() {
         val late = CompletableDeferred<List<SubtitleTrack>>()
-        val p = Player(source = Source().apply { addons = late }, store = Store().apply { values["subtitle_language"] = "en" }).open()
+        val p = Player(source = Source().apply { addons = flow { emit(late.await()) } }, store = Store().apply { values["subtitle_language"] = "en" }).open()
         p.session.chooseSubtitle(-1)
         late.complete(listOf(subtitle("eng")))
         assertEquals(listOf(false), p.engine.subtitles.map { it.second })

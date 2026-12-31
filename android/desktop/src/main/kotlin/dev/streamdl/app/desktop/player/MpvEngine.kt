@@ -251,7 +251,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         compared += files.size
         comparing = scope.launch {
             alike = files.mapNotNull { one ->
-                if (one.path == null) one.path = SubtitleFetch.get(one.file.url)?.also { one.fetched = it }?.path
+                if (one.path == null) one.path = SubtitleFetch.get(one.file)?.also { one.fetched = it }?.path
                 one.path?.let { path -> withContext(Dispatchers.IO) { runCatching { SameTimes.of(File(path)) }.getOrNull() } }?.let { one to it }
             }
         }
@@ -286,7 +286,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
         val there = now.tracks.firstOrNull { it.kind == "sub" && it.file != null && it.file == file.path }
         if (there != null) return mpv.selectSubtitle(there.id)
         fetching = scope.launch {
-            val path = file.path ?: SubtitleFetch.get(file.file.url)?.also { file.fetched = it }?.path
+            val path = file.path ?: SubtitleFetch.get(file.file)?.also { file.fetched = it }?.path
             when {
                 shown != id || disposed -> Unit
                 path == null -> {

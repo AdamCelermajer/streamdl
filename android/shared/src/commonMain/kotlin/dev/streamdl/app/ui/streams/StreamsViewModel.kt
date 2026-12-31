@@ -279,8 +279,6 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
         again = more
         val start = ahead?.state?.let { if (more == null) it else it.copy(loading = true, sections = it.sections.askedAgain(more.urls)) }
         _state.value = (start ?: StreamsState(loading = true, notice = notice)).copy(target = target, addon = addon)
-        // By the time a stream is picked the player has them.
-        AddonSubtitles.prefetch(target.snapshot.kind, target.snapshot.videoId)
         viewModelScope.launch {
             try {
                 val core = ready.await()
@@ -402,6 +400,7 @@ class StreamsViewModel(private val clock: () -> Long = ::monotonicMillis) : View
                 _state.update { it.copy(resolvingId = stream.id, notice = instead) }
                 val core = ready.await()
                 if (elsewhere) {
+                    AddonSubtitles.prefetch(target.snapshot.kind, target.snapshot.videoId, stream)
                     val playable = core.openStream(stream)
                     Platform.current.cool()
                     OtherPlayer.open(playRequest(target, stream, playable))?.let(::notice)

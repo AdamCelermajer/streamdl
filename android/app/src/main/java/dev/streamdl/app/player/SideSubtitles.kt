@@ -1,6 +1,5 @@
 package dev.streamdl.app.player
 
-import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -11,7 +10,6 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.NoSampleRenderer
 import androidx.media3.exoplayer.Renderer
@@ -19,9 +17,6 @@ import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -141,7 +136,7 @@ internal class SideSubtitles {
 
 /** Fetches subtitle files and reads them, each once. Main thread only. */
 @OptIn(UnstableApi::class)
-internal class SubtitleFiles(private val context: Context, private val scope: CoroutineScope) {
+internal class SubtitleFiles(private val scope: CoroutineScope) {
     private val asked = HashMap<MediaItem.SubtitleConfiguration, Deferred<SubtitleLines?>>()
 
     /** Null: it is not to be had, or there is nothing in it. */
@@ -151,9 +146,7 @@ internal class SubtitleFiles(private val context: Context, private val scope: Co
         return scope.async(Dispatchers.IO) {
             // (Never with its address, which can hold a key.)
             try {
-                read(file).takeIf { !it.isEmpty }
-            } catch (_: IOException) {
-                null
+                read(file)?.takeIf { !it.isEmpty }
             } catch (_: RuntimeException) {
                 null // not a subtitle file, whatever it is
             }
@@ -165,9 +158,10 @@ internal class SubtitleFiles(private val context: Context, private val scope: Co
         asked.clear()
     }
 
-    private fun read(file: MediaItem.SubtitleConfiguration): SubtitleLines {
-        val bytes = unpacked(load(file))
-        val format = Format.Builder().setSampleMimeType(typeOf(bytes) ?: file.mimeType).build()
+    private suspend fun read(file: MediaItem.SubtitleConfiguration): SubtitleLines? {
+        val text = subtitleText(if (file.uri.scheme == "file") file.uri.path.orEmpty() else file.uri.toString(), file.language.orEmpty()) ?: return null
+        val bytes = text.encodeToByteArray()
+        val format = Format.Builder().setSampleMimeType(typeOf(text) ?: file.mimeType).build()
         val parsers = DefaultSubtitleParserFactory()
         val parser = parsers.create(format)
         val cues = ArrayList<CuesWithTiming>()
@@ -175,46 +169,10 @@ internal class SubtitleFiles(private val context: Context, private val scope: Co
         return SubtitleLines(cues, replaces = parsers.getCueReplacementBehavior(format) == Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE)
     }
 
-    /** Without the request headers of the stream: they are none of the business of a subtitle server. */
-    private fun load(file: MediaItem.SubtitleConfiguration): ByteArray {
-        val source = subtitleSource(context)
-        val out = ByteArrayOutputStream()
-        try {
-            source.open(DataSpec(file.uri))
-            val piece = ByteArray(32 * 1024)
-            while (true) {
-                val n = source.read(piece, 0, piece.size)
-                if (n == C.RESULT_END_OF_INPUT) break
-                out.write(piece, 0, n)
-                if (out.size() > MOST_BYTES) throw IOException("too large")
-            }
-        } finally {
-            runCatching { source.close() }
-        }
-        return out.toByteArray()
-    }
-
-    private fun unpacked(bytes: ByteArray): ByteArray {
-        if (bytes.size < 2 || bytes[0] != 0x1f.toByte() || bytes[1] != 0x8b.toByte()) return bytes
-        return GZIPInputStream(bytes.inputStream()).use { zipped ->
-            val out = ByteArrayOutputStream()
-            val piece = ByteArray(32 * 1024)
-            while (true) {
-                val n = zipped.read(piece)
-                if (n < 0) break
-                out.write(piece, 0, n)
-                if (out.size() > MOST_BYTES) throw IOException("too large")
-            }
-            out.toByteArray()
-        }
-    }
-
     private companion object {
-        const val MOST_BYTES = 10 * 1024 * 1024
-
         /** What it is by its first line: many links do not say it. */
-        fun typeOf(bytes: ByteArray): String? {
-            val start = String(bytes, 0, minOf(bytes.size, 64), Charsets.UTF_8).trimStart('\uFEFF', ' ', '\r', '\n')
+        fun typeOf(text: String): String? {
+            val start = text.take(64).trimStart('\uFEFF', ' ', '\r', '\n')
             return when {
                 start.startsWith("WEBVTT") -> MimeTypes.TEXT_VTT
                 start.startsWith("[Script Info]", ignoreCase = true) -> MimeTypes.TEXT_SSA

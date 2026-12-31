@@ -150,10 +150,10 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
   has no encrypted ones, so a network that blocks torrents blocks it.
 - YouTube and other non-HTTP stream types are not played. Streams that are a web page open in
   the browser.
-- Subtitles from subtitle addons: at most twelve files per language (on Android two, and six of those you use); a file is read as SubRip unless
-  its link names another type (`.vtt`, `.ass`/`.ssa`, `.ttml`). They are asked for by the video's id
-  only (no file hash), so a file may be out of sync: pick the other one. ASS/SSA subtitles are
-  shown with basic styling only.
+- Subtitles from subtitle addons: at most thirty files per language of each addon; a file is read as SubRip unless
+  it or its link says another type (`.vtt`, `.ass`/`.ssa`, `.ttml`). They are asked for by the video's id and the name and size of
+  its file, as far as the addon of the stream tells them (no file hash), so a file may be out of sync: pick another one. ASS/SSA
+  subtitles are shown with basic styling only.
 - No casting. On a phone, videos do not play in the background, except in the small window; on the iPhone their sound can go on from the lock screen.
 - Live TV and radio were tested on simulated Android with made-up servers and a few public streams,
   not yet on a phone. There is no switching from channel to channel in the player, and no programme

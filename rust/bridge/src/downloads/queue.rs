@@ -1766,10 +1766,8 @@ impl Downloads {
             self.offline.remove_subtitles(&id);
             self.offline.cleanup_title(&meta);
         }
-        let mut subtitles = Vec::new();
-        if let Some(stream) = finished {
-            self.discard_torrent(&stream);
-            subtitles = stream.subtitles;
+        if let Some(stream) = &finished {
+            self.discard_torrent(stream);
         }
         self.emit();
         if result.is_ok() {
@@ -1777,7 +1775,7 @@ impl Downloads {
             if !cancelled {
                 // Wanted when the download was started, and not there yet (no connection to the
                 // subtitle addons then): once more, now that the video is.
-                self.save_missing_subtitles(&id, subtitles).await;
+                self.save_missing_subtitles(&id, finished).await;
             }
         }
     }

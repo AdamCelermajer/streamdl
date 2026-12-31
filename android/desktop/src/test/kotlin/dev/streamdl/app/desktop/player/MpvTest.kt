@@ -19,6 +19,7 @@ import org.junit.Assume.assumeTrue
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.reflect.Proxy
+import java.net.URL
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,6 +46,8 @@ class MpvTest {
 
     private fun play(url: String, headers: List<Pair<String, String>> = emptyList(), language: String? = null, test: suspend Playing.() -> Unit) {
         assumeTrue(runCatching { LibMpv.instance }.isSuccess)
+        // (There is no core here.)
+        SubtitleFetch.text = { url, _ -> runCatching { URL(url).readText() }.getOrNull() }
         Platform.current = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AppPlatform::class.java)) { _, method, _ -> Nothing.takeIf { method.name == "settings" } } as AppPlatform
         val scope = CoroutineScope(Dispatchers.Default)
         val mpv = Mpv()

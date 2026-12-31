@@ -784,9 +784,19 @@ RustBuffer uniffi_stremio_bridge_fn_method_bridge_storage_stats(uint64_t ptr, Ru
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_stream_key(uint64_t ptr, RustBuffer stream, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SUBTITLE_ADDONS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SUBTITLE_ADDONS
+RustBuffer uniffi_stremio_bridge_fn_method_bridge_subtitle_addons(uint64_t ptr, RustBuffer kind, RustBuffer video_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SUBTITLE_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SUBTITLE_TEXT
+uint64_t uniffi_stremio_bridge_fn_method_bridge_subtitle_text(uint64_t ptr, RustBuffer url, RustBuffer lang
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SUBTITLES
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SUBTITLES
-uint64_t uniffi_stremio_bridge_fn_method_bridge_subtitles(uint64_t ptr, RustBuffer kind, RustBuffer video_id
+uint64_t uniffi_stremio_bridge_fn_method_bridge_subtitles(uint64_t ptr, RustBuffer addon_url, RustBuffer kind, RustBuffer video_id, RustBuffer stream
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SWITCH_PROFILE
@@ -1689,6 +1699,18 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_storage_stats(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_STREAM_KEY
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_STREAM_KEY
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_stream_key(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SUBTITLE_ADDONS
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SUBTITLE_ADDONS
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_subtitle_addons(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SUBTITLE_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SUBTITLE_TEXT
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_subtitle_text(void
     
 );
 #endif

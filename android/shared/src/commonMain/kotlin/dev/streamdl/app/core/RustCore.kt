@@ -9,6 +9,7 @@ import dev.streamdl.app.bridge.DiscoverQuery
 import dev.streamdl.app.bridge.EventListener
 import dev.streamdl.app.bridge.HomeRow
 import dev.streamdl.app.bridge.MetaDetail
+import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.SubtitleTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -38,7 +39,9 @@ class RustCore private constructor(
     override suspend fun calendar(refresh: Boolean): List<CalendarEpisode> = away { bridge.calendar(refresh) }
     override suspend fun savedCalendar(): List<CalendarEpisode> = away { bridge.savedCalendar() }
     override suspend fun addonCollection(refresh: Boolean): List<Addon> = away { bridge.addonCollection(refresh) }
-    override suspend fun subtitles(kind: String, videoId: String): List<SubtitleTrack> = away { bridge.subtitles(kind, videoId) }
+    override suspend fun subtitles(addonUrl: String, kind: String, videoId: String, stream: StreamItem?): List<SubtitleTrack> =
+        away { bridge.subtitles(addonUrl, kind, videoId, stream) }
+    override suspend fun subtitleText(url: String, lang: String): String? = away { bridge.subtitleText(url, lang) }
 
     private suspend fun <T> away(call: suspend () -> T): T = withContext(Dispatchers.Default) { call() }
 

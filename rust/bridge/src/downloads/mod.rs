@@ -50,7 +50,8 @@ pub(crate) trait Refetch: Send + Sync {
     async fn refetch(&self, old: &StreamItem) -> CoreResult<StreamItem>;
 
     /// What the subtitle addons offer for a video (`Stremio::subtitles`).
-    async fn subtitles(&self, _kind: &str, _video_id: &str) -> Vec<SubtitleTrack> {
+    /// `stream`: the one that is downloaded.
+    async fn subtitles(&self, _kind: &str, _video_id: &str, _stream: Option<&StreamItem>) -> Vec<SubtitleTrack> {
         Vec::new()
     }
 }
@@ -61,8 +62,8 @@ impl Refetch for Stremio {
         self.refetch_stream(old).await
     }
 
-    async fn subtitles(&self, kind: &str, video_id: &str) -> Vec<SubtitleTrack> {
-        Stremio::subtitles(self, kind.to_owned(), video_id.to_owned()).await
+    async fn subtitles(&self, kind: &str, video_id: &str, stream: Option<&StreamItem>) -> Vec<SubtitleTrack> {
+        Stremio::subtitles(self, kind, video_id, stream).await
     }
 }
 

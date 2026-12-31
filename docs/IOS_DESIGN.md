@@ -184,7 +184,7 @@ New API is additive. Android regenerates its bindings and does not call it.
     and the progress-report logic (`ProgressReports`: STARTED, PROGRESS every 10 s, PAUSED,
     STOPPED, ENDED).
   - Common to both platforms: resume position, last stream, and asking the subtitle addons
-    (`subtitles(kind, videoId)`).
+    (`player/AddonSubtitles.kt`).
   - `expect object PlayerLauncher { fun play(request: PlayRequest) }`.
 - **iOS screen:** `PlayerLauncher.play` presents a full-screen `UIViewController` from Swift.
   - A `VLCMediaPlayer` draws into a plain `UIView`.
@@ -199,7 +199,7 @@ New API is additive. Android regenerates its bindings and does not call it.
   |---|---|
   | Audio tracks | `audioTracks` / `selectTrack` (4.x) or `audioTrackIndexes` (3.x) |
   | Embedded subtitles | `textTracks` (4.x) / `videoSubTitlesIndexes` (3.x) |
-  | Addon subtitle URLs | `addPlaybackSlave(url, type: .subtitle, enforce: false)`; http(s) URLs work, so the addon's `.srt`/`.vtt` links are added directly, as Media3 does |
+  | Addon subtitle URLs | `addPlaybackSlave(url, type: .subtitle, enforce: false)`; http(s) URLs work, but the core gets the addon's files (`subtitle_text`): VLC does not unpack them and shows old encodings with the wrong letters |
   | Speed | `rate` (0.25 to 4) |
   | Seek | `time` / `position`; the 10 s jumps are `jumpForward`/`jumpBackward` |
   | Placeholder clip, decoder fallback | Android's rules (`isPlaceholderClip`, `DecoderBans`) do not apply to VLC's own demuxers and decoders. The placeholder rule moves to the Rust proxy below (it knows the size). `DecoderBans` is Android-only. |

@@ -464,6 +464,13 @@ impl Offline {
         }
     }
 
+    /// The path in one of the `saved_subtitles`. None: it is a link.
+    pub fn saved_subtitle(&self, url: &str) -> Option<PathBuf> {
+        let path = PathBuf::from(url);
+        let inside = path.starts_with(self.ctx.data_dir.join("subs")) && !path.components().any(|c| c == std::path::Component::ParentDir);
+        inside.then_some(path)
+    }
+
     /// A title has no downloads left (queued or finished): its poster and empty folders go.
     pub(crate) fn cleanup_title(&self, meta: &MetaSnapshot) {
         if self.db().for_meta(&meta.meta_id).map(|r| r.is_empty()).unwrap_or(false) {

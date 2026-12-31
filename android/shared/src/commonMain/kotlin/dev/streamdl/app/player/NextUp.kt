@@ -47,7 +47,7 @@ interface NextUpSource {
 
     fun isOnline(): Boolean
 
-    fun prefetchSubtitles(kind: String, videoId: String)
+    fun prefetchSubtitles(kind: String, videoId: String, stream: StreamItem?)
 }
 
 /** What [NextUp] tells the player. [finished]: the episode that plays now counts as played to its end. */
@@ -481,8 +481,10 @@ class NextUp(
     private suspend fun look(next: NextEpisode): Found {
         val request = request ?: return Found.Nothing(answered = false)
         val video = next.video
-        source.prefetchSubtitles(request.kind, video.id)
-        orNull { source.download(request.metaId, video.id) }?.let { return Found.Ready(request.following(video, url = it)) }
+        orNull { source.download(request.metaId, video.id) }?.let {
+            source.prefetchSubtitles(request.kind, video.id, null)
+            return Found.Ready(request.following(video, url = it))
+        }
         if (!source.isOnline()) return Found.Offline
         // A stream that plays from a link of which nothing is known any more (the app was restarted).
         val current = lastStream
@@ -492,6 +494,7 @@ class NextUp(
             ?: return if (source.isOnline()) Found.Nothing(answered = false) else Found.Offline
         val stream = pickNextStream(streams, current) ?: return Found.Nothing(answered = true)
         if (!mobileDataAgreed && source.asksFirst(stream)) return Found.AsksFirst(stream)
+        source.prefetchSubtitles(request.kind, video.id, stream)
         val link = tried { source.resolve(stream) }
             ?: return if (source.isOnline()) Found.Nothing(answered = false) else Found.Offline
         return Found.Ready(request.following(video, url = link.url, headers = link.headers, stream = stream))

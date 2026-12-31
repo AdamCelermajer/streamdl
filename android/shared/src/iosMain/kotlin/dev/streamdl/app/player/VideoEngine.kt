@@ -1,6 +1,16 @@
 package dev.streamdl.app.player
 
+import dev.streamdl.app.platform.toNSData
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
+import platform.Foundation.writeToFile
 import platform.UIKit.UIView
 
 /**
@@ -140,13 +150,29 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
     private val files = OfferedSubtitles(object : OfferedSubtitles.Tracks {
         override fun ids() = vlc.subtitleTracks().map { it.id }
         override fun current() = vlc.currentSubtitle()
-        override fun select(id: Int) = vlc.selectSubtitle(id)
+        override fun select(id: Int) {
+            fetching?.cancel()
+            vlc.selectSubtitle(id)
+        }
+
+        /** (VLC itself reads no packed file, and an old one with the wrong letters.) */
         override fun load(file: SubtitleFile) {
-            (if (file.local) fileLink(file.url) else file.url)?.let { vlc.addSubtitle(it, true) }
+            fetching?.cancel()
+            fetching = scope.launch {
+                val text = withTimeoutOrNull(FETCH_MS) { subtitleText(file.url, file.lang) } ?: return@launch
+                val ending = if (text.startsWith("WEBVTT")) "vtt" else if ("[Script Info]" in text.take(1000)) "ass" else "srt"
+                val path = "${NSTemporaryDirectory()}subtitles${fetched.size}.$ending"
+                if (!text.encodeToByteArray().toNSData().writeToFile(path, atomically = true)) return@launch
+                fetched += path
+                fileLink(path)?.let { vlc.addSubtitle(it, true) }
+            }
         }
         override fun shownLanguage() = vlc.subtitleTracks().firstOrNull { it.id == vlc.currentSubtitle() }?.let { languageOfName(it.name) }
         override fun isOpen() = open
     })
+    private val scope = MainScope()
+    private var fetching: Job? = null
+    private val fetched = ArrayList<String>()
     private var open = false
     private var delayMs = 0
     private var delayed = 0
@@ -162,7 +188,7 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
 
     override fun open(video: EngineVideo) {
         place.forget()
-        files.forget()
+        forgetFiles()
         open = false
         delayMs = 0
         delayed = 0
@@ -177,6 +203,14 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
         )
     }
 
+    @OptIn(ExperimentalForeignApi::class)
+    private fun forgetFiles() {
+        files.forget()
+        fetching?.cancel()
+        fetched.forEach { NSFileManager.defaultManager.removeItemAtPath(it, null) }
+        fetched.clear()
+    }
+
     override fun addSubtitle(file: SubtitleFile, select: Boolean) = files.add(file, select)
     override val takesAllSubtitles: Boolean get() = true
 
@@ -188,7 +222,11 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
         place.forget()
         vlc.stop()
     }
-    override fun dispose() = vlc.dispose()
+    override fun dispose() {
+        vlc.dispose()
+        forgetFiles()
+        scope.cancel()
+    }
     override fun seekTo(ms: Long) {
         place.sent(ms, vlc.positionMs())
         vlc.seekTo(ms)
@@ -258,4 +296,9 @@ internal class VlcPlayback(private val vlc: VideoEngine) : PlaybackEngine {
     override fun setSubtitleStyle(style: SubtitleStyle) = false
     override fun chapters() = vlc.chapters().map { Chapter(it.startMs, it.name) }
     override val saysOldState: Boolean get() = true
+
+    private companion object {
+        /** A file that takes longer counts as one that is not to be had ([OfferedSubtitles]). */
+        const val FETCH_MS = 13_000L
+    }
 }

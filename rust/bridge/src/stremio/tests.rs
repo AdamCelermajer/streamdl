@@ -982,7 +982,7 @@ fn marking_a_movie_sets_and_clears_its_watched_state() {
 fn subtitles_come_from_the_subtitle_addons() {
     // OpenSubtitles v3 is one of the default addons: a well-known film has subtitles there.
     let s = stremio();
-    let subtitles = runtime().block_on(s.subtitles("movie".to_owned(), MOVIE.to_owned()));
+    let subtitles = runtime().block_on(s.subtitles("movie", MOVIE, None));
     let languages: std::collections::BTreeSet<&str> = subtitles.iter().map(|x| x.lang.as_str()).collect();
     eprintln!("subtitles: {} files, languages {languages:?}", subtitles.len());
     assert!(!subtitles.is_empty(), "no subtitle addon answered");
@@ -997,42 +997,40 @@ fn subtitles_come_from_the_subtitle_addons() {
     assert_eq!(ids.len(), subtitles.len());
 
     // Nothing has subtitles for a video that does not exist, and that is not an error.
-    let none = runtime().block_on(s.subtitles("movie".to_owned(), "tt0000000999".to_owned()));
+    let none = runtime().block_on(s.subtitles("movie", "tt0000000999", None));
     assert!(none.is_empty());
 }
 
-/// One subtitle addon that never answers must not cost the answers of the others, and the
-/// whole question must be over before the player stops waiting for it.
+/// One addon that never answers must not cost the answers of the others.
 #[test]
 fn a_slow_addon_does_not_cost_the_answers_of_the_others() {
     type Job = std::pin::Pin<Box<dyn std::future::Future<Output = &'static str>>>;
     let rt = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+    const LIMIT: Duration = Duration::from_secs(4);
     rt.block_on(async {
         let jobs: Vec<Job> = vec![
             Box::pin(async { "first" }),
             Box::pin(std::future::pending()),
             Box::pin(async {
-                tokio::time::sleep(SUBTITLES_TIMEOUT - Duration::from_millis(100)).await;
+                tokio::time::sleep(LIMIT - Duration::from_millis(100)).await;
                 "third"
             }),
             Box::pin(async {
-                tokio::time::sleep(SUBTITLES_TIMEOUT + Duration::from_millis(100)).await;
+                tokio::time::sleep(LIMIT + Duration::from_millis(100)).await;
                 "too late"
             }),
         ];
         let asked = tokio::time::Instant::now();
-        let answers = answered_within(jobs, SUBTITLES_TIMEOUT).await;
+        let answers = answered_within(jobs, LIMIT).await;
         assert_eq!(answers, vec![Some("first"), None, Some("third"), None]);
-        assert_eq!(asked.elapsed(), SUBTITLES_TIMEOUT);
+        assert_eq!(asked.elapsed(), LIMIT);
 
         // All answered: no waiting for the time limit.
         let asked = tokio::time::Instant::now();
         let quick: Vec<Job> = vec![Box::pin(async { "a" }), Box::pin(async { "b" })];
-        assert_eq!(answered_within(quick, SUBTITLES_TIMEOUT).await, vec![Some("a"), Some("b")]);
+        assert_eq!(answered_within(quick, LIMIT).await, vec![Some("a"), Some("b")]);
         assert_eq!(asked.elapsed(), Duration::ZERO);
     });
-    // The player waits 5 s (`PlayerActivity.SUBTITLES_WAIT_MS`).
-    assert!(SUBTITLES_TIMEOUT < Duration::from_secs(5));
 }
 
 /// An install or a removal waits until the one before it has the account's answer.

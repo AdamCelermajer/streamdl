@@ -72,7 +72,7 @@ impl Refetch for Fresh {
         }
     }
 
-    async fn subtitles(&self, _kind: &str, _video_id: &str) -> Vec<SubtitleTrack> {
+    async fn subtitles(&self, _kind: &str, _video_id: &str, _stream: Option<&StreamItem>) -> Vec<SubtitleTrack> {
         self.subtitles.lock().unwrap().clone()
     }
 }
@@ -1634,6 +1634,31 @@ fn each_language_has_its_own_subtitles() {
     assert!(offline.saved_subtitles("tt68", "tt68").iter().all(|t| std::fs::read(&t.url).unwrap() == SRT));
     // Nothing is missing: nothing is fetched twice.
     assert_eq!(save(), 5);
+    d.shutdown();
+}
+
+/// An old file is saved in UTF-8 and out of its archive: every player shows its letters.
+#[test]
+fn saved_subtitles_have_the_letters_of_their_language() {
+    use std::io::Write;
+    let text = "1\r\n00:00:01,000 --> 00:00:02,000\r\nÎnţelegi? Şi-a pus mâna pe faţă.\r\n";
+    let mut packed = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+    packed.write_all(&encoding_rs::WINDOWS_1250.encode(text).0).unwrap();
+    let subs = serve(Arc::new(packed.finish().unwrap()), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let addon = fresh(None);
+    *addon.subtitles.lock().unwrap() = vec![subtitle("Română", subs.url("/live/1.gz"))];
+    addon.hold(true);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), addon).unwrap();
+    let id = start(&d, url_stream(&subs.url("/dead/a.mkv")), snapshot("tt69", "movie", "Old Letters", None, None, None)).unwrap();
+    assert_eq!(crate::ctx::runtime().block_on(d.save_subtitles(&id, "ro")).unwrap(), 1);
+    let saved = offline.saved_subtitles("tt69", "tt69").remove(0);
+    assert_eq!(std::fs::read_to_string(&saved.url).unwrap(), text);
+    assert_eq!(offline.saved_subtitle(&saved.url), Some(saved.url.clone().into()));
+    assert_eq!(offline.saved_subtitle(&format!("{}/../../x", offline.subs_dir(&id).display())), None);
+    assert_eq!(offline.saved_subtitle("/etc/passwd"), None);
     d.shutdown();
 }
 

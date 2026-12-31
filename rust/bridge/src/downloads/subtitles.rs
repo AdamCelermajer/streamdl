@@ -1,10 +1,9 @@
 //! Subtitles for a download: those that came with its stream, then the subtitle addons', kept next to it
 //! (`crate::offline::subs`), so that the video has them with no connection.
 
-use std::time::Duration;
-
 use super::{stored, Downloads};
 use crate::offline::subs::{self, Index, SavedFile};
+use crate::subtitle_text;
 use crate::types::*;
 
 /// Files of each language that are kept: addons do not say which one fits the release, so there
@@ -12,18 +11,15 @@ use crate::types::*;
 const MAX_FILES: usize = 3;
 /// Links tried for each (some are dead).
 const MAX_TRIES: usize = 8;
-const FILE_TIMEOUT: Duration = Duration::from_secs(20);
-/// A subtitle file is some 100 KB.
-const FILE_MAX_BYTES: usize = 5 * 1024 * 1024;
 
 impl Downloads {
     /// `Bridge.save_subtitles`.
     pub async fn save_subtitles(&self, download_id: &str, languages: &str) -> CoreResult<i32> {
-        self.save_subtitles_with(download_id, languages, Vec::new()).await
+        self.save_subtitles_with(download_id, languages, None).await
     }
 
-    /// `finished`: the subtitles of the stream a finished download had (its row has the stream no more).
-    async fn save_subtitles_with(&self, download_id: &str, languages: &str, finished: Vec<SubtitleTrack>) -> CoreResult<i32> {
+    /// `finished`: the stream a finished download had (its row has it no more).
+    async fn save_subtitles_with(&self, download_id: &str, languages: &str, finished: Option<StreamItem>) -> CoreResult<i32> {
         let language = subs::languages(languages).join(",");
         if language.is_empty() {
             return Err(CoreError::invalid("No subtitle language"));
@@ -46,8 +42,9 @@ impl Downloads {
         };
         let mut found = Vec::new();
         if !missing.is_empty() && self.ctx.is_online() {
-            let own = stored::from_json(&row.stream_json).map_or(finished, |s| s.subtitles);
-            let offered = self.refetch.subtitles(&row.meta.kind, &row.meta.video_id).await;
+            let stream = stored::from_json(&row.stream_json).or(finished);
+            let offered = self.refetch.subtitles(&row.meta.kind, &row.meta.video_id, stream.as_ref()).await;
+            let own = stream.map(|s| s.subtitles).unwrap_or_default();
             for wanted in &missing {
                 found.extend(self.fetch_subtitles(wanted, &own, &offered).await);
             }
@@ -72,9 +69,9 @@ impl Downloads {
         if !found.is_empty() {
             index.files.retain(|f| dir.join(&f.file).is_file());
             let used = index.files.iter().filter_map(|f| f.file.split('.').next()?.parse::<usize>().ok()).max();
-            for (place, (mut file, bytes)) in (used.map_or(0, |n| n + 1)..).zip(found) {
+            for (place, (mut file, text)) in (used.map_or(0, |n| n + 1)..).zip(found) {
                 file.file = format!("{place}.{}", file.file);
-                std::fs::write(dir.join(&file.file), bytes).map_err(storage)?;
+                std::fs::write(dir.join(&file.file), text).map_err(storage)?;
                 index.files.push(file);
             }
             subs::write(&dir, &index).map_err(storage)?;
@@ -84,7 +81,7 @@ impl Downloads {
 
     /// The best files in one language: those of the stream first, and of either those that are in the very language before
     /// those in another kind of it. Their names are only their endings yet.
-    async fn fetch_subtitles(&self, wanted: &str, own: &[SubtitleTrack], offered: &[SubtitleTrack]) -> Vec<(SavedFile, Vec<u8>)> {
+    async fn fetch_subtitles(&self, wanted: &str, own: &[SubtitleTrack], offered: &[SubtitleTrack]) -> Vec<(SavedFile, String)> {
         let mut out = Vec::new();
         for (tracks, of_stream) in [(own, true), (offered, false)] {
             let mut tracks: Vec<_> = tracks.iter().filter_map(|t| Some((subs::closeness(&t.lang, wanted)?, t))).collect();
@@ -93,41 +90,25 @@ impl Downloads {
                 if out.len() >= MAX_FILES {
                     return out;
                 }
-                let Some(bytes) = self.fetch_subtitle(&track.url).await else { continue };
-                let Some(ending) = subs::extension(&bytes) else { continue };
+                let Ok(text) = subtitle_text::fetch(&self.ctx.http, &track.url, &track.lang).await else { continue };
+                let Some(ending) = subs::extension(text.as_bytes()) else { continue };
                 let (lang, label, addon_name) = (track.lang.clone(), track.label.clone(), track.addon_name.clone());
-                out.push((SavedFile { file: ending.into(), lang, label, addon_name, of_stream }, bytes));
+                out.push((SavedFile { file: ending.into(), lang, label, addon_name, of_stream }, text));
             }
         }
         out
     }
 
     /// The download is finished: the subtitles that were asked for and are not there yet.
-    /// `of_stream`: those that came with its stream.
-    pub(super) async fn save_missing_subtitles(&self, download_id: &str, of_stream: Vec<SubtitleTrack>) {
+    /// `stream`: the one it was loaded from.
+    pub(super) async fn save_missing_subtitles(&self, download_id: &str, stream: Option<StreamItem>) {
         let dir = self.offline.subs_dir(download_id);
         let index = subs::read(&dir);
         if index.missing(&dir).is_empty() {
             return;
         }
-        if let Err(e) = self.save_subtitles_with(download_id, &index.language, of_stream).await {
+        if let Err(e) = self.save_subtitles_with(download_id, &index.language, stream).await {
             log::warn!("saving the subtitles of a download failed: {e}");
         }
-    }
-
-    /// None: it cannot be fetched (the link is never logged: it can carry a token).
-    async fn fetch_subtitle(&self, url: &str) -> Option<Vec<u8>> {
-        let mut resp = self.ctx.http.get(url).timeout(FILE_TIMEOUT).send().await.ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        while let Some(piece) = resp.chunk().await.ok()? {
-            if bytes.len() + piece.len() > FILE_MAX_BYTES {
-                return None;
-            }
-            bytes.extend_from_slice(&piece);
-        }
-        Some(bytes)
     }
 }
