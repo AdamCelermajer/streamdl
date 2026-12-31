@@ -21,9 +21,19 @@ use std::{
 
 use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 use tokio::{
-    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
+
+// (The other side of encrypted connections is not a part of the library.)
+#[allow(dead_code)]
+#[path = "../src/mse.rs"]
+mod mse;
+#[path = "../src/tests/mse_answer.rs"]
+mod mse_answer;
+#[allow(dead_code)]
+#[path = "../src/vectored_traits.rs"]
+mod vectored_traits;
 
 const BLOCK: usize = 16 * 1024;
 
@@ -106,12 +116,51 @@ struct Seeder {
     round_trip: Duration,
     /// Stops sending after this many blocks, without closing the connection.
     stalls_after: Option<usize>,
+    plain: Plain,
 }
 
-async fn seed(mut sock: TcpStream, me: Seeder, t: Arc<Torrent>, line: Arc<Line>, id: u8) -> std::io::Result<()> {
+/// What happens to a plain call. (Whoever does not take it takes an encrypted one.)
+#[derive(Clone, Copy, PartialEq)]
+enum Plain {
+    Taken,
+    HungUp,
+    Cut,
+    /// Never answered.
+    Swallowed,
+}
+
+/// Takes a call, and is a seeder then.
+async fn take_call(mut sock: TcpStream, me: Seeder, t: Arc<Torrent>, line: Arc<Line>, id: u8) -> std::io::Result<()> {
     sock.set_nodelay(true)?;
+    if me.plain == Plain::Taken {
+        let (read, write) = sock.into_split();
+        return seed(read, write, me, t, line, id).await;
+    }
+    let mut first = [0];
+    sock.peek(&mut first).await?;
+    // (To take the call, and to answer.)
+    tokio::time::sleep(me.round_trip * 2).await;
+    if first[0] == 19 {
+        match me.plain {
+            Plain::Swallowed => std::future::pending::<()>().await,
+            // (The connection is cut, not ended, when something was not read.)
+            Plain::Cut => {}
+            _ => _ = sock.read_exact(&mut [0; 68]).await?,
+        }
+        return Ok(());
+    }
+    let mut buf = vec![0; 4096];
+    let (there, keys) = mse_answer::answer(&mut sock, mse::Secret::new(), &t.info_hash, mse::RC4, &mut buf).await?;
+    let keys = keys.unwrap();
+    tokio::time::sleep(me.round_trip).await;
+    let (read, write) = sock.into_split();
+    let read = buf[there].chain(mse::Decrypted { from: read, key: keys.receive });
+    seed(read, mse::Encrypted::new(write, keys.send), me, t, line, id).await
+}
+
+async fn seed(mut read: impl AsyncRead + Unpin, mut write: impl AsyncWrite + Unpin, me: Seeder, t: Arc<Torrent>, line: Arc<Line>, id: u8) -> std::io::Result<()> {
     let mut hs = [0u8; 68];
-    sock.read_exact(&mut hs).await?;
+    read.read_exact(&mut hs).await?;
     if hs[28..48] != t.info_hash {
         return Ok(());
     }
@@ -130,9 +179,8 @@ async fn seed(mut sock: TcpStream, me: Seeder, t: Arc<Torrent>, line: Arc<Line>,
     out.push(5);
     out.extend_from_slice(&bits);
     out.extend_from_slice(&[0, 0, 0, 1, 1]);
-    sock.write_all(&out).await?;
+    write.write_all(&out).await?;
 
-    let (mut read, mut write) = sock.into_split();
     let queue: Arc<Mutex<VecDeque<(Instant, u32, u32, u32)>>> = Default::default();
     let wake = Arc::new(tokio::sync::Notify::new());
     let (q, w) = (queue.clone(), wake.clone());
@@ -203,7 +251,14 @@ struct Scenario {
     silent: usize,
     /// How long the video is played.
     seconds: u32,
+    /// For each seeder, so many addresses before it that hang up on everybody.
+    hang_up: usize,
+    /// So do the first seeders of all, on plain calls: so many, or the network does it for them.
+    encrypted_only: usize,
+    network: Plain,
 }
+
+const OPEN: Scenario = Scenario { name: "", size_mb: 1500, piece_kb: 2048, line_mbit: 100.0, video_mbit: 5.0, seeders: &[], silent: 0, seconds: 5, hang_up: 0, encrypted_only: 0, network: Plain::Taken };
 
 const SCENARIOS: &[Scenario] = &[
     Scenario {
@@ -215,6 +270,7 @@ const SCENARIOS: &[Scenario] = &[
         seeders: &[(60, 4.0, 60, None)],
         silent: 0,
         seconds: 25,
+        ..OPEN
     },
     Scenario {
         name: "phone, big pieces: 25 Mbit line, 60 seeders, 8 MB pieces",
@@ -225,6 +281,7 @@ const SCENARIOS: &[Scenario] = &[
         seeders: &[(60, 4.0, 60, None)],
         silent: 0,
         seconds: 25,
+        ..OPEN
     },
     Scenario {
         name: "home: 200 Mbit line, 40 seeders of all kinds",
@@ -235,6 +292,7 @@ const SCENARIOS: &[Scenario] = &[
         seeders: &[(5, 40.0, 30, None), (15, 5.0, 80, None), (20, 0.5, 150, None)],
         silent: 0,
         seconds: 25,
+        ..OPEN
     },
     Scenario {
         name: "few: 6 seeders, 12 Mbit together",
@@ -245,6 +303,7 @@ const SCENARIOS: &[Scenario] = &[
         seeders: &[(6, 2.0, 80, None)],
         silent: 0,
         seconds: 25,
+        ..OPEN
     },
     Scenario {
         name: "bad ones: 10 good, 20 that stop sending, 10 very slow",
@@ -255,6 +314,7 @@ const SCENARIOS: &[Scenario] = &[
         seeders: &[(10, 3.0, 60, None), (20, 3.0, 60, Some(8)), (10, 0.1, 200, None)],
         silent: 0,
         seconds: 25,
+        ..OPEN
     },
     Scenario {
         name: "silent: 40 seeders among 600 addresses",
@@ -265,6 +325,7 @@ const SCENARIOS: &[Scenario] = &[
         seeders: &[(40, 2.0, 80, None)],
         silent: 14,
         seconds: 25,
+        ..OPEN
     },
     Scenario {
         name: "uneven: 3 fast ones among 50",
@@ -275,6 +336,7 @@ const SCENARIOS: &[Scenario] = &[
         seeders: &[(20, 0.3, 250, None), (3, 80.0, 50, None), (12, 3.0, 100, None), (15, 0.3, 250, None)],
         silent: 5,
         seconds: 5,
+        ..OPEN
     },
     Scenario {
         name: "three: only the 3 fast ones",
@@ -285,6 +347,7 @@ const SCENARIOS: &[Scenario] = &[
         seeders: &[(3, 80.0, 50, None)],
         silent: 0,
         seconds: 5,
+        ..OPEN
     },
     Scenario {
         name: "popular: 200 seeders, the first 100 slow",
@@ -295,6 +358,35 @@ const SCENARIOS: &[Scenario] = &[
         seeders: &[(100, 0.1, 80, None), (100, 2.0, 80, None)],
         silent: 0,
         seconds: 90,
+        ..OPEN
+    },
+    Scenario {
+        name: "hang-ups: 40 seeders among 600 addresses, 160 hang up, 6 seeders encrypted only",
+        seeders: &[(40, 2.0, 80, None)],
+        silent: 10,
+        hang_up: 4,
+        encrypted_only: 6,
+        ..OPEN
+    },
+    Scenario {
+        name: "encrypted: all of 10 seeders take encrypted calls only",
+        seeders: &[(10, 4.0, 80, None)],
+        encrypted_only: 10,
+        ..OPEN
+    },
+    Scenario {
+        name: "cut: a network that cuts plain connections, 40 seeders among 200",
+        seeders: &[(40, 2.0, 80, None)],
+        silent: 4,
+        network: Plain::Cut,
+        ..OPEN
+    },
+    Scenario {
+        name: "swallowed: a network that lets plain connections wait for ever, 40 seeders among 200",
+        seeders: &[(40, 2.0, 80, None)],
+        silent: 4,
+        network: Plain::Swallowed,
+        ..OPEN
     },
 ];
 
@@ -324,9 +416,25 @@ async fn run(sc: &Scenario) -> anyhow::Result<()> {
     let t = Arc::new(make_torrent(sc.size_mb << 20, sc.piece_kb << 10));
     let line = Arc::new(Line { bytes_per_sec: sc.line_mbit * 125_000.0, free_at: Mutex::new(Instant::now()), sent: AtomicU64::new(0) });
     let mut peers: Vec<SocketAddr> = Vec::new();
+    let mut seeders = 0;
     for (count, mbit, round_trip, stalls_after) in sc.seeders {
         for _ in 0..*count {
-            let me = Seeder { rate: mbit * 125_000.0, round_trip: Duration::from_millis(*round_trip), stalls_after: *stalls_after };
+            let round_trip = Duration::from_millis(*round_trip);
+            for _ in 0..sc.hang_up {
+                let l = TcpListener::bind("127.0.0.1:0").await?;
+                peers.push(l.local_addr()?);
+                tokio::spawn(async move {
+                    while let Ok((sock, _)) = l.accept().await {
+                        tokio::spawn(async move {
+                            tokio::time::sleep(round_trip * 2).await;
+                            drop(sock);
+                        });
+                    }
+                });
+            }
+            seeders += 1;
+            let plain = if seeders <= sc.encrypted_only { Plain::HungUp } else { sc.network };
+            let me = Seeder { rate: mbit * 125_000.0, round_trip, stalls_after: *stalls_after, plain };
             let l = TcpListener::bind("127.0.0.1:0").await?;
             let id = peers.len() as u8;
             // (Networks for documentation only.)
@@ -340,7 +448,7 @@ async fn run(sc: &Scenario) -> anyhow::Result<()> {
             let (t, line) = (t.clone(), line.clone());
             tokio::spawn(async move {
                 while let Ok((sock, _)) = l.accept().await {
-                    tokio::spawn(seed(sock, me, t.clone(), line.clone(), id));
+                    tokio::spawn(take_call(sock, me, t.clone(), line.clone(), id));
                 }
             });
         }
@@ -367,6 +475,11 @@ async fn run(sc: &Scenario) -> anyhow::Result<()> {
     let mut s = handle.clone().stream(0).await?;
     let head = read(&mut s, 2 << 20).await;
     drop(s);
+    if head.is_none() {
+        println!("  start: nothing for 60 s");
+        session.stop().await;
+        return Ok(());
+    }
     let mut s = handle.clone().stream(0).await?;
     s.seek(std::io::SeekFrom::Start(t.size - (1 << 20))).await?;
     let tail = read(&mut s, 1 << 20).await;
