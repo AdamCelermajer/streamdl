@@ -291,6 +291,9 @@ class PlayerActivity : ComponentActivity() {
 
     /** The subtitle files there are for the video: saved with it, sent with its stream, or from the addons. The menu lists them after the video's own. */
     private var files: List<MediaItem.SubtitleConfiguration> = emptyList()
+
+    /** What the menu says about each of them. */
+    private var fileInfos: List<SubtitleTrackInfo> = emptyList()
     private val subtitleFiles by lazy { SubtitleFiles(lifecycleScope) }
 
     /** Shows one of them ([shownFile]) in the place of the video's own subtitles. A new one for each player. */
@@ -1033,7 +1036,7 @@ class PlayerActivity : ComponentActivity() {
 
     /**
      * Looks for the subtitle files of the video: those saved with a download, those that came with the stream, and
-     * those the installed subtitle addons (e.g. OpenSubtitles) have for it, each addon's when it has answered.
+     * those the installed subtitle addons have for it, each addon's when it has answered.
      * The video waits for none of it.
      */
     private suspend fun gatherSubtitles(request: PlayRequest) {
@@ -1054,9 +1057,12 @@ class PlayerActivity : ComponentActivity() {
         val preferred = preferredSubtitleLanguages()
         val saved = savedSubtitles
         // (There can be hundreds.)
-        val found = withContext(Dispatchers.Default) { addonSubtitles(fromAddons, preferred + downloadLanguages(), saved, request.stream?.subtitles.orEmpty()) }
+        val (found, infos) = withContext(Dispatchers.Default) {
+            addonSubtitles(fromAddons, preferred + downloadLanguages(), saved, request.stream?.subtitles.orEmpty()).let { all -> all to all.map { subtitleInfo(it) } }
+        }
         if (found.isEmpty() || player == null || failed || ended) return
         files = found
+        fileInfos = infos
         // Those that are the most likely to be asked for are here before they are.
         if (prefs?.subtitleLanguage != "") files.filter { it.language == preferred.firstOrNull() && it.uri !in deadFiles }.take(FILES_AHEAD).forEach(subtitleFiles::get)
         // Its subtitle button may have to be turned on (see [createView]), also when nothing moves.
@@ -1127,6 +1133,7 @@ class PlayerActivity : ComponentActivity() {
         hideFile()
         savedSubtitles = emptyList()
         files = emptyList()
+        fileInfos = emptyList()
         deadFiles.clear()
         subtitleFiles.forget()
     }
@@ -1750,7 +1757,7 @@ class PlayerActivity : ComponentActivity() {
         val file = wantedFile ?: shownFile
         val shown = if (file != null) files.indexOf(file).let { if (it < 0) -1 else subtitles.size + it } else subtitles.indexOfFirst { (group, i) -> group.isTrackSelected(i) }
         // By language, and each by where it comes from (the controller would call every addon file "<Language>, Supplementary").
-        val infos = subtitles.map { (group, i) -> subtitleInfo(group.getTrackFormat(i)) } + files.map { subtitleInfo(it) }
+        val infos = subtitles.map { (group, i) -> subtitleInfo(group.getTrackFormat(i)) } + fileInfos
 
         val audio = menuTracks(tracks, C.TRACK_TYPE_AUDIO)
         menuAudio = audio

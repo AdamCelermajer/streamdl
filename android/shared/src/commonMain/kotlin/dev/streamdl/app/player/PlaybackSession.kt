@@ -248,7 +248,7 @@ internal class PlaybackSession(
             fail("This file was moved or deleted.", canRetry = false)
             return
         }
-        // On their way while the saved position is read (most often they are there already).
+        // On their way while the link and the saved position are looked for.
         source.prefetchSubtitles(request.kind, request.videoId, request.stream)
         val refused = engine.refuses(sanitizeHeaders(request.headers))
         if (refused != null) {
