@@ -12,7 +12,8 @@ the video took 9 to over 90 seconds.
 
 - **Who is asked for what** (`src/piece_tracker.rs`, rewritten). A piece is shared out block by block (16 KB) to
   many peers, so the piece the player waits for comes from everybody at once. A block that is late is asked of a
-  second peer, and the first answer counts. A piece with a wrong checksum is fetched again from one peer alone, to
+  second peer, and the first answer counts: where the player reads next, 0.3 s after it was asked of somebody who has
+  not sent anything yet. A piece with a wrong checksum is fetched again from one peer alone, to
   find out who sends bad data. Only selected pieces are queued.
 - **How much is asked** (`src/torrent_state/live/pace.rs`, new; the requester in `live/mod.rs`). The requests at a
   peer follow its measured speed and answer time. Peers that stop sending lose their requests to others.
@@ -82,9 +83,13 @@ start, and for a jump, in seconds:
 |---|---|---|---|---|
 | phone: 25 Mbit/s, 60 seeders | 19.5 | 2.5 | 9-11 | 1.8-2.1 |
 | the same with 8 MB pieces | 35.5 | 5.5 | 18-28 | 3.1 |
-| home: 200 Mbit/s, 40 seeders of all kinds | 9.0 | 1.3 | 6-9 | 0.5-0.8 |
+| home: 200 Mbit/s, 40 seeders of all kinds | 9.0 | 0.5 | 6-9 | 0.5-0.8 |
 | 6 seeders with 12 Mbit/s together | 35.8 | 5.8 | 19-34 | 5.7 |
-| 10 good seeders, 30 bad ones | 16.2 | 4.5 | 12-38 | 1.3-1.6 |
+| 10 good seeders, 30 bad ones | 16.2 | 4.2 | 12-38 | 1.3-1.6 |
+
+With 40 seeders among 600 addresses that mostly never answer it starts after 3.6 s (8.6 s when an address takes a place
+before it answers), with 3 fast seeders among 50 after 0.8 s (12.5 s). Of 200 seeders whose first 100 are slow, the
+fast ones take over within a minute.
 
 Real torrents on a line held at 25 Mbit/s: Debian starts after 4.3 s and jumps in 3.5 to 4.3 s, Tears of Steel after
 5.8 s and in 3.7 to 5.6 s (upstream there: 20 s, and 81 to over 90 s). When none of 140 addresses sends anything

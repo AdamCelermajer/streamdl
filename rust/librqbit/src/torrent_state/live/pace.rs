@@ -29,6 +29,8 @@ struct Meter {
     rate: Option<f64>,
     from: Option<Instant>,
     chunks: u32,
+    /// The time between two chunks, as long as there is no rate yet.
+    so_far: Option<Duration>,
 }
 
 impl Meter {
@@ -42,6 +44,7 @@ impl Meter {
         self.chunks += 1;
         let took = now.saturating_duration_since(from);
         if took < SAMPLE {
+            self.so_far = Some(took / self.chunks);
             return;
         }
         let sample = f64::from(self.chunks) / took.as_secs_f64();
@@ -110,12 +113,17 @@ impl Pace {
     pub fn each(&self) -> Duration {
         match self.meter.rate {
             Some(r) => Duration::from_secs_f64(1.0 / r.max(0.02)),
-            None => UNKNOWN_EACH,
+            None => self.meter.so_far.map_or(UNKNOWN_EACH, |e| e.min(UNKNOWN_EACH)),
         }
     }
 
     fn first(&self) -> Duration {
         self.latency.map(|l| l.max(self.each())).unwrap_or(UNKNOWN_LATENCY)
+    }
+
+    /// It has sent something.
+    pub fn is_proven(&self) -> bool {
+        self.latency.is_some() && !self.stalled
     }
 
     /// How long a single chunk takes, asked of the peer when it has nothing else to do.

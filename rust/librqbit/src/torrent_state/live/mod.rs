@@ -1480,9 +1480,9 @@ impl PeerHandler {
             .peers
             .with_live_mut(self.addr, "next_work", |live| {
                 let owed = live.requested_inflight_count();
-                let (first_in, each_in, alone_in) = {
+                let (first_in, each_in, alone_in, proven) = {
                     let pace = self.pace.lock();
-                    (pace.next(owed), pace.each(), pace.alone())
+                    (pace.next(owed), pace.each(), pace.alone(), pace.is_proven())
                 };
                 let work = {
                     let mut g = self.state.lock_write("next_work");
@@ -1494,6 +1494,7 @@ impl PeerHandler {
                         first_in,
                         each_in,
                         alone_in,
+                        proven,
                         line,
                         priority_pieces: self.state.streams.iter_next_pieces(&self.state.lengths),
                         file_priorities,

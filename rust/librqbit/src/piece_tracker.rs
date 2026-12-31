@@ -26,6 +26,10 @@ use crate::{
 const MAX_SUSPICION: u8 = 3;
 /// A chunk that has not come this long after it was due is asked of another peer too.
 const OVERDUE: Duration = Duration::from_millis(500);
+/// Where a stream reads next it is this long, ...
+const OVERDUE_URGENT: Duration = Duration::from_millis(250);
+/// ... and this long after it was asked of a peer that has not sent anything yet: many never do.
+const UNPROVEN: Duration = Duration::from_millis(300);
 /// The same for a piece no stream waits for.
 const OVERDUE_DOWNLOAD: Duration = Duration::from_secs(5);
 /// A piece without overdue chunks is not looked at again for this long.
@@ -38,6 +42,8 @@ struct Ask {
     peer: PeerHandle,
     /// When the chunk should be here, as far as the peer's speed so far tells.
     due: Instant,
+    /// From then on another peer is asked too, if a stream reads it next.
+    help_at: Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +175,8 @@ where
     pub each_in: Duration,
     /// The same as `first_in` if the peer had nothing else to send before.
     pub alone_in: Duration,
+    /// It has sent something: the times above are measured, not guessed.
+    pub proven: bool,
     /// None: nothing is known yet.
     pub line: Option<Line>,
     /// What the streams read next, the most urgent first.
@@ -176,6 +184,16 @@ where
     pub file_priorities: &'a FilePriorities,
     pub file_infos: &'a FileInfos,
     pub peer_has_piece: P,
+}
+
+impl<I, P> WorkRequest<'_, I, P>
+where
+    I: Iterator<Item = Wanted>,
+    P: Fn(ValidPieceIndex) -> bool,
+{
+    fn ask(&self, now: Instant, due: Instant) -> Ask {
+        Ask { peer: self.peer, due, help_at: if self.proven { due + OVERDUE_URGENT } else { now + UNPROVEN } }
+    }
 }
 
 /// What to do with a chunk that has arrived.
@@ -253,7 +271,9 @@ impl PieceTracker {
             let mut max = req.max_chunks;
             if let Some(line) = req.line {
                 let done_in = Duration::from_secs_f64((before as f64 / line.chunks_per_sec.max(0.1)).min(3600.0)) + line.typical + SLACK;
-                if req.alone_in > done_in + line.typical {
+                // (What a slow peer still has to send counts. A fast one is needed here, whatever it has to do.)
+                let is_slow = req.alone_in > line.typical * 3;
+                if (if is_slow { req.first_in } else { req.alone_in }) > done_in + line.typical {
                     left_to_others.push(piece);
                     continue;
                 }
@@ -335,7 +355,7 @@ impl PieceTracker {
         let mut chunks = Vec::with_capacity(max.min(s.missing));
         for (i, c) in s.chunks.iter_mut().enumerate().filter(|(_, c)| **c == Chunk::Missing).take(max) {
             let due = now + req.first_in + req.each_in * chunks.len() as u32;
-            *c = Chunk::Asked(Ask { peer: req.peer, due }, None);
+            *c = Chunk::Asked(req.ask(now, due), None);
             #[allow(clippy::cast_possible_truncation)]
             chunks.push(i as u32);
         }
@@ -363,14 +383,14 @@ impl PieceTracker {
             let mine = now + req.first_in + req.each_in * chunks.len() as u32;
             // Clearly sooner, not just by a little: both copies may have to be paid for.
             let sooner = patience.is_none() && mine + req.first_in / 2 + SLACK < first.due;
-            let overdue = now > first.due + patience.unwrap_or(OVERDUE);
+            let overdue = now > patience.map_or(first.help_at, |p| first.due + p);
             if first.peer == req.peer || !(overdue || sooner) {
                 continue;
             }
             match second {
-                Some(s) if s.peer == req.peer || now < s.due + OVERDUE => continue,
+                Some(s) if s.peer == req.peer || now < patience.map_or(s.help_at, |_| s.due + OVERDUE) => continue,
                 // Both keep us waiting: the second one's place is taken.
-                _ => *second = Some(Ask { peer: req.peer, due: mine }),
+                _ => *second = Some(req.ask(now, mine)),
             }
             #[allow(clippy::cast_possible_truncation)]
             chunks.push(i as u32);
@@ -585,14 +605,20 @@ mod tests {
         }
 
         fn ask_on(&mut self, line: Option<Line>, who: u8, max: usize, stream: &[u32], first_ms: u64) -> Option<(u32, Vec<u32>)> {
+            self.ask_as(line, who, max, stream, first_ms, first_ms, true)
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn ask_as(&mut self, line: Option<Line>, who: u8, max: usize, stream: &[u32], first_ms: u64, alone_ms: u64, proven: bool) -> Option<(u32, Vec<u32>)> {
             let priority: Vec<_> = stream.iter().enumerate().map(|(n, i)| Wanted { piece: self.piece(*i), urgent: n < 2 }).collect();
             self.t
                 .next_work(WorkRequest {
                     peer: peer(who),
                     max_chunks: max,
                     first_in: Duration::from_millis(first_ms),
-                    alone_in: Duration::from_millis(first_ms),
+                    alone_in: Duration::from_millis(alone_ms),
                     each_in: Duration::from_millis(1),
+                    proven,
                     line,
                     priority_pieces: priority.into_iter(),
                     file_priorities: &vec![0],
@@ -712,6 +738,30 @@ mod tests {
         let mut t = tracker(4, false);
         let line = Some(Line { chunks_per_sec: 2000.0, typical: Duration::from_millis(1) });
         assert_eq!(t.ask_on(line, 2, 4, &[0, 1, 2], 101), Some((0, vec![0, 1, 2])));
+    }
+
+    #[test]
+    fn what_a_slow_peer_still_has_to_send_counts() {
+        let line = Some(Line { chunks_per_sec: 40.0, typical: Duration::from_millis(50) });
+        // Alone it would bring something in time, but not after what it owes.
+        let mut t = tracker(4, false);
+        assert_eq!(t.ask_as(line, 1, 1, &[0, 1, 2], 250, 250, true), Some((0, vec![0])));
+        assert_eq!(t.ask_as(line, 1, 1, &[0, 1, 2], 500, 250, true), Some((2, vec![0])));
+        // A fast one is needed at the front all the same.
+        assert_eq!(t.ask_as(line, 2, 1, &[0, 1, 2], 500, 50, true), Some((0, vec![1])));
+    }
+
+    #[test]
+    fn one_that_never_sent_anything_is_not_waited_for_long() {
+        let mut t = tracker(3, false);
+        // (Only the first two pieces are urgent.)
+        assert_eq!(t.ask_as(None, 1, 4, &[0, 1, 2], 400, 400, false), Some((0, vec![0, 1, 2, 3])));
+        assert_eq!(t.ask(2, 4, &[0, 1, 2], 400), Some((1, vec![0, 1, 2, 3])));
+        assert_eq!(t.ask_as(None, 1, 4, &[0, 1, 2], 400, 400, false), Some((2, vec![0, 1, 2, 3])));
+        assert_eq!(t.ask(3, 9, &[0, 1, 2], 350), None);
+        std::thread::sleep(UNPROVEN + Duration::from_millis(10));
+        assert_eq!(t.ask(3, 9, &[0, 1, 2], 350), Some((0, vec![0, 1, 2, 3])));
+        assert_eq!(t.ask(3, 9, &[0, 1, 2], 350), None);
     }
 
     #[test]
