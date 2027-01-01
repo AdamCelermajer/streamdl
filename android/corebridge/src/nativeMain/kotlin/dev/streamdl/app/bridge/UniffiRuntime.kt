@@ -193,6 +193,14 @@ public object FfiConverterLong : FfiConverter<Long, Long> {
     override fun write(value: Long, buf: ByteBuffer): Unit = buf.putLong(value)
 }
 
+public object FfiConverterULong : FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong = value.toULong()
+    override fun read(buf: ByteBuffer): ULong = lift(buf.getLong())
+    override fun lower(value: ULong): Long = value.toLong()
+    override fun allocationSize(value: ULong): ULong = 8UL
+    override fun write(value: ULong, buf: ByteBuffer): Unit = buf.putLong(value.toLong())
+}
+
 public object FfiConverterFloat : FfiConverter<Float, Float> {
     override fun lift(value: Float): Float = value
     override fun read(buf: ByteBuffer): Float = buf.getFloat()
