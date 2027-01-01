@@ -47,6 +47,8 @@ internal data class MpvState(
     val failed: Boolean = false,
     val volume: Int = 100,
     val muted: Boolean = false,
+    /** The sound output does not work: the film goes on without. */
+    val silent: Boolean = false,
     val tracks: List<MpvTrack> = emptyList(),
     val chapters: List<Chapter> = emptyList(),
     /** Its pictures are brighter than ordinary ones. */
@@ -162,7 +164,7 @@ internal class Mpv(
             loadedMs = 0
             lineMs = null
             file = OpenFile(number)
-            changed { MpvState(video = number, volume = it.volume, muted = it.muted) }
+            changed { MpvState(video = number, volume = it.volume, muted = it.muted, silent = it.silent) }
             for ((name, value) in options) run("set", name, value)
             // (One by one: a comma would end a header in a list.)
             run("change-list", "http-header-fields", "clr", "")
@@ -336,7 +338,7 @@ internal class Mpv(
     private fun loop(lib: LibMpv, made: Pointer) {
         while (!closed) {
             // It sleeps until something happens; the place in the video moves by itself.
-            var wait = now.value.run { if (!started || paused || ended) -1.0 else if (watched || starved || seeking || asksForLine) WATCHED_S else ALONE_S }
+            var wait = now.value.run { if (!started || paused || ended) -1.0 else if (watched || starved || seeking || asksForLine || sound.doubts) WATCHED_S else ALONE_S }
             if (onWindow != null && ownWindow == 0L) wait = 0.02
             if (asked.isNotEmpty()) wait = 0.0
             while (true) {
@@ -441,6 +443,7 @@ internal class Mpv(
             // (A list of addresses can have gone on to the next one: it failed when nothing is left.)
             Watched.IDLE -> if (yes && file.begun && file.error) changed { it.copy(failed = true, started = false) }
             Watched.TRACKS -> if (file.begun) changed { it.copy(tracks = tracks()) }
+            Watched.OUTPUTS -> soundAgain()
             Watched.CHAPTERS -> if (file.begun) changed { it.copy(chapters = chapters()) }
         }
     }
@@ -457,6 +460,32 @@ internal class Mpv(
         if (watched || state.starved || state.seeking || isNearEnd) loadedMs = double("demuxer-cache-time")?.let { (it * 1000).toLong() } ?: 0
         if (asksForLine) double("sub-start")?.let { lineMs = (it * 1000).toLong() }
         quality.look(playing)
+        if (!state.silent) lookAtSound(playing && !file.jumping)
+    }
+
+    private val sound = SoundRule()
+
+    /** The outputs it chooses from, to go back to. */
+    private var outputs = ""
+
+    private fun lookAtSound(steady: Boolean) {
+        when (sound.look(System.nanoTime() / 1_000_000, steady, double("time-pos"), double("audio-pts")) { (double("demuxer-cache-duration") ?: 0.0) > MORE_S }) {
+            SoundRule.Act.NOTHING -> Unit
+            SoundRule.Act.AGAIN -> run("ao-reload")
+            SoundRule.Act.WITHOUT -> {
+                outputs = property("ao").orEmpty()
+                run("set", "ao", "null")
+                changed { it.copy(silent = true) }
+            }
+        }
+    }
+
+    /** There is another output now, or another is the usual one. */
+    private fun soundAgain() {
+        if (!now.value.silent) return
+        sound.forget()
+        run("set", "ao", outputs)
+        changed { it.copy(silent = false) }
     }
 
     private fun tracks(): List<MpvTrack> = list("track-list").mapNotNull { of ->
@@ -521,6 +550,7 @@ internal class Mpv(
         IDLE("idle-active", LibMpv.FORMAT_FLAG),
         TRACKS("track-list", LibMpv.FORMAT_NONE),
         CHAPTERS("chapter-list", LibMpv.FORMAT_NONE),
+        OUTPUTS("audio-device-list", LibMpv.FORMAT_NONE),
     }
 
     private companion object {
@@ -533,6 +563,9 @@ internal class Mpv(
         /** How often it is asked where the video is, and how it goes: when somebody looks at that, and else. */
         const val WATCHED_S = 0.25
         const val ALONE_S = StepRule.WINDOW_MS / 1000.0
+
+        /** So much (s) is there to be played: it is not for want of that that nothing is heard. */
+        const val MORE_S = 0.5
 
         /** The next episode is looked for that long before the end. */
         const val NEAR_END_MS = 5 * 60_000L

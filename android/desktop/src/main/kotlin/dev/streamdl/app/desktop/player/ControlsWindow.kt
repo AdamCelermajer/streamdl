@@ -233,6 +233,9 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
             delaySound(0)
             delayOf = null
         }
+        val silent = player.mpv.state.value.silent
+        if (silent && !this.silent) touched()
+        this.silent = silent
         player.mpv.watched = shown
         placeSubtitles()
         val text = session to player.small.on
@@ -246,6 +249,8 @@ internal class ControlsWindow(private val player: DesktopPlayer, private val sur
         // (Pulled at fast, the small window can leave them behind by the last step on Windows.)
         if (Os.current == Os.WINDOWS && player.small.on) follow()
     }
+
+    private var silent = false
 
     private var subtitlePlace = 100
 

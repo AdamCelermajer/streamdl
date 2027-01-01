@@ -43,7 +43,8 @@
   (the same three kinds, with delay, size, height and background), playback speed, volume with the wheel, and full screen. Keys: space for pause, left and
   right for 10 s, up and down for the volume, F for full screen, M for mute, N for the next episode, C for the subtitles, A for the sound,
   Escape to go back. On Windows and Mac P or a button makes the window a small one over all other programs, without a stop: move it with
-  the mouse, pull at a corner for its size; P, Escape or a double click makes it large again.
+  the mouse, pull at a corner for its size; P, Escape or a double click makes it large again. When the sound output of the
+  computer stops responding, the film goes on without sound and says so; the sound is back when the output changes.
 - **Next episode**: a button in the player, and near the end a card with a countdown. It plays the
   download if there is one, else the stream of the same addon and quality (`bingeGroup`); if there
   is neither, the stream sheet opens for that episode. Also from a headset and in
@@ -91,6 +92,9 @@ Download/StreamDL/
   title's folder has a small hidden file (`.streamdl.json`) with the names and descriptions. There
   are no links in it.
 - **Permission**: none on Android 11 and later; Android 8 to 10 ask once.
+- **HLS playlists** (`.m3u8`) of movies and episodes are saved as one video without encoding anything again: MPEG-TS as `.ts`,
+  fragmented MP4 as `.mp4`, also when the sound has a playlist of its own (of several sounds, the one the playlist names
+  first). Live, encrypted and MPEG-TS streams with separate sound can only be played; on iPhone all of them.
 - **Other apps**: the menu of a finished video has "Open in another app" and "Share".
 
 On iPhone they are in the app's folder in the Files app, and deleting the app deletes them.

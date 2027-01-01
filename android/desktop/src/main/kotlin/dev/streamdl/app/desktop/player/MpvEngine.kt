@@ -34,7 +34,7 @@ internal class MpvEngine(private val mpv: Mpv, private val languages: List<Strin
     private var disposed = false
 
     /** What mpv says of this video; that it is opened as long as it speaks of another. */
-    private val now: MpvState get() = mpv.state.value.let { if (it.video == video && !disposed) it else MpvState(volume = it.volume, muted = it.muted) }
+    private val now: MpvState get() = mpv.state.value.let { if (it.video == video && !disposed) it else MpvState(volume = it.volume, muted = it.muted, silent = it.silent) }
 
     override fun open(video: EngineVideo) {
         if (disposed) return

@@ -50,6 +50,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.desktop.SmallWindow
 import dev.streamdl.app.live.clockText
@@ -104,6 +105,8 @@ private fun Controls(player: DesktopPlayer, session: PlaybackSession, controls: 
         AnimatedVisibility(bars || ui.waiting, Modifier.align(Alignment.TopCenter), enter = fadeIn(fade), exit = fadeOut(fade)) {
             Box(Modifier.fillMaxWidth().height(120.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)))) {
                 SquareButton(Ph.Back, "Back", Modifier.staysUnderMouse(controls).offset(x = PageSide - 9.dp, y = 18.dp).handOverLink(), onClick = player::close)
+                val silent by remember { derivedStateOf { mpv.value.silent } }
+                if (silent) Text("No sound: the sound output does not respond", Modifier.align(Alignment.TopCenter).padding(top = 28.dp, start = 80.dp, end = 80.dp), style = DeskText.Body, color = Palette.Text, textAlign = TextAlign.Center)
             }
         }
         Waiting(session)
