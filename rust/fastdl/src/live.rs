@@ -1,9 +1,22 @@
-//! Addresses that are for playing only: playlists (HLS, DASH) and radio streams without an end.
+//! Playlist detection and download limits for on-demand streams.
 //! Saved like a file, a playlist would be a few lines of text and a radio stream would go on
 //! until the storage is full.
 
 use reqwest::header::{HeaderMap, CONTENT_TYPE};
 use reqwest::Url;
+
+/// Limits carried with a queued download, including across link refreshes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HlsLimits {
+    pub max_height: u32,
+    pub max_bytes: Option<u64>,
+}
+
+impl Default for HlsLimits {
+    fn default() -> Self {
+        Self { max_height: 2160, max_bytes: None }
+    }
+}
 
 const PLAYLIST_ENDINGS: [&str; 7] = [".m3u8", ".m3u", ".mpd", ".pls", ".ism", ".isml", "/manifest"];
 
@@ -69,4 +82,16 @@ mod tests {
         assert!(not_a_file(&headers(&[("content-type", "video/mp4")]), None).is_none());
         assert!(not_a_file(&headers(&[]), None).is_none());
     }
+}
+
+/// A possible HLS download. Only a finished, supported media playlist may be saved.
+pub fn is_hls_address(url: &Url) -> bool {
+    url.path().get(url.path().len().saturating_sub(5)..).is_some_and(|s| s.eq_ignore_ascii_case(".m3u8"))
+}
+
+pub(crate) fn is_hls_type(headers: &HeaderMap) -> bool {
+    headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|value| {
+        let kind = value.split(';').next().unwrap_or("").trim();
+        PLAYLIST_TYPES[..4].iter().any(|s| s.eq_ignore_ascii_case(kind))
+    })
 }

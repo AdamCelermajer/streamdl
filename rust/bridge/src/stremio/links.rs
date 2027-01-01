@@ -99,6 +99,7 @@ mod unit {
     fn source(json: &str) -> StreamSource {
         let stream: Stream = serde_json::from_str(json).unwrap();
         let origin = map::StreamOrigin {
+            external: false,
             addon_url: "https://a.example/manifest.json",
             addon_name: "A",
             kind: "movie",

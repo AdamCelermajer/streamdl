@@ -2278,3 +2278,77 @@ fn downloads_go_in_order() {
     assert_eq!(names(&d), ["a1x4", "a1x10", "a2x1", "a0x1", "f", "b1x1"]);
     d.shutdown();
 }
+
+#[test]
+fn hls_vod_downloads_as_ts_with_limits_and_is_rejected_for_external_transfers() {
+    let seg: Vec<u8> = (0..10 * 188).map(|k| if k % 188 == 0 { 0x47 } else { (k * 13) as u8 }).collect();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seg_data = seg.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let seg = seg_data.clone();
+            std::thread::spawn(move || {
+                let mut conn = conn;
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if !matches!(conn.read(&mut byte), Ok(1)) {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let line = String::from_utf8_lossy(&head);
+                let path = line.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+                let (kind, body): (&str, Vec<u8>) = match path {
+                    "/master.m3u8" => (
+                        "application/vnd.apple.mpegurl",
+                        b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080\nv1080.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=1280x720\nv720.m3u8\n".to_vec(),
+                    ),
+                    "/v720.m3u8" => (
+                        "application/vnd.apple.mpegurl",
+                        b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\ns0.ts\n#EXTINF:2.0,\ns1.ts\n#EXT-X-ENDLIST\n".to_vec(),
+                    ),
+                    "/s0.ts" | "/s1.ts" => ("video/mp2t", seg),
+                    _ => ("text/plain", Vec::new()),
+                };
+                let status = if body.is_empty() { "404 Not Found" } else { "200 OK" };
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = conn.write_all(&body);
+            });
+        }
+    });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+    let mut stream = url_stream(&format!("http://127.0.0.1:{port}/master.m3u8"));
+    stream.filename = Some("Show.mkv".into());
+    let meta = snapshot("tt90", "movie", "Hls Film", Some(2026), None, None);
+    crate::ctx::runtime()
+        .block_on(d.start_best_limited(vec![stream.clone()], meta.clone(), 720, Some(1_000_000)))
+        .unwrap();
+    wait_for("hls download to finish", 30, || d.list().is_empty());
+    let saved = offline.library().movies;
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].file_path.ends_with(".ts"), "expected .ts, got {}", saved[0].file_path);
+    let data = std::fs::read(&saved[0].file_path).unwrap();
+    assert_eq!(data.len(), seg.len() * 2);
+    assert_eq!(&data[..seg.len()], seg.as_slice());
+    assert_eq!(&data[seg.len()..], seg.as_slice());
+    d.shutdown();
+
+    // External transfers (iOS) must reject HLS playlists before queueing.
+    let tmp2 = tempfile::tempdir().unwrap();
+    let (ctx2, _events2) = test_ctx_full(tmp2.path(), true, Some(vec![7u8; 32]), true);
+    let offline2 = Offline::open(ctx2.clone()).unwrap();
+    let d2 = Downloads::with_refetch(ctx2.clone(), offline2, fresh(None)).unwrap();
+    let err = crate::ctx::runtime().block_on(d2.start_best_limited(vec![stream], meta, 720, None)).unwrap_err();
+    assert!(err.to_string().contains("only be played"), "{err}");
+    d2.shutdown();
+}

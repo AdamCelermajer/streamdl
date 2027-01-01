@@ -756,7 +756,7 @@ void uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(uint64_t ptr, Ru
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_START_BEST_DOWNLOAD
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_START_BEST_DOWNLOAD
-uint64_t uniffi_stremio_bridge_fn_method_bridge_start_best_download(uint64_t ptr, RustBuffer streams, RustBuffer meta
+uint64_t uniffi_stremio_bridge_fn_method_bridge_start_best_download(uint64_t ptr, RustBuffer streams, RustBuffer meta, uint32_t max_height, RustBuffer max_bytes
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_START_BROWSER_LOGIN

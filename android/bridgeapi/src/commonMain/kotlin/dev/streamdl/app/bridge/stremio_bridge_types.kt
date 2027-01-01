@@ -663,7 +663,7 @@ public interface BridgeInterface {
      * cannot be reached), the next one is tried, up to four of them. The download keeps its id.
      * A torrent takes the place of a torrent only.
      */
-    suspend fun `startBestDownload`(`streams`: List<StreamItem>, `meta`: MetaSnapshot): kotlin.String
+    suspend fun `startBestDownload`(`streams`: List<StreamItem>, `meta`: MetaSnapshot, `maxHeight`: kotlin.UInt, `maxBytes`: kotlin.ULong?): kotlin.String
     
     /**
      * Signing in on Stremio's own page, step 1: the pages to open in the browser, one of them.
@@ -2148,7 +2148,7 @@ data class StreamItem (
     var `playable`: kotlin.Boolean
     , 
     /**
-     * Download button enabled: as `playable`, but not for a playlist (HLS, DASH): it is no file.
+     * Download button enabled: playable files and potential on-demand HLS videos.
      */
     var `downloadable`: kotlin.Boolean
     , 

@@ -288,6 +288,7 @@ pub struct StreamOrigin<'a> {
     pub id_prefix: &'a str,
     /// `Ctx::torrents_usable`.
     pub torrents: bool,
+    pub external: bool,
 }
 
 pub fn stream_item(s: &Stream, index: usize, o: &StreamOrigin) -> StreamItem {
@@ -330,7 +331,7 @@ pub fn stream_item(s: &Stream, index: usize, o: &StreamOrigin) -> StreamItem {
         StreamSource::Torrent { .. } => o.torrents,
         _ => false,
     };
-    let playlist = matches!(&s.source, CoreStreamSource::Url { url } if fastdl::live::is_playlist_address(url));
+    let play_only = matches!(&s.source, CoreStreamSource::Url { url } if !crate::types::downloadable_address(url, o.kind, o.external));
     let hints = &s.behavior_hints;
     StreamItem {
         id: format!("{}-{}", o.id_prefix, index),
@@ -347,7 +348,7 @@ pub fn stream_item(s: &Stream, index: usize, o: &StreamOrigin) -> StreamItem {
         meta_id: o.meta_id.to_owned(),
         video_id: o.video_id.to_owned(),
         playable: usable,
-        downloadable: usable && !playlist,
+        downloadable: usable && !play_only,
         subtitles: if usable { subtitle_tracks(&s.subtitles, "s", o.addon_name) } else { Vec::new() },
     }
 }
@@ -400,8 +401,27 @@ mod unit {
     }
 
     #[test]
+    fn hls_downloads_need_a_video_and_an_in_process_downloader() {
+        let item = |kind: &str, external, url| {
+            let origin = StreamOrigin { external, addon_url: "", addon_name: "", kind, meta_id: "c", video_id: "c", id_prefix: "0", torrents: false };
+            let stream = serde_json::from_value(serde_json::json!({"url": url})).unwrap();
+            let item = stream_item(&stream, 0, &origin);
+            assert!(item.playable);
+            assert_eq!(item.downloadable, item.downloadable_url(external));
+            item.downloadable
+        };
+        let hls = "https://a.example/master.M3U8?token=x";
+        for kind in ["movie", "series", "Anime"] {
+            assert!(item(kind, false, hls));
+            assert!(!item(kind, true, hls));
+            assert!(!item(kind, false, "https://a.example/master.mpd"));
+        }
+        assert!(!item("channel", false, hls));
+    }
+
+    #[test]
     fn a_playlist_is_played_but_not_downloaded() {
-        let origin = StreamOrigin { addon_url: "", addon_name: "", kind: "tv", meta_id: "c", video_id: "c", id_prefix: "0", torrents: false };
+        let origin = StreamOrigin { external: false, addon_url: "", addon_name: "", kind: "tv", meta_id: "c", video_id: "c", id_prefix: "0", torrents: false };
         let item = |json: &str| stream_item(&serde_json::from_str::<Stream>(json).unwrap(), 0, &origin);
         let channel = item(r#"{"url":"https://a.example/live/master.m3u8?t=1","behaviorHints":{"notWebReady":true,"proxyHeaders":{"request":{"Referer":"https://a.example/"}}}}"#);
         assert!(channel.playable && !channel.downloadable);
@@ -412,7 +432,7 @@ mod unit {
 
     #[test]
     fn a_stream_brings_its_subtitles() {
-        let origin = StreamOrigin { addon_url: "", addon_name: "Films", kind: "movie", meta_id: "c", video_id: "c", id_prefix: "0", torrents: false };
+        let origin = StreamOrigin { external: false, addon_url: "", addon_name: "Films", kind: "movie", meta_id: "c", video_id: "c", id_prefix: "0", torrents: false };
         let item = |json: &str| stream_item(&serde_json::from_str::<Stream>(json).unwrap(), 0, &origin);
         let files = r#"[{"id":"x","lang":"eng","label":" ","url":"https://a.example/1.srt"},{"id":"x","lang":"English","label":"SDH","url":"http://a.example/2.vtt"},
             {"id":"f","lang":"eng","url":"file:///etc/passwd"},{"id":"n","lang":"eng","url":"no link"},

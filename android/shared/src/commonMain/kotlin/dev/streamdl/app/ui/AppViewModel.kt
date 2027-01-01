@@ -504,7 +504,7 @@ class AppViewModel : ViewModel() {
             try {
                 val core = CoreProvider.await()
                 val worked = withContext(ioDispatcher) { core.downloadedGroup(video.metaId) }
-                val wish = _smartPrefs.value.wishFor(video, runtime).copy(worked = worked, linksFirst = Platform.current.torrentsNeedApp)
+                val wish = _smartPrefs.value.wishFor(video, runtime).copy(worked = worked, linksFirst = Platform.current.torrentsNeedApp, enforceHlsLimit = true)
                 val (streams, picked) = pickingSlots.withPermit {
                     val streams = withContext(Dispatchers.Default) {
                         gatherStreams(
@@ -520,7 +520,7 @@ class AppViewModel : ViewModel() {
                     return@launch
                 }
                 if (!Torrents.gate.before(stream, watching = false)) return@launch
-                val id = queue(core) { startBestDownload(picked, video) }
+                val id = queue(core) { startBestDownload(picked, video, wish.maxHeight.toUInt(), wish.limitBytes?.toULong()) }
                 _picking.update { it - key }
                 val what = Torrents.gate.startText(name, stream)
                 if (!quiet) say(listOf(what, describePick(stream, video.name)).filter { it.isNotEmpty() }.joinToString(": "))

@@ -368,7 +368,7 @@ impl Torrents {
 
 impl Engine for TorrentEngine {
 
-    fn add(&self, _download_id: &str, link: &str, out_dir: &Path, _headers: &[(String, String)]) -> Option<ItemId> {
+    fn add(&self, _download_id: &str, link: &str, out_dir: &Path, _headers: &[(String, String)], _hls: fastdl::live::HlsLimits) -> Option<ItemId> {
         let req = parse_magnet(link)?;
         let id = self.next_id.fetch_add(1, SeqCst);
         self.lock().push(Item {

@@ -1443,6 +1443,7 @@ impl Stremio {
                             Ok(ResourceResponse::Streams { streams }) => {
                                 let prefix = format!("a{index}");
                                 let origin = map::StreamOrigin {
+                                    external: this.ctx.config.external_transfers,
                                     addon_url: &addon_url,
                                     addon_name: &addon_name,
                                     kind: &kind,
@@ -1483,7 +1484,7 @@ impl Stremio {
         let addon = addons.iter().find(|addon| addon.transport_url == kept.addon)?;
         let (addon_url, addon_name) = (addon.transport_url.to_string(), addons::addon_name(addon));
         let origin =
-            map::StreamOrigin { addon_url: &addon_url, addon_name: &addon_name, kind, meta_id, video_id, id_prefix: "own", torrents: self.ctx.torrents_usable() };
+            map::StreamOrigin { external: self.ctx.config.external_transfers, addon_url: &addon_url, addon_name: &addon_name, kind, meta_id, video_id, id_prefix: "own", torrents: self.ctx.torrents_usable() };
         let streams: Vec<StreamItem> = streams.iter().enumerate().map(|(i, s)| map::stream_item(s, i, &origin)).collect();
         let keys = streams.iter().map(stream_key).collect();
         (!streams.is_empty()).then_some(StreamGroup { addon_name, addon_url, streams, error: None, refused: false, keys })
@@ -1531,6 +1532,7 @@ impl Stremio {
             Err(reason) => return Err(CoreError::network(format!("Cannot ask {} again: {reason}", old.addon_name))),
         };
         let origin = map::StreamOrigin {
+            external: self.ctx.config.external_transfers,
             addon_url: &old.addon_url,
             addon_name: &old.addon_name,
             kind: &old.kind,

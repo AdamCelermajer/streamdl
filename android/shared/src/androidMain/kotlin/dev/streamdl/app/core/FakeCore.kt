@@ -802,7 +802,7 @@ class FakeCore(private val sample: SampleFilms? = null) : StreamCore {
         }
     }
 
-    override suspend fun startBestDownload(streams: List<StreamItem>, meta: MetaSnapshot): String = startDownload(streams.first(), meta)
+    override suspend fun startBestDownload(streams: List<StreamItem>, meta: MetaSnapshot, maxHeight: UInt, maxBytes: ULong?): String = startDownload(streams.first(), meta)
 
     override fun downloadedGroup(metaId: String): String? = null
 

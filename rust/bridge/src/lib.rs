@@ -660,9 +660,9 @@ impl Bridge {
     /// it turns out to be of no use (a clip in place of the video, a dead link, a server that
     /// cannot be reached), the next one is tried, up to four of them. The download keeps its id.
     /// A torrent takes the place of a torrent only.
-    pub async fn start_best_download(&self, streams: Vec<StreamItem>, meta: MetaSnapshot) -> Result<String, CoreError> {
+    pub async fn start_best_download(&self, streams: Vec<StreamItem>, meta: MetaSnapshot, max_height: u32, max_bytes: Option<u64>) -> Result<String, CoreError> {
         let d = self.downloads.clone();
-        on_runtime(async move { d.start_best(streams, meta).await }).await
+        on_runtime(async move { d.start_best_limited(streams, meta, max_height, max_bytes).await }).await
     }
 
     /// `StreamItem.binge_group` of the title's newest finished download: a stream of the same

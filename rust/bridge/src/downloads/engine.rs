@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use fastdl::engine::{no_answer, NO_ANSWER};
+use fastdl::live::HlsLimits;
 use fastdl::manager::{ItemId, ItemView, Manager, Status};
 use fastdl::progress::{FileProgress, Phase as NetPhase};
 use fastdl::torrent::parse_magnet;
@@ -25,7 +26,7 @@ use crate::types::*;
 /// The calls the queue makes on fastdl's `Manager`.
 pub(crate) trait Engine: Send + Sync {
     /// A new item for `link`, downloaded into `out_dir`. `download_id` is the queue entry's id.
-    fn add(&self, download_id: &str, link: &str, out_dir: &Path, headers: &[(String, String)]) -> Option<ItemId>;
+    fn add(&self, download_id: &str, link: &str, out_dir: &Path, headers: &[(String, String)], hls: HlsLimits) -> Option<ItemId>;
     fn replace_link_with(&self, id: ItemId, link: &str, headers: &[(String, String)], paused: bool) -> bool;
     /// Another stream can take its place while it has fewer than `below` bytes: it need not be
     /// tried for long.
@@ -48,9 +49,9 @@ pub(crate) trait Engine: Send + Sync {
 }
 
 impl Engine for Manager {
-    fn add(&self, _download_id: &str, link: &str, out_dir: &Path, headers: &[(String, String)]) -> Option<ItemId> {
-        let with_headers = if headers.is_empty() { None } else { self.add_with_headers(link, out_dir, headers) };
-        with_headers.or_else(|| Manager::add(self, &[link.to_string()], out_dir).first().copied())
+    fn add(&self, _id: &str, link: &str, dir: &Path, headers: &[(String, String)], hls: HlsLimits) -> Option<ItemId> {
+        Manager::add_limited(self, link, dir, headers, hls)
+            .or_else(|| Manager::add_limited(self, link, dir, &[], hls))
     }
     fn replace_link_with(&self, id: ItemId, link: &str, headers: &[(String, String)], paused: bool) -> bool {
         Manager::replace_link_with(self, id, link, headers, paused)
@@ -108,11 +109,11 @@ impl Router {
 }
 
 impl Engine for Router {
-    fn add(&self, download_id: &str, link: &str, out_dir: &Path, headers: &[(String, String)]) -> Option<ItemId> {
+    fn add(&self, id: &str, link: &str, dir: &Path, headers: &[(String, String)], hls: HlsLimits) -> Option<ItemId> {
         if parse_magnet(link).is_some() {
-            return self.torrents.add(download_id, link, out_dir, headers);
+            return self.torrents.add(id, link, dir, headers, hls);
         }
-        self.links.add(download_id, link, out_dir, headers)
+        self.links.add(id, link, dir, headers, hls)
     }
     fn replace_link_with(&self, id: ItemId, link: &str, headers: &[(String, String)], paused: bool) -> bool {
         // (The addon may offer a torrent now where it had a direct link: a new item then.)
@@ -481,6 +482,9 @@ impl ExternalEngine {
     ) -> Result<(Url, Vec<(String, String)>, Option<String>, Option<u64>), Resolved> {
         let mut url = Url::parse(url).map_err(|_| Resolved::Fail("The download link is not valid".into()))?;
         for _ in 0..=MAX_REDIRECTS {
+            if fastdl::live::is_hls_address(&url) {
+                return Err(Resolved::Fail("This playlist can only be played on this device".into()));
+            }
             let mut req = self.probe.get(url.clone()).header(reqwest::header::RANGE, "bytes=0-0");
             for (k, v) in &headers {
                 req = req.header(k.as_str(), v.as_str());
@@ -531,7 +535,7 @@ impl ExternalEngine {
 }
 
 impl Engine for ExternalEngine {
-    fn add(&self, download_id: &str, link: &str, out_dir: &Path, headers: &[(String, String)]) -> Option<ItemId> {
+    fn add(&self, download_id: &str, link: &str, out_dir: &Path, headers: &[(String, String)], _hls: HlsLimits) -> Option<ItemId> {
         let id = self.next_id.fetch_add(1, SeqCst);
         let mut items = self.lock();
         // One item per download: a new one replaces the old (the app gets a new TransferReady).

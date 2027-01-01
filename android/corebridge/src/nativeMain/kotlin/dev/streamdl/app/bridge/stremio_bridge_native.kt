@@ -225,7 +225,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_set_playing(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_playing(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_stopped_by_system(p0: Long, p1: Byte, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_stopped_by_system(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(p0.toULong(), p1, p2)
-    fun uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0.toULong(), p1, p2).toLong()
+    fun uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: Int, p4: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_best_download(p0.toULong(), p1, p2, p3.toUInt(), p4).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_browser_login(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_start_download(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_start_download(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_stop_moving_library(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_stop_moving_library(p0.toULong(), p1)
@@ -569,7 +569,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options() and 0xFFFF) != 42315) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_start_best_download() and 0xFFFF) != 50124) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_start_best_download() and 0xFFFF) != 15301) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_start_browser_login() and 0xFFFF) != 56814) {
@@ -2422,7 +2422,7 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
      * A torrent takes the place of a torrent only.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `startBestDownload`(`streams`: List<StreamItem>, `meta`: MetaSnapshot) : kotlin.String {
+    override suspend fun `startBestDownload`(`streams`: List<StreamItem>, `meta`: MetaSnapshot, `maxHeight`: kotlin.UInt, `maxBytes`: kotlin.ULong?) : kotlin.String {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_stremio_bridge_fn_method_bridge_start_best_download(
@@ -2430,6 +2430,8 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
                 
         FfiConverterSequenceTypeStreamItem.lower(`streams`),
         FfiConverterTypeMetaSnapshot.lower(`meta`),
+        FfiConverterUInt.lower(`maxHeight`),
+        FfiConverterOptionalULong.lower(`maxBytes`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -5452,6 +5454,35 @@ public object FfiConverterOptionalInt: FfiConverterRustBuffer<kotlin.Int?> {
         } else {
             buf.put(1)
             FfiConverterInt.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
+    override fun read(buf: ByteBuffer): kotlin.ULong? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterULong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ULong?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterULong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ULong?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterULong.write(value, buf)
         }
     }
 }

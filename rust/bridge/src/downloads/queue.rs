@@ -128,6 +128,7 @@ struct Live {
 }
 
 struct Entry {
+    hls: fastdl::live::HlsLimits,
     id: String,
     /// When its title's turn is (`Row::turn`).
     turn: i64,
@@ -180,6 +181,7 @@ struct Entry {
 impl Entry {
     fn new(id: String, meta: MetaSnapshot, stream: StreamItem, folder: PathBuf) -> Entry {
         Entry {
+            hls: Default::default(),
             id,
             turn: i64::MAX,
             profiles: Vec::new(),
@@ -690,7 +692,7 @@ impl Downloads {
         let mut st = self.lock();
         st.online = self.ctx.is_online();
         for row in rows {
-            let Some(stream) = stored::from_json(&row.stream_json) else {
+            let Some((stream, others, hls)) = stored::queued(&row.stream_json) else {
                 // With no storage key in this run the stream may be a good one that only
                 // cannot be opened for the moment (the next start has the key again): the row
                 // stays, it is just not in this run's queue. With the key it is of no use.
@@ -714,7 +716,8 @@ impl Downloads {
             if !begun {
                 self.save_folder(&e);
             }
-            e.others = stored::others_from_json(&row.stream_json).into();
+            e.others = others.into();
+            e.hls = hls;
             // How far it was: shown until its transfer runs again (a paused one: until resumed).
             e.live.downloaded = u64::try_from(row.downloaded_bytes).unwrap_or(0);
             e.live.total = row.total_bytes.and_then(|t| u64::try_from(t).ok()).filter(|t| *t > 0);
@@ -844,7 +847,7 @@ impl Downloads {
             return;
         }
         let headers = stored::link_headers(&e.stream);
-        match self.manager.add(&e.id, &link, &dir, &headers) {
+        match self.manager.add(&e.id, &link, &dir, &headers, e.hls) {
             Some(mid) => {
                 e.mid = Some(mid);
                 // (While another stream can take its place: `next_stream`.)
@@ -888,7 +891,7 @@ impl Downloads {
     }
 
     fn save_stream(&self, e: &Entry) {
-        let Some(json) = stored::to_json_with(&e.stream, &e.others) else { return };
+        let Some(json) = stored::to_json_with(&e.stream, &e.others, e.hls) else { return };
         if let Err(err) = self.offline.db().set_stream(&e.id, &json, &stream_key(&e.stream), false) {
             log::warn!("saving the download queue failed: {err}");
         }
@@ -1031,9 +1034,18 @@ impl Downloads {
     // ---- commands ---------------------------------------------------------------------------
 
     /// `others`: what to try, in this order, when `stream` is of no use.
-    pub(super) fn start_download(&self, stream: StreamItem, others: Vec<StreamItem>, mut meta: MetaSnapshot) -> CoreResult<String> {
+    pub(super) fn start_download(&self, stream: StreamItem, others: Vec<StreamItem>, meta: MetaSnapshot) -> CoreResult<String> {
+        self.start_limited(stream, others, meta, Default::default())
+    }
+
+    pub(super) fn start_limited(
+        &self, stream: StreamItem, others: Vec<StreamItem>, mut meta: MetaSnapshot, hls: fastdl::live::HlsLimits,
+    ) -> CoreResult<String> {
+        if !stream.downloadable_url(self.ctx.config.external_transfers) {
+            return Err(CoreError::unsupported("This playlist can only be played on this device"));
+        }
         let others = usable_others(&stream, others);
-        let (Some(json), Some(_)) = (stored::to_json_with(&stream, &others), stored::link_of(&stream)) else {
+        let (Some(json), Some(_)) = (stored::to_json_with(&stream, &others, hls), stored::link_of(&stream)) else {
             return Err(CoreError::unsupported("This stream cannot be downloaded"));
         };
         if let (true, Some(why)) = (stored::is_torrent(&stream), self.torrents_off()) {
@@ -1049,7 +1061,7 @@ impl Downloads {
             meta.kind = stream.kind.clone();
         }
         let id = loop {
-            if let Some((id, changed)) = self.join_queued(&stream, &others, &meta)? {
+            if let Some((id, changed)) = self.join_queued(&stream, &others, &meta, hls)? {
                 if changed {
                     self.emit();
                 }
@@ -1096,6 +1108,7 @@ impl Downloads {
             }
             self.read_profiles(&mut e);
             self.save_folder(&e);
+            e.hls = hls;
             e.others = others;
             let title = st.entries.iter().find(|o| o.meta.meta_id == e.meta.meta_id).map(|o| o.turn);
             e.turn = title.unwrap_or_else(|| st.entries.iter().map(|o| o.turn).max().unwrap_or(0) + 1);
@@ -1122,7 +1135,7 @@ impl Downloads {
     /// the partial file of the old stream is dropped). Any other state: nothing changes, and
     /// if the stream picked now is another one, the user is told (the arrow on a stream row
     /// must not pretend that this stream is being downloaded).
-    fn join_queued(&self, stream: &StreamItem, others: &VecDeque<StreamItem>, meta: &MetaSnapshot) -> CoreResult<Option<(String, bool)>> {
+    fn join_queued(&self, stream: &StreamItem, others: &VecDeque<StreamItem>, meta: &MetaSnapshot, hls: fastdl::live::HlsLimits) -> CoreResult<Option<(String, bool)>> {
         let mut st = self.lock();
         let Some(e) = st.entries.iter_mut().find(|e| e.meta.meta_id == meta.meta_id && e.meta.video_id == meta.video_id) else {
             return Ok(None);
@@ -1159,6 +1172,7 @@ impl Downloads {
                 log::warn!("saving the download queue failed: {err}");
             }
         }
+        e.hls = hls;
         e.stream = stream.clone();
         e.others = others.clone();
         e.tried = 0;
@@ -1835,7 +1849,7 @@ impl Downloads {
             let paused = matches!(e.phase, Phase::Paused);
             match answer {
                 Answer::Fresh(s) => {
-                    if let Some(json) = stored::to_json_with(&s, &e.others) {
+                    if let Some(json) = stored::to_json_with(&s, &e.others, e.hls) {
                         if let Err(err) = self.offline.db().set_stream(&e.id, &json, &stream_key(&s), true) {
                             log::warn!("saving a fresh link failed: {err}");
                         }

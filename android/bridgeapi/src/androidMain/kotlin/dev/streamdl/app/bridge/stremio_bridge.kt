@@ -1293,7 +1293,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_set_torrent_options(`ptr`: Long,`options`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_stremio_bridge_fn_method_bridge_start_best_download(`ptr`: Long,`streams`: RustBuffer.ByValue,`meta`: RustBuffer.ByValue,
+    external fun uniffi_stremio_bridge_fn_method_bridge_start_best_download(`ptr`: Long,`streams`: RustBuffer.ByValue,`meta`: RustBuffer.ByValue,`maxHeight`: Int,`maxBytes`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_start_browser_login(`ptr`: Long,
     ): Long
@@ -1722,7 +1722,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_torrent_options() and 0xFFFF) != 42315) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_start_best_download() and 0xFFFF) != 50124) {
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_start_best_download() and 0xFFFF) != 15301) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_start_browser_login() and 0xFFFF) != 56814) {
@@ -2013,6 +2013,29 @@ public object FfiConverterInt: FfiConverter<Int, Int> {
 
     override fun write(value: Int, buf: ByteBuffer) {
         buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
     }
 }
 
@@ -3954,7 +3977,7 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `startBestDownload`(`streams`: List<StreamItem>, `meta`: MetaSnapshot) : kotlin.String {
+    override suspend fun `startBestDownload`(`streams`: List<StreamItem>, `meta`: MetaSnapshot, `maxHeight`: kotlin.UInt, `maxBytes`: kotlin.ULong?) : kotlin.String {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_stremio_bridge_fn_method_bridge_start_best_download(
@@ -3962,6 +3985,8 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
                 
         FfiConverterSequenceTypeStreamItem.lower(`streams`),
         FfiConverterTypeMetaSnapshot.lower(`meta`),
+        FfiConverterUInt.lower(`maxHeight`),
+        FfiConverterOptionalULong.lower(`maxBytes`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7182,6 +7207,35 @@ public object FfiConverterOptionalInt: FfiConverterRustBuffer<kotlin.Int?> {
         } else {
             buf.put(1)
             FfiConverterInt.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
+    override fun read(buf: ByteBuffer): kotlin.ULong? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterULong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ULong?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterULong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ULong?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterULong.write(value, buf)
         }
     }
 }

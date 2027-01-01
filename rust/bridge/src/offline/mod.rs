@@ -173,9 +173,7 @@ impl Offline {
             StreamSource::External { .. } | StreamSource::Unsupported { .. } => false,
         };
         stream.playable = usable;
-        let playlist = matches!(&stream.source, StreamSource::Url { url }
-            if url::Url::parse(url).is_ok_and(|u| fastdl::live::is_playlist_address(&u)));
-        stream.downloadable = usable && !playlist;
+        stream.downloadable = usable && stream.downloadable_url(self.ctx.config.external_transfers);
         Some(stream)
     }
 

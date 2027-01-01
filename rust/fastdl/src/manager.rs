@@ -382,6 +382,11 @@ impl Manager {
     /// item's id; None if the link is already in the list for that folder or a header is not
     /// valid. (An invalid link is added as a failed item, as with `add`.)
     pub fn add_with_headers(&self, link: &str, out_dir: &Path, headers: &[(String, String)]) -> Option<ItemId> {
+        self.add_limited(link, out_dir, headers, Default::default())
+    }
+
+    /// Install the limits before the scheduler can see the item.
+    pub fn add_limited(&self, link: &str, out_dir: &Path, headers: &[(String, String)], hls: crate::live::HlsLimits) -> Option<ItemId> {
         let map = header_map(headers)?;
         let mut items = lock(&self.items);
         if items.iter().any(|it| it.link == link && it.out_dir == out_dir) {
@@ -390,6 +395,7 @@ impl Manager {
         let mut it = self.new_item(link, out_dir);
         if let Some(job) = it.job.as_mut() {
             job.headers = map;
+            job.hls = hls;
         }
         let id = it.id;
         items.push(it);
@@ -455,6 +461,7 @@ impl Manager {
             job.asked_again = old.asked_again;
             job.extra_files = old.extra_files;
             job.headers = old.headers;
+            job.hls = old.hls;
         }
         if let Some(headers) = headers {
             job.headers = headers;

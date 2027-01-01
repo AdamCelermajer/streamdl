@@ -88,7 +88,7 @@ mod unit {
 
     #[test]
     fn the_file_is_named_as_far_as_it_is_known() {
-        let origin = map::StreamOrigin { addon_url: "", addon_name: "", kind: "movie", meta_id: "tt1", video_id: "tt1", id_prefix: "0", torrents: true };
+        let origin = map::StreamOrigin { external: false, addon_url: "", addon_name: "", kind: "movie", meta_id: "tt1", video_id: "tt1", id_prefix: "0", torrents: true };
         let said = |json: &str| {
             let stream = map::stream_item(&serde_json::from_str(json).unwrap(), 0, &origin);
             details(Some(&stream)).into_iter().map(|e| format!("{}={}", e.name, e.value)).collect::<Vec<_>>()

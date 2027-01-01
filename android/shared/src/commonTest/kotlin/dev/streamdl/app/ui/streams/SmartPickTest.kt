@@ -33,6 +33,19 @@ class SmartPickTest {
     private fun pick(vararg streams: StreamItem, wish: SmartWish = this.wish) = pickStream(streams.toList(), wish)?.description?.lines()?.first()
 
     @Test
+    fun onlyTheDownloaderCanCapAnUnknownSizePlaylist() {
+        val hls = stream("1080p").copy(source = StreamSource.Url("https://files.example/master.M3U8?token=a#b"))
+        val download = wish.copy(enforceHlsLimit = true)
+        assertEquals(hls, pickStream(listOf(hls), download))
+        assertNull(pickStream(listOf(hls), wish))
+        assertFalse(isAcceptable(hls.copy(sizeBytes = 6 * gb), download))
+        assertFalse(isAcceptable(hls.copy(downloadable = false), download))
+        assertFalse(isAcceptable(hls, download.copy(maxHeight = 720)))
+        assertFalse(isAcceptable(hls.copy(source = StreamSource.Url("https://files.example/v?name=.m3u8")), download))
+        assertFalse(isAcceptable(stream("1080p"), download))
+    }
+
+    @Test
     fun theBestQualityUnderTheLimit() {
         assertEquals(
             "Some.Show.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP",

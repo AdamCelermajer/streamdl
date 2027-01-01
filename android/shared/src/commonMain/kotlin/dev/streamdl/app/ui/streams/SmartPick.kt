@@ -17,7 +17,7 @@ data class SmartWish(
     /** The show's or movie's name: its own words ("The Italian Job", "Cam") say nothing about the file. */
     val title: String,
     val movie: Boolean,
-    /** Never a larger file, and none whose size is not known. Null: any size. */
+    /** The largest file allowed. Null: any size. */
     val limitBytes: Long?,
     /** 720, 1080 or 2160: never more lines than this. */
     val maxHeight: Int,
@@ -31,6 +31,8 @@ data class SmartWish(
     val worked: String? = null,
     /** A torrent only when no link is acceptable: it is downloaded only while the app is on screen ([dev.streamdl.app.platform.AppPlatform.torrentsNeedApp]). */
     val linksFirst: Boolean = false,
+    /** Only the downloader enforces a byte limit as the HLS segments arrive. */
+    val enforceHlsLimit: Boolean = false,
 )
 
 /** The best of [streams] for [wish], or null when none is acceptable. The first of equals wins (the addons' own order). */
@@ -82,7 +84,7 @@ fun whyNothingFits(streams: List<StreamItem>, wish: SmartWish, noTorrents: Strin
         else "None of these streams can be downloaded."
     }
     val limit = wish.limitBytes
-    if (limit != null && usable.none { s -> factsOf(s, wish.title).sizeBytes.let { it != null && it <= limit } }) {
+    if (limit != null && usable.none { s -> fitsSize(s, factsOf(s, wish.title), wish) }) {
         return "No stream under ${(limit + GB / 2) / GB}\u00A0GB. Pick one yourself."
     }
     if (usable.any { needsPeople(it) && isAcceptable(it, factsOf(it, wish.title), wish, evenAlone = true) }) {
@@ -120,8 +122,15 @@ private fun isAcceptable(stream: StreamItem, facts: StreamFacts, wish: SmartWish
     if (!stream.downloadable || facts.filmedOffScreen || facts.threeD) return false
     if (facts.height != null && facts.height > wish.maxHeight) return false
     if (facts.seeders == 0 && !evenAlone && needsPeople(stream)) return false
+    return fitsSize(stream, facts, wish)
+}
+
+private fun fitsSize(stream: StreamItem, facts: StreamFacts, wish: SmartWish): Boolean {
     val limit = wish.limitBytes ?: return true
-    return facts.sizeBytes != null && facts.sizeBytes <= limit
+    facts.sizeBytes?.let { return it <= limit }
+    if (!wish.enforceHlsLimit) return false
+    val url = (stream.source as? StreamSource.Url)?.url ?: return false
+    return url.substringBefore('?').substringBefore('#').endsWith(".m3u8", ignoreCase = true)
 }
 
 /**

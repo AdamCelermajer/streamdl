@@ -671,11 +671,27 @@ pub struct StreamItem {
     pub video_id: String,
     /// Play button enabled: `Url`, or `Torrent` with torrents turned on.
     pub playable: bool,
-    /// Download button enabled: as `playable`, but not for a playlist (HLS, DASH): it is no file.
+    /// Download button enabled: playable files and potential on-demand HLS videos.
     pub downloadable: bool,
     /// Subtitle files the addon sent with the stream: made for this very file.
     #[uniffi(default = [])]
     pub subtitles: Vec<SubtitleTrack>,
+}
+
+/// The manifest itself is checked only when a download starts.
+pub(crate) fn downloadable_address(url: &url::Url, kind: &str, external: bool) -> bool {
+    !fastdl::live::is_playlist_address(url)
+        || (!external && fastdl::live::is_hls_address(url)
+            && ["movie", "series", "anime"].iter().any(|k| kind.trim().eq_ignore_ascii_case(k)))
+}
+
+impl StreamItem {
+    pub(crate) fn downloadable_url(&self, external: bool) -> bool {
+        match &self.source {
+            StreamSource::Url { url } => url::Url::parse(url).is_ok_and(|u| downloadable_address(&u, &self.kind, external)),
+            _ => true,
+        }
+    }
 }
 
 /// The streams of one addon.

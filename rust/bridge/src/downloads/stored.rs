@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use fastdl::live::HlsLimits;
 use fastdl::torrent::{magnet_link, TorrentRequest};
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,8 @@ use crate::types::{stream_key, StreamItem, StreamSource, SubtitleTrack};
 /// `StreamItem` for the database. No `Debug` (the link may work only for this user).
 #[derive(Serialize, Deserialize)]
 struct Stored {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hls: Option<HlsLimits>,
     id: String,
     name: Option<String>,
     description: Option<String>,
@@ -62,8 +65,9 @@ pub fn to_json(s: &StreamItem) -> Option<String> {
 }
 
 /// `to_json` with the streams to try after it.
-pub fn to_json_with<'a>(s: &StreamItem, others: impl IntoIterator<Item = &'a StreamItem>) -> Option<String> {
+pub fn to_json_with<'a>(s: &StreamItem, others: impl IntoIterator<Item = &'a StreamItem>, hls: HlsLimits) -> Option<String> {
     let mut stored = pack(s)?;
+    stored.hls = (hls != HlsLimits::default()).then_some(hls);
     stored.others = others.into_iter().filter_map(pack).collect();
     serde_json::to_string(&stored).ok()
 }
@@ -77,6 +81,7 @@ fn pack(s: &StreamItem) -> Option<Stored> {
         StreamSource::External { .. } | StreamSource::Unsupported { .. } => return None,
     };
     Some(Stored {
+        hls: None,
         id: s.id.clone(),
         name: s.name.clone(),
         description: s.description.clone(),
@@ -103,7 +108,15 @@ pub fn from_json(json: &str) -> Option<StreamItem> {
     serde_json::from_str(json).ok().map(unpack)
 }
 
-/// The streams `to_json_with` kept with a stream.
+/// Restore the chosen stream, alternatives and limits in one pass.
+pub fn queued(json: &str) -> Option<(StreamItem, Vec<StreamItem>, HlsLimits)> {
+    let mut stored: Stored = serde_json::from_str(json).ok()?;
+    let others = std::mem::take(&mut stored.others).into_iter().map(unpack).collect();
+    let limits = stored.hls.unwrap_or_default();
+    Some((unpack(stored), others, limits))
+}
+
+#[cfg(test)]
 pub fn others_from_json(json: &str) -> Vec<StreamItem> {
     serde_json::from_str::<Stored>(json).map(|s| s.others.into_iter().map(unpack).collect()).unwrap_or_default()
 }

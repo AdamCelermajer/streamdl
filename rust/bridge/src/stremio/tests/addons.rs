@@ -470,7 +470,7 @@ fn a_dead_link_is_asked_for_again() {
     };
     let path = "/fresh/stream/movie/tt1.json";
     // (The app asks no addon at an address of the device for a list: the row is made here.)
-    let origin = map::StreamOrigin { addon_url: &url, addon_name: "Fresh", kind: "movie", meta_id: "tt1", video_id: "tt1", id_prefix: "a0", torrents: true };
+    let origin = map::StreamOrigin { external: false, addon_url: &url, addon_name: "Fresh", kind: "movie", meta_id: "tt1", video_id: "tt1", id_prefix: "a0", torrents: true };
     let sent = r#"{"name":"1080p","url":"https://files.example/a?t=1","behaviorHints":{"filename":"a.mkv"}}"#;
     let old = map::stream_item(&serde_json::from_str(sent).unwrap(), 1, &origin);
     let link = |x: &StreamItem| if let StreamSource::Url { url } = &x.source { url.clone() } else { format!("{:?}", x.source) };
@@ -518,7 +518,7 @@ fn every_addon_gives_its_subtitles() {
     assert_eq!(mine, [&slow, &plain]);
     assert!(!s.subtitle_addons("series", "tt1:1:1").contains(&slow));
 
-    let origin = map::StreamOrigin { addon_url: "", addon_name: "", kind: "movie", meta_id: "tt1", video_id: "tt1", id_prefix: "0", torrents: true };
+    let origin = map::StreamOrigin { external: false, addon_url: "", addon_name: "", kind: "movie", meta_id: "tt1", video_id: "tt1", id_prefix: "0", torrents: true };
     let film = r#"{"url":"https://files.example/a","behaviorHints":{"filename":"A Film-GROUP.mkv","videoSize":7}}"#;
     let film = map::stream_item(&serde_json::from_str(film).unwrap(), 0, &origin);
     let of = |url: &str, stream: Option<&StreamItem>| {

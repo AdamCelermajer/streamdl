@@ -34,6 +34,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinSet;
 
+mod hls;
+
 use crate::hosts::{HostPermit, Hosts};
 use crate::naming;
 use crate::platform;
@@ -200,6 +202,7 @@ fn client_builder() -> reqwest::ClientBuilder {
 
 /// A link in the queue. Survives across attempts.
 pub struct Job {
+    pub hls: crate::live::HlsLimits,
     pub id: u64,
     pub url: Url,
     pub host: String,
@@ -230,6 +233,7 @@ impl Job {
             None => String::new(),
         };
         Job {
+            hls: Default::default(),
             id,
             url,
             host,
@@ -425,10 +429,17 @@ async fn run_source(
     // Counted as a connection only now: the tuner should not see a slow plugin as a connection
     // that brings no data.
     let mut conn = Conn::new(permit, fp.clone());
+    if !src.plugin && crate::live::is_hls_address(&src.addr.url) {
+        return hls::run(job, ctx, fp, conn, src.addr, cancel, None).await;
+    }
     let probe = match probe(ctx, &src, job.no_ranges, &mut conn, &mut cancel).await {
         Ok(p) => p,
         Err(f) => return f.into_outcome(false),
     };
+    if !src.plugin && (crate::live::is_hls_address(probe.resp.url()) || crate::live::is_hls_type(probe.resp.headers())) {
+        let initial = (probe.resp.status() == StatusCode::OK || probe.whole).then_some(probe.resp);
+        return hls::run(job, ctx, fp, conn, src.addr, cancel, initial).await;
+    }
     let size = probe.size.or(src.size);
     let segmented = probe.ranges && !probe.whole && !job.no_ranges && size.is_some_and(|s| s > 0);
     let validators = Validators { etag: probe.etag.clone(), last_modified: probe.last_modified.clone() };
@@ -763,7 +774,9 @@ async fn probe(
             ));
         }
         if let Some(why) = crate::live::not_a_file(h, size) {
-            return Err(Fail::fatal(why));
+            if src.plugin || !crate::live::is_hls_type(h) {
+                return Err(Fail::fatal(why));
+            }
         }
         if let (Some(want), Some(got)) = (src.size, size) {
             if want != got {
@@ -1222,10 +1235,14 @@ fn read_meta(path: &Path) -> Option<Meta> {
 }
 
 fn write_meta(path: &Path, meta: &Meta) -> io::Result<()> {
+    write_metadata(path, &serde_json::to_vec(meta).map_err(io::Error::other)?)
+}
+
+fn write_metadata(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    platform::write_synced(&tmp, &serde_json::to_vec(meta).map_err(io::Error::other)?)?;
+    platform::write_synced(&tmp, data)?;
     rename_with_retry(&tmp, path)
 }
 

@@ -116,10 +116,16 @@ impl Downloads {
     }
 
     /// `start` with the first of `streams`; the next ones are tried when it is of no use.
+    #[cfg(test)]
     pub async fn start_best(&self, streams: Vec<StreamItem>, meta: MetaSnapshot) -> CoreResult<String> {
+        self.start_best_limited(streams, meta, 2160, None).await
+    }
+
+    /// Apply the same limits when a playlist offers several qualities or its size is unknown.
+    pub async fn start_best_limited(&self, streams: Vec<StreamItem>, meta: MetaSnapshot, max_height: u32, max_bytes: Option<u64>) -> CoreResult<String> {
         let mut streams = streams.into_iter();
         let first = streams.next().ok_or_else(|| CoreError::invalid("There is no stream to download"))?;
-        self.start_download(first, streams.collect(), meta)
+        self.start_limited(first, streams.collect(), meta, fastdl::live::HlsLimits { max_height, max_bytes })
     }
 
     /// `StreamItem::binge_group` of this profile's newest finished download of the title.

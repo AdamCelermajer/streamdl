@@ -903,7 +903,7 @@ fn hidden_catalogs_are_not_on_home() {
 fn stream_of(app: &App, id: &str) -> StreamItem {
     let title = format!("tt-{id}");
     let (url, name) = (app.server.addon(id), format!("Addon of {id}"));
-    let origin = map::StreamOrigin { addon_url: &url, addon_name: &name, kind: "movie", meta_id: &title, video_id: &title, id_prefix: "a0", torrents: true };
+    let origin = map::StreamOrigin { external: false, addon_url: &url, addon_name: &name, kind: "movie", meta_id: &title, video_id: &title, id_prefix: "a0", torrents: true };
     let stream = json!({"name": "1080p", "url": format!("https://files.example/{id}?t=old"), "behaviorHints": {"filename": "a.mkv"}});
     map::stream_item(&serde_json::from_value(stream).unwrap(), 0, &origin)
 }
