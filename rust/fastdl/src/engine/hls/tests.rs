@@ -105,6 +105,29 @@ impl Server {
             "/v1080/index.m3u8" => text(list()),
             "/plain.m3u8" => text(list().replace("seg", "v720/seg")),
             "/enc.m3u8" => text(list().replace("#EXT-X-VERSION:3", "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"")),
+            "/film.m3u8" => text(format!(
+                "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",DEFAULT=YES,NAME=\"One\",URI=\"film/a.m3u8{q}\"\n\
+                 #EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=1920x1080,AUDIO=\"a\"\nfilm/v.m3u8{q}\n"
+            )),
+            p if p.starts_with("/film/") => {
+                let data = testdata(&p[6..]);
+                if p.ends_with(".m3u8") {
+                    let names = String::from_utf8(data).unwrap().replace(".m4s", &format!(".m4s{q}")).replace(".mp4", &format!(".mp4{q}"));
+                    text(names)
+                } else {
+                    let mut log = self.log.lock().unwrap();
+                    if log.left == Some(0) {
+                        log.token += 1;
+                        log.left = None;
+                        drop(log);
+                        return respond(&mut c, 403, "text/plain", b"expired");
+                    }
+                    log.left = log.left.map(|n| n - 1);
+                    *log.parts.entry(0).or_default() += 1;
+                    drop(log);
+                    (200, "video/mp4", data)
+                }
+            }
             p => match p.strip_prefix("/v").and_then(|p| p.split_once("/seg")) {
                 Some((h, i)) => {
                     let (h, i): (u32, usize) = (h.parse().unwrap(), i.trim_end_matches(".ts").parse().unwrap());
@@ -135,6 +158,11 @@ impl Server {
         };
         respond(&mut c, status, kind, &body)
     }
+}
+
+/// 4 s of a test picture with its sound apart, each in parts of 1 s.
+fn testdata(name: &str) -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/engine/hls/testdata").join(name)).unwrap()
 }
 
 fn respond(c: &mut TcpStream, status: u16, kind: &str, body: &[u8]) {
@@ -266,4 +294,42 @@ async fn an_encrypted_playlist_fails_before_any_part() {
     assert_eq!(s.parts(720), 0);
     assert!(only_file(&dir).is_empty(), "{:?}", only_file(&dir));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn separate_picture_and_sound_become_one_mp4_also_after_a_fresh_link() {
+    let mut files = Vec::new();
+    for (name, expires) in [("mp4", None), ("mp4-relink", Some(7))] {
+        let s = Server::start(0, expires);
+        let dir = test_dir(name);
+        let m = manager();
+        let id = m.add_limited(&s.url("/film.m3u8?tok=1"), &dir, &[], HlsLimits::default()).unwrap();
+        let task = tokio::spawn(m.clone().run(false));
+        let mut v = wait(&m, ended).await;
+        if expires.is_some() {
+            assert!(v.status == Status::Failed && v.message.contains("403"), "{}", v.message);
+            assert!(m.replace_link(id, &s.url("/film.m3u8?tok=2")));
+            v = wait(&m, |v| v.status == Status::Done || (v.status == Status::Failed && v.link.contains("tok=2"))).await;
+            // (11 parts; from the beginning again it would be 7 + 11.)
+            assert!(s.parts(0) < 18, "{} part answers", s.parts(0));
+        }
+        m.shutdown();
+        task.await.unwrap();
+        assert_eq!(v.status, Status::Done, "{}", v.message);
+        assert_eq!(only_file(&dir), ["video.mp4"]);
+        files.push(std::fs::read(dir.join("video.mp4")).unwrap());
+        if let Ok(to) = std::env::var("KEEP_TEST_FILM") {
+            std::fs::copy(dir.join("video.mp4"), to).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert!(files[0] == files[1], "it is another file after a fresh link");
+    let samples = super::mp4::tests::samples(&files[0]);
+    assert_eq!(samples.len(), 2);
+    // All 100 pictures and no less are shown, 4 s from the first to the end of the last.
+    assert_eq!(super::mp4::tests::shown_ms(&files[0])[0], 4000);
+    for (track, (kind, parts)) in samples.iter().zip([("v", 4), ("a", 5)]) {
+        let original: Vec<u8> = (0..parts).flat_map(|i| super::mp4::tests::content(&testdata(&format!("{kind}{i}.m4s")))).collect();
+        assert!(*track == original, "the samples of {kind} are not those of its parts");
+    }
 }

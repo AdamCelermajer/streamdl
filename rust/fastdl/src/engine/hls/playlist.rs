@@ -1,4 +1,4 @@
-//! Only complete, continuous HLS recordings whose audio and video travel together.
+//! Only complete, continuous HLS recordings.
 //! Parse the whole list before asking for any part of it.
 
 use reqwest::Url;
@@ -14,10 +14,36 @@ const UNSUPPORTED: &str = "This type of HLS stream can only be played";
 
 #[derive(Debug)]
 pub(super) enum Plan {
-    /// Muxed qualities under the height cap, best first, with their bits per second.
-    Variants(Vec<(Url, u64)>),
-    /// The parts in playing order and their total length.
-    Media { parts: Vec<Url>, seconds: f64 },
+    /// The qualities under the height cap, best first.
+    Variants(Vec<Variant>),
+    Media(Media),
+}
+
+#[derive(Debug)]
+pub(super) struct Variant {
+    pub url: Url,
+    pub height: u32,
+    /// Bits per second, with its sound.
+    pub rate: u64,
+    /// The playlist of its sound, when that travels apart.
+    pub audio: Option<Url>,
+}
+
+#[derive(Debug)]
+pub(super) struct Media {
+    /// The beginning that all parts need (fragmented MP4).
+    pub init: Option<Url>,
+    /// The parts in playing order, each with its length.
+    pub parts: Vec<(Url, f64)>,
+    pub seconds: f64,
+}
+
+/// One of a group of sounds (or pictures) to choose from.
+struct Rendition<'a> {
+    kind: &'a str,
+    group: &'a str,
+    link: Option<&'a str>,
+    default: bool,
 }
 
 // CODECS and other quoted attributes may contain commas.
@@ -71,19 +97,19 @@ pub(super) fn parse(text: &str, base: &Url, max_height: u32) -> Result<Plan, &'s
     // Resolving many short relative names against a long base can multiply the size of the list.
     let mut remaining = 4 * MAX_MANIFEST;
     let mut variants = Vec::new();
-    let mut groups = HashMap::new();
+    let mut renditions: Vec<Rendition> = Vec::new();
+    let mut init: Option<Url> = None;
     let mut pending_variant = None;
-    let mut pending_segment = false;
+    let mut pending_segment = None;
     let mut ended = false;
     for line in lines {
         if !line.starts_with('#') {
             if let Some(attrs) = pending_variant.take() {
                 variants.push((attrs, line));
-            } else if pending_segment {
+            } else if let Some(duration) = pending_segment.take() {
                 let url = resolve(base, line)?;
                 remaining = remaining.checked_sub(url.as_str().len()).ok_or(LARGE)?;
-                segments.push(url);
-                pending_segment = false;
+                segments.push((url, duration));
             } else {
                 return Err(INVALID);
             }
@@ -93,7 +119,7 @@ pub(super) fn parse(text: &str, base: &Url, max_height: u32) -> Result<Plan, &'s
         let (tag, value) = line.split_once(':').unwrap_or((line, ""));
         match tag {
             "#EXT-X-STREAM-INF" => {
-                if pending_variant.is_some() || pending_segment || ended || !segments.is_empty() {
+                if pending_variant.is_some() || pending_segment.is_some() || ended || !segments.is_empty() {
                     return Err(INVALID);
                 }
                 if variants.len() >= 1024 {
@@ -104,30 +130,30 @@ pub(super) fn parse(text: &str, base: &Url, max_height: u32) -> Result<Plan, &'s
             "#EXT-X-MEDIA" => {
                 let attrs = attributes(value)?;
                 if let Some(&kind @ ("AUDIO" | "VIDEO")) = attrs.get("TYPE") {
-                    if groups.len() >= 1024 {
+                    if renditions.len() >= 1024 {
                         return Err(LARGE);
                     }
                     let group = *attrs.get("GROUP-ID").ok_or(INVALID)?;
-                    *groups.entry((kind, group)).or_insert(false) |= attrs.contains_key("URI");
+                    renditions.push(Rendition { kind, group, link: attrs.get("URI").copied(), default: attrs.get("DEFAULT") == Some(&"YES") });
                 }
             }
             "#EXTINF" => {
-                if pending_segment || pending_variant.is_some() || !variants.is_empty() || ended {
+                if pending_segment.is_some() || pending_variant.is_some() || !variants.is_empty() || ended {
                     return Err(INVALID);
                 }
                 if segments.len() >= MAX_SEGMENTS {
                     return Err(LARGE);
                 }
                 let duration = value.split_once(',').ok_or(INVALID)?.0.trim();
-                if !duration.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                    || !duration.parse::<f64>().is_ok_and(|d| d.is_finite() && d > 0.0) {
+                if !duration.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
                     return Err(INVALID);
                 }
-                seconds += duration.parse::<f64>().unwrap_or(0.0);
-                pending_segment = true;
+                let duration = duration.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0).ok_or(INVALID)?;
+                seconds += duration;
+                pending_segment = Some(duration);
             }
             "#EXT-X-ENDLIST" => {
-                if pending_segment || ended || line != tag || segments.is_empty() {
+                if pending_segment.is_some() || ended || line != tag || segments.is_empty() {
                     return Err(INVALID);
                 }
                 ended = true;
@@ -139,18 +165,26 @@ pub(super) fn parse(text: &str, base: &Url, max_height: u32) -> Result<Plan, &'s
                 }
             }
             "#EXT-X-SESSION-KEY" => return Err(ENCRYPTED),
-            "#EXT-X-MAP" => return Err("Fragmented MP4 playlists can only be played"),
+            "#EXT-X-MAP" => {
+                let attrs = attributes(value)?;
+                let url = resolve(base, attrs.get("URI").ok_or(INVALID)?)?;
+                // Another beginning in the middle is another video.
+                if attrs.contains_key("BYTERANGE") || init.as_ref().map_or(!segments.is_empty(), |before| *before != url) {
+                    return Err(UNSUPPORTED);
+                }
+                init = Some(url);
+            }
             "#EXT-X-BYTERANGE" | "#EXT-X-GAP" | "#EXT-X-DISCONTINUITY" | "#EXT-X-I-FRAMES-ONLY"
             | "#EXT-X-PART" | "#EXT-X-SKIP" | "#EXT-X-DEFINE" => return Err(UNSUPPORTED),
             "#EXTM3U" => return Err(INVALID),
             _ => {}
         }
     }
-    if pending_segment || pending_variant.is_some() {
+    if pending_segment.is_some() || pending_variant.is_some() {
         return Err(INVALID);
     }
     if variants.is_empty() {
-        return if ended { Ok(Plan::Media { parts: segments, seconds }) } else { Err("A live or unfinished HLS stream cannot be downloaded") };
+        return if ended { Ok(Plan::Media(Media { init, parts: segments, seconds })) } else { Err("A live or unfinished HLS stream cannot be downloaded") };
     }
 
     // Rendition groups can be declared after their variants. Ignore subtitles and captions.
@@ -158,13 +192,21 @@ pub(super) fn parse(text: &str, base: &Url, max_height: u32) -> Result<Plan, &'s
     let mut separate = false;
     for (info, link) in variants {
         let attrs = attributes(info)?;
-        // A referenced group must explicitly describe in-band media, otherwise
-        // the saved file could silently lose a track.
-        let needs_other_file = |kind| attrs.get(kind).is_some_and(|&group| groups.get(&(kind, group)) != Some(&false));
-        if needs_other_file("AUDIO") || needs_other_file("VIDEO") {
+        // A referenced group must be there, otherwise the saved file could silently lose a track.
+        // Of its members the one the playlist names first is taken, or the first; without a link
+        // it is in the video itself.
+        let other = |kind| match attrs.get(kind) {
+            None => Ok(None),
+            Some(&group) => {
+                let mut members = renditions.iter().filter(|r| r.kind == kind && r.group == group);
+                let first = members.clone().next();
+                members.find(|r| r.default).or(first).map(|r| r.link).ok_or(())
+            }
+        };
+        let (Ok(audio), Ok(None)) = (other("AUDIO"), other("VIDEO")) else {
             separate = true;
             continue;
-        }
+        };
         let height = match attrs.get("RESOLUTION") {
             Some(resolution) => {
                 let (w, h) = resolution.split_once('x').ok_or(INVALID)?;
@@ -181,18 +223,20 @@ pub(super) fn parse(text: &str, base: &Url, max_height: u32) -> Result<Plan, &'s
         }
         let rate = attrs.get("AVERAGE-BANDWIDTH").or_else(|| attrs.get("BANDWIDTH"))
             .and_then(|s| s.parse::<u64>().ok()).filter(|&v| v > 0).ok_or(INVALID)?;
-        fitting.push(((height, rate), link));
+        fitting.push(((height, rate), link, audio));
     }
     if fitting.is_empty() {
         return Err(if separate {
-            "HLS streams with separate audio or video can only be played"
+            UNSUPPORTED
         } else {
             "No HLS quality fits the download settings"
         });
     }
     // Stable: of equals, the playlist's own order wins.
     fitting.sort_by(|a, b| b.0.cmp(&a.0));
-    let variants = fitting.into_iter().map(|((_, rate), link)| resolve(base, link).map(|url| (url, rate))).collect::<Result<_, _>>()?;
+    let variants = fitting.into_iter().map(|((height, rate), link, audio)| {
+        Ok(Variant { url: resolve(base, link)?, height, rate, audio: audio.map(|link| resolve(base, link)).transpose()? })
+    }).collect::<Result<_, &'static str>>()?;
     Ok(Plan::Variants(variants))
 }
 
@@ -207,9 +251,9 @@ mod tests {
     #[test]
     fn segments_use_the_response_address() {
         let text = "#EXT-X-KEY:METHOD=NONE\r\n#EXTINF:2.5,first\r\n../one.ts?a=1\r\n#EXTINF:1,\n# comment\n//b.example/two\n#EXT-X-ENDLIST";
-        let Plan::Media { parts, seconds } = plan(text, 720).unwrap() else { panic!() };
-        assert_eq!(parts[0].as_str(), "https://a.example/one.ts?a=1");
-        assert_eq!(parts[1].as_str(), "https://b.example/two");
+        let Plan::Media(Media { init: None, parts, seconds }) = plan(text, 720).unwrap() else { panic!() };
+        assert_eq!(parts[0].0.as_str(), "https://a.example/one.ts?a=1");
+        assert_eq!(parts[1].0.as_str(), "https://b.example/two");
         assert_eq!(seconds, 3.5);
     }
 
@@ -221,23 +265,46 @@ one
 two
 #EXT-X-STREAM-INF:RESOLUTION=1920x1080,BANDWIDTH=6
 three
-#EXT-X-STREAM-INF:BANDWIDTH=99,RESOLUTION=3840x2160,AUDIO="out"
+#EXT-X-STREAM-INF:BANDWIDTH=99,RESOLUTION=3840x2160,AUDIO="nowhere"
 four
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="in",NAME="Main"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="out",URI="extra.m3u8"
 #EXT-X-MEDIA:TYPE=SUBTITLES,URI="subs.m3u8""#;
         for (height, file) in [(720, "two"), (1080, "three"), (2160, "three")] {
             let Plan::Variants(v) = plan(master, height).unwrap() else { panic!() };
-            assert_eq!(v[0].0.path(), format!("/show/{file}"));
+            assert_eq!(v[0].url.path(), format!("/show/{file}"));
         }
         // Best first, each with its average (else peak) rate, for the size limit.
         let Plan::Variants(v) = plan(master, 1080).unwrap() else { panic!() };
-        let order: Vec<_> = v.iter().map(|(u, rate)| (u.path().to_owned(), *rate)).collect();
+        let order: Vec<_> = v.iter().map(|v| (v.url.path().to_owned(), v.rate)).collect();
         assert_eq!(order, [("/show/three".into(), 6), ("/show/two".into(), 4), ("/show/one".into(), 3)]);
         assert!(plan(master, 480).is_err());
         let unknown = "#EXT-X-STREAM-INF:BANDWIDTH=123\nfile";
         assert!(plan(unknown, 1080).is_err());
         assert!(plan(unknown, 2160).is_ok());
+    }
+
+    #[test]
+    fn separate_sound_is_the_one_the_playlist_names_first() {
+        let text = r#"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="One",URI="one.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Two",DEFAULT="YES",URI="two.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="b",NAME="Inside",DEFAULT=YES
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="b",NAME="Other",URI="other.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=1920x1080,AUDIO="a"
+high
+#EXT-X-STREAM-INF:BANDWIDTH=5,RESOLUTION=1280x720,AUDIO="b"
+low"#;
+        let Plan::Variants(v) = plan(text, 0).unwrap() else { panic!() };
+        assert_eq!(v[0].audio.as_ref().map(|u| u.path()), Some("/show/two.m3u8"));
+        assert!(v[1].audio.is_none());
+    }
+
+    #[test]
+    fn one_beginning_for_all_parts() {
+        let map = "#EXT-X-MAP:URI=\"init.mp4?q=1\"";
+        let Plan::Media(m) = plan(&format!("{map}\n#EXTINF:1,\na\n{map}\n#EXTINF:1,\nb\n#EXT-X-ENDLIST"), 0).unwrap() else { panic!() };
+        assert_eq!(m.init.unwrap().as_str(), "https://a.example/show/init.mp4?q=1");
+        assert!(plan(&format!("{map}\n#EXTINF:1,\na\n#EXT-X-MAP:URI=\"other\"\n#EXTINF:1,\nb\n#EXT-X-ENDLIST"), 0).is_err());
     }
 
     #[test]
@@ -250,6 +317,7 @@ four
             "#EXT-X-GAP",
             "#EXT-X-BYTERANGE:123@4",
             "#EXT-X-MAP:URI=\"init.mp4\"",
+            "#EXT-X-MAP:BYTERANGE=\"100@0\",URI=\"init.mp4\"",
             "#EXT-X-SKIP:SKIPPED-SEGMENTS=4",
             "#EXT-X-PART:DURATION=0.4",
             "#EXT-X-STREAM-INF:BANDWIDTH=123",

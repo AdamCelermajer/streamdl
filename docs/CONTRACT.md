@@ -411,7 +411,7 @@ record StreamItem {
   binge_group: String?
   addon_url, addon_name: String
   kind, meta_id, video_id: String   // the request it answers (needed to re-request an expired link)
-  playable: bool; downloadable: bool   // Url, or Torrent when torrents are on; a playlist (.m3u8, .mpd, ...) is not downloadable
+  playable: bool; downloadable: bool   // Url, or Torrent when torrents are on; of the playlists only an .m3u8 of a movie or an episode is, and not where the system downloads (iPhone)
   subtitles: [SubtitleTrack]           // files the addon sent with the stream: the player lists them first, downloads save them
 }
 record StreamGroup { addon_name, addon_url: String, streams: [StreamItem], error: String?, refused: bool, keys: [String] }   // refused: error is a refusal, its configure page can help; keys: stream_key of each of streams, in their order
