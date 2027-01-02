@@ -487,8 +487,9 @@ impl Stremio {
         }
         let (official, community) = futures::join!(collection_list("official"), collection_list("community"));
         let mut addons = browse_list(official?, community?);
-        // The app's own come first: the free OpenTV add-on (no setup), then the IPTV subscription to configure.
+        // The app's own come first: the free OpenTV and One Pace add-ons (no setup), then the IPTV subscription to configure.
         let mut own: Vec<Addon> = builtin::opentv().into_iter().collect();
+        own.extend(builtin::onepace());
         own.extend(builtin::iptv_to_configure());
         addons.splice(0..0, own);
         *self.addon_state.collection.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), addons.clone()));

@@ -438,7 +438,9 @@ fn the_public_list_has_addons() {
     assert!(list[0].official && list.iter().any(|a| a.protected));
     assert_eq!(list[0].name, "OpenTV Live");
     assert!(list[0].official && !list[0].configuration_required && list[0].host == "This app");
-    assert!(list[1].iptv && list[1].configuration_required);
+    assert_eq!(list[1].name, "One Pace");
+    assert!(list[1].official && !list[1].configuration_required && list[1].host == "This app");
+    assert!(list[2].iptv && list[2].configuration_required);
     assert!(list.iter().all(|a| !a.name.is_empty() && !a.host.is_empty() && !a.host.starts_with("127.")));
     assert!(list.iter().any(|a| a.configuration_required && a.configure_url.is_some()));
     eprintln!("{} addons, {official} official, {} without a picture", list.len(), list.iter().filter(|a| a.logo.is_none()).count());

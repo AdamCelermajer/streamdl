@@ -88,7 +88,7 @@ pub fn addon(d: &Descriptor) -> Addon {
         resources.insert(0, "catalog".to_owned());
     }
     let iptv = crate::iptv::is_ours(d.transport_url.as_str());
-    let builtin = iptv || crate::opentv::is_ours(d.transport_url.as_str());
+    let builtin = iptv || crate::opentv::is_ours(d.transport_url.as_str()) || crate::onepace::is_ours(d.transport_url.as_str());
     Addon {
         id: d.manifest.id.clone(),
         name: addons::addon_name(d),

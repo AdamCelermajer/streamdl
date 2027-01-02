@@ -31,6 +31,12 @@ pub(super) fn opentv() -> Option<Addon> {
     Some(map::addon(&Descriptor { manifest, transport_url: crate::opentv::manifest_url(), flags: DescriptorFlags { official: true, protected: false } }))
 }
 
+/// The One Pace add-on: a free fan edit, bundled and ready to install with no setup.
+pub(super) fn onepace() -> Option<Addon> {
+    let manifest = serde_json::from_value::<Manifest>(crate::onepace::manifest()).ok()?;
+    Some(map::addon(&Descriptor { manifest, transport_url: crate::onepace::manifest_url(), flags: DescriptorFlags { official: true, protected: false } }))
+}
+
 impl Stremio {
     /// Signs in to an IPTV subscription and installs its addon: in the place of the one at `replaces` (another login, or
     /// other settings), else of the one that the IPTV app on a device serves, else as a new one. The lists are downloaded
